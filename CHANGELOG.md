@@ -13,7 +13,10 @@ What changed for people using Daleris, compared with the version before. A relea
 - Win + E opens Daleris on the first press every time: a press is no longer taken for a held key after a release of Win the hook missed, and the hook no longer reads the disk while the key waits, which could make Windows skip it
 - With "Open folders in Daleris" on, a phone or camera plugged in opens in Daleris instead of File Explorer
 - Linux: only drives a person would call drives show, as in GNOME's Files: the system's own mounts and files mounted over others, as containers, snaps and Flatpak make them, stay out. A drive whose size can't be read says so instead of looking at it forever
-- Windows: the window draws in step with the desktop compositor instead of OpenGL's swap interval, so it keeps up with 144 and 240 Hz screens, also when another screen runs at 60
+- Windows: the window draws in step with the vertical blank of the screen it's on instead of OpenGL's swap interval, so it keeps up with 144 and 240 Hz screens, also when another screen runs at 60. Where that can't be had it waits for the desktop compositor. With DALERIS_LOG=debug the log says which, and how many frames it drew
+- Win + E shows a window at once: a copy of Daleris waits out of sight from sign-in with its window ready, and the next one takes its place after each Win + E. On by default while a Win + E switch is on, with its own switch and the ExplorerReadyWindow policy. It survives Explorer restarting and goes away when it's no longer wanted, Daleris is updated or uninstalled
+- With DALERIS_LOG set, the Win + E hook writes what it decided for each press to win-e-hook.log
+- Open and Save dialogs use Daleris in browsers too (Edge's and Chrome's uploads open their dialogs outside the sandbox) and in Store desktop apps such as Notepad. Only apps running as administrator or in a sandbox keep Windows's own, which the DLL now tells by the process itself instead of a list of browsers
 
 ## 0.0.6
 

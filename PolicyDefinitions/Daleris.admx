@@ -446,6 +446,12 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
+    <policy name="Fixed_ExplorerReadyWindow" class="Both" displayName="$(string.ExplorerReadyWindow)" explainText="$(string.ExplorerReadyWindowExplain_ExplainFixed)" key="Software\Policies\Daleris" valueName="ExplorerReadyWindow">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="LockRibbon" class="Both" displayName="$(string.LockRibbon)" explainText="$(string.LockRibbonExplain)" key="Software\Policies\Daleris" valueName="LockRibbon">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -900,6 +906,12 @@
       <elements><text id="ExplorerDialogExclusions" valueName="ExplorerDialogExclusions" /></elements>
     </policy>
     <policy name="Rec_ExplorerDialogLog" class="Both" displayName="$(string.ExplorerDialogLog)" explainText="$(string.ExplorerDialogLogExplain_ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="ExplorerDialogLog">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_ExplorerReadyWindow" class="Both" displayName="$(string.ExplorerReadyWindow)" explainText="$(string.ExplorerReadyWindowExplain_ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="ExplorerReadyWindow">
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <enabledValue><decimal value="1" /></enabledValue>

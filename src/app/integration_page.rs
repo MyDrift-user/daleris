@@ -28,6 +28,8 @@ impl Settings {
             (Feature::Dialogs, self.exp_dialogs),
             (Feature::DialogJump, self.exp_jump),
             (Feature::DialogLog, self.exp_dialog_log),
+            // only for Win + E: nothing waits from sign-in otherwise
+            (Feature::ReadyWindow, self.exp_ready && (self.exp_win_e || self.exp_win_e_hook)),
         ]
     }
 
@@ -41,6 +43,7 @@ impl Settings {
             Feature::Dialogs => &mut self.exp_dialogs,
             Feature::DialogJump => &mut self.exp_jump,
             Feature::DialogLog => &mut self.exp_dialog_log,
+            Feature::ReadyWindow => &mut self.exp_ready,
         }
     }
 }
@@ -56,6 +59,7 @@ pub(super) fn switch_key(f: Feature) -> &'static str {
         Feature::Dialogs => "exp_dialogs",
         Feature::DialogJump => "exp_jump",
         Feature::DialogLog => "exp_dialog_log",
+        Feature::ReadyWindow => "exp_ready",
     }
 }
 
@@ -177,12 +181,16 @@ impl App {
             changed |= self.switch_card(ui, Feature::Folders, tr("Open folders in Daleris"), tr("Double-clicking a folder on the desktop, opening one from Start, and what most apps do to open a folder, all come here."), Some(tr("Apps that start explorer.exe themselves can't be redirected and still open File Explorer. Places only Explorer can show, such as the Recycle Bin and Control Panel, go to it too.")));
             changed |= self.switch_card(ui, Feature::WinE, tr("Win + E opens Daleris"), tr("Uses the setting Windows reads for this shortcut, like File Pilot's installer does."), Some(tr("Recent Windows builds can skip that setting. If Win + E still opens File Explorer, turn on the next switch as well.")));
             changed |= self.switch_card(ui, Feature::WinEHook, tr("Win + E opens Daleris even if Windows ignores the setting"), tr("Runs a small background program from sign-in that watches for Win + E. Only that key combination is kept from Windows."), Some(tr("It's a system-wide keyboard hook, in a process of its own: nothing loads into other apps, but some anti-cheat software looks for hooks like this. Turn it off if a game complains.")));
+            let win_e = self.settings.exp_win_e || self.settings.exp_win_e_hook;
+            ui.add_enabled_ui(win_e, |ui| {
+                changed |= self.switch_card(ui, Feature::ReadyWindow, tr("Keep a window ready for Win + E"), tr("Win + E shows a window at once instead of starting Daleris, which takes Windows a third of a second or more. One copy of Daleris waits out of sight from sign-in, drawing nothing; another takes its place after each Win + E. Only while a Win + E switch is on."), None);
+            });
             changed |= self.switch_card(ui, Feature::Select, tr("\"Show in folder\" selects the file"), tr("When an app shows a file in its folder through the Windows call for that, the file is selected here too."), Some(tr("Needs \"Open folders in Daleris\". It relies on undocumented Windows behaviour, so an update could stop it working: the folder would still open, with nothing selected. Apps that run explorer.exe /select still open File Explorer.")));
             changed |= self.switch_card(ui, Feature::SingleWindow, tr("Open new folders as tabs in the running window"), tr("With this off, each folder opened from outside gets its own window."), None);
             changed |= self.switch_card(ui, Feature::Dialogs, tr("Open and Save dialogs use Daleris"), tr("When an app asks Windows for a modern file dialog, Daleris shows it instead, with any controls the app added, and goes back to the Windows dialog if anything goes wrong. Properties an app collects in the dialog, such as Office's Authors and Tags, can't be edited in Daleris."), Some(tr("This loads a Daleris DLL into the app that opens the dialog, and only then. Games, game launchers, anti-cheat and security software get the Windows dialog straight away, but the DLL is loaded for a moment to find that out, and it isn't signed, so antivirus may question it. Don't turn this on while you play games with strict anti-cheat if you'd rather not take any chance.")));
             changed |= self.exclusions_card(ui);
             changed |= self.switch_card(ui, Feature::DialogJump, tr("Ctrl + G sends a Windows file dialog to this folder"), tr("While a Windows Open, Save or folder dialog is in front, Ctrl + G takes it to the folder Daleris is showing, and keeps the name you typed. Works in every app, and loads nothing into it."), Some(tr("A small background program from sign-in watches which window is in front, and has Ctrl + G only while a file dialog is. It tells you if Daleris isn't open or the dialog can't be reached, as with apps running as administrator. Its log is dialog-jump.log, next to the file below.")));
-            changed |= self.switch_card(ui, Feature::DialogLog, tr("Log file dialog decisions"), tr("Writes down every app that asks for a file dialog, whether Daleris showed it, and why not if it didn't: the controls the app added, and any interface it asked for that Daleris doesn't know."), Some(tr("Use this to find out why an app, such as Office, still shows the Windows dialog. If an app doesn't appear in the log at all, it never asked Windows for this kind of dialog. Microsoft Store apps, including Store copies of Office, are packaged and always keep the Windows dialog; Windows may also keep what they write in their own copy of this folder, under %LOCALAPPDATA%\\Packages.")));
+            changed |= self.switch_card(ui, Feature::DialogLog, tr("Log file dialog decisions"), tr("Writes down every app that asks for a file dialog, whether Daleris showed it, and why not if it didn't: the controls the app added, and any interface it asked for that Daleris doesn't know."), Some(tr("Use this to find out why an app, such as Office, still shows the Windows dialog. If an app doesn't appear in the log at all, it never asked Windows for this kind of dialog. Apps that run in a sandbox, as some Microsoft Store apps do, keep the Windows dialog. Windows may keep what Store apps write in their own copy of this folder, under %LOCALAPPDATA%\\Packages.")));
             self.dialog_log_buttons(ui);
         });
         ui.add_space(14.0);
@@ -216,8 +224,8 @@ impl App {
     }
 
     fn restore_explorer(&mut self) {
-
-        for f in Feature::ALL {
+        // not the ready window's switch: it's on by default and does nothing without Win + E
+        for f in Feature::ALL.into_iter().filter(|f| *f != Feature::ReadyWindow) {
             if !policy::is_fixed(switch_key(f)) {
                 *self.settings.switch_mut(f) = false;
             }
@@ -270,7 +278,7 @@ impl App {
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(egui::RichText::new(tr("Apps that keep the Windows dialog")).strong());
-            ui.label(egui::RichText::new(tr("Program names or folders, separated by | such as notepad++.exe | C:\\Tools\\. To let Daleris show a browser's dialogs, add !chrome.exe.")).color(DIM()));
+            ui.label(egui::RichText::new(tr("Program names or folders, separated by | such as notepad++.exe | C:\\Tools\\.")).color(DIM()));
             ui.add_enabled_ui(!fixed, |ui| {
                 changed = ui.add(egui::TextEdit::singleline(&mut self.settings.exp_exclude).desired_width(f32::INFINITY)).changed();
             });
@@ -279,16 +287,14 @@ impl App {
             }
             egui::CollapsingHeader::new(tr("Always left alone")).id_salt("explorer_denied").show(ui, |ui| {
                 let (programs, folders) = (deny::ALWAYS_LEFT_ALONE.join(", "), deny::GAME_FOLDERS.join(" "));
-                let (modules, by_default) = (deny::WATCHFUL_MODULES.join(", "), deny::LEFT_ALONE_BY_DEFAULT.join(", "));
+                let modules = deny::WATCHFUL_MODULES.join(", ");
                 ui.label(egui::RichText::new(trf!("Programs: {list}", list = programs)).small().color(DIM()));
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(trf!("Anything in these folders: {list}", list = folders)).small().color(DIM()));
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new(trf!("Anything with these loaded: {list}", list = modules)).small().color(DIM()));
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new(trf!("Left alone unless you say otherwise: {list}", list = by_default)).small().color(DIM()));
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(tr("So is anything running as administrator, sandboxed, or installed from the Microsoft Store.")).small().color(DIM()));
+                ui.label(egui::RichText::new(tr("So is anything running as administrator or in a sandbox.")).small().color(DIM()));
             });
         });
         ui.add_space(10.0);
@@ -310,7 +316,7 @@ pub fn handle_integration_command() -> Option<i32> {
             integration::restore();
             // Otherwise the next start would put it all back. No settings file needs making for this.
             if any_on {
-                for f in Feature::ALL {
+                for f in Feature::ALL.into_iter().filter(|f| *f != Feature::ReadyWindow) {
                     *s.switch_mut(f) = false;
                 }
                 let tabs = s.tabs.clone();

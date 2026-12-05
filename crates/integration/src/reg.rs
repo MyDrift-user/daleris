@@ -22,6 +22,7 @@ pub const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 pub const RUN_ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
 pub const RUN_VALUE: &str = "Daleris Win+E";
 pub const RUN_JUMP_VALUE: &str = "Daleris Ctrl+G";
+pub const RUN_READY_VALUE: &str = "Daleris ready window";
 const CLEANUP_VALUE: &str = "Daleris cleanup";
 /// `CLSID_FileOpenDialog` and `CLSID_FileSaveDialog`.
 pub const DIALOG_CLSIDS: [&str; 2] = ["{DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7}", "{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}"];
@@ -66,6 +67,13 @@ pub struct Support {
     pub dll32: Option<PathBuf>,
 }
 
+/// Is a window to be kept ready for Win + E? Its own switch and one of the Win + E switches in place, and no policy
+/// against them.
+pub fn ready_window_wanted(hive: &Hive) -> bool {
+    let on = |f: Feature| hive.is_in_place(f) && policy_fixed(f) != Some(false);
+    on(Feature::ReadyWindow) && (on(Feature::WinE) || on(Feature::WinEHook))
+}
+
 /// The values one switch sets. Those that only tell the launcher or the DLL to do something are `Flag-` values of ours.
 pub fn writes(feature: Feature, s: &Support) -> Vec<Write> {
     let launcher = s.launcher.display();
@@ -95,6 +103,7 @@ pub fn writes(feature: Feature, s: &Support) -> Vec<Write> {
         Feature::WinEHook => vec![w(RUN, RUN_VALUE, format!("\"{launcher}\" --win-e-hook"))],
         Feature::Select | Feature::SingleWindow | Feature::DialogLog => vec![flag(feature)],
         Feature::DialogJump => vec![flag(feature), w(RUN, RUN_JUMP_VALUE, format!("\"{launcher}\" --dialog-jump"))],
+        Feature::ReadyWindow => vec![flag(feature), w(RUN, RUN_READY_VALUE, format!("\"{launcher}\" --ready-window"))],
         Feature::Dialogs => {
             let mut v = vec![flag(feature)];
             for clsid in DIALOG_CLSIDS {

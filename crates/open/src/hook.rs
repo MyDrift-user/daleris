@@ -18,6 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Asks the thread with the message loop to act on a press, as the hook itself must return quickly.
 const WM_PRESSED: u32 = WM_APP + 1;
+/// What the hook decided for an E, for the log.
+const WM_NOTE: u32 = WM_APP + 2;
 /// A key with no meaning, pressed so that releasing Win doesn't open the Start menu.
 const MASK_KEY: u16 = 0xE8;
 
@@ -64,8 +66,13 @@ pub fn run() {
             if msg.message == WM_QUIT {
                 quit = true;
             } else if msg.message == WM_PRESSED {
+                note("Win + E: opening Daleris"); // i18n-ignore: log line
                 pressed();
                 look_whether_usable();
+            } else if msg.message == WM_NOTE {
+                let bits = msg.lParam.0;
+                let what = ["passed on", "Win's release went unheard: forgotten, E passed on", "kept back"].get(msg.wParam.0).copied().unwrap_or("?"); // i18n-ignore: log line
+                note(&format!("E with Win {}: {what} (Win remembered {}, Win held {}, other modifier {})", if bits & 3 != 0 { "down" } else { "up" }, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)); // i18n-ignore: log line
             }
             unsafe { DispatchMessageW(&msg) };
         }
@@ -82,6 +89,20 @@ pub fn run() {
 /// program first would add a whole process start, which antivirus software makes slow, to every Win + E.
 fn pressed() {
     let _ = std::thread::Builder::new().name("win-e".into()).spawn(|| crate::open(&[], daleris_integration::Feature::WinEHook));
+}
+
+/// With DALERIS_LOG set, as for the program, what the hook decided goes in `win-e-hook.log` next to Daleris's log.
+fn note(what: &str) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("DALERIS_LOG").is_some()) {
+        return;
+    }
+    let Some(dir) = daleris_integration::reg::logs_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("win-e-hook.log")) { // i18n-ignore: file name
+        let _ = std::io::Write::write_all(&mut f, format!("{ms} {what}\n").as_bytes());
+    }
 }
 
 /// Reads the registry and looks at the disk, which can take longer than Windows gives a keyboard hook: a hook that's
@@ -116,7 +137,11 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
             win_held: held(VK_LWIN) || held(VK_RWIN),
             other_modifier: held(VK_CONTROL) || held(VK_MENU) || held(VK_SHIFT),
         };
-        match on_e(keys) {
+        let decision = on_e(keys);
+        // for the log, written on the hook's own thread: which way it went, and what it knew
+        let bits = keys.remembered_win as usize | (keys.win_held as usize) << 1 | (keys.other_modifier as usize) << 2;
+        let _ = PostThreadMessageW(THREAD.load(Ordering::SeqCst), WM_NOTE, WPARAM(decision as usize), LPARAM(bits as isize));
+        match decision {
             ForE::Pass => {}
             ForE::Forget => {
                 WIN_DOWN.store(false, Ordering::SeqCst);
@@ -153,7 +178,7 @@ struct Keys {
     other_modifier: bool,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum ForE {
     /// an E like any other, for whatever has the focus
     Pass,

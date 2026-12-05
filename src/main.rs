@@ -20,6 +20,8 @@ mod marks;
 mod newitems;
 mod policy;
 mod presence;
+#[cfg(windows)]
+mod ready;
 mod search;
 #[cfg(windows)]
 mod shell;
@@ -77,6 +79,14 @@ fn main() -> eframe::Result<()> {
             }
             "--this-pc" => wanted.this_pc = true,
             "--new-window" => new_window = true,
+            // waits out of sight for the next Win + E, see ready.rs
+            #[cfg(windows)]
+            "--ready-window" => {
+                if !ready::claim() {
+                    std::process::exit(0);
+                }
+                new_window = true;
+            }
             // a tab dragged out: the new window's top left, in points
             "--at" => at = lossy(args.next()).and_then(|v| v.split_once(',').and_then(|(x, y)| Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?)))),
             "--pick" => {}

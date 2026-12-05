@@ -71,8 +71,19 @@ pub fn take_app_command() -> Option<AppNav> {
     }
 }
 
+/// The taskbar started again, as after Explorer restarts, and listed every window anew: the window kept ready for
+/// Win + E takes itself out of it again, see `ready.rs`.
+pub static TASKBAR_CREATED: AtomicBool = AtomicBool::new(false);
+
 unsafe extern "system" fn quiet_moves_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
     unsafe {
+        static TASKBAR_MSG: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        if msg == *TASKBAR_MSG.get_or_init(|| RegisterWindowMessageW(w!("TaskbarCreated"))) { // i18n-ignore: the shell's message name
+            TASKBAR_CREATED.store(true, Ordering::Relaxed);
+            if let Some(ctx) = WAKE.get() {
+                ctx.request_repaint();
+            }
+        }
         match msg {
             WM_APPCOMMAND => {
                 // GET_APPCOMMAND_LPARAM: the command is in the high word, without the device bits
@@ -116,15 +127,31 @@ unsafe extern "system" fn quiet_moves_proc(hwnd: HWND, msg: u32, wparam: WPARAM,
     }
 }
 
-/// Waits for the desktop compositor's next frame before drawing one, so the window draws at the refresh rate of the
-/// screen it's on, 144 or 240 times a second where the screen can. OpenGL's own wait for the screen (its swap
-/// interval) doesn't know the compositor: it can hold a window to another screen's rate, such as the main one's 60,
-/// and makes frames uneven. This is what GLFW does for the same reason. Called once a frame.
-pub fn pace_frame() {
+/// Waits for the next refresh of the screen the window is on before drawing a frame, so it draws at that screen's
+/// rate, 144 or 240 times a second where the screen can. OpenGL's own wait for the screen (its swap interval) doesn't
+/// know which screen that is: it can hold a window to another screen's rate, such as the main one's 60, and paces
+/// unevenly under the desktop compositor. So the swap interval is off and this waits for that screen's vertical blank
+/// itself, through DXGI; where that can't be had, for the compositor's next frame, as GLFW does. Called once a frame.
+pub fn pace_frame(hwnd: isize) {
     use windows::Win32::Graphics::Dwm::DwmFlush;
     static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    // which of the three it is, said in the log when it changes
+    static HOW: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    let said = |how: u8, what: &str| {
+        if HOW.swap(how, Ordering::Relaxed) != how {
+            log::info!("frames are paced by {what}");
+        }
+    };
     let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if unsafe { DwmFlush() }.is_err() {
+    if screen_output(hwnd).is_some_and(|out| unsafe { out.WaitForVBlank() }.is_ok()) {
+        said(1, "the vertical blank of the screen the window is on"); // i18n-ignore: log text
+        *last = Some(std::time::Instant::now());
+        return;
+    }
+    if unsafe { DwmFlush() }.is_ok() {
+        said(2, "the desktop compositor"); // i18n-ignore: log text
+    } else {
+        said(3, "a timer, 60 a second"); // i18n-ignore: log text
         // no compositor to wait for, as over some remote desktops: no faster than 60 a second, rather than as fast as
         // the processor can go
         let frame = std::time::Duration::from_micros(16_667);
@@ -133,6 +160,40 @@ pub fn pace_frame() {
         }
     }
     *last = Some(std::time::Instant::now());
+}
+
+thread_local! {
+    /// The screen the window was on, and its DXGI output; None for an output that can't be found or waited on.
+    static OUTPUT: RefCell<Option<(isize, Option<windows::Win32::Graphics::Dxgi::IDXGIOutput>)>> = const { RefCell::new(None) };
+}
+
+/// The DXGI output of the screen window `hwnd` is on (most of it), looked up again when it moves to another screen.
+fn screen_output(hwnd: isize) -> Option<windows::Win32::Graphics::Dxgi::IDXGIOutput> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
+    let monitor = unsafe { MonitorFromWindow(HWND(hwnd as *mut _), MONITOR_DEFAULTTONEAREST) };
+    OUTPUT.with(|cell| {
+        let mut cached = cell.borrow_mut();
+        if let Some((m, out)) = cached.as_ref() {
+            if *m == monitor.0 as isize {
+                return out.clone();
+            }
+        }
+        let found = (|| unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
+            for a in 0.. {
+                let adapter = factory.EnumAdapters1(a).ok()?;
+                for o in 0.. {
+                    let Ok(output) = adapter.EnumOutputs(o) else { break };
+                    if output.GetDesc().is_ok_and(|d| d.Monitor == monitor) {
+                        return Some(output);
+                    }
+                }
+            }
+            None
+        })();
+        *cached = Some((monitor.0 as isize, found.clone()));
+        found
+    })
 }
 
 /// Whether the pointer is over some other window than this one, such as an app in front of Daleris or the taskbar.

@@ -32,12 +32,6 @@ pub const ALWAYS_LEFT_ALONE: &[&str] = &[
     "daleris.exe", "daleris-open.exe",
 ];
 
-/// Left alone until the person takes one off with `!name.exe` in their list. Browsers run their dialogs in sandboxed or
-/// tightly watched processes and block outside code, so a wrong guess there is more likely to cost a working dialog.
-pub const LEFT_ALONE_BY_DEFAULT: &[&str] = &[
-    "chrome.exe", "msedge.exe", "msedgewebview2.exe", "firefox.exe", "brave.exe", "opera.exe", "opera_gx.exe", "vivaldi.exe", "arc.exe", "iexplore.exe", "waterfox.exe", "librewolf.exe", "zen.exe", "thorium.exe",
-];
-
 /// Parts of a program's folder that mean it's a game or belongs to a game store, however it's called.
 /// Lower case, with the backslashes on both sides.
 pub const GAME_FOLDERS: &[&str] = &[
@@ -64,16 +58,13 @@ pub fn reason_to_leave_alone(exe_path: &str, person_list: &str) -> Option<&'stat
     if GAME_FOLDERS.iter().any(|g| folder.contains(g)) {
         return Some("a game's or store's folder");
     }
-    let mut allowed = false;
+    // Browsers aren't on any list: their dialogs run in a process of their own outside the sandbox (Chrome's and Edge's
+    // UtilWin), where Daleris works. Where a dialog does run in a sandbox, the DLL sees that for itself.
+    // `!name.exe` entries, which used to take a browser off a default list, mean nothing any more.
     for entry in person_list.split(['|', '\n', ',', ';']).map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()) {
-        if let Some(allow) = entry.strip_prefix('!') {
-            allowed |= allow == name;
-        } else if entry == name || (entry.contains('\\') && lower.contains(&entry)) {
+        if !entry.starts_with('!') && (entry == name || (entry.contains('\\') && lower.contains(&entry))) {
             return Some("your list");
         }
-    }
-    if !allowed && LEFT_ALONE_BY_DEFAULT.contains(&name) {
-        return Some("browser");
     }
     None
 }
@@ -105,10 +96,11 @@ mod tests {
     }
 
     #[test]
-    fn browsers_are_left_alone_until_taken_off_the_list() {
+    fn browsers_get_daleris_unless_the_person_lists_them() {
         let chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe";
-        assert_eq!(reason_to_leave_alone(chrome, ""), Some("browser"));
-        assert_eq!(reason_to_leave_alone(chrome, "!chrome.exe"), None);
+        assert_eq!(reason_to_leave_alone(chrome, ""), None);
+        assert_eq!(reason_to_leave_alone(chrome, "!chrome.exe"), None, "an old exception still works");
+        assert_eq!(reason_to_leave_alone(chrome, "chrome.exe"), Some("your list"));
     }
 
     #[test]

@@ -3,10 +3,11 @@
 //! Why COM activation and not a hook: a per-user registration of `CLSID_FileOpenDialog` and `CLSID_FileSaveDialog` means
 //! Windows loads this only into a process that is creating one of those dialogs, right then. Nothing is loaded into
 //! every process and nothing patches any code, and turning the switch off is deleting a registry key. The price is that
-//! apps that don't use these classes (old `GetOpenFileName` apps, packaged apps) keep Windows' dialog, which is safe.
+//! apps that don't use these classes (old `GetOpenFileName` apps with hooks or templates) keep Windows' dialog, which is
+//! safe.
 //!
 //! What it does in the other app's process is deliberately little:
-//! - `DllGetClassObject` decides first. Anything on the list in `deny.rs`, or anything elevated, packaged, sandboxed or
+//! - `DllGetClassObject` decides first. Anything on the list in `deny.rs`, or anything elevated, sandboxed or
 //!   unsure, gets `comdlg32`'s own class factory back and this DLL takes no further part.
 //! - Otherwise each dialog object wraps a real one. Everything the app sets also goes to the real one, so that it's
 //!   ready to take over at any moment, and holds what the app reads back. `Show` is what's different: it starts Daleris
@@ -31,7 +32,6 @@ use daleris_integration::Feature;
 use windows::core::{BOOL, implement, IUnknown, Interface, GUID, HRESULT};
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TokenIsAppContainer, TOKEN_ELEVATION, TOKEN_QUERY};
-use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 use windows::Win32::System::Com::{IClassFactory, IClassFactory_Impl};
 use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::ProcessStatus::{EnumProcessModules, GetModuleBaseNameW};
@@ -98,6 +98,41 @@ fn token_says(class: windows::Win32::Security::TOKEN_INFORMATION_CLASS) -> bool 
     got.is_err() || value.TokenIsElevated != 0
 }
 
+/// Below medium integrity: a sandbox such as a browser's renderer, which can't start Daleris. Unsure means yes.
+fn below_medium_integrity() -> bool {
+    use windows::Win32::Security::{GetSidSubAuthority, GetSidSubAuthorityCount, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL};
+    const MEDIUM: u32 = 0x2000;
+    let mut token = HANDLE::default();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
+        return true;
+    }
+    let mut buf = [0u8; 128];
+    let mut len = 0;
+    let got = unsafe { GetTokenInformation(token, TokenIntegrityLevel, Some(buf.as_mut_ptr() as *mut c_void), buf.len() as u32, &mut len) };
+    let _ = unsafe { CloseHandle(token) };
+    if got.is_err() {
+        return true;
+    }
+    // SAFETY: on success the buffer holds a TOKEN_MANDATORY_LABEL whose SID lies within it.
+    unsafe {
+        let label = &*(buf.as_ptr() as *const TOKEN_MANDATORY_LABEL);
+        let count = *GetSidSubAuthorityCount(label.Label.Sid);
+        count == 0 || *GetSidSubAuthority(label.Label.Sid, count as u32 - 1) < MEDIUM
+    }
+}
+
+/// A restricted token, as sandboxes make them.
+fn restricted_token() -> bool {
+    let mut token = HANDLE::default();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
+        return true;
+    }
+    // its BOOL comes as a Result: Ok for restricted
+    let restricted = unsafe { windows::Win32::Security::IsTokenRestricted(token) }.is_ok();
+    let _ = unsafe { CloseHandle(token) };
+    restricted
+}
+
 fn any_watchful_module() -> bool {
     let process = unsafe { GetCurrentProcess() };
     let mut modules = vec![HMODULE::default(); 1024];
@@ -129,12 +164,10 @@ fn leave_alone() -> Option<&'static str> {
     if token_says(TokenElevation) {
         return Some("elevated");
     }
-    if token_says(TokenIsAppContainer) {
+    // A sandbox: Daleris couldn't be started from here, or couldn't hand back what it picked. A packaged app that isn't
+    // in one (full trust, as Notepad and Paint are) gets Daleris like any other app.
+    if token_says(TokenIsAppContainer) || below_medium_integrity() || restricted_token() {
         return Some("sandboxed");
-    }
-    let mut len = 0;
-    if unsafe { GetCurrentPackageFullName(&mut len, Some(windows::core::PWSTR::null())) } != APPMODEL_ERROR_NO_PACKAGE {
-        return Some("packaged");
     }
     let mut session = 0;
     if unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) }.is_err() || session == 0 {

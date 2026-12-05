@@ -690,6 +690,8 @@ pub struct Settings {
     exp_dialogs: bool,
     exp_jump: bool,
     exp_dialog_log: bool,
+    /// a window kept ready for Win + E, while a Win + E switch is on
+    exp_ready: bool,
     /// apps that keep the Windows file dialog, separated by |
     exp_exclude: String,
     /// lines of the settings file for values a policy fixes right now, written back unchanged
@@ -865,6 +867,7 @@ impl Settings {
             exp_dialogs: false,
             exp_jump: false,
             exp_dialog_log: false,
+            exp_ready: true,
             exp_exclude: String::new(),
             kept: Vec::new(),
         }
@@ -1122,6 +1125,7 @@ impl Settings {
             "exp_dialogs" => self.exp_dialogs = on,
             "exp_jump" => self.exp_jump = on,
             "exp_dialog_log" => self.exp_dialog_log = on,
+            "exp_ready" => self.exp_ready = on,
             "exp_exclude" => self.exp_exclude = v.to_string(),
             _ => return false,
         }
@@ -1184,6 +1188,7 @@ impl Settings {
             ("exp_dialogs", b(self.exp_dialogs)),
             ("exp_jump", b(self.exp_jump)),
             ("exp_dialog_log", b(self.exp_dialog_log)),
+            ("exp_ready", b(self.exp_ready)),
             ("exp_exclude", self.exp_exclude.clone()),
             ("search_skip_hidden", b(self.skip_hidden)),
             ("search_skip_system", b(self.skip_system)),
@@ -1528,6 +1533,9 @@ pub struct App {
     window_title: String,
     #[cfg_attr(not(windows), allow(dead_code))]
     ctrl_v_down: bool,
+    /// waiting out of sight for Win + E, see `ready.rs`
+    #[cfg(windows)]
+    ready: Option<crate::ready::Ready>,
     /// since when the window has had the focus, so the click that gave it doesn't count as one on an item
     focused_since: Option<Instant>,
     acts: Vec<Act>,
@@ -1606,12 +1614,20 @@ struct Pace {
     run: Option<(Instant, u32, Duration)>,
     /// time spent building frames in the current run, and the longest one
     work: (Duration, Duration),
+    /// frames since then, idle or not, to see that the window rests when nothing changes
+    tally: Option<(Instant, u32)>,
 }
 
 impl Pace {
     fn frame(&mut self, now: Instant) {
         if !std::mem::replace(&mut self.shown, true) {
             log::info!("first frame {} ms after start", crate::logging::since_start().as_millis());
+        }
+        let (since, count) = self.tally.get_or_insert((now, 0));
+        *count += 1;
+        if now - *since >= Duration::from_secs(10) {
+            log::debug!("{count} frames in the last {} s", (now - *since).as_secs());
+            self.tally = Some((now, 0));
         }
         let gap = self.last.replace(now).map(|l| now - l);
         // more than 100 ms between frames is idle, not a slow frame
@@ -1660,8 +1676,8 @@ impl App {
         }
         let home = places.iter().find(|p| p.name == "Home").map(|p| p.path.clone()).unwrap_or_else(|| PathBuf::from("C:\\")); // i18n-ignore: place name compared as a key
         let auto_update_on = Arc::new(AtomicBool::new(settings.auto_update));
-        // test runs must never look for updates
-        let updater = (screenshot.is_none() && picker.is_none()).then(|| crate::update::Updater::start(cc.egui_ctx.clone(), auto_update_on.clone()));
+        // test runs must never look for updates, nor a window waiting for Win + E until it's shown
+        let updater = (screenshot.is_none() && picker.is_none() && !waits_for_win_e()).then(|| crate::update::Updater::start(cc.egui_ctx.clone(), auto_update_on.clone()));
         // test hook: Downloads moved elsewhere, which also keeps other people's files out of test pictures
         if let Some(d) = std::env::var_os("DALERIS_TEST_DOWNLOADS") {
             if let Some(p) = places.iter_mut().find(|p| p.name == "Downloads") { // i18n-ignore: place name compared as a key
@@ -1720,6 +1736,8 @@ impl App {
             update_notice_closed: None,
             window_title: String::new(),
             ctrl_v_down: false,
+            #[cfg(windows)]
+            ready: None,
             focused_since: None,
             acts: Vec::new(),
             started: Instant::now(),
@@ -1772,30 +1790,7 @@ impl App {
             app.tab_requests = crate::integration::serve_window_requests(cc.egui_ctx.clone());
         }
 
-        let mut locs: Vec<Loc> = Vec::new();
-        if wanted.this_pc {
-            locs.push(Loc::ThisPc);
-        } else if let Some(p) = wanted.dir {
-            locs.push(Loc::Dir(p));
-        } else if app.picker.is_none() && (app.shot.is_none() || test_real_settings()) && app.settings.restore_tabs {
-            // a look for each tab, and no more than this in all: a server that's down can say so once the window is up
-            let deadline = Instant::now() + Duration::from_millis(400);
-            locs.extend(app.settings.tabs.iter().filter_map(|p| {
-                if p.as_os_str() == THIS_PC_TAB {
-                    return Some(Loc::ThisPc);
-                }
-                let wait = deadline.saturating_duration_since(Instant::now());
-                (target::kind_within(p, wait) != target::PathKind::Missing).then(|| Loc::Dir(p.clone()))
-            }));
-        }
-        if locs.is_empty() {
-            locs.push(Loc::Dir(home));
-        }
-        for l in locs {
-            app.open_tab(l, false);
-        }
-        app.active = 0;
-        app.tabs[0].select_after_load = wanted.select;
+        app.first_tabs(wanted, home);
         // test hook: DALERIS_TEST_PROPS=<path> opens the Properties window
         if let Ok(p) = std::env::var("DALERIS_TEST_PROPS") {
             if !p.is_empty() {
@@ -1826,6 +1821,81 @@ impl App {
         }
         log::debug!("set up {} ms after start", crate::logging::since_start().as_millis());
         app
+    }
+
+    /// The tabs a window starts with: what it was asked for, else the last ones if they're to be reopened, else Home.
+    fn first_tabs(&mut self, wanted: Wanted, home: PathBuf) {
+        let mut locs: Vec<Loc> = Vec::new();
+        if wanted.this_pc {
+            locs.push(Loc::ThisPc);
+        } else if let Some(p) = wanted.dir {
+            locs.push(Loc::Dir(p));
+        } else if self.picker.is_none() && (self.shot.is_none() || test_real_settings()) && self.settings.restore_tabs {
+            // a look for each tab, and no more than this in all: a server that's down can say so once the window is up
+            let deadline = Instant::now() + Duration::from_millis(400);
+            locs.extend(self.settings.tabs.iter().filter_map(|p| {
+                if p.as_os_str() == THIS_PC_TAB {
+                    return Some(Loc::ThisPc);
+                }
+                let wait = deadline.saturating_duration_since(Instant::now());
+                (target::kind_within(p, wait) != target::PathKind::Missing).then(|| Loc::Dir(p.clone()))
+            }));
+        }
+        if locs.is_empty() {
+            locs.push(Loc::Dir(home));
+        }
+        for l in locs {
+            self.open_tab(l, false);
+        }
+        self.active = 0;
+        self.tabs[0].select_after_load = wanted.select;
+    }
+
+    /// The window kept ready for Win + E: waits out of sight, takes the place it's asked for, draws it, and a frame
+    /// later is an ordinary window in front. See `ready.rs`. Called at the start of each frame.
+    #[cfg(windows)]
+    fn ready_window(&mut self, ctx: &egui::Context) {
+        use daleris_integration::pipe::Request;
+        if self.ready.is_none() && crate::ready::claimed() && self.hwnd != 0 {
+            READY_WAITING.store(true, Ordering::Relaxed);
+            self.ready = crate::ready::Ready::begin(ctx, self.hwnd);
+        }
+        let Some(ready) = self.ready.as_mut() else { return };
+        if ready.reveal_next {
+            crate::ready::reveal(self.hwnd);
+            self.ready = None;
+            READY_WAITING.store(false, Ordering::Relaxed);
+            log::info!("the window kept ready is shown");
+            self.updater = Some(crate::update::Updater::start(ctx.clone(), self.auto_update_on.clone()));
+            crate::ready::start_next();
+            return;
+        }
+        ready.keep_out_of_taskbar(self.hwnd);
+        if !ready.still_current() {
+            log::info!("the window kept ready is no longer wanted, or Daleris changed: ending it");
+            std::process::exit(0);
+        }
+        let Some(request) = ready.take_request() else { return };
+        ready.reveal_next = true;
+        // what has changed since sign-in, as a window started now would see it
+        self.settings = Settings::load();
+        *self.saved_body.borrow_mut() = self.settings.body();
+        self.apply_theme();
+        let mut wanted = Wanted::default();
+        match request {
+            Request::Show => {}
+            Request::ThisPc => wanted.this_pc = true,
+            Request::Open(p) => wanted.dir = Some(PathBuf::from(p)),
+            Request::Select(p) => {
+                let p = PathBuf::from(p);
+                wanted.select = p.file_name().map(|n| n.to_string_lossy().into_owned());
+                wanted.dir = p.parent().map(Path::to_path_buf);
+            }
+        }
+        let home = self.places.iter().find(|p| p.name == "Home").map(|p| p.path.clone()).unwrap_or_else(|| PathBuf::from("C:\\")); // i18n-ignore: place name compared as a key
+        self.tabs.clear();
+        self.first_tabs(wanted, home);
+        ctx.request_repaint();
     }
 
     // ------------------------------------------------------------------ tabs & loading
@@ -3078,6 +3148,8 @@ impl App {
         self.settings.enforce(&policy::current());
         self.follow_language();
         self.explorer_tick(ctx);
+        #[cfg(windows)]
+        self.ready_window(ctx);
         let mut t = std::mem::replace(&mut self.tabs[self.active], Tab::new(0, Loc::ThisPc));
         // Settings changes every other tab; this one is out of the list while it's drawn, so it catches up here
         self.follow_subfolder_setting(&mut t);
@@ -3177,8 +3249,14 @@ impl App {
         }
 
         self.screenshot(ctx);
-        // Theme, accent and drive changes are looked for while drawing, so look now and then when nothing happens.
-        ctx.request_repaint_after(Duration::from_secs(2));
+        // Theme, accent and drive changes are looked for while drawing, so look now and then when nothing happens. The
+        // window kept ready for Win + E looks when it's shown, and draws nothing till then.
+        if !waits_for_win_e() {
+            ctx.request_repaint_after(Duration::from_secs(2));
+        } else {
+            // only to notice it's no longer wanted, see `Ready::still_current`
+            ctx.request_repaint_after(Duration::from_secs(60));
+        }
         // whatever made this slow held up the whole window, so it's worth knowing about
         if frame_start.elapsed() > Duration::from_millis(500) && ctx.cumulative_pass_nr() > 2 {
             log::warn!("the window was stuck for {} ms", frame_start.elapsed().as_millis());
@@ -3234,7 +3312,7 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         // once a frame, before it's made: in step with the screen
         #[cfg(windows)]
-        shell::pace_frame();
+        shell::pace_frame(self.hwnd);
         if std::mem::take(&mut self.drag_left_window) {
             let pos = raw.events.iter().rev().find_map(|e| if let egui::Event::PointerMoved(p) = e { Some(*p) } else { None }).unwrap_or(egui::Pos2::ZERO);
             raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
@@ -3361,7 +3439,7 @@ impl eframe::App for App {
 impl App {
     /// Test runs (screenshots, forced title bar) must never overwrite the person's settings.
     fn writes_settings(&self) -> bool {
-        self.picker.is_none() && (self.shot.is_none() || test_real_settings()) && std::env::var_os("DALERIS_TEST_NATIVE_TITLE").is_none()
+        self.picker.is_none() && (self.shot.is_none() || test_real_settings()) && std::env::var_os("DALERIS_TEST_NATIVE_TITLE").is_none() && !waits_for_win_e()
     }
 
     /// The open tabs as written in the settings file (id 0 stands in for the active tab during a frame).
@@ -3708,6 +3786,18 @@ impl App {
         self.focus_address = true;
     }
 }
+
+/// Is this the window kept ready for Win + E, still out of sight? It writes nothing and looks for no updates until shown.
+fn waits_for_win_e() -> bool {
+    #[cfg(windows)]
+    return crate::ready::claimed() || READY_WAITING.load(Ordering::Relaxed);
+    #[cfg(not(windows))]
+    false
+}
+
+/// The ready window has taken its pipe out of `claimed` and not been shown yet.
+#[cfg(windows)]
+static READY_WAITING: AtomicBool = AtomicBool::new(false);
 
 /// The network button's wording: Windows maps drive letters, Linux/macOS connect to servers.
 fn network_label() -> &'static str {
