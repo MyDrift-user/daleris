@@ -15,6 +15,9 @@ What changed for people using Daleris, compared with the version before. A relea
 - Linux: only drives a person would call drives show, as in GNOME's Files: the system's own mounts and files mounted over others, as containers, snaps and Flatpak make them, stay out. A drive whose size can't be read says so instead of looking at it forever
 - Windows: the window draws in step with the vertical blank of the screen it's on instead of OpenGL's swap interval, so it keeps up with 144 and 240 Hz screens, also when another screen runs at 60. Where that can't be had it waits for the desktop compositor. With DALERIS_LOG=debug the log says which, and how many frames it drew
 - Win + E shows a window at once: a copy of Daleris waits out of sight from sign-in with its window ready, and the next one takes its place after each Win + E. On by default while a Win + E switch is on, with its own switch and the ExplorerReadyWindow policy. It survives Explorer restarting and goes away when it's no longer wanted, Daleris is updated or uninstalled
+- Windows and file dialogs open inside the work area of their screen: a dialog centred over the app that asked for it, a window of its own where the pointer is, smaller where the screen is small
+- Settings show a short name and a switch for each setting, with what it does in its tooltip. What a policy fixes has a lock, and a switch that's on but not working a warning icon, each saying why when pointed at
+- If the window kept ready for Win + E was ended, the next Win + E starts one again
 - With DALERIS_LOG set, the Win + E hook writes what it decided for each press to win-e-hook.log
 - Open and Save dialogs use Daleris in browsers too (Edge's and Chrome's uploads open their dialogs outside the sandbox) and in Store desktop apps such as Notepad. Only apps running as administrator or in a sandbox keep Windows's own, which the DLL now tells by the process itself instead of a list of browsers
 

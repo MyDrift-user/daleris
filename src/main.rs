@@ -144,6 +144,18 @@ fn main() -> eframe::Result<()> {
         viewport = viewport.with_transparent(true);
         theme::set_mica_window(true);
     }
+    // inside the work area of its screen: a dialog over the app that asked for it, a window of its own where the
+    // pointer is, smaller than usual where the screen is small
+    #[cfg(windows)]
+    if test_size().is_none() && at.is_none() {
+        let (wanted, min) = if is_picker { ([920.0, 600.0], [560.0, 400.0]) } else { ([1280.0, 800.0], [720.0, 420.0]) };
+        let owner = picker.as_ref().map_or(0, |p| p.request.owner);
+        // a frame Windows draws: borders and a title bar; Daleris's own title bar is inside the window
+        let framed = is_picker || !app::starts_with_custom_titlebar(screenshot.is_some());
+        if let Some((size, pos)) = shell::fit_window(wanted, min, owner, if framed { [16.0, 39.0] } else { [0.0, 0.0] }) {
+            viewport = viewport.with_inner_size(size).with_min_inner_size([min[0].min(size[0]), min[1].min(size[1])]).with_position(pos);
+        }
+    }
     // under the pointer, a little left of it, as if the tab were picked up by its title
     if let Some((x, y)) = at {
         viewport = viewport.with_position([x - 120.0, y - 16.0]);

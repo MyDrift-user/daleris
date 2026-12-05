@@ -743,14 +743,10 @@ impl App {
     }
 
     pub(super) fn menu_editor(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new(tr("Right-click menu")).heading());
-        ui.label(
-            egui::RichText::new(tr(
-                "This is your menu exactly as it will look. Drag items to reorder them, or drag them into \"Show more options\" or \"Not shown\". \
-                 Items from Windows and installed apps (7-Zip, Git, VS Code, Photos…) are included.",
-            ))
-            .color(DIM()),
-        );
+        ui.label(egui::RichText::new(tr("Right-click menu")).heading()).on_hover_text(tr(
+            "This is your menu exactly as it will look. Drag items to reorder them, or drag them into \"Show more options\" or \"Not shown\". \
+             Items from Windows and installed apps (7-Zip, Git, VS Code, Photos…) are included.",
+        ));
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(tr("Preview the menu for")).color(DIM()));
@@ -758,20 +754,21 @@ impl App {
                 if i == 5 && self.customizer.target.is_none() {
                     continue;
                 }
-                if ui.selectable_label(self.customizer.sample == i, tr(s)).clicked() {
+                let mut choice = ui.selectable_label(self.customizer.sample == i, tr(s));
+                if let (5, Some((items, dir, bg))) = (i, &self.customizer.target) {
+                    let what = if *bg {
+                        trf!("Showing the menu for the background of {folder}", folder = dir.display())
+                    } else {
+                        let list = items.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
+                        trf!("Showing the menu for {items}", items = list)
+                    };
+                    choice = choice.on_hover_text(what);
+                }
+                if choice.clicked() {
                     self.customizer.sample = i;
                 }
             }
         });
-        if let (5, Some((items, dir, bg))) = (self.customizer.sample, &self.customizer.target) {
-            let what = if *bg {
-                trf!("Showing the menu for the background of {folder}", folder = dir.display())
-            } else {
-                let list = items.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
-                trf!("Showing the menu for {items}", items = list)
-            };
-            ui.label(egui::RichText::new(what).small().color(FAINT()));
-        }
         ui.add_space(8.0);
         let sample = self.customizer.sample;
         let Some((items, dir, background)) = self.sample_target(sample) else {
@@ -865,9 +862,9 @@ impl App {
 
     /// One drop zone of the editor (the menu, the "Show more options" submenu, or hidden).
     fn editor_zone(&mut self, ui: &mut Ui, list: &[(MEntry, MenuMode)], zone: MenuMode, title: &str, sub: &str, handled: &mut bool) {
-        ui.label(egui::RichText::new(title).strong());
+        let t = ui.label(egui::RichText::new(title).strong());
         if !sub.is_empty() {
-            ui.label(egui::RichText::new(sub).color(DIM()).small());
+            t.on_hover_text(sub);
         }
         let dragging = egui::DragAndDrop::has_payload_of_type::<MenuDrag>(ui.ctx());
         let (_, dropped) = ui.dnd_drop_zone::<MenuDrag, ()>(menu_frame(), |ui| {
@@ -1045,8 +1042,7 @@ impl App {
     }
 
     fn custom_commands_editor(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new(tr("Your own commands")).strong());
-        ui.label(egui::RichText::new(tr("Run any program on the right-clicked items. Use {path}, {paths}, {name} and {dir} in the command.")).color(DIM()));
+        ui.label(egui::RichText::new(tr("Your own commands")).strong()).on_hover_text(tr("Run any program on the right-clicked items. Use {path}, {paths}, {name} and {dir} in the command."));
         ui.add_space(4.0);
         let mut remove = None;
         for (i, cmd) in self.settings.custom.iter().enumerate() {
@@ -1118,7 +1114,7 @@ impl App {
         if all.is_empty() {
             return;
         }
-        egui::CollapsingHeader::new(egui::RichText::new(trf!("All Windows & app items seen so far ({n})", n = crate::util::fmt_count(all.len()))).strong()).default_open(false).show(ui, |ui| {
+        egui::CollapsingHeader::new(egui::RichText::new(tr("All Windows & app items seen so far")).strong()).default_open(false).show(ui, |ui| {
             egui::Grid::new("shellrules").num_columns(2).striped(true).spacing(vec2(16.0, 4.0)).show(ui, |ui| {
                 for (key, label) in all {
                     let probe = MEntry { key: key.clone(), alt_key: None, label: label.clone(), glyph: None, tex: None, shortcut: "", bold: false, enabled: true, group: 0, kind: MKind::Shell(0) };
