@@ -196,6 +196,43 @@ fn screen_output(hwnd: isize) -> Option<windows::Win32::Graphics::Dxgi::IDXGIOut
     })
 }
 
+/// Where a new window goes and how big it is, in points: `wanted` if the work area of its screen has room, smaller if
+/// not, never under the taskbar or past an edge. A dialog goes on its owner's screen, centred over the owner; a window
+/// of its own on the screen the pointer is on, centred. `frame` is what the window's frame adds around `wanted`.
+pub fn fit_window(wanted: [f32; 2], min: [f32; 2], owner: isize, frame: [f32; 2]) -> Option<([f32; 2], [f32; 2])> {
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    unsafe {
+        let monitor = if owner != 0 {
+            MonitorFromWindow(HWND(owner as *mut _), MONITOR_DEFAULTTONEAREST)
+        } else {
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST)
+        };
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return None;
+        }
+        let (mut dx, mut dy) = (96u32, 96u32);
+        let scale = if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok() { dx as f32 / 96.0 } else { 1.0 };
+        let work = info.rcWork;
+        let (left, top) = (work.left as f32 / scale, work.top as f32 / scale);
+        let (width, height) = ((work.right - work.left) as f32 / scale, (work.bottom - work.top) as f32 / scale);
+        let fit = |want: f32, min: f32, room: f32| want.min(room).max(min.min(room));
+        let size = [fit(wanted[0], min[0], width - frame[0]), fit(wanted[1], min[1], height - frame[1])];
+        let outer = [size[0] + frame[0], size[1] + frame[1]];
+        let mut owner_rect = RECT::default();
+        let (cx, cy) = if owner != 0 && GetWindowRect(HWND(owner as *mut _), &mut owner_rect).is_ok() {
+            ((owner_rect.left + owner_rect.right) as f32 / 2.0 / scale, (owner_rect.top + owner_rect.bottom) as f32 / 2.0 / scale)
+        } else {
+            (left + width / 2.0, top + height / 2.0)
+        };
+        let x = (cx - outer[0] / 2.0).clamp(left, (left + width - outer[0]).max(left));
+        let y = (cy - outer[1] / 2.0).clamp(top, (top + height - outer[1]).max(top));
+        Some((size, [x, y]))
+    }
+}
+
 /// Whether the pointer is over some other window than this one, such as an app in front of Daleris or the taskbar.
 pub fn pointer_over_other_window(own: isize) -> bool {
     let mut p = POINT::default();

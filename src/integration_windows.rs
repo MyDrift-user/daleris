@@ -181,10 +181,12 @@ pub fn status(feature: Feature) -> Live {
             }
         }
         Feature::ReadyWindow => {
+            // none waiting is never something to act on: one starts a few seconds after each Win + E, and the next
+            // Win + E starts one if it was ended
             if pipe::ready_is_up() {
                 Live::Active(tr("Active. A window is waiting out of sight, so Win + E shows one at once.").into())
             } else {
-                Live::Problem(tr("On, but no window is waiting right now. One starts at sign-in and a few seconds after each Win + E.").into())
+                Live::Active(tr("On, but no window is waiting right now. One starts at sign-in and a few seconds after each Win + E.").into())
             }
         }
         Feature::SingleWindow => {

@@ -95,7 +95,7 @@ pub const T: &[(&str, &str)] = &[
     ("Folders", "Ordner"),
     ("File types:", "Dateitypen:"),
     ("Add command", "Befehl hinzufügen"),
-    ("All Windows & app items seen so far ({n})", "Bisher gesehene Elemente von Windows und Apps ({n})"),
+    ("All Windows & app items seen so far", "Bisher gesehene Elemente von Windows und Apps"),
     ("In menu", "Im Menü"),
     ("In \"Show more options\"", "In „Weitere Optionen anzeigen“"),
     ("everything", "alles"),

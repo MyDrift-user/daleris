@@ -135,8 +135,14 @@ fn open(args: &[std::ffi::OsString], feature: daleris_integration::Feature) {
             return true;
         }
         // the window kept ready shows at once, where starting one takes Windows a third of a second or more
-        if ready_window_wanted(&hive) && daleris_integration::pipe::send_to_ready(request) {
-            return true;
+        if ready_window_wanted(&hive) {
+            if daleris_integration::pipe::send_to_ready(request) {
+                return true;
+            }
+            // none was waiting, as after it was ended in Task Manager: this time Daleris starts, and the next time one waits
+            if let Ok(me) = std::env::current_exe() {
+                let _ = std::process::Command::new(me).arg("--ready-window").spawn();
+            }
         }
         let mut c = std::process::Command::new(&exe);
         if !show {

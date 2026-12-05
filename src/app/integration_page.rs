@@ -3,7 +3,7 @@
 
 use daleris_integration::deny;
 
-use super::settings_page::{card, managed_note, toggle};
+use super::settings_page::{self, card, managed_note, toggle_tip, warn_icon};
 use super::*;
 use crate::integration::{self, Feature, Live};
 
@@ -165,19 +165,18 @@ impl App {
     }
 
     pub(super) fn page_explorer(&mut self, ui: &mut Ui) {
-        card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new(tr("Windows Explorer")).size(15.0).strong());
-            ui.label(egui::RichText::new(tr("Make Daleris stand in for File Explorer. Each switch works on its own and is off until you turn it on. They only change your own account.")).color(DIM()));
-            if integration::is_elevated() {
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new(tr("Daleris is running as administrator, so these can't be changed here. Run it normally.")).color(WARN_COLOR));
-            }
-        });
-        ui.add_space(14.0);
         let enabled = !integration::is_elevated();
         let mut changed = false;
-        ui.add_enabled_ui(enabled, |ui| {
+        card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(tr("Windows Explorer")).size(15.0).strong()).on_hover_text(tr("Make Daleris stand in for File Explorer. Each switch works on its own and is off until you turn it on. They only change your own account."));
+                if !enabled {
+                    warn_icon(ui, tr("Daleris is running as administrator, so these can't be changed here. Run it normally."));
+                }
+            });
+            ui.add_space(8.0);
+            ui.add_enabled_ui(enabled, |ui| {
             changed |= self.switch_card(ui, Feature::Folders, tr("Open folders in Daleris"), tr("Double-clicking a folder on the desktop, opening one from Start, and what most apps do to open a folder, all come here."), Some(tr("Apps that start explorer.exe themselves can't be redirected and still open File Explorer. Places only Explorer can show, such as the Recycle Bin and Control Panel, go to it too.")));
             changed |= self.switch_card(ui, Feature::WinE, tr("Win + E opens Daleris"), tr("Uses the setting Windows reads for this shortcut, like File Pilot's installer does."), Some(tr("Recent Windows builds can skip that setting. If Win + E still opens File Explorer, turn on the next switch as well.")));
             changed |= self.switch_card(ui, Feature::WinEHook, tr("Win + E opens Daleris even if Windows ignores the setting"), tr("Runs a small background program from sign-in that watches for Win + E. Only that key combination is kept from Windows."), Some(tr("It's a system-wide keyboard hook, in a process of its own: nothing loads into other apps, but some anti-cheat software looks for hooks like this. Turn it off if a game complains.")));
@@ -192,14 +191,9 @@ impl App {
             changed |= self.switch_card(ui, Feature::DialogJump, tr("Ctrl + G sends a Windows file dialog to this folder"), tr("While a Windows Open, Save or folder dialog is in front, Ctrl + G takes it to the folder Daleris is showing, and keeps the name you typed. Works in every app, and loads nothing into it."), Some(tr("A small background program from sign-in watches which window is in front, and has Ctrl + G only while a file dialog is. It tells you if Daleris isn't open or the dialog can't be reached, as with apps running as administrator. Its log is dialog-jump.log, next to the file below.")));
             changed |= self.switch_card(ui, Feature::DialogLog, tr("Log file dialog decisions"), tr("Writes down every app that asks for a file dialog, whether Daleris showed it, and why not if it didn't: the controls the app added, and any interface it asked for that Daleris doesn't know."), Some(tr("Use this to find out why an app, such as Office, still shows the Windows dialog. If an app doesn't appear in the log at all, it never asked Windows for this kind of dialog. Apps that run in a sandbox, as some Microsoft Store apps do, keep the Windows dialog. Windows may keep what Store apps write in their own copy of this folder, under %LOCALAPPDATA%\\Packages.")));
             self.dialog_log_buttons(ui);
-        });
-        ui.add_space(14.0);
-        card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new(tr("Put File Explorer back")).strong());
-            ui.label(egui::RichText::new(tr("Turns all of the above off and removes everything Daleris wrote, and nothing else. It's what uninstalling does, and it's the same as running daleris --restore-explorer.")).color(DIM()));
-            ui.add_space(6.0);
-            if ui.button(tr("Restore File Explorer")).clicked() {
+            });
+            ui.add_space(8.0);
+            if ui.button(tr("Restore File Explorer")).on_hover_text(tr("Turns all of the above off and removes everything Daleris wrote, and nothing else. It's what uninstalling does, and it's the same as running daleris --restore-explorer.")).clicked() {
                 self.restore_explorer();
                 changed = true;
             }
@@ -212,15 +206,15 @@ impl App {
     fn dialog_log_buttons(&mut self, ui: &mut Ui) {
         let Some(file) = integration::dialog_log_file() else { return };
         ui.horizontal(|ui| {
-            if ui.add_enabled(file.is_file(), egui::Button::new(tr("Open the log"))).clicked() {
+            ui.add_space(48.0);
+            let path = file.display().to_string();
+            if ui.add_enabled(file.is_file(), egui::Button::new(tr("Open the log"))).on_hover_text(&path).on_disabled_hover_text(tr("Nothing logged yet")).clicked() {
                 shell::open(&file);
             }
             if ui.add_enabled(file.is_file(), egui::Button::new(tr("Clear it"))).clicked() {
                 let _ = std::fs::remove_file(&file);
             }
-            ui.label(egui::RichText::new(if file.is_file() { file.display().to_string() } else { tr("Nothing logged yet").to_string() }).small().color(DIM()));
         });
-        ui.add_space(10.0);
     }
 
     fn restore_explorer(&mut self) {
@@ -235,75 +229,63 @@ impl App {
         self.toast(tr("File Explorer is back"), false);
     }
 
+    /// One switch: its name, what it does in the tooltip, and a warning icon only when it's on but not doing its job.
     fn switch_card(&mut self, ui: &mut Ui, f: Feature, title: &str, plain: &str, warning: Option<&str>) -> bool {
         let key = switch_key(f);
         let fixed = policy::is_fixed(key);
         let live = self.explorer_status().iter().find(|(g, _)| *g == f).map(|(_, l)| l.clone()).unwrap_or(Live::Off);
+        let tip = match warning {
+            Some(w) => format!("{plain}\n\n{w}"),
+            None => plain.to_string(),
+        };
         let mut changed = false;
-        card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let mut on = *self.settings.switch_mut(f);
-                ui.add_enabled_ui(!fixed, |ui| {
-                    if toggle(ui, &mut on, title) {
-                        *self.settings.switch_mut(f) = on;
-                        changed = true;
-                    }
-                });
-                if fixed {
-                    managed_note(ui);
+        ui.horizontal(|ui| {
+            let mut on = *self.settings.switch_mut(f);
+            ui.add_enabled_ui(!fixed, |ui| {
+                if toggle_tip(ui, &mut on, title, &tip) {
+                    *self.settings.switch_mut(f) = on;
+                    changed = true;
                 }
             });
-            ui.label(egui::RichText::new(plain).color(DIM()));
-            match &live {
-                Live::Off => {}
-                Live::Active(text) => {
-                    ui.label(egui::RichText::new(text).color(ACTIVE_COLOR));
-                }
-                Live::Problem(text) => {
-                    ui.label(egui::RichText::new(text).color(WARN_COLOR));
-                }
+            if fixed {
+                managed_note(ui);
             }
-            if let Some(w) = warning {
-                ui.label(egui::RichText::new(w).small().color(DIM()));
+            if let Live::Problem(text) = &live {
+                warn_icon(ui, text);
             }
         });
-        ui.add_space(10.0);
+        ui.add_space(4.0);
         changed
     }
 
     fn exclusions_card(&mut self, ui: &mut Ui) -> bool {
         let fixed = policy::is_fixed("exp_exclude");
         let mut changed = false;
-        card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new(tr("Apps that keep the Windows dialog")).strong());
-            ui.label(egui::RichText::new(tr("Program names or folders, separated by | such as notepad++.exe | C:\\Tools\\.")).color(DIM()));
+        let (programs, folders) = (deny::ALWAYS_LEFT_ALONE.join(", "), deny::GAME_FOLDERS.join(" "));
+        let modules = deny::WATCHFUL_MODULES.join(", ");
+        let always = format!(
+            "{}\n\n{}\n\n{}\n\n{}\n\n{}",
+            tr("Always left alone"),
+            trf!("Programs: {list}", list = programs),
+            trf!("Anything in these folders: {list}", list = folders),
+            trf!("Anything with these loaded: {list}", list = modules),
+            tr("So is anything running as administrator or in a sandbox.")
+        );
+        ui.horizontal(|ui| {
+            ui.add_space(48.0);
+            ui.label(tr("Apps that keep the Windows dialog")).on_hover_text(tr("Program names or folders, separated by | such as notepad++.exe | C:\\Tools\\."));
             ui.add_enabled_ui(!fixed, |ui| {
-                changed = ui.add(egui::TextEdit::singleline(&mut self.settings.exp_exclude).desired_width(f32::INFINITY)).changed();
+                changed = ui.add(egui::TextEdit::singleline(&mut self.settings.exp_exclude).desired_width((ui.available_width() - 30.0).max(120.0))).changed();
             });
             if fixed {
                 managed_note(ui);
             }
-            egui::CollapsingHeader::new(tr("Always left alone")).id_salt("explorer_denied").show(ui, |ui| {
-                let (programs, folders) = (deny::ALWAYS_LEFT_ALONE.join(", "), deny::GAME_FOLDERS.join(" "));
-                let modules = deny::WATCHFUL_MODULES.join(", ");
-                ui.label(egui::RichText::new(trf!("Programs: {list}", list = programs)).small().color(DIM()));
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(trf!("Anything in these folders: {list}", list = folders)).small().color(DIM()));
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(trf!("Anything with these loaded: {list}", list = modules)).small().color(DIM()));
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(tr("So is anything running as administrator or in a sandbox.")).small().color(DIM()));
-            });
+            settings_page::info_icon(ui, &always);
         });
-        ui.add_space(10.0);
+        ui.add_space(4.0);
         changed
     }
 }
-
-const ACTIVE_COLOR: Color32 = Color32::from_rgb(92, 184, 122);
-const WARN_COLOR: Color32 = Color32::from_rgb(224, 164, 72);
 
 /// Windows-side command-line runs, which do their job without a window. The exit code if this was one.
 pub fn handle_integration_command() -> Option<i32> {

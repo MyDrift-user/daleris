@@ -407,8 +407,7 @@ impl Picker {
             let (r, head) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
             let chev = if open { I_CHEV_D } else { I_CHEV_R };
             ui.painter().text(r.left_center() + vec2(6.0, 0.0), Align2::CENTER_CENTER, ic(chev), icon_font(9.0), DIM());
-            let title = if open { whose.clone() } else { format!("{whose} ({count})") };
-            ui.painter().text(r.left_center() + vec2(18.0, 0.0), Align2::LEFT_CENTER, title, FontId::proportional(12.5), DIM());
+            ui.painter().text(r.left_center() + vec2(18.0, 0.0), Align2::LEFT_CENTER, &whose, FontId::proportional(12.5), DIM());
             if head.clicked() {
                 self.controls_open = Some(!open);
             }

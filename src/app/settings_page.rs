@@ -62,16 +62,22 @@ pub(super) fn card() -> egui::Frame {
     egui::Frame::new().fill(PANEL()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(10).inner_margin(egui::Margin::same(16))
 }
 
+/// A section's title, with what it's about in its tooltip.
 fn heading(ui: &mut Ui, title: &str, sub: &str) {
-    ui.label(egui::RichText::new(title).size(15.0).strong());
+    let r = ui.label(egui::RichText::new(title).size(15.0).strong());
     if !sub.is_empty() {
-        ui.label(egui::RichText::new(sub).color(DIM()));
+        r.on_hover_text(sub);
     }
     ui.add_space(8.0);
 }
 
 /// A small switch, like Windows 11 settings.
 pub(super) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> bool {
+    toggle_tip(ui, on, label, "")
+}
+
+/// A switch whose explanation is in its tooltip, on the switch and its label alike.
+pub(super) fn toggle_tip(ui: &mut Ui, on: &mut bool, label: &str, tip: &str) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         let (r, resp) = ui.allocate_exact_size(vec2(40.0, 20.0), Sense::click());
@@ -90,6 +96,10 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> bool {
             *on = !*on;
             changed = true;
         }
+        if !tip.is_empty() {
+            resp.on_hover_text(tip);
+            l.on_hover_text(tip);
+        }
     });
     changed
 }
@@ -97,21 +107,32 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> bool {
 /// Tooltip and note on anything a policy fixes.
 pub(super) const MANAGED: &str = tx("Managed by your organization");
 
-/// A small lock and "Managed by your organization", for a grayed-out setting or section.
+/// A small lock, saying in its tooltip that the setting or section beside it is managed.
 pub(super) fn managed_note(ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        ui.label(egui::RichText::new(ic(I_LOCK)).font(icon_font(11.0)).color(DIM()));
-        ui.label(egui::RichText::new(tr(MANAGED)).small().color(DIM()));
-    });
+    ui.label(egui::RichText::new(ic(I_LOCK)).font(icon_font(11.0)).color(DIM())).on_hover_text(tr(MANAGED));
+}
+
+/// A small icon whose tooltip says something worth acting on, such as a switch that's on but not working.
+pub(super) fn warn_icon(ui: &mut Ui, tip: &str) {
+    ui.label(egui::RichText::new(ic(I_INFO)).font(icon_font(13.0)).color(CAUTION())).on_hover_text(tip);
+}
+
+/// A small plain icon whose tooltip says why something beside it is as it is.
+pub(super) fn info_icon(ui: &mut Ui, tip: &str) {
+    ui.label(egui::RichText::new(ic(I_INFO)).font(icon_font(12.0)).color(DIM())).on_hover_text(tip);
 }
 
 /// A switch for one settings value: grayed out with a note when a policy fixes that value.
 pub(super) fn managed_toggle(ui: &mut Ui, on: &mut bool, key: &str, label: &str) -> bool {
+    managed_toggle_tip(ui, on, key, label, "")
+}
+
+/// The same, with its explanation in the tooltip.
+pub(super) fn managed_toggle_tip(ui: &mut Ui, on: &mut bool, key: &str, label: &str, tip: &str) -> bool {
     let fixed = policy::is_fixed(key);
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.add_enabled_ui(!fixed, |ui| changed = toggle(ui, on, label));
+        ui.add_enabled_ui(!fixed, |ui| changed = toggle_tip(ui, on, label, tip));
         if fixed {
             managed_note(ui);
         }
@@ -145,11 +166,16 @@ fn tick_box(ui: &mut Ui, enabled: bool, check: egui::Checkbox) -> egui::Response
 
 /// A section title for one settings value, with the note when a policy fixes it.
 fn managed_heading(ui: &mut Ui, title: &str, sub: &str, key: &str) {
-    heading(ui, title, sub);
-    if policy::is_fixed(key) {
-        managed_note(ui);
-        ui.add_space(4.0);
-    }
+    ui.horizontal(|ui| {
+        let r = ui.label(egui::RichText::new(title).size(15.0).strong());
+        if !sub.is_empty() {
+            r.on_hover_text(sub);
+        }
+        if policy::is_fixed(key) {
+            managed_note(ui);
+        }
+    });
+    ui.add_space(8.0);
 }
 
 impl App {
@@ -192,8 +218,7 @@ impl App {
         if !self.settings.explorer_colours() {
             return false;
         }
-        ui.label(egui::RichText::new(tr("Explorer's colours decide this.")).small().color(DIM()));
-        ui.add_space(4.0);
+        let _ = ui;
         true
     }
 
@@ -211,11 +236,10 @@ impl App {
                 if ui.button(tr("Daleris's own look")).clicked() {
                     chosen = Some(false);
                 }
+                if super::LOOKS.iter().any(|(k, ..)| policy::is_fixed(k)) {
+                    ui.label(egui::RichText::new(ic(I_LOCK)).font(icon_font(11.0)).color(DIM())).on_hover_text(tr("What your organization manages stays as it is."));
+                }
             });
-            if super::LOOKS.iter().any(|(k, ..)| policy::is_fixed(k)) {
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(tr("What your organization manages stays as it is.")).size(12.0).color(DIM()));
-            }
             if let Some(explorer) = chosen {
                 self.settings.apply_look(explorer);
                 self.settings.regex_off_if_hidden();
@@ -257,16 +281,18 @@ impl App {
             let mut changed = managed_toggle(ui, &mut s.explorer_lines, "explorer_lines", tr("Explorer's lines between the panes and around the tab in front"));
             // Mica: Windows 11 only, and the window has to be made for it when it opens
             if shell::has_mica() {
-                changed |= managed_toggle(ui, &mut s.explorer_mica, "explorer_mica", tr("Mica behind the tab bar"));
+                ui.horizontal(|ui| {
+                    changed |= managed_toggle(ui, &mut s.explorer_mica, "explorer_mica", tr("Mica behind the tab bar"));
+                    if s.wants_mica() && !crate::theme::mica_window() {
+                        warn_icon(ui, tr("Mica takes effect when Daleris starts again."));
+                    }
+                });
                 let mica = s.explorer_mica;
                 ui.indent("mica_parts", |ui| {
                     ui.add_enabled_ui(mica, |ui| {
                         changed |= managed_toggle(ui, &mut s.explorer_mica_bar, "explorer_mica_bar", tr("A little of it through the tab in front and the address bar"));
                     });
                 });
-                if s.wants_mica() && !crate::theme::mica_window() {
-                    ui.label(egui::RichText::new(tr("Mica takes effect when Daleris starts again.")).size(12.0).color(DIM()));
-                }
             }
             if changed {
                 self.apply_theme();
@@ -338,13 +364,7 @@ impl App {
                 // cap the width on very wide windows; never wider than what's visible
                 let w = ui.available_width().min(1040.0);
                 ui.set_max_width(w);
-                if policy::current().any_fixed() {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(ic(I_LOCK)).font(icon_font(13.0)).color(ACCENT()));
-                        ui.label(egui::RichText::new(tr("Some settings are managed by your organization. They are grayed out and can't be changed here.")).color(DIM()));
-                    });
-                    ui.add_space(10.0);
-                }
+                // what a policy fixes has its lock beside it, which says so when pointed at
                 match self.settings_page {
                     Page::Appearance => self.page_appearance(ui),
                     Page::Sidebar => self.page_sidebar(ui),
@@ -402,7 +422,7 @@ impl App {
                         self.apply_theme();
                     }
                 }
-            }));
+            })).response.on_disabled_hover_text(if explorer { tr("Explorer's colours decide this.") } else { tr(MANAGED) });
             ui.add_space(16.0);
             managed_heading(ui, tr("Accent colour"), "", "accent2");
             let explorer = self.explorer_decides(ui);
@@ -433,7 +453,7 @@ impl App {
                         self.apply_theme();
                     }
                 }
-            }));
+            })).response.on_disabled_hover_text(if explorer { tr("Explorer's colours decide this.") } else { tr(MANAGED) });
             ui.add_space(16.0);
             managed_heading(ui, tr("Row height"), tr("How tall each row in the file list is."), "density");
             ui.add_enabled_ui(!policy::is_fixed("density"), |ui| ui.horizontal_wrapped(|ui| {
@@ -472,14 +492,16 @@ impl App {
                 }
             });
             let brand = self.settings.brand_opens_settings();
-            ui.add_enabled_ui(!brand, |ui| {
-                if managed_toggle(ui, &mut self.settings.title_gear, "title_gear", tr("Show the settings button (Settings also opens with Ctrl+,)")) {
-                    self.save_settings();
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!brand, |ui| {
+                    if managed_toggle(ui, &mut self.settings.title_gear, "title_gear", tr("Show the settings button (Settings also opens with Ctrl+,)")) {
+                        self.save_settings();
+                    }
+                });
+                if brand {
+                    info_icon(ui, tr("The logo and name are the settings button."));
                 }
             });
-            if brand {
-                ui.label(egui::RichText::new(tr("The logo and name are the settings button.")).size(12.0).color(DIM()));
-            }
         });
         ui.add_space(14.0);
         card().show(ui, |ui| {
@@ -657,9 +679,6 @@ impl App {
                     });
                 });
                 ui.add_space(4.0);
-                if sec.items.is_empty() {
-                    ui.label(egui::RichText::new(if sec.accepts_pins { tr("No folders yet. Add one, or drag a folder onto this section in the sidebar.") } else { tr("Nothing to show on this PC right now.") }).color(FAINT()));
-                }
                 let m = sec.items.len();
                 for (ii, item) in sec.items.iter().enumerate() {
                     ui.horizontal(|ui| {
@@ -727,12 +746,13 @@ impl App {
     // ------------------------------------------------------------------ ribbon bar editor
 
     fn page_ribbon(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new(tr("Ribbon bar")).heading());
-        ui.label(egui::RichText::new(tr("Show, hide and reorder what's in the bar above the file list, and choose which side each item sits on.")).color(DIM()));
         let locked = policy::current().ribbon_locked();
-        if locked {
-            managed_note(ui);
-        }
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(tr("Ribbon bar")).heading()).on_hover_text(tr("Show, hide and reorder what's in the bar above the file list, and choose which side each item sits on."));
+            if locked {
+                managed_note(ui);
+            }
+        });
         ui.add_space(10.0);
         self.ribbon_preview(ui);
         ui.add_space(6.0);
@@ -806,9 +826,6 @@ impl App {
             ui.label(egui::RichText::new(if left { tr("Left side") } else { tr("Right side") }).size(14.0).strong());
             ui.add_space(4.0);
             let ids = if left { self.settings.ribbon_left.clone() } else { self.settings.ribbon_right.clone() };
-            if ids.is_empty() {
-                ui.label(egui::RichText::new(tr("Nothing here. Move an item over from the other side.")).color(FAINT()));
-            }
             let m = ids.len();
             for (i, id) in ids.iter().enumerate() {
                 let Some((_, glyph, label)) = RIBBON_ITEMS.iter().find(|(k, _, _)| k == id) else { continue };
@@ -912,11 +929,11 @@ impl App {
         }
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            heading(ui, tr("Updates"), "");
             if policy::current().no_updates {
-                ui.label(egui::RichText::new(tr("Your organization installs new versions of Daleris, so it doesn't look for updates itself.")).color(DIM()));
-                ui.add_space(4.0);
-                managed_note(ui);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(tr("Updates")).size(15.0).strong());
+                    ui.label(egui::RichText::new(ic(I_LOCK)).font(icon_font(11.0)).color(DIM())).on_hover_text(tr("Your organization installs new versions of Daleris, so it doesn't look for updates itself."));
+                });
                 return;
             }
             let how = match &install {
@@ -927,9 +944,8 @@ impl App {
                 Install::LinuxPackage(_) => tr("Installed by your package manager, so updates ask for your password."),
                 Install::Unmanaged => tr("This copy can't update itself. New versions are on the releases page."),
             };
-            ui.label(egui::RichText::new(how).color(DIM()));
-            ui.add_space(6.0);
-            if managed_toggle(ui, &mut self.settings.auto_update, "auto_update", tr("Install updates automatically")) {
+            heading(ui, tr("Updates"), how);
+            if managed_toggle_tip(ui, &mut self.settings.auto_update, "auto_update", tr("Install updates automatically"), how) {
                 if machine {
                     if let Err(e) = crate::update::set_machine_switch(self.settings.auto_update) {
                         self.settings.auto_update = !self.settings.auto_update;
@@ -952,11 +968,18 @@ impl App {
                 Status::RestartToFinish(v) => trf!("Version {version} is ready. Restart Daleris to use it.", version = v),
                 Status::Failed(e) => e.clone(),
             };
-            ui.label(if matches!(status, Status::Failed(_)) { egui::RichText::new(text).color(WARN()) } else { egui::RichText::new(text) });
-            ui.add_space(6.0);
+            // only what there's something to do about is said; the rest is in the button's tooltip
+            let actionable = matches!(status, Status::Available(_) | Status::InstallsOnClose(_) | Status::RestartToFinish(_) | Status::Failed(_));
+            if actionable {
+                ui.label(if matches!(status, Status::Failed(_)) { egui::RichText::new(&text).color(WARN()) } else { egui::RichText::new(&text) });
+                ui.add_space(6.0);
+            }
             let busy = matches!(status, Status::Checking | Status::Downloading(_));
             ui.horizontal(|ui| {
-                clicked_check = ui.add_enabled(!busy && self.updater.is_some(), egui::Button::new(tr("Check for updates"))).clicked();
+                clicked_check = ui.add_enabled(!busy && self.updater.is_some(), egui::Button::new(tr("Check for updates"))).on_hover_text(&text).on_disabled_hover_text(&text).clicked();
+                if busy {
+                    ui.add(egui::Spinner::new().size(14.0).color(ACCENT()));
+                }
                 if matches!(status, Status::Available(_)) && !machine && !matches!(install, Install::Unmanaged) {
                     clicked_install = ui.button(tr("Install update")).clicked();
                 }
@@ -1003,21 +1026,16 @@ impl App {
             heading(ui, tr("Files & folders"), "");
             let mut ch = false;
             let hidden_label = if cfg!(windows) { tr("Show hidden and system items") } else { tr("Show hidden items (names starting with a dot)") };
-            if managed_toggle(ui, &mut self.settings.show_hidden, "hidden", hidden_label) {
+            let hidden_tip = if cfg!(windows) { "" } else { tr("Ctrl+Shift+. switches it for now.") };
+            if managed_toggle_tip(ui, &mut self.settings.show_hidden, "hidden", hidden_label, hidden_tip) {
                 self.refilter_tabs();
                 ch = true;
             }
             // on Linux and macOS a leading dot is what makes a name hidden, so the switch above covers them
-            if cfg!(windows) {
-                if managed_toggle(ui, &mut self.settings.hide_dotfiles, "hide_dots", tr("Hide dotfiles and dotfolders")) {
-                    self.refilter_tabs();
-                    ch = true;
-                }
-                ui.label(egui::RichText::new(tr("Names starting with a dot, such as .git or .env. This works on top of the setting above: an item stays hidden if either one hides it. Ctrl+Shift+. switches it for now.")).size(12.0).color(DIM()));
-            } else {
-                ui.label(egui::RichText::new(tr("Ctrl+Shift+. switches it for now.")).size(12.0).color(DIM()));
+            if cfg!(windows) && managed_toggle_tip(ui, &mut self.settings.hide_dotfiles, "hide_dots", tr("Hide dotfiles and dotfolders"), tr("Names starting with a dot, such as .git or .env. This works on top of the setting above: an item stays hidden if either one hides it. Ctrl+Shift+. switches it for now.")) {
+                self.refilter_tabs();
+                ch = true;
             }
-            ui.add_space(4.0);
             ch |= managed_toggle(ui, &mut self.settings.show_ext, "ext", tr("Show file name extensions"));
             ch |= managed_toggle(ui, &mut self.settings.show_preview, "preview", tr("Show the preview pane"));
             if managed_toggle(ui, &mut self.settings.folder_sizes, "folder_sizes", tr("Show folder sizes (everything inside each folder, counted in the background)")) {
@@ -1025,11 +1043,10 @@ impl App {
                 ch = true;
             }
             ui.indent("folder_sizes_parts", |ui| {
-                if managed_toggle(ui, &mut self.settings.folder_sizes_network, "folder_sizes_network", tr("On network drives too")) {
+                if managed_toggle_tip(ui, &mut self.settings.folder_sizes_network, "folder_sizes_network", tr("On network drives too"), tr("Counting lists every folder below on the server, which loads it and can look like an attack to its antivirus.")) {
                     self.tabs.iter_mut().for_each(|t| t.dirty = true);
                     ch = true;
                 }
-                ui.label(egui::RichText::new(tr("Counting lists every folder below on the server, which loads it and can look like an attack to its antivirus.")).size(12.0).color(DIM()));
             });
             ch |= managed_toggle(ui, &mut self.settings.restore_tabs, "restore_tabs2", tr("Reopen my tabs when Daleris starts"));
             ui.add_space(4.0);
@@ -1037,7 +1054,7 @@ impl App {
                 let fixed = policy::is_fixed("new_tab");
                 ui.add_enabled_ui(!fixed, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(tr("New tabs open"));
+                        ui.label(tr("New tabs open")).on_hover_text(tr("With Shift, the + button and Ctrl+Shift+T open the same folder as the tab in front, whatever is set here."));
                         let now = self.settings.new_tab.clone();
                         for (v, l) in [("thispc", tr("This PC")), ("home", tr("Home")), ("same", tr("The same folder as the tab in front"))] {
                             if ui.selectable_label(now == v, l).clicked() {
@@ -1059,7 +1076,6 @@ impl App {
                     managed_note(ui);
                 }
             });
-            ui.label(egui::RichText::new(tr("With Shift, the + button and Ctrl+Shift+T open the same folder as the tab in front, whatever is set here.")).size(12.0).color(DIM()));
             ui.add_space(4.0);
             if shell::HAS_NATIVE_PROPERTIES {
                 ch |= managed_toggle(ui, &mut self.settings.native_props, "native_props", tr("Use the Windows Properties dialog instead of Daleris's"));
@@ -1069,8 +1085,7 @@ impl App {
                 ch |= managed_toggle(ui, &mut self.settings.open_new_drives, "open_new_drives", tr("Open a tab for a drive when it's connected, such as a USB stick"));
                 ch |= managed_toggle(ui, &mut self.settings.start_new_window, "start_new_window", tr("Starting Daleris again opens a new window (off: a new tab in the open window)"));
             }
-            ch |= managed_toggle(ui, &mut self.settings.share_marks, "share_marks", tr("On network shares, let other people's Daleris see what you copy, move, delete and have open"));
-            ui.label(egui::RichText::new(tr("Daleris leaves a small hidden note in the folder, with your name and your Windows account picture, and removes it when it's done. Notes from others show the same way.")).size(12.0).color(DIM()));
+            ch |= managed_toggle_tip(ui, &mut self.settings.share_marks, "share_marks", tr("On network shares, let other people's Daleris see what you copy, move, delete and have open"), tr("Daleris leaves a small hidden note in the folder, with your name and your Windows account picture, and removes it when it's done. Notes from others show the same way."));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let fixed = policy::is_fixed("view");
@@ -1103,11 +1118,10 @@ impl App {
                 ch = true;
             }
             ui.indent("search_sub_parts", |ui| {
-                if managed_toggle(ui, &mut self.settings.nested_search_network, "nested_search_network", tr("On network drives too")) {
+                if managed_toggle_tip(ui, &mut self.settings.nested_search_network, "nested_search_network", tr("On network drives too"), tr("Searching lists every folder below on the server, which loads it and can look like an attack to its antivirus. Off, the status bar offers it for one search at a time.")) {
                     self.refilter_tabs();
                     ch = true;
                 }
-                ui.label(egui::RichText::new(tr("Searching lists every folder below on the server, which loads it and can look like an attack to its antivirus. Off, the status bar offers it for one search at a time.")).size(12.0).color(DIM()));
                 ch |= managed_toggle(ui, &mut self.settings.search_hide_sub, "search_hide_sub", tr("Hide its switch in the search box"));
             });
             if managed_toggle(ui, &mut self.settings.regex_search, "regex_search", tr("Treat searches as regular expressions")) {
@@ -1124,8 +1138,7 @@ impl App {
                     ch = true;
                 }
             });
-            ch |= managed_toggle(ui, &mut self.settings.search_hide_help, "search_hide_help", tr("Hide the help button (?) in the search box"));
-            ui.label(egui::RichText::new(tr("It has the search syntax, Search all drives and Rescan the index.")).size(12.0).color(DIM()));
+            ch |= managed_toggle_tip(ui, &mut self.settings.search_hide_help, "search_hide_help", tr("Hide the help button (?) in the search box"), tr("It has the search syntax, Search all drives and Rescan the index."));
             if ch {
                 self.save_settings();
             }
@@ -1157,15 +1170,13 @@ impl App {
                     ui.add_enabled_ui(!fixed, |ui| {
                         // a partly ticked group shows a dash; clicking it ticks all of it
                         let mut checked = all;
-                        if tick_box(ui, true, egui::Checkbox::new(&mut checked, tr(*name)).indeterminate(some && !all)).changed() {
+                        if tick_box(ui, true, egui::Checkbox::new(&mut checked, tr(*name)).indeterminate(some && !all)).on_hover_text(items.join(", ")).changed() {
                             ticks.iter_mut().for_each(|t| *t = checked);
                             ch = true;
                         }
                     });
                     if fixed {
                         managed_note(ui);
-                    } else if !open {
-                        ui.add(egui::Label::new(egui::RichText::new(items.join("  ")).small().color(FAINT())).truncate());
                     }
                 });
                 if open {
@@ -1214,17 +1225,17 @@ impl App {
         }
         let invalid = |item: &str| if key == policy::SKIP_PATTERNS { search::pattern(item).err() } else { None };
         let mut changed = false;
-        ui.label(egui::RichText::new(title).strong());
-        ui.label(egui::RichText::new(sub).small().color(DIM()));
+        ui.label(egui::RichText::new(title).strong()).on_hover_text(sub);
         let own = own_list(&mut self.settings, key);
         if !fixed.is_empty() || !own.is_empty() {
             let mut remove = None;
+            let why = |item: &str| invalid(item).map(|e| trf!("{item}  isn't used: {error}", item = item, error = e));
             ui.horizontal_wrapped(|ui| {
                 for item in &fixed {
-                    rule_chip(ui, item, true, invalid(item).is_some());
+                    rule_chip(ui, item, true, why(item));
                 }
                 for (i, item) in own.iter().enumerate() {
-                    if rule_chip(ui, item, false, invalid(item).is_some()) {
+                    if rule_chip(ui, item, false, why(item)) {
                         remove = Some(i);
                     }
                 }
@@ -1232,11 +1243,6 @@ impl App {
             if let Some(i) = remove {
                 own.remove(i);
                 changed = true;
-            }
-            for item in fixed.iter().chain(own.iter()) {
-                if let Some(e) = invalid(item) {
-                    ui.label(egui::RichText::new(trf!("{item}  isn't used: {error}", item = item, error = e)).small().color(WARN()));
-                }
             }
         }
         let mut add = false;
@@ -1309,14 +1315,11 @@ impl App {
             let n = self.settings.folder_sorts.keys().chain(self.settings.folder_firsts.keys()).collect::<std::collections::BTreeSet<_>>().len();
             if n > 0 {
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(trn!(n, "{n} folder is sorted your own way", "{n} folders are sorted your own way")).color(DIM()));
-                    if ui.button(tr("Forget them all")).clicked() {
-                        self.settings.folder_sorts.clear();
-                        self.settings.folder_firsts.clear();
-                        ch = true;
-                    }
-                });
+                if ui.button(tr("Forget each folder's own sort")).on_hover_text(trn!(n, "{n} folder is sorted your own way", "{n} folders are sorted your own way")).clicked() {
+                    self.settings.folder_sorts.clear();
+                    self.settings.folder_firsts.clear();
+                    ch = true;
+                }
             }
             if ch {
                 self.save_settings();
@@ -1344,11 +1347,12 @@ fn own_list<'a>(s: &'a mut Settings, key: &str) -> &'a mut Vec<String> {
     }
 }
 
-/// One item of a "Never found in search" list: removable, or with a lock when the administrator added it.
-fn rule_chip(ui: &mut Ui, text: &str, locked: bool, invalid: bool) -> bool {
+/// One item of a "Never found in search" list: removable, or with a lock when the administrator added it. An item
+/// that can't be used has a warning outline, and why in its tooltip.
+fn rule_chip(ui: &mut Ui, text: &str, locked: bool, invalid: Option<String>) -> bool {
     let mut removed = false;
-    let stroke = Stroke::new(1.0_f32, if invalid { WARN() } else { LINE() });
-    egui::Frame::new().fill(RAISED()).stroke(stroke).corner_radius(13).inner_margin(egui::Margin { left: 10, right: 2, top: 0, bottom: 0 }).show(ui, |ui| {
+    let stroke = Stroke::new(1.0_f32, if invalid.is_some() { WARN() } else { LINE() });
+    let chip = egui::Frame::new().fill(RAISED()).stroke(stroke).corner_radius(13).inner_margin(egui::Margin { left: 10, right: 2, top: 0, bottom: 0 }).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.label(egui::RichText::new(text).size(12.5).color(if locked { DIM() } else { TEXT() }));
@@ -1361,6 +1365,9 @@ fn rule_chip(ui: &mut Ui, text: &str, locked: bool, invalid: bool) -> bool {
             }
         });
     });
+    if let Some(why) = invalid {
+        chip.response.on_hover_text(why);
+    }
     removed
 }
 
