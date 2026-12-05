@@ -180,10 +180,7 @@ impl App {
             changed |= self.switch_card(ui, Feature::Folders, tr("Open folders in Daleris"), tr("Double-clicking a folder on the desktop, opening one from Start, and what most apps do to open a folder, all come here."), Some(tr("Apps that start explorer.exe themselves can't be redirected and still open File Explorer. Places only Explorer can show, such as the Recycle Bin and Control Panel, go to it too.")));
             changed |= self.switch_card(ui, Feature::WinE, tr("Win + E opens Daleris"), tr("Uses the setting Windows reads for this shortcut, like File Pilot's installer does."), Some(tr("Recent Windows builds can skip that setting. If Win + E still opens File Explorer, turn on the next switch as well.")));
             changed |= self.switch_card(ui, Feature::WinEHook, tr("Win + E opens Daleris even if Windows ignores the setting"), tr("Runs a small background program from sign-in that watches for Win + E. Only that key combination is kept from Windows."), Some(tr("It's a system-wide keyboard hook, in a process of its own: nothing loads into other apps, but some anti-cheat software looks for hooks like this. Turn it off if a game complains.")));
-            let win_e = self.settings.exp_win_e || self.settings.exp_win_e_hook;
-            ui.add_enabled_ui(win_e, |ui| {
-                changed |= self.switch_card(ui, Feature::ReadyWindow, tr("Keep a window ready for Win + E"), tr("Win + E shows a window at once instead of starting Daleris, which takes Windows a third of a second or more. One copy of Daleris waits out of sight from sign-in, drawing nothing; another takes its place after each Win + E. Only while a Win + E switch is on."), None);
-            });
+            changed |= self.switch_card(ui, Feature::ReadyWindow, tr("Keep a window ready for Win + E"), tr("Win + E shows a window at once instead of starting Daleris, which takes Windows a third of a second or more. One copy of Daleris waits out of sight from sign-in, drawing nothing; another takes its place after each Win + E. Only while a Win + E switch is on."), None);
             changed |= self.switch_card(ui, Feature::Select, tr("\"Show in folder\" selects the file"), tr("When an app shows a file in its folder through the Windows call for that, the file is selected here too."), Some(tr("Needs \"Open folders in Daleris\". It relies on undocumented Windows behaviour, so an update could stop it working: the folder would still open, with nothing selected. Apps that run explorer.exe /select still open File Explorer.")));
             changed |= self.switch_card(ui, Feature::SingleWindow, tr("Open new folders as tabs in the running window"), tr("With this off, each folder opened from outside gets its own window."), None);
             changed |= self.switch_card(ui, Feature::Dialogs, tr("Open and Save dialogs use Daleris"), tr("When an app asks Windows for a modern file dialog, Daleris shows it instead, with any controls the app added, and goes back to the Windows dialog if anything goes wrong. Properties an app collects in the dialog, such as Office's Authors and Tags, can't be edited in Daleris."), Some(tr("This loads a Daleris DLL into the app that opens the dialog, and only then. Games, game launchers, anti-cheat and security software get the Windows dialog straight away, but the DLL is loaded for a moment to find that out, and it isn't signed, so antivirus may question it. Don't turn this on while you play games with strict anti-cheat if you'd rather not take any chance.")));
@@ -238,10 +235,12 @@ impl App {
             Some(w) => format!("{plain}\n\n{w}"),
             None => plain.to_string(),
         };
+        // the ready window does nothing without a Win + E switch: shown off and disabled then, its own choice kept
+        let parent_off = f == Feature::ReadyWindow && !(self.settings.exp_win_e || self.settings.exp_win_e_hook);
         let mut changed = false;
         ui.horizontal(|ui| {
-            let mut on = *self.settings.switch_mut(f);
-            ui.add_enabled_ui(!fixed, |ui| {
+            let mut on = *self.settings.switch_mut(f) && !parent_off;
+            ui.add_enabled_ui(!fixed && !parent_off, |ui| {
                 if toggle_tip(ui, &mut on, title, &tip) {
                     *self.settings.switch_mut(f) = on;
                     changed = true;

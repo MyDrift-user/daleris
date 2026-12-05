@@ -2,6 +2,10 @@
 
 What changed for people using Daleris, compared with the version before. A release's notes on GitHub are its section here.
 
+## Unreleased
+
+- Settings > Windows Explorer: "Keep a window ready for Win + E" shows off and greyed out while both Win + E switches are off, instead of on and greyed out
+
 ## 0.0.7
 
 - A mouse's side buttons go back and forward, also when mouse software such as Logitech's sends them as Back and Forward commands, and so do a keyboard's Back and Forward keys
