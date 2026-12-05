@@ -22,7 +22,7 @@ Native, written in Rust, with no web view and no runtime to install.
 
 ## 💡 Why Daleris
 
-- **It's fast.** A native program, no web view. Big folders list as they load, folder sizes count in the background, and search answers from an index in milliseconds.
+- **It's fast.** A native program, no web view. Big folders list as they load, folder sizes count in the background, search answers from an index in milliseconds, and Win + E shows a window in about 50 ms.
 - **It feels like home.** On Windows it looks like File Explorer out of the box, with Windows's own icons, right-click menu and Mica. Or give it a look of its own.
 - **You see what's happening.** Copies and moves show on the files themselves, and you see who has a file open, on this PC or on a share.
 - **It never hangs on a server.** A share that's down says so in plain words and keeps trying, while the rest of the window works.
@@ -54,7 +54,7 @@ A copy or move shows on the item itself: a ring filling with its progress, and b
 ### ⚡ Fast search
 A parallel crawler builds a compact in-memory index of the folder. The first search streams matches while it crawls, and every later keystroke searches the finished index on all CPU cores. Folders you never want searched, such as app data or `node_modules`, are left out by default.
 
-<p align="center"><img src="assets/screenshots/search.png" width="820" alt="Search results for every picture under a folder, found in about a millisecond"></p>
+<p align="center"><img src="assets/screenshots/search.png" width="820" alt="Search results for every picture under a folder, found in about three milliseconds"></p>
 
 | Query | Finds |
 |---|---|
@@ -86,7 +86,7 @@ The **filter panel** narrows the folder by kind, extension, date, size and name,
 ### 🌍 Speaks your language
 English, German and Italian, following the language Windows is shown in, or chosen in **Settings > Appearance**. Numbers and dates are written the way each language writes them, and the installers follow Windows's language too.
 
-<p align="center"><img src="assets/screenshots/german.png" width="820" alt="This PC in German"></p>
+<p align="center"><img src="assets/screenshots/german.png" width="820" alt="A folder in German"></p>
 
 ### 🗂️ Everyday file management
 - Tabs that open This PC, Home or a folder of your choice, with back, forward and up, an editable address bar, and tabs you can drag into a window of their own
@@ -97,7 +97,16 @@ English, German and Italian, following the language Windows is shown in, or chos
 - Preview pane for pictures, text files and folder summaries, plus a details panel for files
 - Cut, copy, paste, rename and delete, including drag and drop onto folders, tabs, the sidebar and any part of the path
 - Select by dragging a rectangle from empty space, and rename by clicking the name of the selected item again, as in Explorer
+- The mouse's side buttons go back and forward
 - Paste or drop files from apps that hand them over without a path on disk, such as TeamViewer, AnyDesk, Remote Desktop, mail apps and archive managers
+- Ribbon commands in colour, as Explorer draws them: new in the accent colour, cut and copy blue, paste yellow, rename green, delete red. One switch in **Settings > Ribbon bar** makes them plain
+
+<p align="center"><img src="assets/screenshots/rectangle-selection.png" width="820" alt="Seven invoices selected by dragging a rectangle across the list, in the dark theme, with the ribbon's commands in colour"></p>
+
+### 🐧 Drives on Linux
+This PC lists what a person would call a drive: the system, `/home`, USB sticks and disks under `/media`, `/run/media` and `/mnt`, and network shares wherever they're mounted. What a container, snap or flatpak mounts for itself stays out.
+
+<p align="center"><img src="assets/screenshots/linux-drives.png" width="820" alt="This PC on Linux with the system drive, a USB stick and a backup disk, each with its free space"></p>
 
 ### ☁️ Cloud and network drives
 - OneDrive, Google Drive, Dropbox and iCloud Drive folders appear in the sidebar
@@ -113,14 +122,20 @@ English, German and Italian, following the language Windows is shown in, or chos
 The real Windows icons, thumbnails and right-click menu, so your shell extensions keep working, and right-clicking the title bar gives Windows's own window menu.
 
 ### 🪟 Stands in for File Explorer (Windows, optional)
-Under **Settings > Windows Explorer** there are separate switches, all off by default, to open folders in Daleris, make Win + E open it, select the file on "Show in folder", open new folders as tabs in the running window, show Daleris for apps' Open and Save dialogs, and send an ordinary file dialog to the folder Daleris shows with Ctrl + G. Each switch says whether it's really active. [What each one does, and its limits.](#-windows-explorer-integration)
+Under **Settings > Windows Explorer** there are separate switches, all off by default, to open folders in Daleris, make Win + E open it, select the file on "Show in folder", open new folders as tabs in the running window, show Daleris for apps' Open and Save dialogs, and send an ordinary file dialog to the folder Daleris shows with Ctrl + G. Each switch shows with an icon whether it's really active, and explains itself when you point at it. [What each one does, and its limits.](#-windows-explorer-integration)
 
-<p align="center"><img src="assets/screenshots/explorer-settings.png" width="820" alt="Settings, Windows Explorer: a switch for each way Daleris can stand in for File Explorer, each explained"></p>
+<p align="center"><img src="assets/screenshots/explorer-settings.png" width="820" alt="Settings, Windows Explorer: a short switch for each way Daleris can stand in for File Explorer"></p>
+
+- **Win + E without the wait.** With Win + E going to Daleris, one copy waits from sign-in with its window already made, so the shortcut shows it in about 50 ms (31 to 67 ms measured) instead of the 160 to 290 ms it takes to start the program. It takes about 65 MB while it waits, and has a switch of its own
+- **Phones and cameras** plugged in over USB open in Daleris when folders do
+- **Browsers' upload dialogs** are Daleris too: Edge's and Chrome's, as well as Store apps such as Notepad
+
+<p align="center"><img src="assets/screenshots/upload-dialog.png" width="820" alt="Daleris, on a German Windows, as Edge's dialog for choosing photos to upload"></p>
 
 ### 🏢 Ready for IT departments
 You can manage every setting as a fixed value or a default, including the language and what search never finds: on Windows through **Group Policy (ADMX/ADML in English, German and Italian)** or Group Policy Preferences, and on Linux and macOS through a file only administrators can change. Open windows pick up changes within 30 seconds. See [`PolicyDefinitions/README.txt`](PolicyDefinitions/README.txt).
 
-<p align="center"><img src="assets/screenshots/managed.png" width="820" alt="Settings with some switches greyed out and marked Managed by your organization"></p>
+<p align="center"><img src="assets/screenshots/managed.png" width="820" alt="Settings with some switches greyed out and a lock beside each one your organization manages"></p>
 
 ## ⌨️ Keyboard shortcuts
 
