@@ -25,6 +25,14 @@ pub const RUN_JUMP_VALUE: &str = "Daleris Ctrl+G";
 const CLEANUP_VALUE: &str = "Daleris cleanup";
 /// `CLSID_FileOpenDialog` and `CLSID_FileSaveDialog`.
 pub const DIALOG_CLSIDS: [&str; 2] = ["{DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7}", "{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}"];
+/// The COM class AutoPlay creates to open a phone or camera: served by the launcher, see its `autoplay.rs`.
+pub const AUTOPLAY_CLSID: windows::core::GUID = windows::core::GUID::from_u128(0x6d3a1f0c_9b2e_4e57_a8c4_2f1d7b9e5a31);
+const AUTOPLAY_CLSID_TEXT: &str = "{6D3A1F0C-9B2E-4E57-A8C4-2F1D7B9E5A31}";
+/// AutoPlay's name for our handler, and where it's listed.
+const AUTOPLAY_HANDLER: &str = "DalerisOpenDevice";
+const AUTOPLAY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers";
+/// The events File Explorer's own "Open device to view files" is offered for: phones and other devices over MTP.
+pub const AUTOPLAY_EVENTS: [&str; 3] = [r"MTPMediaPlayerArrival", r"WPD\Source\{80E170D2-1055-4A3E-B952-82CC4F8A8689}", r"WPD\Sink\{80E170D2-1055-4A3E-B952-82CC4F8A8689}"];
 /// Everything of ours lives below this, except what Windows itself has to find elsewhere.
 pub const OWN_KEY: &str = r"Software\Daleris\Integration";
 const POLICY_KEY: &str = r"Software\Policies\Daleris";
@@ -63,10 +71,26 @@ pub fn writes(feature: Feature, s: &Support) -> Vec<Write> {
     let launcher = s.launcher.display();
     let flag = |f: Feature| w(OWN_KEY, &format!("Flag-{}", f.id()), "1");
     match feature {
-        Feature::Folders => [FOLDER_OPEN, FOLDER_EXPLORE]
-            .into_iter()
-            .flat_map(|key| [w(key, "", format!("\"{launcher}\" --folder \"%1\"")), w(key, "DelegateExecute", "")])
-            .collect(),
+        Feature::Folders => {
+            let mut v: Vec<Write> = [FOLDER_OPEN, FOLDER_EXPLORE]
+                .into_iter()
+                .flat_map(|key| [w(key, "", format!("\"{launcher}\" --folder \"%1\"")), w(key, "DelegateExecute", "")])
+                .collect();
+            // A phone or camera plugged in: AutoPlay opens it with a COM object, not a command, see the launcher's
+            // `autoplay.rs`. Ours is offered where Explorer's is, and chosen in its place as folders are.
+            v.push(w(format!(r"Software\Classes\CLSID\{AUTOPLAY_CLSID_TEXT}\LocalServer32"), "", format!("\"{launcher}\" --autoplay")));
+            let handler = format!(r"{AUTOPLAY}\Handlers\{AUTOPLAY_HANDLER}");
+            v.push(w(&handler, "Action", "Open device to view files"));
+            v.push(w(&handler, "Provider", "Daleris"));
+            v.push(w(&handler, "DefaultIcon", format!("{launcher},0")));
+            v.push(w(&handler, "CLSID", AUTOPLAY_CLSID_TEXT));
+            v.push(w(&handler, "InitCmdLine", ""));
+            for event in AUTOPLAY_EVENTS {
+                v.push(w(format!(r"{AUTOPLAY}\EventHandlers\{event}"), AUTOPLAY_HANDLER, ""));
+                v.push(w(format!(r"{AUTOPLAY}\UserChosenExecuteHandlers\{event}"), "", AUTOPLAY_HANDLER));
+            }
+            v
+        }
         Feature::WinE => vec![w(WIN_E, "", format!("\"{launcher}\" --win-e")), w(WIN_E, "DelegateExecute", "")],
         Feature::WinEHook => vec![w(RUN, RUN_VALUE, format!("\"{launcher}\" --win-e-hook"))],
         Feature::Select | Feature::SingleWindow | Feature::DialogLog => vec![flag(feature)],

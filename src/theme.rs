@@ -208,6 +208,24 @@ colour_fns!(BG => bg, PANEL => panel, TOP => top, CHROME => chrome, RAISED => ra
     ACCENT => accent, TEXT => text, DIM => dim, FAINT => faint, LINE => line, GREEN => green, CLOUD_BLUE => cloud, WARN => warn, CAUTION => caution,
     RIBBON => ribbon,     SIDE => side, STATUS => status, TILE => tile, ROW_HOVER => row_hover, ROW_SEL => row_sel, ROW_CURSOR => row_cursor, FIELD => field, FIELD_LINE => field_line);
 
+/// The colour of a command's icon in the ribbon bar, as Explorer colours its own: blue for New, cutting and copying,
+/// amber for pasting, green for renaming, red for deleting. None for the ones it leaves plain, such as Sort and View.
+pub fn command_colour(id: &str) -> Option<Color32> {
+    let dark = pal().dark;
+    let rgb = |d: u32, l: u32| {
+        let v = if dark { d } else { l };
+        Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+    };
+    Some(match id {
+        "new" => ACCENT(),
+        "cut" | "copy" => rgb(0x60cdff, 0x0067c0),
+        "paste" => rgb(0xf2c55c, 0xa86d00),
+        "rename" => rgb(0x6ccb5f, 0x0f7b0f),
+        "delete" => rgb(0xff99a4, 0xc42b1c),
+        _ => return None,
+    })
+}
+
 /// Is Windows itself in dark mode (apps setting)?
 #[cfg(windows)]
 pub fn system_dark() -> bool {
@@ -546,6 +564,9 @@ pub fn install(ctx: &egui::Context) {
     fam[at] = "file-icons".to_string();
     fonts.families.insert(FontFamily::Name("file-icons".into()), fam);
     ctx.set_fonts(fonts);
+    // two clicks make a double-click as Windows has it set, which also decides when a click on a selected name renames it
+    #[cfg(windows)]
+    ctx.options_mut(|o| o.input_options.max_double_click_delay = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() } as f64 / 1000.0);
 
     let mut style = (*ctx.global_style()).clone();
     style.text_styles = [

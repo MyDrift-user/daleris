@@ -96,6 +96,8 @@ English, German and Italian, following the language Windows is shown in, or chos
 - Folder sizes counted in the background
 - Preview pane for pictures, text files and folder summaries, plus a details panel for files
 - Cut, copy, paste, rename and delete, including drag and drop onto folders, tabs, the sidebar and any part of the path
+- Select by dragging a rectangle from empty space, and rename by clicking the name of the selected item again, as in Explorer
+- Paste or drop files from apps that hand them over without a path on disk, such as TeamViewer, AnyDesk, Remote Desktop, mail apps and archive managers
 
 ### ☁️ Cloud and network drives
 - OneDrive, Google Drive, Dropbox and iCloud Drive folders appear in the sidebar
@@ -132,7 +134,7 @@ You can manage every setting as a fixed value or a default, including the langua
 | `Ctrl+1`…`Ctrl+9` | Jump to a tab (`9` is the last one) |
 | `Ctrl+F` or `F3` | Search |
 | `Ctrl+L` or `Alt+D` | Edit the address |
-| `Alt+Left` / `Alt+Right` / `Alt+Up` | Back / forward / up |
+| `Alt+Left` / `Alt+Right` / `Alt+Up` | Back / forward / up, also the mouse's side buttons for back and forward |
 | `F5` | Refresh |
 | `Ctrl+Shift+N` | New folder |
 | `Alt+P` | Show or hide the preview pane |
@@ -196,7 +198,7 @@ Every switch is off until you turn it on, works on its own and only changes your
 
 | Switch | How it works | Limits |
 |---|---|---|
-| Open folders in Daleris | The `Folder` class's `open` and `explore` commands point at a small launcher | Apps that start `explorer.exe` themselves can't be redirected. The Recycle Bin, Control Panel and other places only Explorer can show go to it |
+| Open folders in Daleris | The `Folder` class's `open` and `explore` commands point at a small launcher. A phone or camera plugged in over MTP opens through an AutoPlay handler of Daleris's own, chosen in place of Explorer's "Open device to view files" | Apps that start `explorer.exe` themselves can't be redirected. The Recycle Bin, Control Panel and other places only Explorer can show go to it. A device you set to something else in AutoPlay's own choice afterwards keeps that |
 | Win + E opens Daleris | The setting Windows reads for this shortcut | Some Windows builds are reported to skip it |
 | Win + E, even if Windows ignores that | A low-level keyboard hook in a small process of its own, started at sign-in | Doesn't see keys while an administrator window is in front. Some anti-cheat software may dislike keyboard hooks |
 | "Show in folder" selects the file | The launcher registers as a shell window for a few seconds so `SHOpenFolderAndSelectItems` can tell it what to select | Undocumented, so an update could stop it. Only the first file of several is selected. `explorer.exe /select,` isn't redirected |

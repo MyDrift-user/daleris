@@ -193,6 +193,22 @@ struct Tab {
     query_error: Option<String>,
     /// how many entries of each type (extension, is folder) the view shows: sizes the Type column
     type_stats: Vec<(String, bool, usize)>,
+    /// a selection rectangle being dragged out over the list
+    band: Option<Band>,
+    /// a click on the name of the item that was already the only one selected: renames it, as in Explorer, unless a
+    /// second click makes it a double-click first. The item's key, and when.
+    rename_click: Option<(String, Instant)>,
+}
+
+/// The rectangle dragged out from empty space to select what it touches. Points are in the list's own coordinates,
+/// which scroll with it, so it keeps hold of rows scrolled out of sight.
+struct Band {
+    from: egui::Pos2,
+    to: egui::Pos2,
+    /// what was selected before, kept with Ctrl held
+    kept: HashSet<String>,
+    /// `from` is still a point on the screen: it was started where the list's scrolling wasn't known
+    on_screen: bool,
 }
 
 impl Tab {
@@ -259,6 +275,8 @@ impl Tab {
             typeahead: (String::new(), Instant::now()),
             query_error: None,
             type_stats: Vec::new(),
+            band: None,
+            rename_click: None,
         }
     }
     fn searching(&self) -> bool {
@@ -661,6 +679,8 @@ pub struct Settings {
     ribbon_left: Vec<String>,
     ribbon_right: Vec<String>,
     ribbon_hidden: HashSet<String>,
+    /// the ribbon bar's commands in their colours, as Explorer's
+    ribbon_colours: bool,
     /// the Windows Explorer switches. See integration_page.rs.
     exp_folders: bool,
     exp_win_e: bool,
@@ -836,6 +856,7 @@ impl Settings {
             ribbon_left: RIBBON_LEFT.iter().map(|s| s.to_string()).collect(),
             ribbon_right: RIBBON_RIGHT.iter().map(|s| s.to_string()).collect(),
             ribbon_hidden: HashSet::new(),
+            ribbon_colours: true,
             exp_folders: false,
             exp_win_e: false,
             exp_win_e_hook: false,
@@ -1082,6 +1103,7 @@ impl Settings {
             "rleft" => self.ribbon_left = list().collect(),
             "rright" => self.ribbon_right = list().collect(),
             "rhide" => self.ribbon_hidden = list().collect(),
+            "ribbon_colours" => self.ribbon_colours = on,
             "iconpack" => self.icon_pack = if v == "system" && prefers_bundled_icons() { "flat".to_string() } else { v.to_string() },
             "density" => self.density = v.parse().unwrap_or(1),
             "title_custom" => self.title_custom = on,
@@ -1153,6 +1175,7 @@ impl Settings {
             ("rleft", self.ribbon_left.join("|")),
             ("rright", self.ribbon_right.join("|")),
             ("rhide", off.join("|")),
+            ("ribbon_colours", b(self.ribbon_colours)),
             ("exp_folders", b(self.exp_folders)),
             ("exp_win_e", b(self.exp_win_e)),
             ("exp_win_e_hook", b(self.exp_win_e_hook)),
@@ -1505,6 +1528,8 @@ pub struct App {
     window_title: String,
     #[cfg_attr(not(windows), allow(dead_code))]
     ctrl_v_down: bool,
+    /// since when the window has had the focus, so the click that gave it doesn't count as one on an item
+    focused_since: Option<Instant>,
     acts: Vec<Act>,
     started: Instant,
     /// the Windows menu behind the right-click menu that's open now
@@ -1695,6 +1720,7 @@ impl App {
             update_notice_closed: None,
             window_title: String::new(),
             ctrl_v_down: false,
+            focused_since: None,
             acts: Vec::new(),
             started: Instant::now(),
             shell_menu: None,
@@ -3007,11 +3033,16 @@ fn icon_button(ui: &mut Ui, glyph: &'static str, tip: &str, enabled: bool) -> Re
 }
 
 fn icon_button_sized(ui: &mut Ui, glyph: &'static str, size: egui::Vec2, tip: &str, enabled: bool) -> Response {
+    icon_button_in(ui, glyph, size, tip, enabled, None)
+}
+
+/// An icon button whose icon has a colour of its own while it can be used.
+fn icon_button_in(ui: &mut Ui, glyph: &'static str, size: egui::Vec2, tip: &str, enabled: bool, colour: Option<Color32>) -> Response {
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     if enabled && resp.hovered() {
         ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER());
     }
-    let col = if enabled { TEXT() } else { FAINT() };
+    let col = if enabled { colour.unwrap_or(TEXT()) } else { FAINT() };
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(15.0), col);
     resp.on_hover_text(tip)
 }
@@ -3079,6 +3110,7 @@ impl App {
             }
         }
 
+        self.rename_on_slow_click(ctx, &mut t);
         self.keyboard(ctx, &mut t);
         #[cfg(windows)]
         self.drag_out_of_window(ctx);
@@ -3173,7 +3205,10 @@ impl eframe::App for App {
             if let Ok(RawWindowHandle::Win32(h)) = frame.window_handle().map(|h| h.as_raw()) {
                 self.hwnd = h.hwnd.get();
                 self.set_backdrop();
-                shell::quiet_moves(self.hwnd);
+                shell::quiet_moves(self.hwnd, ui.ctx());
+                if self.picker.is_none() {
+                    shell::take_virtual_drops(self.hwnd);
+                }
             }
         }
         let _ = frame;
@@ -3193,10 +3228,13 @@ impl eframe::App for App {
         }
     }
 
-    /// Test hook for screenshot runs: DALERIS_TEST_CLICK="right:x,y;move:x,y;click:x,y;double:x,y;wheel:x,y" (logical
+    /// Test hook for screenshot runs: DALERIS_TEST_CLICK="right:x,y;move:x,y;click:x,y;double:x,y;wheel:x,y;back:x,y;forward:x,y" (logical
     /// points). Each step is sent through egui 20 frames after the previous one (first at frame 60), so a
     /// screenshot shows what real clicks do.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // once a frame, before it's made: in step with the screen
+        #[cfg(windows)]
+        shell::pace_frame();
         if std::mem::take(&mut self.drag_left_window) {
             let pos = raw.events.iter().rev().find_map(|e| if let egui::Event::PointerMoved(p) = e { Some(*p) } else { None }).unwrap_or(egui::Pos2::ZERO);
             raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
@@ -3281,6 +3319,9 @@ impl eframe::App for App {
                 let (button, times) = match kind {
                     "right" => (egui::PointerButton::Secondary, 1),
                     "click" => (egui::PointerButton::Primary, 1),
+                    // a mouse's side buttons
+                    "back" => (egui::PointerButton::Extra1, 1),
+                    "forward" => (egui::PointerButton::Extra2, 1),
                     _ => (egui::PointerButton::Primary, 2),
                 };
                 for _ in 0..times {
@@ -3502,9 +3543,21 @@ impl App {
         }
         #[cfg(not(windows))]
         let _ = focused;
+        // a mouse's back and forward buttons, or a keyboard's keys for them, sent as such by mouse software
+        #[cfg(windows)]
+        match shell::take_app_command() {
+            Some(shell::AppNav::Back) => self.acts.push(Act::Back),
+            Some(shell::AppNav::Forward) => self.acts.push(Act::Forward),
+            None => {}
+        }
 
         for ev in &events {
             match ev {
+                // the side buttons of a mouse, on letting go as in Explorer
+                egui::Event::PointerButton { button: egui::PointerButton::Extra1, pressed: false, .. } => self.acts.push(Act::Back),
+                egui::Event::PointerButton { button: egui::PointerButton::Extra2, pressed: false, .. } => self.acts.push(Act::Forward),
+                egui::Event::Key { key: Key::BrowserBack, pressed: true, .. } => self.acts.push(Act::Back),
+                egui::Event::Key { key: Key::BrowserForward, pressed: true, .. } => self.acts.push(Act::Forward),
                 egui::Event::Copy if !typing => self.acts.push(Act::Copy),
                 // Linux/macOS: Ctrl/Cmd+V arrives as a paste event; it may carry paths copied in another file manager
                 #[cfg(not(windows))]
@@ -3638,6 +3691,8 @@ impl App {
     }
 
     fn dropped_files(&mut self, ctx: &egui::Context, t: &Tab) {
+        #[cfg(windows)]
+        shell::set_drop_folder(t.dir().filter(|_| !t.searching()));
         let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !files.is_empty() && t.dir().is_some() {
             self.acts.push(Act::Import(files));

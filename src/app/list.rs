@@ -424,6 +424,9 @@ impl App {
         // no drag-to-scroll: it would cover the empty space once the list can scroll, and swallow its clicks
         let mut sa = egui::ScrollArea::both().auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() }).id_salt(("list", t.id));
         let mem_id = egui::Id::unique(("scroll", t.id));
+        if let Some(y) = ui.ctx().memory_mut(|m| m.data.remove_temp::<f32>(band_scroll_id(t))) {
+            sa = sa.vertical_scroll_offset(y);
+        }
         if let Some(i) = t.scroll_to.take() {
             let offset = ui.ctx().memory(|m| m.data.get_temp::<f32>(mem_id)).unwrap_or(0.0);
             // show_rows puts the spacing between rows too, and the horizontal scrollbar takes from the height
@@ -464,6 +467,8 @@ impl App {
                 }
                 let cy = rect.center().y;
                 let mut x = rect.left() + COL_LEFT;
+                // the icon and the name: where an item is picked up, and clicked again to rename it
+                let mut name_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(36.0, row_h));
                 for c in &cols {
                     let w = c.w;
                     match c.id {
@@ -516,6 +521,7 @@ impl App {
                                 } else {
                                     highlighted(ui, &shown, &highlight, room)
                                 };
+                                name_rect = Rect::from_min_max(pos2(x, rect.top()), pos2(tx + g.size().x + 6.0, rect.bottom()));
                                 ui.painter().galley(pos2(tx, cy - g.size().y / 2.0), g, name_col);
                             }
                         }
@@ -559,13 +565,26 @@ impl App {
                     }
                     x += w;
                 }
-                self.row_interact(ui, t, &resp, &row, i);
+                self.row_interact(ui, t, &resp, &row, i, name_rect, name_rect);
             }
         });
         ui.ctx().memory_mut(|m| {
             m.data.insert_temp(mem_id, out.state.clamped_offset().y);
             m.data.insert_temp(hkey, out.state.clamped_offset().x);
         });
+        // rows touched by the rectangle: those its height reaches, anywhere along them, as in Explorer's details
+        let step = row_h + ui.spacing().item_spacing.y;
+        let band_rows = |r: Rect| -> Vec<usize> {
+            if n == 0 || r.max.y < 0.0 || r.max.x < COL_LEFT || r.min.x > total - COL_RIGHT {
+                return Vec::new();
+            }
+            let lo = (r.min.y.max(0.0) / step) as usize;
+            // the gap below a row isn't part of it
+            let lo = if r.min.y > 0.0 && r.min.y - lo as f32 * step > row_h { lo + 1 } else { lo };
+            let hi = ((r.max.y / step) as usize).min(n - 1);
+            (lo..=hi).collect()
+        };
+        self.band(ui, t, &bg, &out, band_rows);
         self.background_area(ui, t, bg);
     }
 
@@ -582,6 +601,9 @@ impl App {
         let lines = n.div_ceil(cols);
         let mut sa = egui::ScrollArea::vertical().auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() }).id_salt(("grid", t.id));
         let mem_id = egui::Id::unique(("gscroll", t.id));
+        if let Some(y) = ui.ctx().memory_mut(|m| m.data.remove_temp::<f32>(band_scroll_id(t))) {
+            sa = sa.vertical_scroll_offset(y);
+        }
         if let Some(i) = t.scroll_to.take() {
             let offset = ui.ctx().memory(|m| m.data.get_temp::<f32>(mem_id)).unwrap_or(0.0);
             // show_rows puts the spacing between lines too
@@ -632,13 +654,35 @@ impl App {
                         job.halign = egui::Align::Center;
                         job.wrap = egui::text::TextWrapping { max_width: inner.width() - 8.0, max_rows: 2, break_anywhere: true, overflow_character: Some('…') };
                         let g = ui.fonts_mut(|f| f.layout_job(job));
+                        let label = Rect::from_min_size(pos2(inner.center().x - g.size().x / 2.0, img.bottom() + 6.0), g.size()).expand(2.0);
                         ui.painter().galley(pos2(inner.center().x, img.bottom() + 6.0), g, TEXT());
-                        self.row_interact(ui, t, &resp, &row, i);
+                        self.row_interact(ui, t, &resp, &row, i, rect, label);
                     }
                 });
             }
         });
         ui.ctx().memory_mut(|m| m.data.insert_temp(mem_id, out.state.clamped_offset().y));
+        // tiles the rectangle touches
+        let line_h = tile_h + ui.spacing().item_spacing.y;
+        let band_tiles = |r: Rect| -> Vec<usize> {
+            let mut hit = Vec::new();
+            if n == 0 || r.max.y < 0.0 {
+                return hit;
+            }
+            let first = (r.min.y.max(0.0) / line_h) as usize;
+            let last = (r.max.y / line_h) as usize;
+            for line in first..=last.min(lines.saturating_sub(1)) {
+                for c in 0..cols {
+                    let tile = Rect::from_min_size(pos2(8.0 + c as f32 * tile_w, line as f32 * line_h), vec2(tile_w, tile_h)).shrink(4.0);
+                    let i = line * cols + c;
+                    if i < n && tile.intersects(r) {
+                        hit.push(i);
+                    }
+                }
+            }
+            hit
+        };
+        self.band(ui, t, &bg, &out, band_tiles);
         if let Some(r) = t.rename.as_mut() {
             // the grid renames in a small floating box
             let (mut commit, mut cancel) = (false, false);
@@ -665,12 +709,34 @@ impl App {
         self.background_area(ui, t, bg);
     }
 
-    fn row_interact(&mut self, ui: &Ui, t: &mut Tab, resp: &Response, row: &Row, i: usize) {
+    /// What clicking and dragging an item does. `grab` is where it can be picked up to drag it away: a drag from
+    /// anywhere else on it draws a selection rectangle instead, as in Explorer. A click on `name` while it's the only
+    /// item selected renames it.
+    #[allow(clippy::too_many_arguments)]
+    fn row_interact(&mut self, ui: &Ui, t: &mut Tab, resp: &Response, row: &Row, i: usize, grab: Rect, name: Rect) {
         if let Some(tr) = self.transit(t, &row.path) {
             // at the pointer, as under the row it sat against the sidebar
             resp.clone().on_hover_ui_at_pointer(|ui| tr.tip_ui(ui));
         }
         let mods = ui.input(|i| i.modifiers);
+        let pressed_at = ui.input(|i| i.pointer.press_origin());
+        if resp.clicked() {
+            let only_this = t.sel.len() == 1 && t.sel.contains(&row.key);
+            // not the click that brought the window to the front
+            let settled = self.focused_since.is_some_and(|f| f.elapsed() > Duration::from_millis(300));
+            let on_name = resp.interact_pointer_pos().or(pressed_at).is_some_and(|p| name.contains(p));
+            t.rename_click = (only_this && settled && on_name && !mods.command && !mods.shift && !mods.alt && t.rename.is_none()).then(|| (row.key.clone(), Instant::now()));
+        }
+        if resp.double_clicked() || resp.drag_started() {
+            t.rename_click = None;
+        }
+        if resp.drag_started() && pressed_at.is_some_and(|p| !grab.contains(p)) {
+            self.start_band(ui, t, pressed_at.unwrap_or_default());
+            return;
+        }
+        if t.band.is_some() {
+            return;
+        }
         if resp.clicked() {
             if mods.command {
                 if !t.sel.remove(&row.key) {
@@ -729,11 +795,100 @@ impl App {
         }
     }
 
+    /// A click on the name of the item already selected renames it, as in Explorer: once the time for a double-click
+    /// has passed without a second click, and only while it's still the one selected.
+    pub(super) fn rename_on_slow_click(&mut self, ctx: &egui::Context, t: &mut Tab) {
+        let focused = ctx.input(|i| i.focused);
+        if !focused {
+            self.focused_since = None;
+        } else if self.focused_since.is_none() {
+            self.focused_since = Some(Instant::now());
+        }
+        let Some((key, at)) = &t.rename_click else { return };
+        if t.sel.len() != 1 || !t.sel.contains(key) || t.rename.is_some() || !focused || t.band.is_some() {
+            t.rename_click = None;
+            return;
+        }
+        let wait = Duration::from_secs_f64(ctx.options(|o| o.input_options.max_double_click_delay));
+        let pressed = ctx.input(|i| i.pointer.any_down());
+        if at.elapsed() >= wait && !pressed {
+            t.rename_click = None;
+            self.acts.push(Act::StartRename);
+        } else {
+            ctx.request_repaint_after(wait.saturating_sub(at.elapsed()).max(Duration::from_millis(16)));
+        }
+    }
+
     /// Claim the empty list area. Call this BEFORE the rows are added: egui gives a
     /// click to the last widget registered under the pointer, so the rows win.
     fn background_claim(&self, ui: &mut Ui, t: &Tab) -> Response {
         let rect = ui.available_rect_before_wrap();
-        ui.interact(rect, ui.scope_id().with(("bg", t.id)), Sense::click())
+        ui.interact(rect, ui.scope_id().with(("bg", t.id)), Sense::click_and_drag())
+    }
+
+    /// A selection rectangle starts at `at`, a point on the screen. Without Ctrl it replaces the selection.
+    fn start_band(&mut self, ui: &Ui, t: &mut Tab, at: egui::Pos2) {
+        let kept = if ui.input(|i| i.modifiers.command) { t.sel.clone() } else { HashSet::new() };
+        // in screen points until `band` knows where the list is scrolled to
+        t.band = Some(Band { from: at, to: at, kept, on_screen: true });
+        t.rename_click = None;
+    }
+
+    /// The selection rectangle, while it's dragged: what it touches is selected, more as it grows and less as it
+    /// shrinks, and pulled past the list's top or bottom it scrolls the list. `hit` gives the items a rectangle in the
+    /// list's own points touches.
+    fn band<R>(&mut self, ui: &Ui, t: &mut Tab, bg: &Response, out: &egui::scroll_area::ScrollAreaOutput<R>, hit: impl Fn(Rect) -> Vec<usize>) {
+        if bg.drag_started() && t.band.is_none() {
+            if let Some(p) = ui.input(|i| i.pointer.press_origin()) {
+                self.start_band(ui, t, p);
+            }
+        }
+        let view = out.inner_rect;
+        let offset = out.state.clamped_offset();
+        let to_list = |p: egui::Pos2| (p - view.min + offset).to_pos2();
+        let Some(band) = t.band.as_mut() else { return };
+        if !ui.input(|i| i.pointer.primary_down()) {
+            t.band = None;
+            return;
+        }
+        if band.on_screen {
+            band.from = to_list(band.from);
+            band.on_screen = false;
+        }
+        let Some(pointer) = ui.input(|i| i.pointer.latest_pos()) else { return };
+        band.to = to_list(pointer);
+        let (from, to) = (band.from, band.to);
+        let mut sel = band.kept.clone();
+        let hits = hit(Rect::from_two_pos(from, to));
+        let rows = self.rows(t, hits.first().copied().unwrap_or(0)..hits.last().map_or(0, |l| l + 1));
+        let first = hits.first().copied().unwrap_or(0);
+        for i in &hits {
+            if let Some(row) = rows.get(i - first) {
+                sel.insert(row.key.clone());
+            }
+        }
+        if sel != t.sel {
+            t.sel = sel;
+            // the end the pointer is at, for Shift and the arrow keys to go on from
+            let at_end = if to.y >= from.y { hits.last() } else { hits.first() };
+            if let Some(&i) = at_end {
+                t.cursor = Some(i);
+                t.anchor = Some(i);
+            }
+            self.update_sel_info(t);
+        }
+        // pulled past the edge: the list follows, faster the further out
+        let past = if pointer.y > view.bottom() { pointer.y - view.bottom() } else if pointer.y < view.top() { pointer.y - view.top() } else { 0.0 };
+        if past != 0.0 {
+            let y = (offset.y + past.clamp(-60.0, 60.0) * 0.5).clamp(0.0, (out.content_size.y - view.height()).max(0.0));
+            ui.ctx().memory_mut(|m| m.data.insert_temp(band_scroll_id(t), y));
+            ui.ctx().request_repaint();
+        }
+        let screen = |p: egui::Pos2| p - offset + view.min.to_vec2();
+        let on_screen = Rect::from_two_pos(screen(from), screen(to));
+        let painter = ui.painter().with_clip_rect(view);
+        painter.rect_filled(on_screen, CornerRadius::ZERO, ACCENT().gamma_multiply(0.18));
+        painter.rect_stroke(on_screen, CornerRadius::ZERO, Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
     }
 
     fn background_area(&mut self, ui: &mut Ui, t: &mut Tab, resp: Response) {
@@ -1062,6 +1217,11 @@ impl App {
             ui.label(egui::RichText::new(tr("Select a file to preview it.")).color(FAINT()));
         });
     }
+}
+
+/// Where a selection rectangle pulled past the list's edge leaves the scrolling for the next frame.
+fn band_scroll_id(t: &Tab) -> egui::Id {
+    egui::Id::unique(("band_scroll", t.id))
 }
 
 /// Why the dragged files can't go into the folder called `name`, beside the pointer.

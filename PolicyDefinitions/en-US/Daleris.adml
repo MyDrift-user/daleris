@@ -124,6 +124,7 @@
       <string id="RibbonRightExplain_ExplainFixed">Items separated by the pipe character. Anything not listed on either side is not shown. This value is fixed: it applies to everyone it reaches and is grayed out in the app. If it is not configured, people choose for themselves.</string>
       <string id="RibbonRightExplain_ExplainRecommended">Items separated by the pipe character. Anything not listed on either side is not shown. This value is a default: it applies until a person picks their own value in the app, and people can always change it.</string>
       <string id="RibbonHidden">Ribbon bar: hidden items</string>
+      <string id="RibbonColours">Ribbon bar: commands in colour, as in Explorer</string>
       <string id="RibbonHiddenExplain_ExplainFixed">Items separated by the pipe character. This value is fixed: it applies to everyone it reaches and is grayed out in the app. If it is not configured, people choose for themselves.</string>
       <string id="RibbonHiddenExplain_ExplainRecommended">Items separated by the pipe character. This value is a default: it applies until a person picks their own value in the app, and people can always change it.</string>
       <string id="SidebarHiddenSections">Sidebar: hidden sections</string>

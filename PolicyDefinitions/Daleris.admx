@@ -352,6 +352,12 @@
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><text id="RibbonHidden" valueName="RibbonHidden" /></elements>
     </policy>
+    <policy name="Fixed_RibbonColours" class="Both" displayName="$(string.RibbonColours)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="RibbonColours">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="Fixed_SidebarHiddenSections" class="Both" displayName="$(string.SidebarHiddenSections)" explainText="$(string.SidebarHiddenSectionsExplain_ExplainFixed)" presentation="$(presentation.SidebarHiddenSections)" key="Software\Policies\Daleris">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -804,6 +810,12 @@
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><text id="RibbonHidden" valueName="RibbonHidden" /></elements>
+    </policy>
+    <policy name="Rec_RibbonColours" class="Both" displayName="$(string.RibbonColours)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="RibbonColours">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
     </policy>
     <policy name="Rec_SidebarHiddenSections" class="Both" displayName="$(string.SidebarHiddenSections)" explainText="$(string.SidebarHiddenSectionsExplain_ExplainRecommended)" presentation="$(presentation.SidebarHiddenSections)" key="Software\Policies\Daleris\Recommended">
       <parentCategory ref="Recommended" />

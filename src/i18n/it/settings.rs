@@ -74,6 +74,7 @@ pub const T: &[(&str, &str)] = &[
     ("Reset sidebar", "Reimposta la barra laterale"),
     ("Show, hide and reorder what's in the bar above the file list, and choose which side each item sits on.", "Mostra, nascondi e riordina ciò che si trova nella barra sopra l'elenco dei file, e scegli da quale lato sta ogni elemento."),
     ("Reset ribbon bar", "Reimposta la barra dei comandi"),
+    ("Commands in colour, as in Explorer", "Comandi a colori, come in Esplora file"),
     ("New", "Nuovo"),
     ("Sort: Name", "Ordina: Nome"),
     ("View", "Visualizza"),

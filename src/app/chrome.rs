@@ -725,11 +725,17 @@ impl App {
     fn ribbon_item(&mut self, ui: &mut Ui, t: &mut Tab, id: &str) {
         let in_dir = t.dir().is_some() && !t.searching();
         let has_sel = !t.sel.is_empty();
+        let colour = if self.settings.ribbon_colours { command_colour(id) } else { None };
+        let command = |ui: &mut Ui, glyph: &'static str, tip: &str, enabled: bool| icon_button_in(ui, glyph, vec2(32.0, 30.0), tip, enabled, colour);
         match id {
             "new" => {
                 ui.add_enabled_ui(in_dir, |ui| {
                     // the arrow says it opens a list, as Explorer's does
-                    let label = (egui::RichText::new(format!("{}  {}", ic(I_ADD), tr("New"))).font(icon_font(13.5)), egui::RichText::new(ic(I_CHEV_D)).font(icon_font(9.0)).color(DIM()));
+                    let mut plus = egui::RichText::new(ic(I_ADD)).font(icon_font(13.5));
+                    if let (Some(c), true) = (colour, in_dir) {
+                        plus = plus.color(c);
+                    }
+                    let label = (plus, egui::RichText::new(format!(" {}", tr("New"))).font(icon_font(13.5)), egui::RichText::new(ic(I_CHEV_D)).font(icon_font(9.0)).color(DIM()));
                     ui.menu_button(label, |ui| {
                         ui.set_max_width(280.0);
                         if menu_item(ui, I_NEWFOLDER, tr("Folder"), tr("Ctrl+Shift+N")) {
@@ -757,27 +763,27 @@ impl App {
                 });
             }
             "cut" => {
-                if icon_button(ui, I_CUT, tr("Cut (Ctrl+X)"), has_sel).clicked() {
+                if command(ui, I_CUT, tr("Cut (Ctrl+X)"), has_sel).clicked() {
                     self.acts.push(Act::Cut);
                 }
             }
             "copy" => {
-                if icon_button(ui, I_COPY, tr("Copy (Ctrl+C)"), has_sel).clicked() {
+                if command(ui, I_COPY, tr("Copy (Ctrl+C)"), has_sel).clicked() {
                     self.acts.push(Act::Copy);
                 }
             }
             "paste" => {
-                if icon_button(ui, I_PASTE, tr("Paste (Ctrl+V)"), in_dir).clicked() {
+                if command(ui, I_PASTE, tr("Paste (Ctrl+V)"), in_dir).clicked() {
                     self.acts.push(Act::Paste);
                 }
             }
             "rename" => {
-                if icon_button(ui, I_RENAME, tr("Rename (F2)"), t.sel.len() == 1).clicked() {
+                if command(ui, I_RENAME, tr("Rename (F2)"), t.sel.len() == 1).clicked() {
                     self.acts.push(Act::StartRename);
                 }
             }
             "delete" => {
-                if icon_button(ui, I_DELETE, tr("Delete (Del). Shift+Del deletes permanently"), has_sel).clicked() {
+                if command(ui, I_DELETE, tr("Delete (Del). Shift+Del deletes permanently"), has_sel).clicked() {
                     self.acts.push(Act::Delete(ui.input(|i| i.modifiers.shift)));
                 }
             }
@@ -1187,55 +1193,64 @@ impl App {
         });
     }
 
+    /// Explorer's This PC: a section only where there is something to show in it.
     pub(super) fn this_pc(&mut self, ui: &mut Ui) {
+        // the empty space, as in Explorer: right-click to connect a network drive, which has no section of its own
+        // until there is one
+        let bg = ui.interact(ui.available_rect_before_wrap(), ui.scope_id().with("thispc_bg"), Sense::click());
+        bg.context_menu(|ui| {
+            if menu_item(ui, I_NETDRIVE, tr(network_label()), "") {
+                self.acts.push(Act::MapDrive);
+            }
+        });
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(14.0);
             egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| {
-                ui.heading(tr("Folders"));
-                ui.add_space(6.0);
-                let places = self.places.clone();
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-                    for p in places.iter().filter(|p| p.name != "Home") { // i18n-ignore: a place name the code compares
-                        self.place_tile(ui, &p.name, &p.path);
-                    }
-                });
-                ui.add_space(18.0);
-                ui.heading(tr("Drives and devices"));
-                ui.add_space(6.0);
+                let places: Vec<_> = self.places.iter().filter(|p| p.name != "Home").cloned().collect(); // i18n-ignore: a place name the code compares
                 let drives = self.drives.clone();
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-                    for d in drives.iter().filter(|d| d.kind != DriveKind::Network) {
-                        self.drive_card(ui, d);
-                    }
-                    for d in fsx::devices() {
-                        self.device_card(ui, &d);
-                    }
-                });
-                ui.add_space(18.0);
-                ui.horizontal(|ui| {
-                    ui.heading(tr("Network locations"));
-                    ui.add_space(10.0);
-                    if ui.button(egui::RichText::new(format!("{}  {}", ic(I_NETDRIVE), tr(network_label()).trim_end_matches('…'))).font(icon_font(13.0))).clicked() {
-                        self.acts.push(Act::MapDrive);
-                    }
-                });
-                ui.add_space(6.0);
+                let local: Vec<&Drive> = drives.iter().filter(|d| d.kind != DriveKind::Network).collect();
+                let devices = fsx::devices();
                 let net: Vec<&Drive> = drives.iter().filter(|d| d.kind == DriveKind::Network).collect();
-                if net.is_empty() {
-                    ui.label(egui::RichText::new(tr("No network drives mapped yet. Type \\\\server or \\\\server\\share in the address bar to browse a network computer.")).color(DIM()));
-                }
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-                    for d in net {
-                        self.drive_card(ui, d);
+                let mut first = true;
+                let mut heading = |ui: &mut Ui, title: &str| {
+                    if !std::mem::take(&mut first) {
+                        ui.add_space(18.0);
                     }
-                });
-                if !self.clouds.is_empty() {
-                    ui.add_space(18.0);
-                    ui.heading(tr("Cloud drives"));
+                    ui.heading(title);
                     ui.add_space(6.0);
+                };
+                if !places.is_empty() {
+                    heading(ui, tr("Folders"));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                        for p in &places {
+                            self.place_tile(ui, &p.name, &p.path);
+                        }
+                    });
+                }
+                if !local.is_empty() || !devices.is_empty() {
+                    heading(ui, tr("Drives and devices"));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                        for d in &local {
+                            self.drive_card(ui, d);
+                        }
+                        for d in &devices {
+                            self.device_card(ui, d);
+                        }
+                    });
+                }
+                if !net.is_empty() {
+                    heading(ui, tr("Network locations"));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                        for d in net {
+                            self.drive_card(ui, d);
+                        }
+                    });
+                }
+                if !self.clouds.is_empty() {
+                    heading(ui, tr("Cloud drives"));
                     let clouds = self.clouds.clone();
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(10.0, 10.0);

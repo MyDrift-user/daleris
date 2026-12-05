@@ -74,6 +74,7 @@ pub const T: &[(&str, &str)] = &[
     ("Reset sidebar", "Seitenleiste zurücksetzen"),
     ("Show, hide and reorder what's in the bar above the file list, and choose which side each item sits on.", "Anzeigen, ausblenden und neu anordnen, was in der Leiste über der Dateiliste steht, und für jedes Element die Seite wählen."),
     ("Reset ribbon bar", "Befehlsleiste zurücksetzen"),
+    ("Commands in colour, as in Explorer", "Befehle farbig, wie im Explorer"),
     ("New", "Neu"),
     ("Sort: Name", "Sortieren: Name"),
     ("View", "Anzeigen"),

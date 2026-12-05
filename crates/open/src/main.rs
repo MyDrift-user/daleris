@@ -9,6 +9,7 @@
 //! - `--win-e-press`: the keyboard hook saw Win + E.
 //! - `--win-e-hook`: stays running with that hook. See `hook.rs`.
 //! - `--dialog-jump`: stays running for Ctrl + G in file dialogs. See `jump.rs`.
+//! - `--autoplay`: AutoPlay's handler for a phone or camera just plugged in. See `autoplay.rs`.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
@@ -16,6 +17,8 @@ use daleris_integration::target::{kind_within, PathKind};
 #[cfg(windows)]
 const LOOK_FOR: std::time::Duration = std::time::Duration::from_millis(1500);
 
+#[cfg(windows)]
+mod autoplay;
 #[cfg(windows)]
 mod hook;
 #[cfg(windows)]
@@ -62,6 +65,8 @@ fn run(args: Vec<std::ffi::OsString>) {
     match first.as_str() {
         "--win-e-hook" => hook::run(),
         "--dialog-jump" => jump::run(),
+        // COM adds `-Embedding` after it
+        "--autoplay" => autoplay::serve(),
         "--folder" => open(&args[1..], Feature::Folders),
         "--win-e" => open(&[], Feature::WinE),
         "--win-e-press" => open(&[], Feature::WinEHook),
