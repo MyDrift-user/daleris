@@ -2,7 +2,7 @@
 
 What changed for people using Daleris, compared with the version before. A release's notes on GitHub are its section here.
 
-## Unreleased
+## 0.0.7
 
 - A mouse's side buttons go back and forward, also when mouse software such as Logitech's sends them as Back and Forward commands, and so do a keyboard's Back and Forward keys
 - Dragging from empty space in the list draws a rectangle that selects what it touches, scrolling the list when pulled past its edge. In the details view a drag starts it anywhere on a row but its name and icon, which still pick the item up, as in Explorer. Ctrl keeps what was selected
