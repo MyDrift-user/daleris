@@ -12,6 +12,7 @@ What changed for people using Daleris, compared with the version before. A relea
 - Files copied in TeamViewer, AnyDesk, Remote Desktop, mail apps, archive managers or the inside of a zip paste into Daleris, and can be dropped on it: Windows copies them, with its own progress, as Explorer does. A paste that finds nothing it can use writes what the clipboard held to the log
 - Win + E opens Daleris on the first press every time: a press is no longer taken for a held key after a release of Win the hook missed, and the hook no longer reads the disk while the key waits, which could make Windows skip it
 - With "Open folders in Daleris" on, a phone or camera plugged in opens in Daleris instead of File Explorer
+- Linux: only drives a person would call drives show, as in GNOME's Files: the system's own mounts and files mounted over others, as containers, snaps and Flatpak make them, stay out. A drive whose size can't be read says so instead of looking at it forever
 - Windows: the window draws in step with the desktop compositor instead of OpenGL's swap interval, so it keeps up with 144 and 240 Hz screens, also when another screen runs at 60
 
 ## 0.0.6

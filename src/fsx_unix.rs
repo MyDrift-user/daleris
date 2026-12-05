@@ -168,7 +168,8 @@ fn kind_for(fs: &str, mount: &str, source: &str) -> Option<DriveKind> {
         "debugfs", "tracefs", "configfs", "fusectl", "binfmt_misc", "ramfs", "nsfs", "efivarfs", "squashfs", "overlay", "rpc_pipefs",
         "selinuxfs", "fuse.portal", "fuse.gvfsd-fuse", "fuse.snapfuse", "devfs", "nullfs", "fdesc", "lxcfs", "fuse.lxcfs", "fuse.doc",
     ];
-    if VIRTUAL.contains(&f.as_str()) {
+    // the root is always the system's drive, even where it's an overlay, as in a container or on a live system
+    if VIRTUAL.contains(&f.as_str()) && mount != "/" {
         return None;
     }
     let hidden_prefix = ["/proc", "/sys", "/dev", "/snap", "/boot", "/var/lib/docker", "/var/snap", "/System/Volumes", "/private/var"];
@@ -258,6 +259,40 @@ fn gvfs_drives(out: &mut Vec<Drive>) {
     }
 }
 
+/// Whether a mount is one a person would call a drive, as GIO and udisks decide what file managers show: the root,
+/// /home when it's a drive of its own, what's under /media, /run/media and /mnt, what the person mounted in their
+/// home folder, and network shares wherever they are. Everything else (/etc, /var, /opt, a container's or snap's own
+/// mounts) is part of the system.
+#[cfg(target_os = "linux")]
+fn user_visible(mount: &str, kind: DriveKind, home: &str) -> bool {
+    let under = |p: &str| mount.starts_with(&format!("{}/", p.trim_end_matches('/')));
+    mount == "/"
+        || mount == "/home"
+        || under("/media")
+        || under("/run/media")
+        || under("/mnt")
+        || (home.len() > 1 && under(home))
+        || (kind == DriveKind::Network && !["/etc", "/usr", "/var", "/opt", "/srv"].iter().any(|p| mount == *p))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod visible_tests {
+    use super::*;
+
+    #[test]
+    fn only_mounts_a_person_would_call_drives_are_shown() {
+        let home = "/home/me";
+        for m in ["/", "/home", "/media/me/STICK", "/run/media/me/DISK", "/mnt/data", "/home/me/remote"] {
+            assert!(user_visible(m, DriveKind::Fixed, home), "{m}");
+        }
+        // what a container, snap or flatpak setup mounts
+        for m in ["/etc/hosts", "/etc/resolv.conf", "/out", "/target", "/opt/app", "/var/lib/x", "/usr/share/fonts", "/srv"] {
+            assert!(!user_visible(m, DriveKind::Fixed, home), "{m}");
+        }
+        assert!(user_visible("/srv/nfs/projects", DriveKind::Network, home), "a share is shown wherever it's mounted");
+    }
+}
+
 /// Changes when something is mounted or unmounted. Cheap enough to ask every second: the list is read without
 /// asking any of the drives.
 pub fn drive_signature() -> u64 {
@@ -285,6 +320,9 @@ pub fn drives_quick() -> Vec<Drive> {
         let mount = unescape_mount(l[4]);
         let (fs, source) = (r[0].to_string(), unescape_mount(r[1]));
         let Some(kind) = kind_for(&fs, &mount, &source) else { continue };
+        if !user_visible(&mount, kind, &home().to_string_lossy()) || !Path::new(&mount).is_dir() {
+            continue; // a system part, or a file bind-mounted over another, as containers do with /etc/hosts
+        }
         if out.iter().any(|d| d.root == Path::new(&mount)) {
             continue; // bind mounts / stacked mounts
         }
@@ -346,8 +384,9 @@ pub fn drives_quick() -> Vec<Drive> {
     out
 }
 
-/// Capacity for one mount.
+/// Capacity for one mount. Looked at either way, so one whose size can't be read says so instead of waiting forever.
 pub fn drive_details(d: &mut Drive) {
+    d.checked = true;
     let Ok(c) = CString::new(d.root.as_os_str().as_bytes()) else { return };
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0 {
