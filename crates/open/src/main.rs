@@ -67,10 +67,29 @@ fn run(args: Vec<std::ffi::OsString>) {
         "--dialog-jump" => jump::run(),
         // COM adds `-Embedding` after it
         "--autoplay" => autoplay::serve(),
+        "--ready-window" => start_ready_window(),
         "--folder" => open(&args[1..], Feature::Folders),
         "--win-e" => open(&[], Feature::WinE),
         "--win-e-press" => open(&[], Feature::WinEHook),
         _ => open(&args, Feature::Folders),
+    }
+}
+
+#[cfg(windows)]
+use daleris_integration::reg::ready_window_wanted;
+
+/// At sign-in: starts Daleris out of sight with a window ready, if that's wanted and Daleris is there. The window
+/// itself starts the next one once it's been shown, see `ready.rs` in the program.
+#[cfg(windows)]
+fn start_ready_window() {
+    // at sign-in the desktop has better things to do first, and after a Win + E the window just shown does
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let hive = daleris_integration::reg::Hive::real();
+    if !ready_window_wanted(&hive) || daleris_integration::pipe::ready_is_up() {
+        return;
+    }
+    if let Some(exe) = hive.program_path().filter(|p| p.is_file()) {
+        let _ = std::process::Command::new(exe).arg("--ready-window").spawn();
     }
 }
 
@@ -113,6 +132,10 @@ fn open(args: &[std::ffi::OsString], feature: daleris_integration::Feature) {
         // Daleris itself decides whether starting it again opens a window or a tab, by a setting of its own
         let show = matches!(request, Request::Show);
         if !show && hive.flag(Feature::SingleWindow) && daleris_integration::pipe::send(request) {
+            return true;
+        }
+        // the window kept ready shows at once, where starting one takes Windows a third of a second or more
+        if ready_window_wanted(&hive) && daleris_integration::pipe::send_to_ready(request) {
             return true;
         }
         let mut c = std::process::Command::new(&exe);

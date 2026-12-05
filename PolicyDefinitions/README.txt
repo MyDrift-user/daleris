@@ -139,8 +139,9 @@ VALUES
   ExplorerFileDialogs       DWORD     0 off, 1 on. Open and Save dialogs use Daleris (loads a DLL into apps, see below)
   ExplorerDialogJump        DWORD     0 off, 1 on. Ctrl + G takes a Windows file dialog to the Daleris folder
   ExplorerDialogLog         DWORD     0 off, 1 on. The DLL writes what it decides to %LOCALAPPDATA%\Daleris\logs\file-dialogs.log
-  ExplorerDialogExclusions  SZ        apps that keep the Windows file dialog, separated by |, as names or folders.
-                                      !name.exe lets Daleris show a browser's dialogs
+  ExplorerReadyWindow       DWORD     0 off, 1 on (the default). While a Win + E switch is on, a window waits out of sight
+                                      from sign-in so Win + E shows one at once
+  ExplorerDialogExclusions  SZ        apps that keep the Windows file dialog, separated by |, as names or folders
 
   Ribbon items: new sep1 cut copy paste rename delete sep2 sort filter view more terminal hidden preview
   Fixing RibbonLeft or RibbonRight shows only the items listed on either side.

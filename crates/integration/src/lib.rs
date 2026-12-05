@@ -37,10 +37,13 @@ pub enum Feature {
     DialogJump,
     /// The file dialog DLL writes down what it decides and why, for finding out why an app kept the Windows dialog.
     DialogLog,
+    /// A window kept ready out of sight from sign-in, so Win + E shows one at once. Only with a Win + E switch on.
+    ReadyWindow,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 8] = [Feature::Folders, Feature::WinE, Feature::WinEHook, Feature::Select, Feature::SingleWindow, Feature::Dialogs, Feature::DialogJump, Feature::DialogLog];
+    pub const ALL: [Feature; 9] =
+        [Feature::Folders, Feature::WinE, Feature::WinEHook, Feature::Select, Feature::SingleWindow, Feature::Dialogs, Feature::DialogJump, Feature::DialogLog, Feature::ReadyWindow];
 
     /// Name on the command line and in the registry.
     pub fn id(self) -> &'static str {
@@ -53,6 +56,7 @@ impl Feature {
             Feature::Dialogs => "dialogs",
             Feature::DialogJump => "dialog-jump",
             Feature::DialogLog => "dialog-log",
+            Feature::ReadyWindow => "ready-window",
         }
     }
 
@@ -71,6 +75,7 @@ impl Feature {
             Feature::Dialogs => "ExplorerFileDialogs",
             Feature::DialogJump => "ExplorerDialogJump",
             Feature::DialogLog => "ExplorerDialogLog",
+            Feature::ReadyWindow => "ExplorerReadyWindow",
         }
     }
 }

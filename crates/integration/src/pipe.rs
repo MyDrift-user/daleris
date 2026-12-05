@@ -100,6 +100,23 @@ pub fn window_pipe_name(pid: u32) -> Option<String> {
     Some(format!("{}-w{pid}", pipe_name()?))
 }
 
+/// The pipe of the window kept ready out of sight for the next Win + E: `<pipe_name>-ready`. One at a time.
+pub fn ready_pipe_name() -> Option<String> {
+    Some(format!("{}-ready", pipe_name()?))
+}
+
+/// Hands `request` to the window kept ready, which then shows it. True only if there was one and it took it.
+pub fn send_to_ready(request: &Request) -> bool {
+    ready_pipe_name().is_some_and(|name| send_to(&name, request).is_some())
+}
+
+/// Is a window being kept ready? Doesn't touch the connection it's waiting on.
+pub fn ready_is_up() -> bool {
+    let Some(name) = ready_pipe_name() else { return false };
+    let wname = wide(OsStr::new(&name));
+    unsafe { WaitNamedPipeW(PCWSTR(wname.as_ptr()), 1) }.as_bool() || unsafe { GetLastError() } == ERROR_SEM_TIMEOUT
+}
+
 /// Hands `request` to the window of process `pid`. True only if it took it.
 pub fn send_to_window(pid: u32, request: &Request) -> bool {
     window_pipe_name(pid).is_some_and(|name| send_to(&name, request).is_some())
@@ -202,6 +219,11 @@ impl Server {
     /// This window's own pipe, see `window_pipe_name`.
     pub fn start_for_window() -> Option<Server> {
         Self::create(&window_pipe_name(std::process::id())?, FILE_FLAG_FIRST_PIPE_INSTANCE)
+    }
+
+    /// The pipe of the window kept ready, see `ready_pipe_name`. None if another one is ready already.
+    pub fn start_ready() -> Option<Server> {
+        Self::create(&ready_pipe_name()?, FILE_FLAG_FIRST_PIPE_INSTANCE)
     }
 
     fn create(name: &str, extra: FILE_FLAGS_AND_ATTRIBUTES) -> Option<Server> {

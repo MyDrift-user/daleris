@@ -95,6 +95,14 @@ pub fn sync(wanted: &[(Feature, bool)], exclusions: &str) -> Result<(), String> 
     keep_agent(&hive, hookctl::HOOK, hook_wanted, &support.launcher);
     let jump_wanted = wanted.iter().any(|(f, on)| *f == Feature::DialogJump && *on);
     keep_agent(&hive, hookctl::JUMP, jump_wanted, &support.launcher);
+    // the window for the next Win + E waits from now, not only from the next sign-in
+    let ready_wanted = wanted.iter().any(|(f, on)| *f == Feature::ReadyWindow && *on);
+    if ready_wanted && !pipe::ready_is_up() {
+        // the launcher waits a moment first: this may be the window that was ready a frame ago
+        let _ = std::process::Command::new(&support.launcher).arg("--ready-window").spawn();
+    } else if !ready_wanted {
+        hookctl::READY.stop();
+    }
     Ok(())
 }
 
@@ -172,6 +180,13 @@ pub fn status(feature: Feature) -> Live {
                 Live::Problem(tr("Needs \"Open folders in Daleris\" too, or Windows doesn't come to Daleris for this at all.").into())
             }
         }
+        Feature::ReadyWindow => {
+            if pipe::ready_is_up() {
+                Live::Active(tr("Active. A window is waiting out of sight, so Win + E shows one at once.").into())
+            } else {
+                Live::Problem(tr("On, but no window is waiting right now. One starts at sign-in and a few seconds after each Win + E.").into())
+            }
+        }
         Feature::SingleWindow => {
             if pipe::is_up() {
                 Live::Active(tr("Active. This window takes new folders as tabs.").into())
@@ -184,8 +199,8 @@ pub fn status(feature: Feature) -> Live {
             let key32 = format!(r"Software\Classes\WOW6432Node\CLSID\{}\InprocServer32", reg::DIALOG_CLSIDS[0]);
             let exists = |k: &str| hive.read_text(k, "").is_some_and(|p| Path::new(&p).is_file());
             match (exists(&key), exists(&key32)) {
-                (true, true) => Live::Active(tr("Active for 64-bit and 32-bit apps that use the modern Windows dialogs. Browsers and other sandboxed apps keep Windows's own.").into()),
-                (true, false) => Live::Active(tr("Active for 64-bit apps. 32-bit apps, browsers and other sandboxed apps keep Windows's own.").into()),
+                (true, true) => Live::Active(tr("Active for 64-bit and 32-bit apps that use the modern Windows dialogs, browsers included. Apps running as administrator or in a sandbox keep Windows's own.").into()),
+                (true, false) => Live::Active(tr("Active for 64-bit apps, browsers included. 32-bit apps, and apps running as administrator or in a sandbox, keep Windows's own.").into()),
                 _ => Live::Problem(tr("The DLL is missing, so apps keep the Windows dialog.").into()),
             }
         }
