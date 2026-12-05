@@ -27,6 +27,8 @@ daleris-integration = { path = "crates/integration" }
 [target.'cfg(windows)'.dependencies]
 # the window's own handle, for asking Windows for Mica behind it
 raw-window-handle = "0.6"
+# COM objects of our own, such as the drop target for files that aren't on a disk
+windows-core = "0.62"
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"

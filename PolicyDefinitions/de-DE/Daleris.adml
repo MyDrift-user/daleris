@@ -124,6 +124,7 @@
       <string id="RibbonRightExplain_ExplainFixed">Einträge durch senkrechte Striche getrennt. Was auf keiner Seite steht, wird nicht angezeigt. Dieser Wert ist fest: Er gilt für alle Betroffenen und ist in der App ausgegraut. Ist er nicht konfiguriert, entscheiden die Benutzer selbst.</string>
       <string id="RibbonRightExplain_ExplainRecommended">Einträge durch senkrechte Striche getrennt. Was auf keiner Seite steht, wird nicht angezeigt. Dieser Wert ist ein Standard: Er gilt, bis ein Benutzer in der App einen eigenen Wert wählt, und kann jederzeit geändert werden.</string>
       <string id="RibbonHidden">Befehlsleiste: ausgeblendete Einträge</string>
+      <string id="RibbonColours">Befehlsleiste: Befehle farbig, wie im Explorer</string>
       <string id="RibbonHiddenExplain_ExplainFixed">Einträge durch senkrechte Striche getrennt. Dieser Wert ist fest: Er gilt für alle Betroffenen und ist in der App ausgegraut. Ist er nicht konfiguriert, entscheiden die Benutzer selbst.</string>
       <string id="RibbonHiddenExplain_ExplainRecommended">Einträge durch senkrechte Striche getrennt. Dieser Wert ist ein Standard: Er gilt, bis ein Benutzer in der App einen eigenen Wert wählt, und kann jederzeit geändert werden.</string>
       <string id="SidebarHiddenSections">Seitenleiste: ausgeblendete Abschnitte</string>

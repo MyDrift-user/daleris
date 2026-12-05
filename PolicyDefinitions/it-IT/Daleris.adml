@@ -124,6 +124,7 @@
       <string id="RibbonRightExplain_ExplainFixed">Voci separate da barre verticali. Ciò che non è elencato su nessuno dei due lati non viene mostrato. Questo valore è fisso: vale per tutti coloro a cui si applica e appare in grigio nell'app. Se non è configurato, ciascuno sceglie da sé.</string>
       <string id="RibbonRightExplain_ExplainRecommended">Voci separate da barre verticali. Ciò che non è elencato su nessuno dei due lati non viene mostrato. Questo valore è predefinito: vale finché un utente non sceglie un proprio valore nell'app, e gli utenti possono sempre cambiarlo.</string>
       <string id="RibbonHidden">Barra dei comandi: voci nascoste</string>
+      <string id="RibbonColours">Barra dei comandi: comandi a colori, come in Esplora file</string>
       <string id="RibbonHiddenExplain_ExplainFixed">Voci separate da barre verticali. Questo valore è fisso: vale per tutti coloro a cui si applica e appare in grigio nell'app. Se non è configurato, ciascuno sceglie da sé.</string>
       <string id="RibbonHiddenExplain_ExplainRecommended">Voci separate da barre verticali. Questo valore è predefinito: vale finché un utente non sceglie un proprio valore nell'app, e gli utenti possono sempre cambiarlo.</string>
       <string id="SidebarHiddenSections">Barra laterale: sezioni nascoste</string>

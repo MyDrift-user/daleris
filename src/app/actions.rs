@@ -135,9 +135,7 @@ impl App {
             }
             Act::Paste => {
                 if let (Some(dir), false) = (t.dir().map(|d| d.to_path_buf()), t.searching()) {
-                    if let Some((files, cut)) = shell::clipboard_get_files().filter(|(f, _)| !f.is_empty()) {
-                        self.paste_files(files, cut, dir);
-                    }
+                    self.paste(dir);
                 }
             }
             Act::CopyPath => {
@@ -231,11 +229,7 @@ impl App {
                 }
             }
             Act::TerminalAt(d) => shell::open_terminal(&d),
-            Act::PasteInto(dest) => {
-                if let Some((files, cut)) = shell::clipboard_get_files().filter(|(f, _)| !f.is_empty()) {
-                    self.paste_files(files, cut, dest);
-                }
-            }
+            Act::PasteInto(dest) => self.paste(dest),
             Act::SetView(_) if policy::is_fixed("view") => {}
             Act::TogglePreview if policy::is_fixed("preview") => {}
             Act::ToggleHidden if policy::is_fixed("hidden") => {}
@@ -454,6 +448,27 @@ impl App {
         if self.started.elapsed() > Duration::from_secs(1) {
             self.save_settings();
         }
+    }
+
+    /// What's on the clipboard, into `dest`: files on a disk or a device by Daleris itself, anything else another app
+    /// copied by Windows, as Explorer pastes it.
+    fn paste(&mut self, dest: PathBuf) {
+        if let Some((files, cut)) = shell::clipboard_get_files().filter(|(f, _)| !f.is_empty()) {
+            self.paste_files(files, cut, dest);
+            return;
+        }
+        #[cfg(windows)]
+        if shell::clipboard_has_virtual_files() || crate::shellns::clipboard_has_items() {
+            let tx = self.tx.clone();
+            let ctx = self.ctx.clone();
+            shell::paste_through_shell(&dest, self.hwnd, move |r| {
+                let _ = tx.send(Msg::OpDone(r.map_err(|e| trf!("Paste failed: {error}", error = e))));
+                ctx.request_repaint();
+            });
+            return;
+        }
+        #[cfg(windows)]
+        log::info!("nothing to paste: the clipboard holds {:?}", shell::clipboard_formats());
     }
 
     /// A folder can't go into itself: copying it there would keep copying the copy until paths get too long.

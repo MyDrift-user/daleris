@@ -134,6 +134,14 @@ fn shell_name(text: &str) -> Option<Target> {
     Some(Target::Shell(text.to_string()))
 }
 
+/// The shell name of a device AutoPlay names by its device path (`\\?\usb#vid_…#{6ac27878-…}`), as Daleris opens it.
+/// None for anything else, such as a drive.
+pub fn device_name(device_id: &str) -> Option<String> {
+    let id = device_id.trim();
+    let name = format!("{THIS_PC}\\{id}");
+    (id.starts_with(r"\\?\") && is_device(&name)).then_some(name)
+}
+
 /// Is this shell name a phone, camera or other device in This PC, or a folder on one? Daleris shows those itself.
 pub fn is_device(name: &str) -> bool {
     let bare = name.strip_prefix("shell:").unwrap_or(name);
@@ -194,6 +202,16 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autoplay_names_a_phone_by_its_device_path() {
+        let id = r"\\?\usb#vid_18d1&pid_4ee1#0123#{6ac27878-a6fa-4155-ba85-f98f491d4f33}";
+        let name = device_name(id).unwrap();
+        assert_eq!(name, format!(r"{THIS_PC}\{id}"));
+        assert!(matches!(shell_name(&name), Some(Target::Shell(_))));
+        assert_eq!(device_name(r"E:\"), None, "a drive opens as a drive");
+        assert_eq!(device_name(""), None);
+    }
 
     fn run(args: &[&str]) -> Target {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();

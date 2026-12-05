@@ -21,7 +21,7 @@ enum Kind {
 }
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 69] = [
+const VALUES: [(&str, &str, Kind); 70] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -75,6 +75,7 @@ const VALUES: [(&str, &str, Kind); 69] = [
     ("RibbonLeft", "rleft", Kind::Text),
     ("RibbonRight", "rright", Kind::Text),
     ("RibbonHidden", "rhide", Kind::Text),
+    ("RibbonColours", "ribbon_colours", Kind::Bool),
     ("SidebarHiddenSections", SIDEBAR_HIDDEN, Kind::Text),
     ("SidebarPins", SIDEBAR_PINS, Kind::Text),
     ("SidebarOrder", SIDEBAR_ORDER, Kind::Text),

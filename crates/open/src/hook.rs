@@ -26,7 +26,14 @@ static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 static KEPT_BACK: AtomicBool = AtomicBool::new(false);
 /// Is the E key that was kept back still down? Its release is kept back too, and only that one.
 static E_KEPT: AtomicBool = AtomicBool::new(false);
+/// When E last went down while kept back, in the hook's own milliseconds: a held key repeats faster than this.
+static E_LAST: AtomicU32 = AtomicU32::new(0);
+/// Daleris is there and no administrator turned this off: looked at outside the hook, which must answer at once.
+static USABLE: AtomicBool = AtomicBool::new(true);
 static THREAD: AtomicU32 = AtomicU32::new(0);
+
+/// How long a held E takes to repeat, at most: Windows lets the first repeat wait up to a second.
+const REPEAT: u32 = 1100;
 
 pub fn run() {
     if policy_fixed(Feature::WinEHook) == Some(false) || !Hive::real().is_in_place(Feature::WinEHook) {
@@ -38,13 +45,19 @@ pub fn run() {
     }
     let Ok(stop) = (unsafe { CreateEventW(None, true, false, HOOK.stop) }) else { return };
     THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
+    look_whether_usable();
     let Ok(module) = (unsafe { GetModuleHandleW(None) }) else { return };
     let Ok(hook) = (unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), Some(module.into()), 0) }) else { return };
     let mut msg = MSG::default();
     loop {
-        let rc = unsafe { MsgWaitForMultipleObjects(Some(&[stop]), false, INFINITE, QS_ALLINPUT) };
+        // now and then, as Daleris can be uninstalled or a policy change while this runs
+        let rc = unsafe { MsgWaitForMultipleObjects(Some(&[stop]), false, 5000, QS_ALLINPUT) };
         if rc == WAIT_OBJECT_0 {
             break;
+        }
+        if rc == WAIT_TIMEOUT {
+            look_whether_usable();
+            continue;
         }
         let mut quit = false;
         while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
@@ -52,6 +65,7 @@ pub fn run() {
                 quit = true;
             } else if msg.message == WM_PRESSED {
                 pressed();
+                look_whether_usable();
             }
             unsafe { DispatchMessageW(&msg) };
         }
@@ -68,6 +82,13 @@ pub fn run() {
 /// program first would add a whole process start, which antivirus software makes slow, to every Win + E.
 fn pressed() {
     let _ = std::thread::Builder::new().name("win-e".into()).spawn(|| crate::open(&[], daleris_integration::Feature::WinEHook));
+}
+
+/// Reads the registry and looks at the disk, which can take longer than Windows gives a keyboard hook: a hook that's
+/// too slow loses that key press, and after a few Windows takes the hook away without a word.
+fn look_whether_usable() {
+    let usable = Hive::real().program_path().is_some_and(|p| p.is_file()) && policy_fixed(Feature::WinEHook) != Some(false);
+    USABLE.store(usable, Ordering::SeqCst);
 }
 
 unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT { unsafe {
@@ -103,16 +124,17 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
             }
             ForE::Take => {
                 // Daleris is gone or an administrator turned this off: Windows keeps the shortcut. The launcher cleans up.
-                let usable = Hive::real().program_path().is_some_and(|p| p.is_file()) && policy_fixed(Feature::WinEHook) != Some(false);
-                if !usable {
+                if !USABLE.load(Ordering::SeqCst) {
                     let _ = PostThreadMessageW(THREAD.load(Ordering::SeqCst), WM_PRESSED, WPARAM(0), LPARAM(0));
                     return next();
                 }
-                // a key held down repeats, which should only open one window
-                if !KEPT_BACK.swap(true, Ordering::SeqCst) {
+                KEPT_BACK.store(true, Ordering::SeqCst);
+                // A key held down repeats, which should only open one window. Told by E itself: a release of Win this
+                // hook never heard used to leave the last press counted as held, and the next Win + E did nothing.
+                let last = E_LAST.swap(info.time, Ordering::SeqCst);
+                if !is_repeat(E_KEPT.swap(true, Ordering::SeqCst), info.time.wrapping_sub(last)) {
                     let _ = PostThreadMessageW(THREAD.load(Ordering::SeqCst), WM_PRESSED, WPARAM(0), LPARAM(0));
                 }
-                E_KEPT.store(true, Ordering::SeqCst);
                 return LRESULT(1);
             }
         }
@@ -142,6 +164,12 @@ enum ForE {
     Take,
 }
 
+/// Is this E a held one repeating? Only while the last one hasn't gone up, and came moments ago: an E whose release
+/// went unheard doesn't hold back the next press.
+fn is_repeat(e_still_down: bool, ms_since_last: u32) -> bool {
+    e_still_down && ms_since_last < REPEAT
+}
+
 fn on_e(k: Keys) -> ForE {
     match k {
         Keys { remembered_win: false, .. } => ForE::Pass,
@@ -166,6 +194,15 @@ mod tests {
         // the bug: Win went up on the lock screen, and every E typed afterwards vanished
         assert_eq!(k(true, false, false), ForE::Forget, "a Win release the hook never heard");
         assert_eq!(k(true, false, true), ForE::Forget);
+    }
+
+    #[test]
+    fn only_a_held_e_counts_as_the_same_press() {
+        assert!(is_repeat(true, 33), "a held E repeating");
+        assert!(is_repeat(true, 1000), "the first repeat, after the longest delay Windows allows");
+        assert!(!is_repeat(false, 33), "E went up in between: a new press");
+        // the bug: the release went unheard, and the next Win + E was taken for a repeat and opened nothing
+        assert!(!is_repeat(true, 5000), "an E whose release this hook missed");
     }
 }
 

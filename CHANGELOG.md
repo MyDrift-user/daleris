@@ -2,6 +2,18 @@
 
 What changed for people using Daleris, compared with the version before. A release's notes on GitHub are its section here.
 
+## Unreleased
+
+- A mouse's side buttons go back and forward, also when mouse software such as Logitech's sends them as Back and Forward commands, and so do a keyboard's Back and Forward keys
+- Dragging from empty space in the list draws a rectangle that selects what it touches, scrolling the list when pulled past its edge. In the details view a drag starts it anywhere on a row but its name and icon, which still pick the item up, as in Explorer. Ctrl keeps what was selected
+- Clicking the name of the selected item again renames it, as in Explorer, once the time for a double-click is over. Double-clicks follow Windows's double-click speed
+- This PC only shows the sections that have something in them. Connecting a network drive is in its right-click menu, as in Explorer
+- The ribbon bar's commands have Explorer's colours: New, Cut and Copy blue, Paste amber, Rename green, Delete red. A switch on the Ribbon bar page, and the RibbonColours policy, turn it off
+- Files copied in TeamViewer, AnyDesk, Remote Desktop, mail apps, archive managers or the inside of a zip paste into Daleris, and can be dropped on it: Windows copies them, with its own progress, as Explorer does. A paste that finds nothing it can use writes what the clipboard held to the log
+- Win + E opens Daleris on the first press every time: a press is no longer taken for a held key after a release of Win the hook missed, and the hook no longer reads the disk while the key waits, which could make Windows skip it
+- With "Open folders in Daleris" on, a phone or camera plugged in opens in Daleris instead of File Explorer
+- Windows: the window draws in step with the desktop compositor instead of OpenGL's swap interval, so it keeps up with 144 and 240 Hz screens, also when another screen runs at 60
+
 ## 0.0.6
 
 - Network drives are left alone unless asked: subfolders aren't searched and folder sizes aren't counted there by default, each with a switch and a policy, and the status bar offers a search of the subfolders once

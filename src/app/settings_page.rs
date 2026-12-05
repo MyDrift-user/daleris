@@ -735,6 +735,10 @@ impl App {
         }
         ui.add_space(10.0);
         self.ribbon_preview(ui);
+        ui.add_space(6.0);
+        if managed_toggle(ui, &mut self.settings.ribbon_colours, "ribbon_colours", tr("Commands in colour, as in Explorer")) {
+            self.save_settings();
+        }
         ui.add_space(10.0);
         ui.add_enabled_ui(!locked, |ui| {
             self.ribbon_side(ui, true);
@@ -757,14 +761,18 @@ impl App {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::same(8), PANEL());
         painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+        let colour = |id: &str| if self.settings.ribbon_colours { command_colour(id) } else { None }.unwrap_or(TEXT());
         let item_w = |id: &str| -> (f32, Option<Arc<egui::Galley>>) {
-            let word = match id {
-                "new" => format!("{}  {}", ic(I_ADD), tr("New")),
-                "sort" => format!("{}  {}", ic(I_SORT), tr("Sort: Name")),
-                "view" => format!("{}  {}", ic(I_LIST), tr("View")),
+            let (glyph, word) = match id {
+                "new" => (I_ADD, tr("New")),
+                "sort" => (I_SORT, tr("Sort: Name")),
+                "view" => (I_LIST, tr("View")),
                 _ => return (if id.starts_with("sep") { 22.0 } else { 34.0 }, None),
             };
-            let g = painter.layout_no_wrap(word, icon_font(13.5), TEXT());
+            let mut job = egui::text::LayoutJob::default();
+            job.append(ic(glyph), 0.0, egui::TextFormat::simple(icon_font(13.5), colour(id)));
+            job.append(&format!("  {word}"), 0.0, egui::TextFormat::simple(icon_font(13.5), TEXT()));
+            let g = painter.layout_job(job);
             (g.size().x + 16.0, Some(g))
         };
         let draw = |x: f32, id: &str, w: f32, galley: Option<Arc<egui::Galley>>| {
@@ -774,7 +782,7 @@ impl App {
             } else if id.starts_with("sep") {
                 painter.line_segment([pos2(x + w / 2.0, cy - 11.0), pos2(x + w / 2.0, cy + 11.0)], Stroke::new(1.0_f32, LINE()));
             } else if let Some((_, g, _)) = RIBBON_ITEMS.iter().find(|(k, _, _)| *k == id) {
-                painter.text(pos2(x + w / 2.0, cy), Align2::CENTER_CENTER, ic(g), icon_font(15.0), TEXT());
+                painter.text(pos2(x + w / 2.0, cy), Align2::CENTER_CENTER, ic(g), icon_font(15.0), colour(id));
             }
         };
         let mut x = rect.left() + 8.0;

@@ -119,6 +119,8 @@ pub const T: &[(&str, &str)] = &[
     ("A folder can't be pasted into itself", "Una cartella non può essere incollata in se stessa"),
     ("A file name can't contain any of these characters: \\ / : * ? \" < > |", "Un nome file non può contenere nessuno di questi caratteri: \\ / : * ? \" < > |"),
     ("Rename failed: {error}", "Impossibile rinominare: {error}"),
+    ("Paste failed: {error}", "Impossibile incollare: {error}"),
+    ("This folder doesn't take what's on the clipboard.", "Questa cartella non accetta ciò che si trova negli appunti."),
     ("The server isn't answering yet. The new name will show if it gets there.", "Il server non risponde ancora. Il nuovo nome comparirà quando ci arriverà."),
     ("Couldn't create it: {error}", "Impossibile crearlo: {error}"),
     ("This can't be made on a phone or camera", "Non si può creare su un telefono o una fotocamera"),

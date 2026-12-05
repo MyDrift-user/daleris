@@ -117,7 +117,6 @@ pub const T: &[(&str, &str)] = &[
     ("Drives and devices", "Dispositivi e unità"),
     ("Portable device", "Dispositivo portatile"),
     ("Network locations", "Percorsi di rete"),
-    ("No network drives mapped yet. Type \\\\server or \\\\server\\share in the address bar to browse a network computer.", "Nessuna unità di rete ancora connessa. Digita \\\\server o \\\\server\\share nella barra degli indirizzi per esplorare un computer in rete."),
     ("Cloud drives", "Unità cloud"),
     ("Not available ({remote})", "Non disponibile ({remote})"),
     ("Looking at the drive…", "Controllo dell'unità…"),

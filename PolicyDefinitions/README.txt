@@ -112,6 +112,7 @@ VALUES
   RibbonLeft                SZ        ribbon items on the left, in order, separated by |
   RibbonRight               SZ        ribbon items on the right, in order, separated by |
   RibbonHidden              SZ        ribbon items that are switched off, separated by |
+  RibbonColours             DWORD     1 on, 0 off: the ribbon bar's commands in colour, as in Explorer
   SidebarHiddenSections     SZ        any of quick, cloud, pc, network, separated by |
                                       (as a default this only applies the first time the app runs)
   SidebarPins               SZ        folders pinned to the sidebar, separated by |. section>folder pins to a

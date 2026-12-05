@@ -43,17 +43,56 @@ pub fn has_mica() -> bool {
 /// Moving the window doesn't change what's in it, but every step of a move would have the window drawn again, and
 /// inside Windows's move loop each of those draws holds up the next step: a drag gets as slow as drawing is. So while
 /// the window is being dragged, its moves aren't passed on, and where it ended up is told once when the drag is over.
-pub fn quiet_moves(hwnd: isize) {
+/// The same hook takes the back and forward commands Windows sends as WM_APPCOMMAND: from mouse software such as
+/// Logitech's, which can send them in place of the side buttons, and from keyboards' Back and Forward keys.
+pub fn quiet_moves(hwnd: isize, ctx: &eframe::egui::Context) {
     if hwnd != 0 {
+        let _ = WAKE.set(ctx.clone());
         let _ = unsafe { SetWindowSubclass(HWND(hwnd as *mut _), Some(quiet_moves_proc), 0x6d6f7665, 0) };
     }
 }
 
 static DRAGGING: AtomicBool = AtomicBool::new(false);
+/// A back (1) or forward (2) command waiting for the next frame, 0 for none.
+static APP_NAV: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static WAKE: std::sync::OnceLock<eframe::egui::Context> = std::sync::OnceLock::new();
+
+pub enum AppNav {
+    Back,
+    Forward,
+}
+
+/// A back or forward command Windows sent since the last frame.
+pub fn take_app_command() -> Option<AppNav> {
+    match APP_NAV.swap(0, Ordering::Relaxed) {
+        1 => Some(AppNav::Back),
+        2 => Some(AppNav::Forward),
+        _ => None,
+    }
+}
 
 unsafe extern "system" fn quiet_moves_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {
     unsafe {
         match msg {
+            WM_APPCOMMAND => {
+                // GET_APPCOMMAND_LPARAM: the command is in the high word, without the device bits
+                use windows::Win32::System::SystemServices::{APPCOMMAND_BROWSER_BACKWARD, APPCOMMAND_BROWSER_FORWARD};
+                let cmd = ((lparam.0 >> 16) & 0x0fff) as u32;
+                let nav = if cmd == APPCOMMAND_BROWSER_BACKWARD.0 {
+                    1
+                } else if cmd == APPCOMMAND_BROWSER_FORWARD.0 {
+                    2
+                } else {
+                    0
+                };
+                if nav != 0 {
+                    APP_NAV.store(nav, Ordering::Relaxed);
+                    if let Some(ctx) = WAKE.get() {
+                        ctx.request_repaint();
+                    }
+                    return LRESULT(1);
+                }
+            }
             WM_ENTERSIZEMOVE => DRAGGING.store(true, Ordering::Relaxed),
             WM_EXITSIZEMOVE => {
                 DRAGGING.store(false, Ordering::Relaxed);
@@ -75,6 +114,25 @@ unsafe extern "system" fn quiet_moves_proc(hwnd: HWND, msg: u32, wparam: WPARAM,
         }
         DefSubclassProc(hwnd, msg, wparam, lparam)
     }
+}
+
+/// Waits for the desktop compositor's next frame before drawing one, so the window draws at the refresh rate of the
+/// screen it's on, 144 or 240 times a second where the screen can. OpenGL's own wait for the screen (its swap
+/// interval) doesn't know the compositor: it can hold a window to another screen's rate, such as the main one's 60,
+/// and makes frames uneven. This is what GLFW does for the same reason. Called once a frame.
+pub fn pace_frame() {
+    use windows::Win32::Graphics::Dwm::DwmFlush;
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if unsafe { DwmFlush() }.is_err() {
+        // no compositor to wait for, as over some remote desktops: no faster than 60 a second, rather than as fast as
+        // the processor can go
+        let frame = std::time::Duration::from_micros(16_667);
+        if let Some(gone) = last.map(|t| t.elapsed()).filter(|g| *g < frame) {
+            std::thread::sleep(frame - gone);
+        }
+    }
+    *last = Some(std::time::Instant::now());
 }
 
 /// Whether the pointer is over some other window than this one, such as an app in front of Daleris or the taskbar.
@@ -830,7 +888,203 @@ pub fn clipboard_get_files() -> Option<(Vec<PathBuf>, bool)> {
 }
 
 pub fn clipboard_has_files() -> bool {
-    (unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() }) || crate::shellns::clipboard_has_items()
+    (unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() }) || crate::shellns::clipboard_has_items() || clipboard_has_virtual_files()
+}
+
+/// Files on the clipboard that aren't files on a disk yet: a name and size for each, and their contents to be asked
+/// for one by one, often only then fetched. Remote desktop apps such as TeamViewer, AnyDesk and Windows's own Remote
+/// Desktop copy files that way, and so do mail apps, archive managers and the insides of a zip in Explorer.
+pub fn clipboard_has_virtual_files() -> bool {
+    unsafe {
+        let wide = RegisterClipboardFormatW(w!("FileGroupDescriptorW")); // i18n-ignore: Windows's clipboard format name
+        let ansi = RegisterClipboardFormatW(w!("FileGroupDescriptor")); // i18n-ignore: Windows's clipboard format name
+        IsClipboardFormatAvailable(wide).is_ok() || IsClipboardFormatAvailable(ansi).is_ok()
+    }
+}
+
+/// What's on the clipboard, by format name, for the log when a paste finds nothing it can use.
+pub fn clipboard_formats() -> Vec<String> {
+    let mut out = Vec::new();
+    unsafe {
+        if OpenClipboard(Some(main_hwnd())).is_err() {
+            return out;
+        }
+        let mut f = EnumClipboardFormats(0);
+        while f != 0 && out.len() < 64 {
+            let mut buf = [0u16; 128];
+            let n = GetClipboardFormatNameW(f, &mut buf);
+            out.push(if n > 0 { String::from_utf16_lossy(&buf[..n as usize]) } else { format!("#{f}") });
+            f = EnumClipboardFormats(f);
+        }
+        let _ = CloseClipboard();
+    }
+    out
+}
+
+/// Pastes what's on the clipboard into `dest` the way Explorer does: handed to the folder itself, which takes files
+/// that exist only as contents to ask for (see `clipboard_has_virtual_files`), shows Windows's progress and asks about
+/// names already there. On a thread of its own, as their contents can take a while to arrive.
+pub fn paste_through_shell(dest: &Path, owner: isize, done: impl FnOnce(Result<(), String>) + Send + 'static) {
+    use windows::Win32::System::Ole::{OleGetClipboard, OleInitialize, OleUninitialize, DROPEFFECT_COPY, DROPEFFECT_MOVE};
+    let dest = dest.to_path_buf();
+    let _ = std::thread::Builder::new().name("paste".into()).spawn(move || { // i18n-ignore: thread name
+        let r = unsafe {
+            let _ = OleInitialize(None);
+            let r = OleGetClipboard().map_err(|e| e.message().to_string()).and_then(|data| {
+                // what the copying app asked for: moved when it was cut, copied otherwise
+                let allowed = if clipboard_says_cut(&data) { DROPEFFECT_MOVE } else { DROPEFFECT_COPY };
+                hand_to_folder(&dest, owner, &data, allowed)
+            });
+            OleUninitialize();
+            r
+        };
+        if let Err(e) = &r {
+            log::warn!("paste through the shell into {} failed: {e}", dest.display());
+        }
+        done(r);
+    });
+}
+
+/// Gives `data` to the folder `dest` as if it were dropped there in Explorer, which then copies (or moves, if that's
+/// what `allowed` holds) whatever it understands of it, with Windows's own progress and questions.
+fn hand_to_folder(dest: &Path, owner: isize, data: &IDataObject, allowed: windows::Win32::System::Ole::DROPEFFECT) -> Result<(), String> {
+    use windows::Win32::System::Ole::{IDropTarget, DROPEFFECT_NONE};
+    use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
+    let text = |e: windows::core::Error| e.message().to_string();
+    unsafe {
+        let folder: IShellItem = if crate::shellpath::is_shell(dest) {
+            crate::shellns::item(dest).map_err(|e| e.detail)?
+        } else {
+            SHCreateItemFromParsingName(PCWSTR(wide(dest.as_os_str()).as_ptr()), None).map_err(text)?
+        };
+        let sf: IShellFolder = folder.BindToHandler(None, &BHID_SFObject).map_err(text)?;
+        let target: IDropTarget = sf.CreateViewObject(HWND(owner as *mut _)).map_err(text)?;
+        let at = POINTL { x: 0, y: 0 };
+        let mut effect = allowed;
+        target.DragEnter(data, MODIFIERKEYS_FLAGS(MK_LBUTTON.0), at, &mut effect).map_err(text)?;
+        if effect == DROPEFFECT_NONE {
+            let _ = target.DragLeave();
+            return Err(crate::i18n::tr("This folder doesn't take what's on the clipboard.").into());
+        }
+        let mut effect = allowed;
+        target.Drop(data, MODIFIERKEYS_FLAGS(0), at, &mut effect).map_err(text)
+    }
+}
+
+/// Does `data` hold clipboard format `name`?
+fn data_has(data: &IDataObject, name: PCWSTR) -> bool {
+    unsafe {
+        let fe = FORMATETC { cfFormat: RegisterClipboardFormatW(name) as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        data.QueryGetData(&fe) == S_OK
+    }
+}
+
+/// Where files dropped on the window go: the folder in front, set by the window as it changes.
+static DROP_FOLDER: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub fn set_drop_folder(dir: Option<&Path>) {
+    let mut f = DROP_FOLDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if f.as_deref() != dir {
+        *f = dir.map(Path::to_path_buf);
+    }
+}
+
+/// Files dragged in from another app that aren't on a disk, such as from TeamViewer, a mail or the inside of a zip,
+/// are taken here and handed to the folder in front as Explorer would. Everything else goes on to the window's own
+/// drop handling, which only knows files with a path.
+pub fn take_virtual_drops(hwnd: isize) {
+    use windows::Win32::System::Ole::{IDropTarget, RegisterDragDrop, RevokeDragDrop};
+    unsafe {
+        let hwnd = HWND(hwnd as *mut _);
+        // the window's own, registered by winit when the window was made; OLE keeps it under this property
+        let raw = GetPropW(hwnd, w!("OleDropTargetInterface")); // i18n-ignore: OLE's window property name
+        let Some(inner) = (!raw.is_invalid()).then(|| IDropTarget::from_raw_borrowed(&raw.0)).flatten().cloned() else { return };
+        let ours: IDropTarget = VirtualDrop { inner, hwnd: hwnd.0 as isize, ours: std::cell::Cell::new(false) }.into();
+        if RevokeDragDrop(hwnd).is_ok() && RegisterDragDrop(hwnd, &ours).is_err() {
+            log::warn!("dropping files from other apps that aren't on a disk won't work in this window");
+        }
+    }
+}
+
+#[windows::core::implement(windows::Win32::System::Ole::IDropTarget)]
+struct VirtualDrop {
+    inner: windows::Win32::System::Ole::IDropTarget,
+    hwnd: isize,
+    /// this drag is one for us, not for the window's own handling
+    ours: std::cell::Cell<bool>,
+}
+
+impl windows::Win32::System::Ole::IDropTarget_Impl for VirtualDrop_Impl {
+    fn DragEnter(&self, data: windows::core::Ref<IDataObject>, keys: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::Result<()> {
+        let virtual_files = data.as_ref().is_some_and(|d| {
+            let hdrop = unsafe { d.QueryGetData(&FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 }) } == S_OK;
+            !hdrop && (data_has(d, w!("FileGroupDescriptorW")) || data_has(d, w!("FileGroupDescriptor")) || data_has(d, w!("Shell IDList Array"))) // i18n-ignore: Windows's clipboard format names
+        });
+        let folder = DROP_FOLDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some();
+        self.ours.set(virtual_files && folder);
+        if !self.ours.get() {
+            return unsafe { self.inner.DragEnter(data.as_ref(), keys, *pt, effect) };
+        }
+        self.DragOver(keys, pt, effect)
+    }
+
+    fn DragOver(&self, keys: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::Result<()> {
+        use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_NONE};
+        if !self.ours.get() {
+            return unsafe { self.inner.DragOver(keys, *pt, effect) };
+        }
+        // copied, whatever keys are held: the source keeps its files
+        unsafe {
+            if !effect.is_null() {
+                *effect = if (*effect).0 & DROPEFFECT_COPY.0 != 0 { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+            }
+        }
+        Ok(())
+    }
+
+    fn DragLeave(&self) -> windows::core::Result<()> {
+        if self.ours.replace(false) {
+            return Ok(());
+        }
+        unsafe { self.inner.DragLeave() }
+    }
+
+    fn Drop(&self, data: windows::core::Ref<IDataObject>, keys: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::Result<()> {
+        use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_NONE};
+        if !self.ours.replace(false) {
+            return unsafe { self.inner.Drop(data.as_ref(), keys, *pt, effect) };
+        }
+        let folder = DROP_FOLDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let (Some(d), Some(folder)) = (data.as_ref(), folder) else { return Ok(()) };
+        // while the drag is still on: the app it came from may only hand over its files until then
+        let r = hand_to_folder(&folder, self.hwnd, d, DROPEFFECT_COPY);
+        if let Err(e) = &r {
+            log::warn!("files dropped from another app couldn't go into {}: {e}", folder.display());
+        }
+        unsafe {
+            if !effect.is_null() {
+                *effect = if r.is_ok() { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether the clipboard's "Preferred DropEffect" says its files were cut.
+fn clipboard_says_cut(data: &IDataObject) -> bool {
+    use windows::Win32::System::Ole::ReleaseStgMedium;
+    unsafe {
+        let fmt = RegisterClipboardFormatW(w!("Preferred DropEffect")); // i18n-ignore: Windows's clipboard format name
+        let fe = FORMATETC { cfFormat: fmt as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        let Ok(mut m) = data.GetData(&fe) else { return false };
+        let p = GlobalLock(m.u.hGlobal) as *const u32;
+        let cut = !p.is_null() && *p & 2 != 0 && *p & 1 == 0;
+        if !p.is_null() {
+            let _ = GlobalUnlock(m.u.hGlobal);
+        }
+        ReleaseStgMedium(&mut m);
+        cut
+    }
 }
 
 // ---------------------------------------------------------------- native context menu

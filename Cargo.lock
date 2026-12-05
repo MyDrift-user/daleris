@@ -485,6 +485,7 @@ dependencies = [
  "resvg",
  "sha2",
  "windows",
+ "windows-core",
  "winresource",
 ]
 

@@ -150,7 +150,9 @@ fn main() -> eframe::Result<()> {
         viewport = viewport.with_always_on_top().with_active(true);
     }
     log::debug!("opening the window {} ms after start", logging::since_start().as_millis());
-    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    // On Windows the desktop compositor paces the window instead of OpenGL's swap interval, see `shell::pace_frame`
+    let mut options = eframe::NativeOptions { viewport, ..Default::default() };
+    options.glow_options.vsync = !cfg!(windows);
     let result = eframe::run_native("Daleris", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, wanted, query, screenshot, picker))))); // i18n-ignore: the app's name, used as its id
     match &result {
         Ok(()) => log::info!("exited"),
