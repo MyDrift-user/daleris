@@ -130,7 +130,7 @@ Under **Settings > Windows Explorer** there are separate switches, all off by de
 - **Phones and cameras** plugged in over USB open in Daleris when folders do
 - **Browsers' upload dialogs** are Daleris too: Edge's and Chrome's, as well as Store apps such as Notepad
 
-<p align="center"><img src="assets/screenshots/upload-dialog.png" width="820" alt="Daleris, on a German Windows, as Edge's dialog for choosing photos to upload"></p>
+<p align="center"><img src="assets/screenshots/upload-dialog.png" width="820" alt="Daleris as Edge's dialog for choosing photos to upload"></p>
 
 ### 🏢 Ready for IT departments
 You can manage every setting as a fixed value or a default, including the language and what search never finds: on Windows through **Group Policy (ADMX/ADML in English, German and Italian)** or Group Policy Preferences, and on Linux and macOS through a file only administrators can change. Open windows pick up changes within 30 seconds. See [`PolicyDefinitions/README.txt`](PolicyDefinitions/README.txt).
