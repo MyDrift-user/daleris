@@ -841,12 +841,16 @@ impl App {
             }
         }
         ui.add_space(18.0);
+        let managed_title = |ui: &mut Ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(tr("Your own commands")).strong());
+                settings_page::managed_note(ui);
+            });
+        };
         if pol.no_custom_commands {
-            ui.label(egui::RichText::new(tr("Your own commands")).strong());
-            settings_page::managed_note(ui);
+            managed_title(ui);
         } else if pol.has_fixed(policy::COMMANDS) {
-            ui.label(egui::RichText::new(tr("Your own commands")).strong());
-            settings_page::managed_note(ui);
+            managed_title(ui);
             for cmd in self.settings.commands() {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&cmd.label).strong());
