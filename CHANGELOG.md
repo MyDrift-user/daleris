@@ -2,7 +2,7 @@
 
 What changed for people using Daleris, compared with the version before. A release's notes on GitHub are its section here.
 
-## Unreleased
+## 0.0.8
 
 - Settings > Windows Explorer: "Keep a window ready for Win + E" shows off and greyed out while both Win + E switches are off, instead of on and greyed out
 - Win + E brings Daleris to the front with the keyboard every time, also with another app in front, on a busy PC, after File Explorer restarts and with Startline running. Before, the window often opened behind the app in front, and a few seconds later the next window kept ready took the keyboard away out of sight
