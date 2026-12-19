@@ -79,6 +79,9 @@ fn main() -> eframe::Result<()> {
             }
             "--this-pc" => wanted.this_pc = true,
             "--new-window" => new_window = true,
+            // started by the launcher, for someone waiting: in front once it's drawn
+            #[cfg(windows)]
+            "--front" => ready::FRONT_ON_START.store(true, std::sync::atomic::Ordering::SeqCst),
             // waits out of sight for the next Win + E, see ready.rs
             #[cfg(windows)]
             "--ready-window" => {
