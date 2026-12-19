@@ -46,7 +46,7 @@ static PRESSES: AtomicU32 = AtomicU32::new(0);
 /// How long a held E takes to repeat, at most: Windows lets the first repeat wait up to a second.
 const REPEAT: u32 = 1100;
 /// How often the hook is put in place again, in milliseconds.
-const RENEW: u32 = 10_000;
+const RENEW: u32 = 3_000;
 
 pub fn run() {
     if policy_fixed(Feature::WinEHook) == Some(false) || !Hive::real().is_in_place(Feature::WinEHook) {
@@ -93,7 +93,8 @@ pub fn run() {
             } else if msg.message == WM_NOTE {
                 let bits = msg.lParam.0;
                 let what = ["passed on", "Win's release went unheard: forgotten, E passed on", "kept back"].get(msg.wParam.0).copied().unwrap_or("?"); // i18n-ignore: log line
-                note(&format!("E with Win {}: {what} (Win remembered {}, Win held {}, other modifier {})", if bits & 3 != 0 { "down" } else { "up" }, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)); // i18n-ignore: log line
+                let late = bits >> 8;
+                note(&format!("E with Win {}: {what} (Win remembered {}, Win held {}, other modifier {}, the hook heard it {late} ms after the key)", if bits & 3 != 0 { "down" } else { "up" }, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0)); // i18n-ignore: log line
             }
             unsafe { DispatchMessageW(&msg) };
         }
@@ -206,7 +207,9 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
         };
         let decision = on_e(keys);
         // for the log, written on the hook's own thread: which way it went, and what it knew
-        let bits = keys.remembered_win as usize | (keys.win_held as usize) << 1 | (keys.other_modifier as usize) << 2;
+        // and how late: near Windows's limit for a hook, a key is passed on without it
+        let late = (windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(info.time) as usize).min(1 << 20);
+        let bits = keys.remembered_win as usize | (keys.win_held as usize) << 1 | (keys.other_modifier as usize) << 2 | late << 8;
         let _ = PostThreadMessageW(THREAD.load(Ordering::SeqCst), WM_NOTE, WPARAM(decision as usize), LPARAM(bits as isize));
         match decision {
             ForE::Pass => {}
