@@ -24,6 +24,21 @@ pub fn since_start() -> std::time::Duration {
     STARTED.get().map_or(std::time::Duration::ZERO, std::time::Instant::elapsed)
 }
 
+/// A path of the person's, for a log line. The names of their files and folders are theirs, so only where it starts
+/// is written ("C:\...", "\\server\...", "/..."), and the whole path when DALERIS_LOG asks for more. Text without a
+/// `/` or `\` is no path and stays as it is, so icon keys such as `e:pdf|32` keep saying which icon.
+pub fn private(path: impl AsRef<std::ffi::OsStr>) -> String {
+    let text = path.as_ref().to_string_lossy();
+    if log::log_enabled!(log::Level::Debug) || !text.contains(['/', '\\']) {
+        return text.into_owned();
+    }
+    let lead = text.len() - text.trim_start_matches(['/', '\\']).len();
+    match text[lead..].find(['/', '\\']) {
+        Some(i) => format!("{}...", &text[..lead + i + 1]),
+        None => format!("{}...", &text[..lead]),
+    }
+}
+
 fn stamp() -> String {
     let ft = crate::util::now_filetime();
     let t = crate::util::filetime_local(ft);
@@ -33,7 +48,22 @@ fn stamp() -> String {
 }
 
 fn write_line(line: &str) {
-    if let Some(f) = FILE.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+    let mut file = FILE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let (Some(f), Some(path)) = (file.as_mut(), PATH.get()) {
+        // Over the size, the log becomes daleris.old.log and a new one starts. Several processes share it, so one whose
+        // file another has moved (it's no longer as long as the file at the path) opens the new one.
+        let at_path = std::fs::metadata(path).map(|m| m.len()).ok();
+        let full = at_path.is_some_and(|n| n > MAX_SIZE);
+        if full {
+            let _ = std::fs::rename(path, path.with_file_name("daleris.old.log"));
+        }
+        if full || at_path != f.metadata().map(|m| m.len()).ok() {
+            if let Ok(new) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                #[cfg(unix)]
+                crash::follow(&new);
+                *f = new;
+            }
+        }
         let _ = f.write_all(line.as_bytes());
     }
     let mut err = std::io::stderr();
@@ -59,7 +89,15 @@ impl log::Log for Logger {
 /// The system, desktop and session type are the first things to know about a crash.
 fn log_start() {
     let env = |k: &str| std::env::var(k).unwrap_or_else(|_| "-".into());
-    log::info!("Daleris {} started on {} {}, arguments: {:?}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH, std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>());
+    // switches and words as they are, paths as `private` writes them
+    let arg = |a: std::ffi::OsString| {
+        let a = a.to_string_lossy().into_owned();
+        match a.split_once('=') {
+            Some((switch, value)) if a.starts_with('-') => format!("{switch}={}", private(value)),
+            _ => private(&a),
+        }
+    };
+    log::info!("Daleris {} started on {} {}, arguments: {:?}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH, std::env::args_os().skip(1).map(arg).collect::<Vec<_>>());
     if cfg!(target_os = "linux") {
         log::info!(
             "session: XDG_SESSION_TYPE={} XDG_CURRENT_DESKTOP={} WAYLAND_DISPLAY={} DISPLAY={} WINIT_UNIX_BACKEND={}",
@@ -82,9 +120,6 @@ pub fn init() {
     if let Some(dir) = crate::util::log_dir() {
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("daleris.log");
-        if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_SIZE) {
-            let _ = std::fs::rename(&path, dir.join("daleris.old.log"));
-        }
         if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
             #[cfg(unix)]
             crash::install(&f);
@@ -167,7 +202,8 @@ mod crash {
         }
     }
 
-    pub fn install(file: &std::fs::File) {
+    /// Crashes and stderr go to this file from now on: the log opened, or the new one after it filled up.
+    pub fn follow(file: &std::fs::File) {
         let fd = file.as_raw_fd();
         FD.store(fd, Ordering::Relaxed);
         // Started from a desktop, stderr goes nowhere. X11, Wayland and Mesa report fatal errors there.
@@ -176,6 +212,10 @@ mod crash {
                 libc::dup2(fd, libc::STDERR_FILENO);
             }
         }
+    }
+
+    pub fn install(file: &std::fs::File) {
+        follow(file);
         let mut frames = [std::ptr::null_mut(); 4];
         unsafe {
             // The first call loads a library, which isn't safe inside a signal handler.
@@ -195,5 +235,18 @@ mod crash {
             }
             let _ = PREVIOUS.set(Previous(prev));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_persons_paths_are_left_out_of_the_log() {
+        // no DALERIS_LOG in tests: only where a path starts
+        assert_eq!(super::private(r"C:\Users\anna\Payroll 2026.xlsx"), r"C:\...");
+        assert_eq!(super::private(r"\\fileserver\hr\salaries"), r"\\fileserver\...");
+        assert_eq!(super::private("/home/anna/Taxes"), "/home/...");
+        assert_eq!(super::private("p:c:\\users\\anna\\desktop\\taxes.lnk|32"), "p:c:\\...");
+        assert_eq!(super::private("e:pdf|32"), "e:pdf|32", "no path");
     }
 }

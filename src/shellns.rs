@@ -411,7 +411,7 @@ pub fn open(p: &Path, owner: isize) {
     crate::bg::submit(&p.clone(), "open", move || {
         crate::shell::init_com();
         let Some(idl) = idl(&p) else {
-            log::warn!("can't open {}: it isn't there", p.display());
+            log::warn!("can't open {}: it isn't there", crate::logging::private(&p));
             return;
         };
         let mut info = SHELLEXECUTEINFOW {
@@ -423,7 +423,7 @@ pub fn open(p: &Path, owner: isize) {
             ..Default::default()
         };
         if let Err(e) = unsafe { ShellExecuteExW(&mut info) } {
-            log::warn!("can't open {}: {e}", p.display());
+            log::warn!("can't open {}: {e}", crate::logging::private(&p));
         }
     });
 }

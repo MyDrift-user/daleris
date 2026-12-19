@@ -682,7 +682,7 @@ impl App {
         }
         self.indexes.retain(|i| !search::roots_equal(&i.roots, &roots));
         let lanes: Vec<_> = roots.iter().map(|r| self.lanes_for(r)).collect();
-        log::info!("crawling {roots:?} with {lanes:?}");
+        log::info!("crawling {:?} with {lanes:?}", roots.iter().map(crate::logging::private).collect::<Vec<_>>());
         let i = Index::build(roots, lanes, skip, self.ctx.clone());
         self.indexes.push(i.clone());
         while self.indexes.len() > 6 {
