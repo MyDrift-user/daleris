@@ -24,7 +24,8 @@ fn spawn_detached(cmd: &mut Command) -> bool {
 }
 
 fn has(tool: &str) -> bool {
-    Command::new("sh").arg("-c").arg(format!("command -v {tool}")).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    // the name as an argument of its own, never as part of the script
+    Command::new("sh").args(["-c", "command -v \"$1\"", "sh", tool]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
 // ---------------------------------------------------------------- images
@@ -399,10 +400,17 @@ fn trash(paths: &[PathBuf]) -> Result<(), String> {
         let base = to.file_name().unwrap().to_string_lossy().to_string();
         let stamp = format!("{:04}-{:02}-{:02}T{:02}:{:02}:00", st.year, st.month, st.day, st.hour, st.minute);
         let abs = std::fs::canonicalize(p).unwrap_or(p.clone());
-        std::fs::write(info.join(format!("{base}.trashinfo")), format!("[Trash Info]\nPath={}\nDeletionDate={stamp}\n", abs.display())).map_err(|e| e.to_string())?; // i18n-ignore: the trash's file format
+        std::fs::write(info.join(format!("{base}.trashinfo")), format!("[Trash Info]\nPath={}\nDeletionDate={stamp}\n", trash_path(&abs))).map_err(|e| e.to_string())?; // i18n-ignore: the trash's file format
         std::fs::rename(p, &to).or_else(|_| copy_tree(p, &to).and_then(|_| remove_tree(p))).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// A path as the trash's info file has it: escaped as in a URL, as the freedesktop.org spec says. Written as it is, a
+/// name with a line break in it would add lines of its own, and one with `%` in it would come back as another name.
+fn trash_path(p: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    p.as_os_str().as_bytes().iter().map(|&b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 /// Copy / move / trash / delete on a worker thread. Names that are taken get " (2)".
@@ -585,4 +593,22 @@ pub fn clean_label(s: &str) -> String {
 /// Mica is a Windows 11 material.
 pub fn has_mica() -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_trash_gets_one_line_per_path_whatever_the_name() {
+        assert_eq!(trash_path(Path::new("/home/a/notes.txt")), "/home/a/notes.txt");
+        assert_eq!(trash_path(Path::new("/home/a/b c%\nPath=/etc")), "/home/a/b%20c%25%0APath%3D/etc");
+        assert_eq!(trash_path(Path::new("/ä")), "/%C3%A4");
+    }
+
+    #[test]
+    fn a_tool_name_is_never_run_as_a_script() {
+        assert!(has("sh"));
+        assert!(!has("sh; exit 0"));
+    }
 }
