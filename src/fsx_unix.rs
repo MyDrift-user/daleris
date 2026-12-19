@@ -125,14 +125,21 @@ pub fn list_dir(path: &Path, cancel: &AtomicBool, mut emit: impl FnMut(Vec<Entry
 /// Fast directory scan for the search crawler and size counter (does not follow links).
 pub fn for_each_raw(path: &Path, mut f: impl FnMut(RawEntry)) -> bool {
     let Ok(rd) = std::fs::read_dir(path) else { return false };
+    let dev = std::fs::metadata(path).map(|m| m.dev()).ok();
     for de in rd.flatten() {
         let Ok(md) = de.metadata() else { continue };
         let name = de.file_name();
         let name = name.to_string_lossy();
         let link = md.file_type().is_symlink();
         let is_dir = md.is_dir();
+        let mut attrs = attrs_for(path, &name, &md, link, is_dir);
+        // a share mounted inside a local folder is never crawled as part of it, as Windows never follows a folder
+        // mounted in another: it would be read at a local disk's pace
+        if is_dir && dev.is_some_and(|d| d != md.dev()) && is_network_path(&path.join(&*name)) {
+            attrs |= A_REPARSE;
+        }
         f(RawEntry {
-            attrs: attrs_for(path, &name, &md, link, is_dir),
+            attrs,
             size: if is_dir { 0 } else { md.len() },
             mtime: unix_secs_to_filetime(md.mtime(), md.mtime_nsec() as u32),
             name: name.to_string().into(),
