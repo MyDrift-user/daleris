@@ -5,6 +5,17 @@ What changed for people using Daleris, compared with the version before. A relea
 ## Unreleased
 
 - Settings > Windows Explorer: "Keep a window ready for Win + E" shows off and greyed out while both Win + E switches are off, instead of on and greyed out
+- Win + E brings Daleris to the front with the keyboard every time, also with another app in front, on a busy PC, after File Explorer restarts and with Startline running. Before, the window often opened behind the app in front, and a few seconds later the next window kept ready took the keyboard away out of sight
+- Win + E keeps working when Windows had to skip or drop the keyboard hook (a busy or sleeping PC): the hook has a thread of its own and comes back by itself within 10 seconds. Pressing it again while a window is still starting doesn't start more
+- The window kept ready opens on the screen the pointer is on, and a ready window that stopped responding is replaced by a new one instead of leaving Win + E with nothing
+- With DALERIS_LOG set, win-e-hook.log says for each press how it went and how long it took
+- Copy and move: replacing a file no longer empties it first, so a failed or stopped copy leaves the old one; copying a file onto itself through a link, replacing through a link, or renaming onto a name in use no longer lose data; a move only removes the original once the copy is on disk
+- Names that aren't valid Unicode can be opened, copied, renamed and deleted on Linux, and in long paths on Windows
+- Linux and macOS: dragging from another drive copies instead of moving
+- The file dialog DLL never shows a second dialog after an app's own error, frees what it made on every path, and can't crash the app it's loaded in on a bad pointer or a panic
+- Updates: the installer is checked again right before it runs, a stalled download times out, and on Linux the package is checked as root after the password prompt
+- The settings file is written safely with a .bak kept; a damaged one is set aside and the .bak used. The log rotates while running and leaves out full paths unless DALERIS_LOG=debug
+- Settings pages fit the window from its smallest size up
 
 ## 0.0.7
 
