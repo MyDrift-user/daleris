@@ -4,8 +4,10 @@
 // mode: load (every processor busy, most memory taken), suspend (the hook's process stopped for 2 s before each press),
 // explorer (File Explorer ended before every fifth press), linger (checks the window still has the keyboard 7 s later),
 // watch (presses come from a real keyboard; only the results are checked).
+// Throughout it also counts Daleris taking the front with no press in the last 10 s (unprompted_front, must be 0) and
+// windows kept ready that wait at once (most_ready_at_once, must be at most 1).
 // "holder" is a window of this program put in front before each press. Build with the .NET Framework compiler:
-//   csc /optimize /r:System.Windows.Forms.dll WinEStress.cs
+//   csc /optimize /r:System.Windows.Forms.dll /r:System.Management.dll WinEStress.cs
 // Install Daleris for Win + E first (daleris.exe --integration win-e-hook on ready-window on), with DALERIS_LOG set for
 // the hook's own log, win-e-hook.log.
 using System;
@@ -94,11 +96,44 @@ static class WinEStress
     static List<IntPtr> Windows(Func<IntPtr, bool> keep)
     {
         var list = new List<IntPtr>();
-        EnumWindows((h, l) => { if (IsWindowVisible(h) && !Cloaked(h) && keep(h)) list.Add(h); return true; }, IntPtr.Zero);
+        EnumWindows((h, l) =>
+        {
+            if (IsWindowVisible(h) && !Cloaked(h) && keep(h))
+            {
+                list.Add(h);
+                uint pid; GetWindowThreadProcessId(h, out pid);
+                if (dalerisPids.Contains(pid)) lock (shownPids) shownPids.Add(pid);
+            }
+            return true;
+        }, IntPtr.Zero);
         return list;
     }
 
+    static long lastPress = -100000;
+
+    /// Daleris processes started with --ready-window that have no window on screen: the ones waiting.
+    static int WaitingReadyWindows()
+    {
+        int n = 0;
+        using (var q = new System.Management.ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'daleris.exe'"))
+        {
+            foreach (System.Management.ManagementObject p in q.Get())
+            {
+                var cmd = (p["CommandLine"] as string) ?? "";
+                if (!cmd.Contains("--ready-window")) continue;
+                uint pid = (uint)p["ProcessId"];
+                bool shown = false;
+                EnumWindows((h, l) => { uint o; GetWindowThreadProcessId(h, out o); if (o == pid && IsWindowVisible(h) && !Cloaked(h)) shown = true; return true; }, IntPtr.Zero);
+                // one that was shown for a press and is closing now isn't waiting
+                if (!shown && !shownPids.Contains(pid)) n++;
+            }
+        }
+        return n;
+    }
+
     static HashSet<uint> dalerisPids = new HashSet<uint>();
+    /// Daleris processes whose window was seen on screen.
+    static HashSet<uint> shownPids = new HashSet<uint>();
     static long pidsAt = -1000;
     static Stopwatch clock = Stopwatch.StartNew();
     static bool IsDaleris(IntPtr h)
@@ -167,6 +202,31 @@ static class WinEStress
         }
         var w = new StreamWriter(log, true) { AutoFlush = true };
         var cpu = new Cpu();
+        // Daleris taking the front with no press in the last 10 s: a window that must never take it on its own
+        int unprompted = 0;
+        int maxWaiting = 0;
+        var watcher = new Thread(() =>
+        {
+            IntPtr last = GetForegroundWindow();
+            while (true)
+            {
+                var now = GetForegroundWindow();
+                if (now != last)
+                {
+                    last = now;
+                    uint pid; GetWindowThreadProcessId(now, out pid);
+                    string name = "?";
+                    try { name = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch { }
+                    if (name == "daleris" && clock.ElapsedMilliseconds - Interlocked.Read(ref lastPress) > 10000)
+                    {
+                        Interlocked.Increment(ref unprompted);
+                        lock (w) w.WriteLine("# Daleris took the front with no press: pid " + pid + " at " + DateTime.Now.ToString("HH:mm:ss.fff"));
+                    }
+                }
+                Thread.Sleep(20);
+            }
+        }) { IsBackground = true };
+        watcher.Start();
         w.WriteLine("# start " + DateTime.Now.ToString("s") + " presses=" + presses + " holder=" + holder + " burst=" + burst + " gap=" + gapMin + "-" + gapMax);
         int ok = 0, background = 0, none = 0, explorer = 0, nofocus = 0;
         var times = new List<long>();
@@ -220,6 +280,7 @@ static class WinEStress
             bool twice = rnd.Next(100) < burst;
             int hold = rnd.Next(20, 140);
             var sw = Stopwatch.StartNew();
+            Interlocked.Exchange(ref lastPress, clock.ElapsedMilliseconds);
             if (!watch)
             {
                 Send(Key(VK_LWIN, false));
@@ -292,12 +353,18 @@ static class WinEStress
             foreach (var h in Windows(IsDaleris)) if (!before.Contains(h)) PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
             foreach (var h in Windows(IsExplorerFolder)) PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
             Thread.Sleep(rnd.Next(gapMin, gapMax));
+            int waiting = WaitingReadyWindows();
+            if (waiting > maxWaiting) maxWaiting = waiting;
+            if (waiting > 1) lock (w) w.WriteLine("# " + waiting + " windows kept ready at once");
         }
         times.Sort();
         string median = times.Count > 0 ? times[times.Count / 2].ToString() : "-";
         string p95 = times.Count > 0 ? times[(int)(times.Count * 0.95)].ToString() : "-";
         string max = times.Count > 0 ? times[times.Count - 1].ToString() : "-";
-        w.WriteLine("# done ok=" + ok + " background=" + background + " nofocus=" + nofocus + " none=" + none + " explorer=" + explorer + " median_ms=" + median + " p95_ms=" + p95 + " max_ms=" + max);
+        Thread.Sleep(10000);
+        int waitingAtEnd = WaitingReadyWindows();
+        lock (w) w.WriteLine("# done ok=" + ok + " background=" + background + " nofocus=" + nofocus + " none=" + none + " explorer=" + explorer + " median_ms=" + median + " p95_ms=" + p95 + " max_ms=" + max
+            + " unprompted_front=" + unprompted + " most_ready_at_once=" + maxWaiting + " ready_at_end=" + waitingAtEnd);
         w.Close();
         foreach (var h in Windows(IsDaleris)) PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
         return 0;
