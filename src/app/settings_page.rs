@@ -122,7 +122,8 @@ pub(super) fn row(ui: &mut Ui, indent: f32, label: &str, secondary: Option<egui:
     if something_above(ui, true) {
         ui.painter().hline(at.x + indent..=at.x + w, at.y, Stroke::new(1.0_f32, LINE()));
     }
-    let h = if secondary.is_some() { ROW_H + 8.0 } else { ROW_H };
+    // one height for every row, a second line or none
+    let h = ROW_H;
     let (name, control) = ui
         .allocate_ui_with_layout(vec2(w, h), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.set_min_size(vec2(w, h));
@@ -131,13 +132,13 @@ pub(super) fn row(ui: &mut Ui, indent: f32, label: &str, secondary: Option<egui:
             let name = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add_space(indent);
                 let label = egui::Label::new(label).wrap().sense(Sense::CLICK);
-                // an empty second line keeps its room, with the name in the middle of it
+                // with an empty second line the name is in the middle of the row
                 match secondary.filter(|s| !s.text().is_empty()) {
                     None => ui.add(label),
                     Some(s) => {
                         ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.add_space(6.0);
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.add_space(3.0);
                             let r = ui.add(label);
                             ui.add(egui::Label::new(s).truncate());
                             r
@@ -477,6 +478,11 @@ impl App {
                 ui.set_max_width(w);
                 // in a narrow window long labels take a second line rather than push the page past the edge
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                // text fields look like the file dialog's and the dropdowns: raised, with a line around them
+                let v = ui.visuals_mut();
+                v.extreme_bg_color = RAISED();
+                v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, FAINT());
+                v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, DIM());
                 // what a policy fixes has its lock beside it, which says so when pointed at
                 let title = PAGES.iter().find(|(p, ..)| *p == self.settings_page).map_or("", |(_, _, l)| tr(l));
                 match self.settings_page {
@@ -1077,7 +1083,7 @@ impl App {
                 Status::Failed(e) => e.clone(),
             };
             // only what there's something to do about is said, under the name; the rest is in the tooltips. The row
-            // keeps the room for that line either way, so nothing below it moves when it comes or goes.
+            // is as tall with that line as without it, so nothing below it moves when it comes or goes.
             let said = match &status {
                 Status::Failed(_) => tr("Update failed").to_string(),
                 Status::Available(_) | Status::InstallsOnClose(_) | Status::RestartToFinish(_) => text.clone(),
@@ -1296,16 +1302,17 @@ impl App {
                 }
             }
             let folder_example = if cfg!(windows) { r"%USERPROFILE%\Archive" } else { "~/Archive" };
-            for (n, (key, title, sub, example)) in [
+            let lists = [
                 (policy::SKIP_FOLDERS, tr("Folders"), tr("These folders and everything in them."), folder_example),
                 (policy::SKIP_NAMES, tr("Folder names"), tr("Folders with these names, wherever they are."), tr("Backup")),
                 (policy::SKIP_TYPES, tr("File types"), tr("Files ending in these."), ".iso"),
                 (policy::SKIP_PATTERNS, tr("Patterns"), tr("Regular expressions, matched against the whole path. Case doesn't matter."), r"\.(key|pem)$"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                ch |= self.skip_list(ui, n, key, title, sub, example);
+            ];
+            // one column of fields for all four, as wide as the longest name leaves, before the two icon columns
+            let longest = lists.iter().map(|(_, t, ..)| ui.fonts_mut(|f| f.layout_no_wrap(t.to_string(), FontId::proportional(14.0), TEXT()).size().x)).fold(0.0, f32::max);
+            let field_w = (ui.available_width() - longest - 24.0 - 2.0 * (32.0 + ui.spacing().item_spacing.x)).clamp(80.0, 320.0);
+            for (n, (key, title, sub, example)) in lists.into_iter().enumerate() {
+                ch |= self.skip_list(ui, n, key, title, sub, example, field_w);
             }
             if ch {
                 self.save_settings();
@@ -1316,7 +1323,8 @@ impl App {
     }
 
     /// One list: what the administrator adds, with a lock, then the person's own, each removable, and a field to add one.
-    fn skip_list(&mut self, ui: &mut Ui, n: usize, key: &str, title: &str, sub: &str, example: &str) -> bool {
+    #[allow(clippy::too_many_arguments)]
+    fn skip_list(&mut self, ui: &mut Ui, n: usize, key: &str, title: &str, sub: &str, example: &str, field_w: f32) -> bool {
         let mut fixed = policy::current().fixed_items(key);
         if key == policy::SKIP_TYPES {
             // shown the way the person's own are written
@@ -1338,10 +1346,7 @@ impl App {
             }
             let can_add = !text.trim().is_empty();
             add = icon_button(ui, I_ADD, tr("Add"), can_add).clicked();
-            // the field takes what the name leaves on its line
-            let name_w = ui.fonts_mut(|f| f.layout_no_wrap(title.to_string(), FontId::proportional(14.0), TEXT()).size().x);
-            let w = (ui.available_width() - name_w - 24.0).clamp(80.0, 320.0);
-            let field = ui.add(egui::TextEdit::singleline(text).desired_width(w).min_size(vec2(0.0, 30.0)).align(egui::Align2::LEFT_CENTER));
+            let field = ui.add(egui::TextEdit::singleline(text).desired_width(field_w).min_size(vec2(0.0, 30.0)).align(egui::Align2::LEFT_CENTER));
             field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, title));
             add |= field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             field
