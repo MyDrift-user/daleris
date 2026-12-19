@@ -1068,29 +1068,42 @@ impl App {
             c.new_applies = "all".into();
         }
         let mut add = false;
-        egui::Grid::new("newcmd").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-            ui.label(tr("Name"));
-            ui.add(egui::TextEdit::singleline(&mut c.new_label).hint_text(tr("Open in VS Code")).desired_width(320.0));
-            ui.end_row();
-            ui.label(tr("Command"));
-            ui.add(egui::TextEdit::singleline(&mut c.new_command).hint_text("code {paths}").desired_width(320.0));
-            ui.end_row();
-            ui.label(tr("Show for"));
+        // two columns: the names, as wide as the longest and kept whole, and what goes with each, which gives way
+        // in a narrow window (a grid can't tell how tall a row that wraps will be)
+        let names = [tr("Name"), tr("Command"), tr("Show for")];
+        let name_w = names.iter().map(|n| ui.fonts_mut(|f| f.layout_no_wrap(n.to_string(), FontId::proportional(14.0), TEXT()).size().x)).fold(0.0, f32::max);
+        let row = |ui: &mut Ui, name: &str, add: &mut dyn FnMut(&mut Ui)| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.allocate_ui_with_layout(vec2(name_w, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_width(name_w);
+                    ui.add(egui::Label::new(name).extend());
+                });
+                add(ui);
+            });
+            ui.add_space(6.0);
+        };
+        row(ui, names[0], &mut |ui| {
+            ui.add(egui::TextEdit::singleline(&mut c.new_label).hint_text(tr("Open in VS Code")).desired_width(ui.available_width().min(320.0)));
+        });
+        row(ui, names[1], &mut |ui| {
+            ui.add(egui::TextEdit::singleline(&mut c.new_command).hint_text("code {paths}").desired_width(ui.available_width().min(320.0)));
+        });
+        row(ui, names[2], &mut |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (v, l) in [("all", tr("Everything")), ("files", tr("Files")), ("folders", tr("Folders")), ("background", tr("Folder background")), ("ext", tr("File types:"))] {
                     ui.radio_value(&mut c.new_applies, v.to_string(), l);
                 }
             });
-            ui.end_row();
-            if c.new_applies == "ext" {
-                ui.label("");
-                ui.add(egui::TextEdit::singleline(&mut c.new_exts).hint_text("jpg, png, gif").desired_width(200.0));
-                ui.end_row();
-            }
-            ui.label("");
-            let ready = !c.new_label.trim().is_empty() && !c.new_command.trim().is_empty();
+        });
+        if c.new_applies == "ext" {
+            row(ui, "", &mut |ui| {
+                ui.add(egui::TextEdit::singleline(&mut c.new_exts).hint_text("jpg, png, gif").desired_width(ui.available_width().min(200.0)));
+            });
+        }
+        let ready = !c.new_label.trim().is_empty() && !c.new_command.trim().is_empty();
+        row(ui, "", &mut |ui| {
             add = ui.add_enabled(ready, egui::Button::new(egui::RichText::new(format!("{}  {}", ic(I_ADD), tr("Add command"))).font(icon_font(13.0)))).clicked();
-            ui.end_row();
         });
         if add {
             let c = &mut self.customizer;

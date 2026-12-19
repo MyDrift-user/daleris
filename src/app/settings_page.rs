@@ -331,13 +331,21 @@ impl App {
     pub(super) fn settings_ui(&mut self, ui: &mut Ui) {
         // as wide as the longest page name in the language shown, and no narrower than it was
         let longest = PAGES.iter().map(|(_, _, l)| ui.fonts_mut(|f| f.layout_no_wrap(tr(l).to_string(), FontId::proportional(14.0), TEXT()).size().x)).fold(0.0, f32::max);
+        let full = (longest + 38.0 + 16.0 + 8.0 + 14.0).max(210.0);
+        // too little room for the pages beside it: the list shows only its icons, each named in its tooltip
+        let icons_only = ui.available_width() - full < 560.0;
         egui::Panel::left("settings_nav")
             .resizable(false)
-            .exact_size((longest + 38.0 + 16.0 + 8.0 + 14.0).max(210.0))
-            .frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin { left: 16, right: 8, top: 18, bottom: 12 }))
+            .exact_size(if icons_only { 60.0 } else { full })
+            .frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin { left: if icons_only { 8 } else { 16 }, right: 8, top: 18, bottom: 12 }))
             .show_separator_line(false)
             .show(ui, |ui| {
-                ui.label(egui::RichText::new(tr("Settings")).size(20.0).strong());
+                if icons_only {
+                    // the title's line, kept so the pages start where they always do
+                    ui.add_space(26.0);
+                } else {
+                    ui.label(egui::RichText::new(tr("Settings")).size(20.0).strong());
+                }
                 ui.add_space(12.0);
                 for (p, g, label) in PAGES {
                     // standing in for File Explorer only means something on Windows
@@ -352,8 +360,14 @@ impl App {
                     } else if resp.hovered() {
                         ui.painter().rect_filled(r, CornerRadius::same(6), HOVER());
                     }
-                    ui.painter().text(r.left_center() + vec2(18.0, 0.0), Align2::CENTER_CENTER, ic(g), icon_font(14.0), if active { ACCENT() } else { DIM() });
-                    ui.painter().text(r.left_center() + vec2(38.0, 0.0), Align2::LEFT_CENTER, tr(label), FontId::proportional(14.0), TEXT());
+                    let resp = if icons_only {
+                        ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(g), icon_font(15.0), if active { ACCENT() } else { DIM() });
+                        resp.on_hover_text(tr(label))
+                    } else {
+                        ui.painter().text(r.left_center() + vec2(18.0, 0.0), Align2::CENTER_CENTER, ic(g), icon_font(14.0), if active { ACCENT() } else { DIM() });
+                        ui.painter().text(r.left_center() + vec2(38.0, 0.0), Align2::LEFT_CENTER, tr(label), FontId::proportional(14.0), TEXT());
+                        resp
+                    };
                     if resp.clicked() {
                         self.settings_page = p;
                     }
@@ -364,6 +378,8 @@ impl App {
                 // cap the width on very wide windows; never wider than what's visible
                 let w = ui.available_width().min(1040.0);
                 ui.set_max_width(w);
+                // in a narrow window long labels take a second line rather than push the page past the edge
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 // what a policy fixes has its lock beside it, which says so when pointed at
                 match self.settings_page {
                     Page::Appearance => self.page_appearance(ui),
@@ -527,7 +543,8 @@ impl App {
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
-                                    ui.add_sized(vec2(190.0, 28.0), egui::Label::new(egui::RichText::new(&name).strong()).selectable(false));
+                                    let name_w = (ui.available_width() * 0.4).min(190.0);
+                                    ui.add_sized(vec2(name_w, 28.0), egui::Label::new(egui::RichText::new(&name).strong()).selectable(false).truncate()).on_hover_text(&name);
                                     self.pack_preview(ui, &id);
                                 });
                             })
@@ -550,7 +567,8 @@ impl App {
                 ))
                 .color(DIM()),
             );
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                whole_words(ui);
                 if ui.button(egui::RichText::new(format!("{}  {}", ic(I_FOLDER), tr("Open icon packs folder"))).font(icon_font(13.0))).clicked() {
                     let d = icon_pack_dir();
                     let _ = std::fs::create_dir_all(&d);
@@ -608,6 +626,10 @@ impl App {
             samples.push((PathBuf::from(format!("sample.{e}")), e.into(), false));
         }
         for (p, ext, dir) in samples {
+            // as many as there's room for
+            if ui.available_width() < 26.0 {
+                break;
+            }
             let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
             let attrs = if dir && p.to_string_lossy().contains("_sample") { 0 } else { fsx::A_READONLY };
             let path = if ext == "exe" { PathBuf::from(r"C:\Windows\explorer.exe") } else { p };
@@ -702,7 +724,8 @@ impl App {
                         }
                         // a place or a drive in the language shown, a pinned folder by its own name
                         let label = if item.pinned { item.label.clone() } else { tr_dyn(&item.label) };
-                        ui.label(egui::RichText::new(label).color(if item.visible && sec.visible { TEXT() } else { FAINT() }));
+                        // a pinned folder's name can be long: room is kept for "pinned" and the three buttons
+                        row_label(ui, egui::RichText::new(label).color(if item.visible && sec.visible { TEXT() } else { FAINT() }), if item.pinned { 5 } else { 3 });
                         if item.pinned {
                             ui.label(egui::RichText::new(tr("pinned")).small().color(FAINT()));
                         }
@@ -725,7 +748,8 @@ impl App {
             });
             ui.add_space(10.0);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            whole_words(ui);
             if ui.button(egui::RichText::new(format!("{}  {}", ic(I_ADD), tr("New section"))).font(icon_font(13.0))).clicked() {
                 self.new_section(None);
                 self.renaming_section = None; // rename right here instead
@@ -807,17 +831,21 @@ impl App {
                 painter.text(pos2(x + w / 2.0, cy), Align2::CENTER_CENTER, ic(g), icon_font(15.0), colour(id));
             }
         };
+        let mut right = rect.right() - 8.0;
+        for id in self.settings.ribbon_shown(&self.settings.ribbon_right).iter().rev() {
+            let (w, g) = item_w(id);
+            right -= w;
+            draw(right, id, w, g);
+        }
+        // in a narrow window the left side stops before the right one rather than run into it
         let mut x = rect.left() + 8.0;
         for id in self.settings.ribbon_shown(&self.settings.ribbon_left) {
             let (w, g) = item_w(&id);
+            if x + w > right - 8.0 {
+                break;
+            }
             draw(x, &id, w, g);
             x += w;
-        }
-        let mut x = rect.right() - 8.0;
-        for id in self.settings.ribbon_shown(&self.settings.ribbon_right).iter().rev() {
-            let (w, g) = item_w(id);
-            x -= w;
-            draw(x, id, w, g);
         }
     }
 
@@ -846,7 +874,7 @@ impl App {
                     }
                     let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
                     ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(14.0), if vis { ACCENT() } else { FAINT() });
-                    ui.label(egui::RichText::new(tr(*label)).color(if vis { TEXT() } else { FAINT() }));
+                    row_label(ui, egui::RichText::new(tr(*label)).color(if vis { TEXT() } else { FAINT() }), 3);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if small_btn(ui, if left { I_FWD } else { I_BACK }, if left { tr("Move to the right side") } else { tr("Move to the left side") }) {
                             self.ribbon_switch_side(id, left);
@@ -901,6 +929,7 @@ impl App {
             });
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
+                whole_words(ui);
                 for (label, url) in [
                     (tr("Project"), crate::update::PROJECT.to_string()),
                     (tr("What's new"), crate::update::RELEASES.to_string()),
@@ -977,8 +1006,9 @@ impl App {
                 ui.add_space(6.0);
             }
             let busy = matches!(status, Status::Checking | Status::Downloading(_));
-            ui.horizontal(|ui| {
-                clicked_check = ui.add_enabled(!busy && self.updater.is_some(), egui::Button::new(tr("Check for updates"))).on_hover_text(&text).on_disabled_hover_text(&text).clicked();
+            ui.horizontal_wrapped(|ui| {
+                whole_words(ui);
+                clicked_check =ui.add_enabled(!busy && self.updater.is_some(), egui::Button::new(tr("Check for updates"))).on_hover_text(&text).on_disabled_hover_text(&text).clicked();
                 if busy {
                     ui.add(egui::Spinner::new().size(14.0).color(ACCENT()));
                 }
@@ -1004,9 +1034,11 @@ impl App {
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             heading(ui, tr("Settings file & log"), tr("Settings are a plain text file. If Daleris crashes, the details are in the log."));
+            // the two names line up, as wide as the longer one in the language shown
+            let name_w = [tr("Settings"), tr("Log")].iter().map(|l| button_w(ui, l, FontId::proportional(14.0))).fold(60.0, f32::max);
             for (label, file, button) in [(tr("Settings"), settings, tr("Open settings folder")), (tr("Log"), log, tr("Open log folder"))] {
                 ui.horizontal(|ui| {
-                    ui.add_sized(vec2(60.0, 24.0), egui::Label::new(label));
+                    ui.add_sized(vec2(name_w, 24.0), egui::Label::new(label).extend());
                     let shown = file.as_ref().map_or(tr("Not available").to_string(), |f| f.display().to_string());
                     ui.add(egui::Label::new(egui::RichText::new(shown).monospace().color(DIM())).truncate());
                 });
@@ -1056,6 +1088,7 @@ impl App {
                 let fixed = policy::is_fixed("new_tab");
                 ui.add_enabled_ui(!fixed, |ui| {
                     ui.horizontal_wrapped(|ui| {
+                        whole_words(ui);
                         ui.label(tr("New tabs open")).on_hover_text(tr("With Shift, the + button and Ctrl+Shift+T open the same folder as the tab in front, whatever is set here."));
                         let now = self.settings.new_tab.clone();
                         for (v, l) in [("thispc", tr("This PC")), ("home", tr("Home")), ("same", tr("The same folder as the tab in front"))] {
@@ -1065,8 +1098,10 @@ impl App {
                             }
                         }
                         let folder = !matches!(now.as_str(), "home" | "same" | "thispc");
-                        let label = if folder { now.clone() } else { tr("A folder…").into() };
-                        if ui.selectable_label(folder, label).on_hover_text(tr("Choose a folder")).clicked() {
+                        // a folder by its name, its whole path in the tooltip, so a long one still fits
+                        let label = if folder { Path::new(&now).file_name().map_or(now.clone(), |n| n.to_string_lossy().into_owned()) } else { tr("A folder…").into() };
+                        let tip = if folder { format!("{now}\n{}", tr("Choose a folder")) } else { tr("Choose a folder").into() };
+                        if ui.selectable_label(folder, label).on_hover_text(tip).clicked() {
                             if let Some(p) = shell::pick_folder() {
                                 self.settings.new_tab = p.to_string_lossy().into_owned();
                                 ch = true;
@@ -1248,11 +1283,22 @@ impl App {
             }
         }
         let mut add = false;
-        ui.horizontal(|ui| {
-            let field = ui.add(egui::TextEdit::singleline(&mut self.skip_new[n]).hint_text(trf!("Add one, such as {example}", example = example)).desired_width(320.0));
+        ui.horizontal_wrapped(|ui| {
+            whole_words(ui);
+            let (add_text, choose_text) = (format!("{}  {}", ic(I_ADD), tr("Add")), format!("{}  {}", ic(I_FOLDER), tr("Choose folder…")));
+            // the buttons keep their size and the field gets what's left, up to its usual width; with too little left
+            // Choose folder goes to the next line
+            let gap = ui.spacing().item_spacing.x;
+            let add_w = button_w(ui, &add_text, icon_font(13.0)) + gap;
+            let choose_w = if key == policy::SKIP_FOLDERS { button_w(ui, &choose_text, icon_font(13.0)) + gap } else { 0.0 };
+            // the field's own margin comes on top of the width asked for
+            let room = ui.available_size_before_wrap().x - 2.0 * ui.spacing().button_padding.x - 4.0;
+            let field_w = if room - add_w - choose_w >= 140.0 { room - add_w - choose_w } else { room - add_w };
+            let hint = trf!("Add one, such as {example}", example = example);
+            let field = ui.add(egui::TextEdit::singleline(&mut self.skip_new[n]).hint_text(hint.clone()).desired_width(field_w.clamp(80.0, 320.0))).on_hover_text(hint);
             add = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            add |= ui.add_enabled(!self.skip_new[n].trim().is_empty(), egui::Button::new(egui::RichText::new(format!("{}  {}", ic(I_ADD), tr("Add"))).font(icon_font(13.0)))).clicked();
-            if key == policy::SKIP_FOLDERS && ui.button(egui::RichText::new(format!("{}  {}", ic(I_FOLDER), tr("Choose folder…"))).font(icon_font(13.0))).clicked() {
+            add |= ui.add_enabled(!self.skip_new[n].trim().is_empty(), egui::Button::new(egui::RichText::new(add_text).font(icon_font(13.0)))).clicked();
+            if key == policy::SKIP_FOLDERS && ui.button(egui::RichText::new(choose_text).font(icon_font(13.0))).clicked() {
                 if let Some(p) = shell::pick_folder() {
                     self.skip_new[n] = p.display().to_string();
                     add = true;
@@ -1280,7 +1326,9 @@ impl App {
             heading(ui, tr("Sorting"), tr("A folder keeps the sort you choose for it, wherever it opens. Every other folder starts like this:"));
             let mut ch = false;
             let fixed_key = policy::is_fixed("sort_key");
-            ui.horizontal(|ui| {
+            // the two directions move to a line of their own when there's no room beside the list, each kept whole
+            ui.horizontal_wrapped(|ui| {
+                whole_words(ui);
                 ui.add_enabled_ui(!fixed_key, |ui| {
                     ui.label(tr("Sort by"));
                     let items: Vec<(String, bool)> = SortKey::ALL.iter().map(|k| (tr(k.label()).to_string(), true)).collect();
@@ -1295,8 +1343,13 @@ impl App {
                     }
                 });
                 let fixed_way = policy::is_fixed("sort_asc");
-                ui.add_enabled_ui(!fixed_way, |ui| {
-                    let spec = SortSpec { key: self.settings.sort_key, asc: true, dirs_first: true };
+                let spec = SortSpec { key: self.settings.sort_key, asc: true, dirs_first: true };
+                let body = FontId::proportional(14.0);
+                let both = button_w(ui, tr(spec.direction()), body.clone()) + button_w(ui, tr(SortSpec { asc: false, ..spec }.direction()), body) + 3.0 * ui.spacing().item_spacing.x + 20.0;
+                if ui.available_size_before_wrap().x < both {
+                    ui.end_row();
+                }
+                ui.add_enabled_ui(!fixed_way, |ui| ui.horizontal(|ui| {
                     if ui.selectable_label(self.settings.sort_asc, tr(spec.direction())).clicked() && !self.settings.sort_asc {
                         self.settings.sort_asc = true;
                         ch = true;
@@ -1305,7 +1358,7 @@ impl App {
                         self.settings.sort_asc = false;
                         ch = true;
                     }
-                });
+                }));
                 if fixed_key || fixed_way {
                     managed_note(ui);
                 }
@@ -1371,6 +1424,27 @@ fn rule_chip(ui: &mut Ui, text: &str, locked: bool, invalid: Option<String>) -> 
         chip.response.on_hover_text(why);
     }
     removed
+}
+
+/// Buttons and choices in this row keep their words on one line, moving whole to the next line when out of room.
+fn whole_words(ui: &mut Ui) {
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+}
+
+/// How wide a button or selectable label with this text is drawn, to know before drawing it whether it fits.
+fn button_w(ui: &mut Ui, text: &str, font: FontId) -> f32 {
+    ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, TEXT()).size().x) + 2.0 * ui.spacing().button_padding.x
+}
+
+/// A row's name that leaves room for its `buttons` small buttons on the right edge: cut short with "…" when it
+/// doesn't fit, the whole name in its tooltip.
+fn row_label(ui: &mut Ui, text: egui::RichText, buttons: usize) {
+    let keep = buttons as f32 * (26.0 + ui.spacing().item_spacing.x) + 8.0;
+    let w = (ui.available_width() - keep).max(40.0);
+    ui.scope(|ui| {
+        ui.set_max_width(w);
+        ui.add(egui::Label::new(text).truncate());
+    });
 }
 
 fn small_btn(ui: &mut Ui, glyph: &'static str, tip: &str) -> bool {
