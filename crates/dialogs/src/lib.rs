@@ -18,6 +18,10 @@
 
 #![cfg(windows)]
 
+// Catching panics is what keeps the host app alive, and with panic = "abort" nothing is caught.
+#[cfg(panic = "abort")]
+compile_error!("daleris-dialogs must be built with panic = \"unwind\"");
+
 mod log;
 mod modal;
 mod proxy;
@@ -106,9 +110,10 @@ fn below_medium_integrity() -> bool {
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
         return true;
     }
-    let mut buf = [0u8; 128];
+    // in pointer-sized words, so that the label read from its start is aligned
+    let mut buf = [0usize; 16];
     let mut len = 0;
-    let got = unsafe { GetTokenInformation(token, TokenIntegrityLevel, Some(buf.as_mut_ptr() as *mut c_void), buf.len() as u32, &mut len) };
+    let got = unsafe { GetTokenInformation(token, TokenIntegrityLevel, Some(buf.as_mut_ptr() as *mut c_void), std::mem::size_of_val(&buf) as u32, &mut len) };
     let _ = unsafe { CloseHandle(token) };
     if got.is_err() {
         return true;
@@ -137,8 +142,21 @@ fn any_watchful_module() -> bool {
     let process = unsafe { GetCurrentProcess() };
     let mut modules = vec![HMODULE::default(); 1024];
     let mut needed = 0;
-    let size = std::mem::size_of_val(modules.as_slice()) as u32;
-    if unsafe { EnumProcessModules(process, modules.as_mut_ptr(), size, &mut needed) }.is_err() {
+    // once more with room for all of them, if there are more than fit: a module past the end would go unseen
+    let mut all = false;
+    for _ in 0..2 {
+        let size = std::mem::size_of_val(modules.as_slice()) as u32;
+        if unsafe { EnumProcessModules(process, modules.as_mut_ptr(), size, &mut needed) }.is_err() {
+            return true;
+        }
+        all = needed <= size;
+        if all {
+            break;
+        }
+        modules.resize(needed as usize / std::mem::size_of::<HMODULE>() + 64, HMODULE::default());
+    }
+    // still more than fit, as modules keep loading: unsure
+    if !all {
         return true;
     }
     let count = (needed as usize / std::mem::size_of::<HMODULE>()).min(modules.len());
@@ -188,7 +206,31 @@ struct Factory {
 
 impl IClassFactory_Impl for Factory_Impl {
     fn CreateInstance(&self, outer: windows::core::Ref<'_, IUnknown>, iid: *const GUID, out: *mut *mut c_void) -> windows::core::Result<()> {
-        let outer = outer.as_ref();
+        if out.is_null() || iid.is_null() {
+            return Err(E_POINTER.into());
+        }
+        guard(|| self.create(outer.as_ref(), iid, out))
+    }
+
+    fn LockServer(&self, lock: BOOL) -> windows::core::Result<()> {
+        if lock.as_bool() {
+            LIVE.fetch_add(1, Ordering::SeqCst);
+        } else {
+            // an app that unlocks more often than it locked doesn't get to wrap this round and keep the DLL for good
+            let mut n = LIVE.load(Ordering::SeqCst);
+            while n > 0 {
+                match LIVE.compare_exchange(n, n - 1, Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => break,
+                    Err(now) => n = now,
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Factory_Impl {
+    fn create(&self, outer: Option<&IUnknown>, iid: *const GUID, out: *mut *mut c_void) -> windows::core::Result<()> {
         let real = self.real.clone();
         let clsid = self.clsid;
         let made = guard(|| {
@@ -222,15 +264,6 @@ impl IClassFactory_Impl for Factory_Impl {
                 Ok(())
             }
         }
-    }
-
-    fn LockServer(&self, lock: BOOL) -> windows::core::Result<()> {
-        if lock.as_bool() {
-            LIVE.fetch_add(1, Ordering::SeqCst);
-        } else {
-            LIVE.fetch_sub(1, Ordering::SeqCst);
-        }
-        Ok(())
     }
 }
 

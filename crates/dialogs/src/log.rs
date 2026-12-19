@@ -46,7 +46,12 @@ pub fn this_dll() -> String {
     String::from_utf16_lossy(&buf[..n]).rsplit('\\').next().unwrap_or("?").to_string()
 }
 
+/// Never panics: it's called from places outside any other guard, such as the fallbacks after one.
 pub fn note(what: &str) {
+    let _ = std::panic::catch_unwind(|| write_note(what));
+}
+
+fn write_note(what: &str) {
     let env = std::env::var_os("DALERIS_DIALOG_LOG");
     let on = ON.load(Ordering::Relaxed);
     if env.is_none() && !on {

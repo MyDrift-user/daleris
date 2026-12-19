@@ -85,7 +85,15 @@ pub fn local_apps(path: &Path) -> Vec<String> {
         if RmRegisterResources(session, Some(&[PCWSTR(w.as_ptr())]), None, None).0 == 0 {
             let mut list = vec![RM_PROCESS_INFO::default(); 16];
             let (mut needed, mut count, mut reasons) = (0u32, list.len() as u32, 0u32);
-            if RmGetList(session, &mut needed, &mut count, Some(list.as_mut_ptr()), &mut reasons).0 == 0 {
+            let mut rc = RmGetList(session, &mut needed, &mut count, Some(list.as_mut_ptr()), &mut reasons).0;
+            // more than fit: once more with room for them all, and a few that start meanwhile
+            if rc == windows::Win32::Foundation::ERROR_MORE_DATA.0 {
+                list = vec![RM_PROCESS_INFO::default(); needed as usize + 8];
+                count = list.len() as u32;
+                rc = RmGetList(session, &mut needed, &mut count, Some(list.as_mut_ptr()), &mut reasons).0;
+            }
+            if rc == 0 {
+                let count = count.min(list.len() as u32);
                 let me = std::process::id();
                 for p in &list[..count as usize] {
                     let shown = [RmMainWindow, RmOtherWindow, RmConsole].contains(&p.ApplicationType);
@@ -283,11 +291,21 @@ pub fn scan(dir: &Path, items: &[(String, bool)], share_note: Option<&str>) -> s
     out
 }
 
-/// The first bytes of a lock file, which hold the name.
+/// The first bytes of a lock file, which hold the name. Only of a plain file: anyone who can write to a shared folder can
+/// put a pipe there under such a name, and reading one waits for good.
 fn read_head(path: &Path) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    // opening a pipe waits too, unless told not to
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let mut file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
     let mut buf = vec![0u8; 512];
-    let n = std::fs::File::open(path)?.read(&mut buf)?;
+    let n = file.read(&mut buf)?;
     buf.truncate(n);
     Ok(buf)
 }
@@ -365,6 +383,21 @@ mod tests {
         office.extend([0u8; 40]);
         assert_eq!(lock_owner("~$Budget.xlsx", &office).as_deref(), Some("Ana Mueller"));
         assert_eq!(lock_owner(".~lock.notes.odt#", b"Ana Mueller,PC-7,/home/ana,08.11.2026 17:00,file:///x;").as_deref(), Some("Ana Mueller"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_named_like_a_lock_file_is_not_read() {
+        let dir = std::env::temp_dir().join(format!("daleris-lock-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pipe = dir.join(".~lock.notes.odt#");
+        let c = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert!(read_head(&pipe).is_err(), "and this came back instead of waiting");
+        let file = dir.join("~$Budget.xlsx");
+        std::fs::write(&file, b"\x03Ana").unwrap();
+        assert_eq!(read_head(&file).unwrap(), b"\x03Ana");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

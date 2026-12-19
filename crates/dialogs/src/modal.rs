@@ -132,8 +132,15 @@ fn start(exe: &Path, request: &PickRequest) -> Option<Child> {
     drop(in_read);
     drop(out_write);
 
+    // from here on a picker that's left without its threads would sit on the screen with nobody to answer
+    let give_up = |process: &Owned| {
+        let _ = unsafe { TerminateProcess(process.0, 1) };
+        None
+    };
     let (to_picker, outgoing) = channel::<String>();
-    to_picker.send(request.encode()).ok()?;
+    if to_picker.send(request.encode()).is_err() {
+        return give_up(&process);
+    }
     let writer = std::thread::Builder::new()
         .name("daleris picker writer".into())
         .spawn(move || {
@@ -147,8 +154,8 @@ fn start(exe: &Path, request: &PickRequest) -> Option<Child> {
                 // this end closes here, which tells a picker whose app has stopped caring to end
                 drop(in_write);
             }));
-        })
-        .ok()?;
+        });
+    let Ok(writer) = writer else { return give_up(&process) };
 
     let (tx, replies) = channel();
     let reader_end = out_read.clone();
@@ -172,8 +179,8 @@ fn start(exe: &Path, request: &PickRequest) -> Option<Child> {
                     }
                 }
             }));
-        })
-        .ok()?;
+        });
+    let Ok(reader) = reader else { return give_up(&process) };
     Some(Child { process, pid, replies, reader, writer, link: Link { tx: to_picker }, read_end: out_read })
 }
 
@@ -289,10 +296,11 @@ fn wait(child: &Child, closing: impl Fn() -> Option<HRESULT>, mut tell: impl FnM
         }
         let handles = [child.process.0];
         let rc = unsafe { MsgWaitForMultipleObjectsEx(Some(&handles), 30, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
-        // the process ended: what it said is already on its way down the pipe, so one more pass finds it
+        // The process ended: what it said is already on its way down the pipe. The reader gets it all and stops at the
+        // pipe's end, unless something the picker started still holds that open, so this waits for one or the other.
         if rc == WAIT_OBJECT_0 {
-            std::thread::sleep(Duration::from_millis(20));
-            while let Ok(reply) = child.replies.try_recv() {
+            let until = Instant::now() + Duration::from_millis(500);
+            while let Ok(reply) = child.replies.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 match reply {
                     PickReply::Picked { filter_index, paths } => return Outcome::Picked { filter_index, paths },
                     PickReply::Cancelled => return Outcome::Cancelled,

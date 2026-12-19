@@ -2,6 +2,15 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/icon.ico");
     embed_icon();
+    // The DLLs the program imports come from System32 only, never from its own folder, which for the portable program
+    // can be Downloads, where anything can be put next to it. OpenGL is the exception: glutin loads it by name when the
+    // window opens, the usual way, so a Mesa opengl32.dll next to the program (as in the test VM) is still the one used.
+    // Its import is put off until then, as otherwise the loader would take System32's before glutin asks.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+        println!("cargo:rustc-link-arg-bins=/DELAYLOAD:opengl32.dll");
+        println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    }
     // The self-contained MinGW toolchain has no libshlwapi.a, which a dependency
     // (webbrowser) links against. GNU ld can link straight against a DLL, so give it
     // a private copy of the system's shlwapi.dll to resolve the import from.

@@ -404,13 +404,33 @@ pub fn matches_filter(name: &str, spec: &str) -> bool {
     !any
 }
 
+/// `*` and `?` over bytes, in one pass with one place to come back to: a pattern from an app such as `*a*a*a*a*b`
+/// would otherwise take time that grows with every star, for every file in the list.
 fn wildcard(pattern: &[u8], text: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => text.is_empty(),
-        Some((b'*', rest)) => (0..=text.len()).any(|i| wildcard(rest, &text[i..])),
-        Some((b'?', rest)) => !text.is_empty() && wildcard(rest, &text[1..]),
-        Some((c, rest)) => text.first() == Some(c) && wildcard(rest, &text[1..]),
+    let (mut p, mut t) = (0, 0);
+    // the last star seen, and where in the text it was tried up to
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        match pattern.get(p) {
+            Some(b'*') => {
+                star = Some((p, t));
+                p += 1;
+            }
+            Some(&c) if c == b'?' || c == text[t] => {
+                p += 1;
+                t += 1;
+            }
+            _ => match star {
+                Some((sp, st)) => {
+                    p = sp + 1;
+                    t = st + 1;
+                    star = Some((sp, st + 1));
+                }
+                None => return false,
+            },
+        }
     }
+    pattern[p..].iter().all(|&c| c == b'*')
 }
 
 /// The first extension a filter names, without its dot, for adding to a name typed without one.
@@ -526,5 +546,17 @@ mod tests {
         assert!(matches_filter("photo1.jpg", "photo?.jpg"));
         assert_eq!(first_extension("*.txt;*.md"), Some("txt"));
         assert_eq!(first_extension("*.*"), None);
+        assert!(matches_filter("a.tar.gz", "*.gz"));
+        assert!(matches_filter("abcabd", "*ab?"));
+        assert!(!matches_filter("abc", "a?"));
+        assert!(matches_filter("x", "x**"));
+    }
+
+    #[test]
+    fn a_pattern_full_of_stars_doesnt_take_forever() {
+        let name = "a".repeat(200);
+        let started = std::time::Instant::now();
+        assert!(!matches_filter(&name, &format!("{}b", "*a".repeat(30))));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 }
