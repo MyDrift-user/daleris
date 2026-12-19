@@ -170,7 +170,7 @@ impl App {
         if fsx::is_network_path(dir) {
             let d = dir.to_path_buf();
             if bg::within(dir, Duration::from_millis(400), move || fsx::check_folder(&d)).is_none_or(|r| r.is_err()) {
-                log::info!("no Windows menu: {} isn't answering", dir.display());
+                log::info!("no Windows menu: {} isn't answering", crate::logging::private(dir));
                 return;
             }
         }
@@ -841,12 +841,16 @@ impl App {
             }
         }
         ui.add_space(18.0);
+        let managed_title = |ui: &mut Ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(tr("Your own commands")).strong());
+                settings_page::managed_note(ui);
+            });
+        };
         if pol.no_custom_commands {
-            ui.label(egui::RichText::new(tr("Your own commands")).strong());
-            settings_page::managed_note(ui);
+            managed_title(ui);
         } else if pol.has_fixed(policy::COMMANDS) {
-            ui.label(egui::RichText::new(tr("Your own commands")).strong());
-            settings_page::managed_note(ui);
+            managed_title(ui);
             for cmd in self.settings.commands() {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(&cmd.label).strong());

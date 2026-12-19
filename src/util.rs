@@ -45,6 +45,65 @@ pub fn adopt_old_settings() {
     }
 }
 
+/// `name.txt` with something added before its end, as in `name.txt.bak`.
+fn beside(path: &std::path::Path, end: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(end);
+    path.with_file_name(name)
+}
+
+/// Is this what a settings file holds? A crash or power cut can leave one empty or full of zeros.
+fn sound(bytes: &[u8]) -> bool {
+    !bytes.iter().all(u8::is_ascii_whitespace) && !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok()
+}
+
+/// Writes a file so a crash or power cut leaves the old one or the new one, never half of each: the text goes to a
+/// file beside it first, which then takes its place. The file it replaces stays as `.bak`, if it read well.
+pub fn write_safely(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    // one per process, as several windows can save at once
+    let tmp = beside(path, &format!(".{}.tmp", std::process::id()));
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    if std::fs::read(path).is_ok_and(|b| sound(&b)) {
+        let bak_tmp = beside(path, &format!(".{}.bak.tmp", std::process::id()));
+        if std::fs::copy(path, &bak_tmp).is_ok() {
+            let _ = std::fs::rename(&bak_tmp, beside(path, ".bak"));
+        }
+    }
+    let done = std::fs::rename(&tmp, path);
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// Reads a file written by `write_safely`; None when there is none. A damaged one is set aside as
+/// `name.txt.damaged-<seconds since 1970>` and the `.bak` copy put back in its place. One that can't be read right now
+/// (another program has it open, say) is left alone, and the copy is read instead.
+pub fn read_safely(path: &std::path::Path) -> Option<String> {
+    let bak = || std::fs::read(beside(path, ".bak")).ok().filter(|b| sound(b)).and_then(|b| String::from_utf8(b).ok());
+    match std::fs::read(path) {
+        Ok(b) if sound(&b) => String::from_utf8(b).ok(),
+        Ok(_) => {
+            let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let aside = beside(path, &format!(".damaged-{secs}"));
+            log::warn!("the settings file was damaged: kept as {}, the copy from before is used", aside.file_name().unwrap_or_default().to_string_lossy());
+            let _ = std::fs::rename(path, &aside);
+            let text = bak()?;
+            let _ = write_safely(path, &text);
+            Some(text)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            log::warn!("couldn't read the settings file, using the copy from before: {e}");
+            bak()
+        }
+    }
+}
+
 /// Where the log goes:
 /// `%LOCALAPPDATA%\Daleris\logs`, `~/Library/Logs/Daleris` or `~/.local/state/daleris`.
 pub fn log_dir() -> Option<PathBuf> {
@@ -317,5 +376,36 @@ pub fn ext_of(name: &str, is_dir: bool) -> String {
     match name.rfind('.') {
         Some(i) if i > 0 && i + 1 < name.len() => name[i + 1..].to_ascii_lowercase(),
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_settings_file_is_kept_aside_and_the_copy_used() {
+        let dir = std::env::temp_dir().join(format!("daleris-safe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.txt");
+        assert_eq!(read_safely(&file), None, "no file yet");
+        write_safely(&file, "a=1\n").unwrap();
+        assert!(!beside(&file, ".bak").exists(), "nothing to keep the first time");
+        write_safely(&file, "a=2\n").unwrap();
+        assert_eq!(std::fs::read_to_string(beside(&file, ".bak")).unwrap(), "a=1\n", "the one before is kept");
+        assert_eq!(read_safely(&file).as_deref(), Some("a=2\n"));
+        // what a power cut can leave
+        std::fs::write(&file, [0u8; 16]).unwrap();
+        assert_eq!(read_safely(&file).as_deref(), Some("a=1\n"), "the copy from before");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "a=1\n", "and put back in place");
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(names.iter().any(|n| n.starts_with("settings.txt.damaged-")), "the damaged one is kept: {names:?}");
+        assert!(!names.iter().any(|n| n.ends_with(".tmp")), "no temporary files left: {names:?}");
+        // a damaged file never replaces the good copy
+        std::fs::write(&file, "").unwrap();
+        write_safely(&file, "a=3\n").unwrap();
+        assert_eq!(std::fs::read_to_string(beside(&file, ".bak")).unwrap(), "a=1\n");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

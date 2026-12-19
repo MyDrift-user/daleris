@@ -126,12 +126,12 @@ impl App {
         let mut list: Vec<Request> = self.requests.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
         list.extend(self.tab_requests.as_ref().map(|rx| rx.try_iter().collect::<Vec<_>>()).unwrap_or_default());
         for request in list {
-            log::info!("a new launch asks this window for {request:?}");
+            log::info!("a new launch asks this window for {}", crate::logging::private(format!("{request:?}")));
             match request {
                 Request::Open(p) => {
                     let p = PathBuf::from(p);
                     if !self.settings.open_new_drives && super::is_new_drive(&p) {
-                        log::info!("{} was just connected, and new drives don't open a tab", p.display());
+                        log::info!("{} was just connected, and new drives don't open a tab", crate::logging::private(&p));
                         continue;
                     }
                     self.open_tab(Loc::Dir(p), true);

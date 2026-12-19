@@ -1279,14 +1279,24 @@ impl Settings {
         }
     }
 
+    /// The settings file's form, written as `version=` under its first line. A file without one is version 0, whose
+    /// old lines (`explorer_look`, `pin`) `load` turns into today's. A new form adds one here and its step in `load`.
+    /// A file from a newer Daleris is read as far as this one understands it, and saving it drops the rest.
+    const VERSION: u32 = 1;
+
     fn load() -> Settings {
+        Self::load_from(Self::file().and_then(|f| crate::util::read_safely(&f)))
+    }
+
+    /// The settings from the text of a settings file, or for the first run.
+    fn load_from(saved: Option<String>) -> Settings {
         let pol = policy::current();
         let mut s = Settings::baseline();
         let mut sections: Vec<SectionCfg> = Vec::new();
         let mut legacy_pins: Vec<PathBuf> = Vec::new();
         let mut spins: Vec<(String, PathBuf)> = Vec::new();
-        let saved = Self::file().and_then(|f| std::fs::read_to_string(f).ok());
         let first_run = saved.is_none();
+        let version: u32 = saved.as_deref().and_then(|t| t.lines().find_map(|l| l.strip_prefix("version="))).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
         let mut old_look: Option<bool> = None;
         let mut old_mica = true;
         let mut own_patterns = false;
@@ -1400,12 +1410,13 @@ impl Settings {
                 sec.pins.push(p);
             }
         }
-        if let Some(q) = s.section_mut("quick") {
+        // version 0: pins were all Quick access's
+        if let Some(q) = s.section_mut("quick").filter(|_| version == 0) {
             q.pins.extend(legacy_pins);
         }
-        // A file from before: "Look like Windows Explorer" stood in for its parts, which kept the person's own choices
+        // Version 0: "Look like Windows Explorer" stood in for its parts, which kept the person's own choices
         // underneath, and Mica, on by default then (so not written), only showed with it.
-        if let Some(look) = old_look {
+        if let Some(look) = old_look.filter(|_| version == 0) {
             if look {
                 s.apply_look(true);
             }
@@ -1430,15 +1441,14 @@ impl Settings {
     fn save(&self, tabs: &[PathBuf]) {
         let Some(f) = Self::file() else { return };
         let _ = std::fs::create_dir_all(f.parent().unwrap());
-        let mut out = String::from(SETTINGS_HEADER);
+        let mut out = format!("{SETTINGS_HEADER}version={}\n", Self::VERSION);
         out += &self.body();
         for p in tabs {
             out += &format!("tab={}\n", p.display());
         }
-        if let Err(e) = std::fs::write(&f, out) {
-            log::warn!("couldn't save {}: {e}", f.display());
+        if let Err(e) = crate::util::write_safely(&f, &out) {
+            log::warn!("couldn't save the settings: {e}");
         }
-
     }
 
     /// Everything but the tab list, always in the same order, so two copies can be compared.
@@ -2241,7 +2251,7 @@ impl App {
                         t.stalled = false;
                         t.probe_at = Instant::now() + PROBE_EVERY;
                         if let Err(e) = result {
-                            log::warn!("{} went away: {}", t.loc.title(), e.detail);
+                            log::warn!("{} went away: {}", t.loc.path().map_or_else(|| t.loc.title(), crate::logging::private), e.detail);
                             t.retry_wait = FIRST_RETRY;
                             t.retry_at = e.may_recover().then(|| Instant::now() + FIRST_RETRY);
                             t.error = Some(e);
@@ -2352,7 +2362,7 @@ impl App {
                                 }
                             }
                             Some(e) => {
-                                log::warn!("{} can't be opened: {}", t.loc.title(), e.detail);
+                                log::warn!("{} can't be opened: {}", t.loc.path().map_or_else(|| t.loc.title(), crate::logging::private), e.detail);
                                 t.watcher = None;
                                 t.watched = None;
                                 // again and again, less and less often, until it answers
@@ -2451,7 +2461,7 @@ impl App {
                         egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba)
                     };
                     if let Some((_, n)) = self.icon_retry.remove(&r.key) {
-                        log::info!("Windows gave the icon for {} on try {}", r.key, n + 1);
+                        log::info!("Windows gave the icon for {} on try {}", crate::logging::private(&r.key), n + 1);
                     }
                     let opts = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
                     Slot::Ready(self.ctx.load_texture(&r.key, ci, opts))
@@ -2461,7 +2471,7 @@ impl App {
                         let now = self.ctx.input(|i| i.time);
                         let e = self.icon_retry.entry(r.key.clone()).or_insert((now, 0));
                         *e = (now, e.1 + 1);
-                        log::warn!("Windows gave no icon for {} (try {})", r.key, e.1);
+                        log::warn!("Windows gave no icon for {} (try {})", crate::logging::private(&r.key), e.1);
                     }
                     Slot::Failed
                 }
@@ -2530,7 +2540,8 @@ impl App {
     fn toast(&mut self, s: impl Into<String>, err: bool) {
         let s = s.into();
         if err {
-            log::warn!("{s}");
+            // it names the person's files, so only when DALERIS_LOG asks for more
+            log::debug!("{s}");
         }
         self.toast = Some((s, Instant::now(), err));
 
@@ -2805,7 +2816,7 @@ impl App {
             }
             // no answer for long enough that the call has likely hung: asked again, as another worker takes over then
             Some(Slot::Pending) if self.icon_asked.get(key).is_some_and(|&(at, n)| n < 3 && self.ctx.input(|i| i.time) - at >= 15.0) => {
-                log::warn!("no answer from Windows for the icon {key} in 15 s; asking again");
+                log::warn!("no answer from Windows for the icon {} in 15 s; asking again", crate::logging::private(key));
                 self.ask(key, req());
                 None
             }
@@ -4069,6 +4080,16 @@ mod tests {
         assert_eq!(drop_plan(&[p(r"C:\Work\Plans")], &p(r"C:\Work\Plans\2026"), DropMode::Auto).map(|(op, _)| op), Err(NoDrop::IntoItself));
         let (_, kept) = drop_plan(&files, &p(r"C:\Work\Plans"), DropMode::Auto).unwrap();
         assert_eq!(kept, [p(r"C:\Work\a.txt")], "the folder dropped on itself stays where it is");
+    }
+
+    #[test]
+    fn an_old_settings_file_is_brought_up_to_date() {
+        let old = Settings::load_from(Some("explorer_look=1\nexplorer_mica=0\npin=/srv/work\n".into()));
+        assert!(old.explorer_colours && !old.explorer_mica, "its look is now the settings it stood for");
+        assert!(old.sections.iter().any(|s| s.id == "quick" && s.pins.contains(&PathBuf::from("/srv/work"))), "its pins are Quick access's");
+        let new = Settings::load_from(Some(format!("{SETTINGS_HEADER}version={}\nexplorer_look=1\npin=/srv/work\n", Settings::VERSION)));
+        assert_eq!(new.explorer_colours, Settings::defaults().explorer_colours, "lines from before mean nothing in a newer file");
+        assert!(!new.sections.iter().any(|s| s.pins.contains(&PathBuf::from("/srv/work"))));
     }
 
     #[test]
