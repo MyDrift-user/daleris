@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -24,9 +24,27 @@ pub enum DirSize {
     Done(u64),
 }
 
+/// How long after the list last asked a size is still wanted: a folder scrolled away, or left, isn't counted on.
+const WANTED_FOR: Duration = Duration::from_secs(10);
+
 struct Slot {
     size: DirSize,
     at: Instant,
+    /// when the list last asked for it
+    asked: Instant,
+    /// which request this is: a count that was forgotten and asked for again doesn't write over the new one
+    turn: u64,
+}
+
+impl Slot {
+    fn new(turn: u64) -> Slot {
+        let now = Instant::now();
+        Slot { size: DirSize::Queued, at: now, asked: now, turn }
+    }
+
+    fn wanted(&self) -> bool {
+        self.asked.elapsed() < WANTED_FOR
+    }
 }
 
 struct Inner {
@@ -38,6 +56,8 @@ struct Inner {
     net_wake: Condvar,
     /// set when any size changed, so the list can re-sort
     changed: AtomicBool,
+    /// the last `Slot::turn` given out
+    turns: AtomicU64,
     ctx: eframe::egui::Context,
 }
 
@@ -57,15 +77,7 @@ fn key(p: &Path) -> String {
 
 impl DirSizer {
     pub fn new(ctx: eframe::egui::Context) -> DirSizer {
-        let inner = Arc::new(Inner {
-            cache: Mutex::new(HashMap::new()),
-            queue: Mutex::new(Vec::new()),
-            wake: Condvar::new(),
-            net_queue: Mutex::new(Vec::new()),
-            net_wake: Condvar::new(),
-            changed: AtomicBool::new(false),
-            ctx,
-        });
+        let inner = Arc::new(Inner::new(ctx));
         for i in 0..4 {
             let inner = inner.clone();
             crate::bg::spawn(&format!("dirsize{i}"), move || worker(&inner, i == 3));
@@ -77,21 +89,19 @@ impl DirSizer {
     pub fn get(&self, dir: &Path) -> DirSize {
         let k = key(dir);
         {
-            let cache = self.inner.cache.lock().unwrap();
-            if let Some(s) = cache.get(&k) {
+            let mut cache = self.inner.cache.lock().unwrap();
+            if let Some(s) = cache.get_mut(&k) {
                 let stale = matches!(s.size, DirSize::Done(_)) && s.at.elapsed() > FRESH_FOR;
                 if !stale {
+                    s.asked = Instant::now();
                     return s.size;
                 }
             }
-        }
-        {
-            let mut cache = self.inner.cache.lock().unwrap();
             // every folder ever shown would stay otherwise: what would be counted again anyway goes
             if cache.len() >= KEEP {
                 cache.retain(|_, s| !(matches!(s.size, DirSize::Done(_)) && s.at.elapsed() > FRESH_FOR));
             }
-            cache.insert(k, Slot { size: DirSize::Queued, at: Instant::now() });
+            cache.insert(k, Slot::new(self.inner.turns.fetch_add(1, Ordering::Relaxed) + 1));
         }
         if is_network_path(dir) {
             self.inner.net_queue.lock().unwrap().push(dir.to_path_buf());
@@ -115,15 +125,13 @@ impl DirSizer {
     pub fn invalidate_under(&self, dir: &Path) {
         let k = key(dir);
         let sep = std::path::MAIN_SEPARATOR;
-        self.inner.cache.lock().unwrap().retain(|p, s| {
-            let inside = *p == k || p.starts_with(&format!("{k}{sep}")) || k.starts_with(&format!("{p}{sep}"));
-            !inside || !matches!(s.size, DirSize::Done(_))
-        });
+        // a count under way goes too: it stops, and the next look counts again from what's there now
+        self.inner.cache.lock().unwrap().retain(|p, _| !(*p == k || p.starts_with(&format!("{k}{sep}")) || k.starts_with(&format!("{p}{sep}"))));
     }
 
-    /// Forget everything.
+    /// Forget everything, counts under way too.
     pub fn clear(&self) {
-        self.inner.cache.lock().unwrap().retain(|_, s| !matches!(s.size, DirSize::Done(_)));
+        self.inner.cache.lock().unwrap().clear();
     }
 
     /// Remember that something changed (to be picked up later).
@@ -151,50 +159,130 @@ fn worker(inner: &Inner, net: bool) {
             }
             q.pop().unwrap() // newest first: what is on screen now
         };
-        let k = key(&dir);
-        // another worker may have taken it already
-        {
+        count(inner, dir, pace);
+    }
+}
+
+/// Counts one folder, unless that's no longer wanted. Stops as soon as nobody is asking for it any more, or it was
+/// forgotten, and then stores nothing: a total from before a copy would be wrong.
+fn count(inner: &Inner, dir: PathBuf, pace: Option<Duration>) {
+    let k = key(&dir);
+    let turn = {
+        let mut cache = inner.cache.lock().unwrap();
+        match cache.get_mut(&k) {
+            Some(s) if matches!(s.size, DirSize::Queued) && s.wanted() => {
+                s.size = DirSize::Counting(0);
+                s.turn
+            }
+            // scrolled past before its turn came: asked again if it comes back
+            Some(s) if matches!(s.size, DirSize::Queued) => {
+                cache.remove(&k);
+                return;
+            }
+            // another worker has it, or it was forgotten
+            _ => return,
+        }
+    };
+    // still this count's to write, and still wanted; gone from the cache otherwise, so it's asked for again
+    let ours = |cache: &mut HashMap<String, Slot>| match cache.get(&k) {
+        Some(s) if s.turn == turn && s.wanted() => true,
+        Some(s) if s.turn == turn => {
+            cache.remove(&k);
+            false
+        }
+        _ => false,
+    };
+    let mut bytes = 0u64;
+    let mut stack = vec![dir];
+    let mut last = Instant::now();
+    while let Some(d) = stack.pop() {
+        let listed = Instant::now();
+        for_each_raw(&d, |e| {
+            if e.attrs & A_DIR != 0 {
+                // never follow links/junctions: no loops, no double counting
+                if e.attrs & A_REPARSE == 0 {
+                    stack.push(d.join(e.os_name()));
+                }
+            } else {
+                bytes += e.size;
+            }
+        });
+        if let Some(pace) = pace {
+            std::thread::sleep(pace.saturating_sub(listed.elapsed()));
+        }
+        if last.elapsed() > Duration::from_millis(250) {
+            last = Instant::now();
             let mut cache = inner.cache.lock().unwrap();
-            match cache.get(&k).map(|s| s.size) {
-                Some(DirSize::Queued) => {
-                    cache.insert(k.clone(), Slot { size: DirSize::Counting(0), at: Instant::now() });
-                }
-                _ => continue,
+            if !ours(&mut cache) {
+                return;
             }
-        }
-        let mut bytes = 0u64;
-        let mut stack = vec![dir];
-        let mut last = Instant::now();
-        while let Some(d) = stack.pop() {
-            let listed = Instant::now();
-            for_each_raw(&d, |e| {
-                if e.attrs & A_DIR != 0 {
-                    // never follow links/junctions: no loops, no double counting
-                    if e.attrs & A_REPARSE == 0 {
-                        stack.push(d.join(e.name.as_ref()));
-                    }
-                } else {
-                    bytes += e.size;
-                }
-            });
-            if let Some(pace) = pace {
-                std::thread::sleep(pace.saturating_sub(listed.elapsed()));
+            if let Some(s) = cache.get_mut(&k) {
+                s.size = DirSize::Counting(bytes);
             }
-            if last.elapsed() > Duration::from_millis(250) {
-                last = Instant::now();
-                let mut cache = inner.cache.lock().unwrap();
-                match cache.get_mut(&k) {
-                    Some(s) => s.size = DirSize::Counting(bytes),
-                    None => break, // forgotten meanwhile: stop counting
-                }
-                drop(cache);
-                inner.ctx.request_repaint();
-            }
+            drop(cache);
+            inner.ctx.request_repaint();
         }
-        if let Some(s) = inner.cache.lock().unwrap().get_mut(&k) {
-            *s = Slot { size: DirSize::Done(bytes), at: Instant::now() };
+    }
+    {
+        let mut cache = inner.cache.lock().unwrap();
+        if cache.get(&k).is_none_or(|s| s.turn != turn) {
+            return;
         }
-        inner.changed.store(true, Ordering::Release);
-        inner.ctx.request_repaint();
+        if let Some(s) = cache.get_mut(&k) {
+            s.size = DirSize::Done(bytes);
+            s.at = Instant::now();
+        }
+    }
+    inner.changed.store(true, Ordering::Release);
+    inner.ctx.request_repaint();
+}
+
+impl Inner {
+    fn new(ctx: eframe::egui::Context) -> Inner {
+        Inner {
+            cache: Mutex::new(HashMap::new()),
+            queue: Mutex::new(Vec::new()),
+            wake: Condvar::new(),
+            net_queue: Mutex::new(Vec::new()),
+            net_wake: Condvar::new(),
+            changed: AtomicBool::new(false),
+            turns: AtomicU64::new(0),
+            ctx,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("daleris-dirsize-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        std::fs::write(d.join("a"), "12345").unwrap();
+        std::fs::write(d.join("sub/b"), "123").unwrap();
+        d
+    }
+
+    #[test]
+    fn counts_what_is_wanted_and_stores_nothing_for_what_is_not() {
+        let d = folder("wanted");
+        let inner = Inner::new(eframe::egui::Context::default());
+        let k = key(&d);
+        inner.cache.lock().unwrap().insert(k.clone(), Slot::new(1));
+        count(&inner, d.clone(), None);
+        assert!(matches!(inner.cache.lock().unwrap().get(&k).map(|s| s.size), Some(DirSize::Done(8))));
+        // asked for long ago and not since: dropped without a count, so a look later asks again
+        let mut old = Slot::new(2);
+        old.asked = Instant::now() - WANTED_FOR - Duration::from_secs(1);
+        inner.cache.lock().unwrap().insert(k.clone(), old);
+        count(&inner, d.clone(), None);
+        assert!(inner.cache.lock().unwrap().get(&k).is_none());
+        // one another worker is counting is left to it
+        inner.cache.lock().unwrap().insert(k.clone(), Slot { size: DirSize::Counting(0), ..Slot::new(4) });
+        count(&inner, d.clone(), None);
+        assert!(matches!(inner.cache.lock().unwrap().get(&k).map(|s| s.size), Some(DirSize::Counting(0))));
+        let _ = std::fs::remove_dir_all(d);
     }
 }
