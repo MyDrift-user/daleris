@@ -216,7 +216,14 @@ impl IClassFactory_Impl for Factory_Impl {
         if lock.as_bool() {
             LIVE.fetch_add(1, Ordering::SeqCst);
         } else {
-            LIVE.fetch_sub(1, Ordering::SeqCst);
+            // an app that unlocks more often than it locked doesn't get to wrap this round and keep the DLL for good
+            let mut n = LIVE.load(Ordering::SeqCst);
+            while n > 0 {
+                match LIVE.compare_exchange(n, n - 1, Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => break,
+                    Err(now) => n = now,
+                }
+            }
         }
         Ok(())
     }
