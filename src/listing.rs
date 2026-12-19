@@ -176,7 +176,10 @@ pub fn compare(x: &SortRow, y: &SortRow, spec: SortSpec) -> Ordering {
         SortKey::Extension => x.ext.cmp(&y.ext),
         SortKey::Type => kind_rank(x).cmp(&kind_rank(y)).then_with(|| x.ext.cmp(&y.ext)),
     }
-    .then_with(|| natural_cmp(&x.lower, &y.lower));
+    .then_with(|| natural_cmp(&x.lower, &y.lower))
+    // names that still tie ("Readme" and "README" on Linux, "file1" and "file01") keep one order, or the unstable sort
+    // would swap them at every refresh
+    .then(x.index.cmp(&y.index));
     if spec.asc {
         o
     } else {
@@ -433,6 +436,16 @@ mod tests {
         assert_eq!(order(SortKey::Extension, true, true), [1, 4, 3, 2, 0, 5]);
         // type: documents, then pictures, then archives
         assert_eq!(order(SortKey::Type, true, true), [1, 4, 0, 3, 2, 5]);
+    }
+
+    #[test]
+    fn names_that_tie_keep_one_order() {
+        let rows = || vec![row(2, "README", false, 1, 1, 1), row(0, "file01", false, 1, 1, 1), row(1, "file1", false, 1, 1, 1), row(3, "Readme", false, 1, 1, 1)];
+        let spec = SortSpec { key: SortKey::Name, asc: true, dirs_first: false };
+        assert_eq!(sorted_indexes(rows(), spec), [0, 1, 2, 3]);
+        let mut backwards = rows();
+        backwards.reverse();
+        assert_eq!(sorted_indexes(backwards, spec), [0, 1, 2, 3]);
     }
 
     #[test]
