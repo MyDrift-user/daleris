@@ -601,13 +601,51 @@ fn filetime(t: SystemTime) -> u64 {
 
 /// Gives `from` a new name, never taking one that's in use: the system's rename would replace what has it without a
 /// word. A change of case only, on a drive that doesn't tell case apart, is the same item and goes ahead.
-/// ponytail: checked just before, so a file made in between can still be replaced; renameat2 with RENAME_NOREPLACE
-/// would close that on Linux.
+/// On Linux and macOS the system refuses a name in use itself, in the same step. Elsewhere, and on file systems that
+/// can't, the name is checked just before, so a file made in between could still be replaced.
 pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    match rename_exclusive(from, to) {
+        Some(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists && same_file(from, to, true) => return std::fs::rename(from, to),
+        Some(done) => return done,
+        None => {}
+    }
     if std::fs::symlink_metadata(to).is_ok() && !same_file(from, to, true) {
         return Err(std::io::ErrorKind::AlreadyExists.into());
     }
     std::fs::rename(from, to)
+}
+
+/// A rename the system itself refuses when `to` is taken; None when it can't do that here.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_exclusive(from: &Path, to: &Path) -> Option<std::io::Result<()>> {
+    use std::os::unix::ffi::OsStrExt;
+    let a = std::ffi::CString::new(from.as_os_str().as_bytes()).ok()?;
+    let b = std::ffi::CString::new(to.as_os_str().as_bytes()).ok()?;
+    #[cfg(target_os = "linux")]
+    let r = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) };
+    #[cfg(target_os = "macos")]
+    let r = {
+        // in libSystem since macOS 10.12
+        unsafe extern "C" {
+            fn renamex_np(from: *const libc::c_char, to: *const libc::c_char, flags: libc::c_uint) -> libc::c_int;
+        }
+        const RENAME_EXCL: libc::c_uint = 0x4;
+        unsafe { renamex_np(a.as_ptr(), b.as_ptr(), RENAME_EXCL) }
+    };
+    if r == 0 {
+        return Some(Ok(()));
+    }
+    let e = std::io::Error::last_os_error();
+    // an old kernel, or a file system that can't promise it: the check before the rename does
+    match e.raw_os_error() {
+        Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP) => None,
+        _ => Some(Err(e)),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn rename_exclusive(_from: &Path, _to: &Path) -> Option<std::io::Result<()>> {
+    None
 }
 
 /// Whether `a` and `b` are the same file on disk, whatever the paths say. With `link`, the links themselves are compared,
