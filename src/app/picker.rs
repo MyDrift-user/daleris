@@ -227,8 +227,8 @@ impl Picker {
                     self.error = Some(tr("Type a name to save as.").into());
                     return selected.iter().find(|p| kind_within(p, LOOK) == PathKind::Dir).cloned();
                 }
-                if typed.contains(['<', '>', '|', '?', '*']) {
-                    self.error = Some(tr("A file name can't hold < > | ? or *.").into());
+                if let Some(problem) = name_problem(&typed) {
+                    self.error = Some(problem);
                     return None;
                 }
                 let path = self.with_extension(dir.join(&typed));
@@ -1000,9 +1000,41 @@ impl App {
     }
 }
 
+/// What Windows' own dialog refuses in a name typed to save as, which may be a path: characters no file name can hold,
+/// a `:` that isn't a drive's, names Windows keeps for devices (with any extension), and a dot or space at the end.
+fn name_problem(typed: &str) -> Option<String> {
+    let drive = typed.len() >= 2 && typed.as_bytes()[0].is_ascii_alphabetic() && typed.as_bytes()[1] == b':';
+    let rest = if drive { &typed[2..] } else { typed };
+    if rest.contains(['<', '>', ':', '"', '|', '?', '*']) || rest.chars().any(|c| (c as u32) < 32) {
+        return Some(tr("A file name can't hold < > : \" | ? or *.").into());
+    }
+    for part in rest.split(['\\', '/']).filter(|p| !p.is_empty() && *p != "." && *p != "..") {
+        let stem = part.split('.').next().unwrap_or(part).trim_end().to_ascii_uppercase();
+        let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+            || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem[3..].chars().all(|c| c.is_ascii_digit()));
+        if device {
+            return Some(trf!("{name} is a name Windows keeps for itself.", name = part));
+        }
+        if part.ends_with(['.', ' ']) {
+            return Some(tr("A file name can't end with a dot or a space.").into());
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_windows_refuses_are_refused() {
+        for bad in ["a<b", "ab:c.txt", "C:\\a:b", "x\\y:z", "a\"b", "a|b", "a?", "*", "CON", "con.txt", "nul", "COM1", "lpt9.log", "Aux .txt", "name.", "name ", "dir.\\a.txt"] {
+            assert!(name_problem(bad).is_some(), "{bad}");
+        }
+        for good in ["a.txt", r"C:\Users\a\b.txt", r"..\b.txt", "console.txt", "COM.txt", "COM10", "a b.txt", r"sub\a.txt"] {
+            assert!(name_problem(good).is_none(), "{good}");
+        }
+    }
 
     #[test]
     fn several_names_go_both_ways() {
