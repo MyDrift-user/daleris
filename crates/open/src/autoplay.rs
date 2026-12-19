@@ -48,10 +48,12 @@ static OPENING: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::syn
 fn open_device(device: &PCWSTR) {
     let id = unsafe { device.to_string() }.unwrap_or_default();
     let name = daleris_integration::target::device_name(&id);
-    let t = std::thread::spawn(move || match name {
-        Some(name) => crate::open(&[name.into()], Feature::Folders),
-        // something named some other way: This PC, where it shows
-        None => crate::open(&["::{20D04FE0-3AEA-1069-A2D8-08002B30309D}".into()], Feature::Folders),
+    let t = std::thread::spawn(move || {
+        match name {
+            Some(name) => crate::open(&[name.into()], Feature::Folders),
+            // something named some other way: This PC, where it shows
+            None => crate::open(&["::{20D04FE0-3AEA-1069-A2D8-08002B30309D}".into()], Feature::Folders),
+        };
     });
     *OPENING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(t);
     DONE.store(true, Ordering::SeqCst);

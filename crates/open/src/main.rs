@@ -68,10 +68,18 @@ fn run(args: Vec<std::ffi::OsString>) {
         // COM adds `-Embedding` after it
         "--autoplay" => autoplay::serve(),
         "--ready-window" => start_ready_window(),
-        "--folder" => open(&args[1..], Feature::Folders),
-        "--win-e" => open(&[], Feature::WinE),
-        "--win-e-press" => open(&[], Feature::WinEHook),
-        _ => open(&args, Feature::Folders),
+        "--folder" => {
+            open(&args[1..], Feature::Folders);
+        }
+        "--win-e" => {
+            open(&[], Feature::WinE);
+        }
+        "--win-e-press" => {
+            open(&[], Feature::WinEHook);
+        }
+        _ => {
+            open(&args, Feature::Folders);
+        }
     }
 }
 
@@ -93,8 +101,9 @@ fn start_ready_window() {
     }
 }
 
+/// Gets the person to the folder. Says which way it went, for the Win + E log.
 #[cfg(windows)]
-fn open(args: &[std::ffi::OsString], feature: daleris_integration::Feature) {
+fn open(args: &[std::ffi::OsString], feature: daleris_integration::Feature) -> &'static str {
     use daleris_integration::explorer::{open_in_explorer, resolve, select_in_explorer};
     use daleris_integration::pipe::Request;
     use daleris_integration::reg::{self, policy_fixed, Hive};
@@ -120,25 +129,29 @@ fn open(args: &[std::ffi::OsString], feature: daleris_integration::Feature) {
         hive.restore_all();
         reg::remove_support_files(&hive, true);
         to_explorer(&target);
-        return;
+        return "Daleris is gone: put Explorer back"; // i18n-ignore: log line
     };
     // an administrator turned this off since Daleris last ran
     if policy_fixed(feature) == Some(false) {
         hive.remove(feature);
         to_explorer(&target);
-        return;
+        return "turned off by policy: opened File Explorer"; // i18n-ignore: log line
     }
+    let route = std::cell::Cell::new("started a new window"); // i18n-ignore: log line
     let launch = |request: &Request| {
         // Daleris itself decides whether starting it again opens a window or a tab, by a setting of its own
         let show = matches!(request, Request::Show);
         if !show && hive.flag(Feature::SingleWindow) && daleris_integration::pipe::send(request) {
+            route.set("handed to the running window"); // i18n-ignore: log line
             return true;
         }
         // the window kept ready shows at once, where starting one takes Windows a third of a second or more
         if ready_window_wanted(&hive) {
             if daleris_integration::pipe::send_to_ready(request) {
+                route.set("handed to the window kept ready"); // i18n-ignore: log line
                 return true;
             }
+            route.set("no window was ready: started a new one"); // i18n-ignore: log line
             // none was waiting, as after it was ended in Task Manager: this time Daleris starts, and the next time one waits
             if let Ok(me) = std::env::current_exe() {
                 let _ = std::process::Command::new(me).arg("--ready-window").spawn();
@@ -160,7 +173,8 @@ fn open(args: &[std::ffi::OsString], feature: daleris_integration::Feature) {
                 c.arg("--select").arg(p);
             }
         }
-        // the new window may take the front, as this process was allowed to
+        // the new window may take the front, as this process is allowed to
+        daleris_integration::front::claim_input();
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(windows::Win32::UI::WindowsAndMessaging::ASFW_ANY);
         }
@@ -188,9 +202,15 @@ fn open(args: &[std::ffi::OsString], feature: daleris_integration::Feature) {
         Target::Shell(name) => match resolve(name) {
             Some(dir) => launch(&Request::Open(dir.into_os_string())),
             // the Recycle Bin, Control Panel and so on: only Explorer can show those
-            None => to_explorer(&target),
+            None => {
+                route.set("opened File Explorer for a place only it shows"); // i18n-ignore: log line
+                to_explorer(&target)
+            }
         },
-        Target::Missing(_) => to_explorer(&target),
+        Target::Missing(_) => {
+            route.set("opened File Explorer for a place that isn't there"); // i18n-ignore: log line
+            to_explorer(&target)
+        }
     };
     // Whatever went wrong, someone clicked a folder and should get one.
     if !opened {
@@ -202,5 +222,7 @@ fn open(args: &[std::ffi::OsString], feature: daleris_integration::Feature) {
                 open_in_explorer(None);
             }
         }
+        return "Daleris didn't start: opened File Explorer"; // i18n-ignore: log line
     }
+    route.get()
 }

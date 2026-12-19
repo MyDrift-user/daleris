@@ -241,6 +241,7 @@ pub fn serve_requests(ctx: eframe::egui::Context, running: Arc<AtomicBool>) -> O
                 let _ = tx.send(request);
                 focus_this_window();
                 ctx.request_repaint();
+                true
             },
         );
     });
@@ -258,10 +259,8 @@ fn focus_this_window() {
         let mut owner = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut owner));
         if owner == GetCurrentProcessId() && IsWindowVisible(hwnd).as_bool() {
-            if IsIconic(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_RESTORE);
-            }
-            let _ = SetForegroundWindow(hwnd);
+            let how = daleris_integration::front::bring_to_front(hwnd.0 as isize);
+            log::debug!("asked to the front by another launch: {how:?}");
             return false.into();
         }
         true.into()
@@ -317,6 +316,7 @@ pub fn serve_window_requests(ctx: eframe::egui::Context) -> Option<Receiver<Requ
                 let _ = tx.send(request);
                 focus_this_window();
                 ctx.request_repaint();
+                true
             },
         );
     });

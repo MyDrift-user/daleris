@@ -12,6 +12,8 @@ pub mod target;
 #[cfg(windows)]
 pub mod explorer;
 #[cfg(windows)]
+pub mod front;
+#[cfg(windows)]
 pub mod hookctl;
 #[cfg(windows)]
 pub mod pipe;
