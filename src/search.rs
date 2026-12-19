@@ -32,6 +32,8 @@ pub struct Data {
     pub names: String,
     pub lower: String,
     pub items: Vec<Item>,
+    /// the few names that aren't valid Unicode, as the disk has them: `names` holds them with stand-ins
+    pub raw: std::collections::HashMap<u32, std::ffi::OsString>,
 }
 
 impl Data {
@@ -65,7 +67,10 @@ impl Data {
         }
         let mut p = PathBuf::new();
         for &c in chain.iter().rev() {
-            p.push(self.name(c));
+            match self.raw.get(&c) {
+                Some(os) => p.push(os),
+                None => p.push(self.name(c)),
+            }
         }
         p
     }
@@ -173,23 +178,25 @@ impl Index {
         for (queue, lanes) in pools {
             let shared = Arc::new((Mutex::new((queue, 0usize)), Condvar::new()));
             for _ in 0..lanes.threads.max(1) {
-                let idx = idx.clone();
-                let shared = shared.clone();
-                let finished = finished.clone();
-                let ctx = ctx.clone();
-                std::thread::Builder::new()
-                    .name(format!("crawl{n}"))
-                    .spawn(move || {
-                        // low disk priority: whatever else reads the disk goes first
-                        crate::fsx::background_io();
-                        crawl_worker(&idx, &shared, lanes.pace);
-                        if finished.fetch_add(1, Ordering::AcqRel) + 1 == threads {
-                            *idx.took.lock().unwrap() = Some(idx.started.elapsed());
-                            idx.done.store(true, Ordering::Release);
-                            ctx.request_repaint();
-                        }
-                    })
-                    .ok();
+                let (idx2, shared, finished2, ctx2) = (idx.clone(), shared.clone(), finished.clone(), ctx.clone());
+                // the last thread to stop says the index is done
+                let finish = move |idx: &Index, finished: &AtomicUsize, ctx: &eframe::egui::Context| {
+                    if finished.fetch_add(1, Ordering::AcqRel) + 1 == threads {
+                        *idx.took.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(idx.started.elapsed());
+                        idx.done.store(true, Ordering::Release);
+                        ctx.request_repaint();
+                    }
+                };
+                let started = std::thread::Builder::new().name(format!("crawl{n}")).spawn(move || {
+                    // low disk priority: whatever else reads the disk goes first
+                    crate::fsx::background_io();
+                    crawl_worker(&idx2, &shared, lanes.pace);
+                    finish(&idx2, &finished2, &ctx2);
+                });
+                // a thread the system wouldn't give still counts as stopped, or the index is never done
+                if started.is_err() {
+                    finish(&idx, &finished, &ctx);
+                }
                 n += 1;
             }
         }
@@ -209,6 +216,8 @@ type Shared = Arc<(Mutex<(Vec<(u32, PathBuf)>, usize)>, Condvar)>;
 fn crawl_worker(idx: &Index, shared: &Shared, pace: Option<Duration>) {
     struct Raw {
         name: String,
+        /// the name as the disk has it, when `name` can't say it exactly
+        os: Option<std::ffi::OsString>,
         attrs: u32,
         size: u64,
         mtime: u64,
@@ -217,7 +226,7 @@ fn crawl_worker(idx: &Index, shared: &Shared, pace: Option<Duration>) {
     loop {
         let job = {
             let (lock, cv) = &**shared;
-            let mut g = lock.lock().unwrap();
+            let mut g = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             loop {
                 if idx.cancel.load(Ordering::Relaxed) {
                     g.0.clear();
@@ -230,35 +239,49 @@ fn crawl_worker(idx: &Index, shared: &Shared, pace: Option<Duration>) {
                     cv.notify_all();
                     break None;
                 }
-                g = cv.wait(g).unwrap();
+                g = cv.wait(g).unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         };
         let Some((dir_idx, path)) = job else { return };
         local.clear();
         let listed = Instant::now();
-        for_each_raw(&path, |d| {
-            local.push(Raw { name: d.name.into_owned(), attrs: d.attrs, size: d.size, mtime: d.mtime });
-        });
+        // a folder whose listing panics is left out; the folder is still marked done below, or the other threads
+        // would wait for it forever
+        let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            #[cfg(test)]
+            if path.file_name().is_some_and(|n| n == "daleris-panic-here") {
+                panic!("a test of a listing that panics"); // i18n-ignore: a test's own panic
+            }
+            for_each_raw(&path, |d| {
+                local.push(Raw { name: d.name.into_owned(), os: d.raw, attrs: d.attrs, size: d.size, mtime: d.mtime });
+            });
+            // what search never finds stays out of the index, and a folder it skips isn't crawled
+            local.retain(|r| !idx.skip.skips(&path, &r.name, r.attrs));
+        }));
+        if read.is_err() {
+            local.clear();
+        }
         if let Some(pace) = pace {
             std::thread::sleep(pace.saturating_sub(listed.elapsed()));
         }
         idx.dirs.fetch_add(1, Ordering::Relaxed);
-        // what search never finds stays out of the index, and a folder it skips isn't crawled
-        local.retain(|r| !idx.skip.skips(&path, &r.name, r.attrs));
         let mut subdirs = Vec::new();
         if !local.is_empty() {
             let mut d = idx.data.write().unwrap();
             for r in &local {
                 let i = d.push(&r.name, dir_idx, r.attrs, r.size, r.mtime);
+                if let Some(os) = &r.os {
+                    d.raw.insert(i, os.clone());
+                }
                 // don't follow junctions/symlinks (loops, duplicate trees)
                 if r.attrs & A_DIR != 0 && r.attrs & A_REPARSE == 0 {
-                    subdirs.push((i, path.join(&r.name)));
+                    subdirs.push((i, path.join(r.os.as_deref().unwrap_or(std::ffi::OsStr::new(&r.name)))));
                 }
             }
             idx.len.store(d.items.len(), Ordering::Release);
         }
         let (lock, cv) = &**shared;
-        let mut g = lock.lock().unwrap();
+        let mut g = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         g.0.extend(subdirs);
         g.1 -= 1;
         cv.notify_all();
@@ -963,6 +986,51 @@ mod skip_tests {
         assert!(started.elapsed() >= Duration::from_millis(450), "took {:?}", started.elapsed());
         assert_eq!(idx.count(), 10);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_listing_that_panics_holds_up_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("daleris-panic-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("daleris-panic-here")).unwrap();
+        std::fs::create_dir_all(dir.join("fine")).unwrap();
+        std::fs::write(dir.join("fine/found.txt"), "x").unwrap();
+        let idx = Index::build(vec![dir.clone()], vec![Lanes { threads: 2, pace: None }], Skip::default(), eframe::egui::Context::default());
+        let start = Instant::now();
+        while !idx.is_done() && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(idx.is_done(), "the crawl finishes");
+        let data = idx.data.read().unwrap();
+        assert!((0..data.items.len() as u32).any(|i| data.name(i) == "found.txt"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_isnt_unicode_is_found_and_reached() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::env::temp_dir().join(format!("daleris-bytes-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let odd = dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+        std::fs::create_dir_all(&odd).unwrap();
+        std::fs::write(odd.join("inside.txt"), "x").unwrap();
+        let idx = Index::build(vec![dir.clone()], vec![Lanes::ONE], Skip::default(), eframe::egui::Context::default());
+        let start = Instant::now();
+        while !idx.is_done() && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let data = idx.data.read().unwrap();
+        let inside = (0..data.items.len() as u32).find(|&i| data.name(i) == "inside.txt").expect("crawled by its real name");
+        assert!(data.full_path(inside).is_file(), "and the path found leads to it");
+        drop(data);
+        // the folder list keeps it too
+        let mut listed = Vec::new();
+        crate::fsx::list_dir(&dir, &AtomicBool::new(false), |b| listed.extend(b)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "caf\u{fffd}");
+        assert_eq!(dir.join(listed[0].os_name()), odd);
     }
 
     #[test]

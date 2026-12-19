@@ -81,8 +81,16 @@ impl App {
     /// The width that shows every entry of column `id` in full (double-click on its right edge).
     fn fit_width(&self, ui: &Ui, t: &Tab, id: &str) -> f32 {
         let n = self.row_count(t);
-        // long lists: measure a large sample (the longest names are found by length first)
-        let rows = self.rows(t, 0..n.min(if t.searching() { 5000 } else { 200_000 }));
+        // long lists: an even sample across all of it, as building every row of a huge folder holds up the window
+        // (the longest names are found by length first)
+        const SAMPLE: usize = 5000;
+        let mut rows = if n <= SAMPLE { self.rows(t, 0..n) } else { (0..SAMPLE).flat_map(|k| self.rows(t, k * n / SAMPLE..k * n / SAMPLE + 1)).collect() };
+        // and in a folder the longest names too, found without building rows
+        if !t.searching() && n > SAMPLE {
+            let mut longest: Vec<usize> = (0..n).collect();
+            longest.select_nth_unstable_by_key(300, |&i| std::cmp::Reverse(t.view.get(i).and_then(|&e| t.entries.get(e as usize)).map_or(0, |e| e.name.len())));
+            rows.extend(longest[..300].iter().flat_map(|&i| self.rows(t, i..i + 1)));
+        }
         let widest = |mut texts: Vec<String>, size: f32| -> f32 {
             texts.sort_by_key(|s| std::cmp::Reverse(s.chars().count()));
             texts.truncate(300);

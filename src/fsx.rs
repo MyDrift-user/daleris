@@ -26,11 +26,13 @@ pub fn long_path(p: &Path) -> Vec<u16> {
     if s.len() < 240 || s.starts_with(r"\\?\") {
         return wide(p.as_os_str());
     }
-    if let Some(rest) = s.strip_prefix(r"\\") {
-        wide(format!(r"\\?\UNC\{rest}"))
-    } else {
-        wide(format!(r"\\?\{s}"))
-    }
+    // built from the path itself, not the text above, so a name that isn't valid Unicode stays as it is
+    use std::os::windows::ffi::OsStrExt;
+    let raw: Vec<u16> = p.as_os_str().encode_wide().collect();
+    let (prefix, rest) = if s.starts_with(r"\\") { (r"\\?\UNC\", &raw[2..]) } else { (r"\\?\", &raw[..]) };
+    // the long form takes the path as written, so a `/` would be part of a name
+    let rest = rest.iter().map(|&c| if c == b'/' as u16 { b'\\' as u16 } else { c });
+    prefix.encode_utf16().chain(rest).chain(std::iter::once(0)).collect()
 }
 
 pub fn ft(f: FILETIME) -> u64 {
@@ -213,6 +215,7 @@ fn entry_from(d: &WIN32_FIND_DATAW) -> Option<Entry> {
     if name == "." || name == ".." {
         return None;
     }
+    let raw = raw_name(&d.cFileName);
     let attrs = d.dwFileAttributes;
     let is_dir = attrs & A_DIR != 0;
     Some(Entry {
@@ -225,7 +228,15 @@ fn entry_from(d: &WIN32_FIND_DATAW) -> Option<Entry> {
         ctime: ft(d.ftCreationTime),
         atime: ft(d.ftLastAccessTime),
         attrs,
+        raw,
     })
+}
+
+/// A name that isn't valid UTF-16, with half a surrogate pair in it, as it is: shown with a stand-in, found by this.
+fn raw_name(buf: &[u16]) -> Option<Box<std::ffi::OsStr>> {
+    use std::os::windows::ffi::OsStringExt;
+    let w = &buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())];
+    String::from_utf16(w).is_err().then(|| std::ffi::OsString::from_wide(w).into_boxed_os_str())
 }
 
 /// Fast directory scan for the search crawler and size counter.
@@ -263,6 +274,7 @@ pub fn for_each_raw(path: &Path, mut f: impl FnMut(RawEntry)) -> bool {
                 attrs: data.dwFileAttributes,
                 size: ((data.nFileSizeHigh as u64) << 32) | data.nFileSizeLow as u64,
                 mtime: ft(data.ftLastWriteTime),
+                raw: raw_name(&n[..end]).map(Into::into),
             });
         }
         if unsafe { FindNextFileW(handle, &mut data) }.is_err() {
@@ -294,6 +306,7 @@ pub fn stat(path: &Path) -> Option<Entry> {
         ctime: ft(data.ftCreationTime),
         atime: ft(data.ftLastAccessTime),
         attrs: data.dwFileAttributes,
+        raw: path.file_name().filter(|n| n.to_str().is_none()).map(Into::into),
     })
 }
 
@@ -327,6 +340,7 @@ fn list_shares(server: &str) -> Result<Vec<Entry>, FolderError> {
                 ctime: 0,
                 atime: 0,
                 attrs: A_DIR,
+                raw: None,
             });
         }
         windows::Win32::NetworkManagement::NetManagement::NetApiBufferFree(Some(buf as *const _));

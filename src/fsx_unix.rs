@@ -64,9 +64,12 @@ fn is_virtual_tree(parent: &Path, name: &str) -> bool {
         || (p == b"/System" && name == "Volumes") // i18n-ignore: a folder name on disk
 }
 
-fn entry_of(parent: &Path, name: String, lmd: std::fs::Metadata) -> Entry {
+fn entry_of(parent: &Path, os: &std::ffi::OsStr, lmd: std::fs::Metadata) -> Entry {
+    let name = os.to_string_lossy().into_owned();
+    // a name that isn't valid UTF-8 is shown with stand-ins, and kept as it is to be found again
+    let raw = (os.to_str().is_none()).then(|| os.into());
     let link = lmd.file_type().is_symlink();
-    let md = if link { std::fs::metadata(parent.join(&name)).unwrap_or(lmd) } else { lmd };
+    let md = if link { std::fs::metadata(parent.join(os)).unwrap_or(lmd) } else { lmd };
     let is_dir = md.is_dir();
     let mtime = unix_secs_to_filetime(md.mtime(), md.mtime_nsec() as u32);
     Entry {
@@ -79,6 +82,7 @@ fn entry_of(parent: &Path, name: String, lmd: std::fs::Metadata) -> Entry {
         ctime: sys_ft(md.created()).unwrap_or(mtime),
         atime: unix_secs_to_filetime(md.atime(), md.atime_nsec() as u32),
         name,
+        raw,
     }
 }
 
@@ -105,9 +109,8 @@ pub fn list_dir(path: &Path, cancel: &AtomicBool, mut emit: impl FnMut(Vec<Entry
     let mut batch = Vec::with_capacity(256);
     let mut first = true;
     for de in rd.flatten() {
-        let name = de.file_name().to_string_lossy().to_string();
         let Ok(lmd) = de.metadata() else { continue };
-        batch.push(entry_of(path, name, lmd));
+        batch.push(entry_of(path, &de.file_name(), lmd));
         if (first && batch.len() >= 256) || batch.len() >= 4096 {
             emit(std::mem::replace(&mut batch, Vec::with_capacity(4096)));
             first = false;
@@ -125,17 +128,25 @@ pub fn list_dir(path: &Path, cancel: &AtomicBool, mut emit: impl FnMut(Vec<Entry
 /// Fast directory scan for the search crawler and size counter (does not follow links).
 pub fn for_each_raw(path: &Path, mut f: impl FnMut(RawEntry)) -> bool {
     let Ok(rd) = std::fs::read_dir(path) else { return false };
+    let dev = std::fs::metadata(path).map(|m| m.dev()).ok();
     for de in rd.flatten() {
         let Ok(md) = de.metadata() else { continue };
-        let name = de.file_name();
-        let name = name.to_string_lossy();
+        let os = de.file_name();
+        let name = os.to_string_lossy();
         let link = md.file_type().is_symlink();
         let is_dir = md.is_dir();
+        let mut attrs = attrs_for(path, &name, &md, link, is_dir);
+        // a share mounted inside a local folder is never crawled as part of it, as Windows never follows a folder
+        // mounted in another: it would be read at a local disk's pace
+        if is_dir && dev.is_some_and(|d| d != md.dev()) && is_network_path(&path.join(&os)) {
+            attrs |= A_REPARSE;
+        }
         f(RawEntry {
-            attrs: attrs_for(path, &name, &md, link, is_dir),
+            attrs,
             size: if is_dir { 0 } else { md.len() },
             mtime: unix_secs_to_filetime(md.mtime(), md.mtime_nsec() as u32),
             name: name.to_string().into(),
+            raw: os.to_str().is_none().then(|| os.clone()),
         });
     }
     true
@@ -144,8 +155,7 @@ pub fn for_each_raw(path: &Path, mut f: impl FnMut(RawEntry)) -> bool {
 pub fn stat(path: &Path) -> Option<Entry> {
     let lmd = std::fs::symlink_metadata(path).ok()?;
     let parent = path.parent().unwrap_or(Path::new("/"));
-    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string_lossy().to_string());
-    let mut e = entry_of(parent, name, lmd);
+    let mut e = entry_of(parent, path.file_name().unwrap_or(path.as_os_str()), lmd);
     e.attrs &= !A_SYSTEM;
     Some(e)
 }

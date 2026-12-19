@@ -408,6 +408,19 @@ enum NoDrop {
     Cant(fsx::NoWrite),
 }
 
+/// Whether `item` and the folder `dest` are on one drive (Linux and macOS), so a move there is a rename. A share is
+/// told by the network drive list, as a look could wait on a server; one that can't be looked at counts as another
+/// drive, so a drop there copies and the original stays.
+#[cfg(not(windows))]
+fn same_device(item: &Path, dest: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fsx::network_root_of(item), fsx::network_root_of(dest)) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => matches!((std::fs::symlink_metadata(item), std::fs::metadata(dest)), (Ok(a), Ok(b)) if a.dev() == b.dev()),
+        _ => false,
+    }
+}
+
 /// What dropping `srcs` on `dest` does, and to which of them.
 fn drop_plan(srcs: &[PathBuf], dest: &Path, mode: DropMode) -> Result<(Op, Vec<PathBuf>), NoDrop> {
     let srcs: Vec<PathBuf> = srcs.iter().filter(|s| !fsx::same_path(s, dest) && !fsx::is_under(dest, s)).cloned().collect();
@@ -415,7 +428,15 @@ fn drop_plan(srcs: &[PathBuf], dest: &Path, mode: DropMode) -> Result<(Op, Vec<P
         return Err(NoDrop::IntoItself);
     }
     // across drives a plain drop copies, like Explorer
-    let same_drive = srcs.iter().all(|s| s.components().next() == dest.components().next());
+    // c: and C:, \\server and \\SERVER are one drive
+    #[cfg(windows)]
+    let same_drive = {
+        let drive = |p: &Path| p.components().next().map(|c| c.as_os_str().to_string_lossy().to_lowercase());
+        srcs.iter().all(|s| drive(s) == drive(dest))
+    };
+    // every path starts at /, so the first item and the folder are asked which drive they're on
+    #[cfg(not(windows))]
+    let same_drive = same_device(&srcs[0], dest);
     let op = match mode {
         DropMode::Copy => Op::Copy,
         DropMode::Move => Op::Move,
@@ -2632,7 +2653,7 @@ impl App {
                 lower: e.lower.clone(),
                 ext: e.ext.clone(),
                 // folders count with their total size, when known
-                size: if e.is_dir && by_size { self.sizer.known(&base.join(&e.name)).unwrap_or(0) } else { e.size },
+                size: if e.is_dir && by_size { self.sizer.known(&base.join(e.os_name())).unwrap_or(0) } else { e.size },
                 mtime: e.mtime,
                 ctime: e.ctime,
             })
@@ -2667,7 +2688,7 @@ impl App {
                     size += e.size;
                 } else if self.settings.folder_sizes {
                     // selected folders add their total size once it's known
-                    size += self.sizer.known(&base.join(&e.name)).unwrap_or(0);
+                    size += self.sizer.known(&base.join(e.os_name())).unwrap_or(0);
                 }
             }
         }
@@ -2722,7 +2743,7 @@ impl App {
                             mtime: e.mtime,
                             ctime: e.ctime,
                             attrs: e.attrs,
-                            path: base.join(&e.name),
+                            path: base.join(e.os_name()),
                             folder: None,
                         }
                     })
@@ -2737,7 +2758,7 @@ impl App {
             v.sort();
             v
         } else if let Some(d) = t.dir() {
-            t.view.iter().map(|&i| &t.entries[i as usize]).filter(|e| t.sel.contains(&e.name)).map(|e| d.join(&e.name)).collect()
+            t.view.iter().map(|&i| &t.entries[i as usize]).filter(|e| t.sel.contains(&e.name)).map(|e| d.join(e.os_name())).collect()
         } else {
             Vec::new()
         }
@@ -3868,6 +3889,30 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_drop_on_another_drive_copies() {
+        let d = std::env::temp_dir().join(format!("daleris-drop-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("to")).unwrap();
+        std::fs::write(d.join("a.txt"), "a").unwrap();
+        let plan = |dest: &Path| drop_plan(&[d.join("a.txt")], dest, DropMode::Auto).map(|(op, _)| op);
+        assert!(matches!(plan(&d.join("to")), Ok(Op::Move)), "a move on the same drive");
+        // /proc is a drive of its own wherever this runs
+        assert!(matches!(plan(Path::new("/proc")), Ok(Op::Copy)));
+        assert!(matches!(plan(&d.join("missing")), Ok(Op::Copy)), "a folder that can't be looked at counts as another drive");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_letter_is_one_drive_whatever_its_case() {
+        let plan = drop_plan(&[PathBuf::from(r"c:\Work\a.txt")], Path::new(r"C:\Other"), DropMode::Auto);
+        assert!(matches!(plan, Ok((Op::Move, _))), "a move on the same drive");
+        let plan = drop_plan(&[PathBuf::from(r"\\SERVER\share\a.txt")], Path::new(r"\\server\share\b"), DropMode::Auto);
+        assert!(matches!(plan, Ok((Op::Move, _))));
+        assert!(matches!(drop_plan(&[PathBuf::from(r"C:\a.txt")], Path::new(r"D:\"), DropMode::Auto), Ok((Op::Copy, _))));
+    }
 
     #[test]
     fn a_failed_windows_icon_is_asked_for_again_for_minutes() {

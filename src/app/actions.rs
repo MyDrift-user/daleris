@@ -520,7 +520,8 @@ impl App {
         }
         let dest = r.path.with_file_name(&new);
         let (from, to) = (r.path.clone(), dest);
-        match bg::within(&from.clone(), DISK_WAIT, move || std::fs::rename(&from, &to)) {
+        // never over something else of that name, which the system's rename would replace without a word
+        match bg::within(&from.clone(), DISK_WAIT, move || crate::fileops::rename_no_replace(&from, &to)) {
             Some(Ok(())) if !t.searching() => {
                 t.sel.clear();
                 t.sel.insert(new.clone());
@@ -528,6 +529,11 @@ impl App {
                 self.start_load(t, true);
             }
             Some(Ok(())) => {}
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                // by the list, as a look at the disk could wait on a server
+                let taken = if t.entries.iter().any(|e| e.is_dir && e.name.eq_ignore_ascii_case(&new)) { tr("There's already a folder with this name") } else { tr("There's already a file with this name") };
+                self.toast(trf!("Rename failed: {error}", error = taken), true);
+            }
             Some(Err(e)) => self.toast(trf!("Rename failed: {error}", error = e), true),
             None => self.toast(tr("The server isn't answering yet. The new name will show if it gets there."), true),
         }
@@ -601,11 +607,14 @@ impl App {
         let shortcut = matches!(how, Some(How::Shortcut));
         let target = p.clone();
         let done = bg::within(dir, DISK_WAIT, move || {
+            use std::io::Write;
+            // the list can be behind the disk: a file of that name made meanwhile is never written over
+            let fresh = || std::fs::OpenOptions::new().write(true).create_new(true).open(&target);
             let made = match how {
                 None => std::fs::create_dir(&target),
-                Some(How::Bytes(b)) => std::fs::write(&target, b),
-                Some(How::CopyOf(f)) => std::fs::copy(f, &target).map(|_| ()),
-                Some(_) => std::fs::write(&target, b""),
+                Some(How::Bytes(b)) => fresh().and_then(|mut f| f.write_all(&b)),
+                Some(How::CopyOf(f)) => std::fs::File::open(f).and_then(|mut from| std::io::copy(&mut from, &mut fresh()?).map(|_| ())),
+                Some(_) => fresh().map(|_| ()),
             };
             made.map(|()| fsx::stat(&target))
         });

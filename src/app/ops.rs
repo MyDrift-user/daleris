@@ -412,16 +412,17 @@ impl App {
     pub(super) fn transit(&self, t: &Tab, path: &Path) -> Option<Transit> {
         for j in &self.ops {
             let hand = j.hand();
-            let p = j.progress();
-            let secs = p.started.elapsed().as_secs_f64();
-            let speed = (secs > 1.0 && p.bytes_done > 0).then(|| (p.bytes_done as f64 / secs) as u64);
+            // this runs for every row drawn, so not the whole progress with its list of what failed
+            let (started, bytes_done) = (j.started(), j.bytes_done());
+            let secs = started.elapsed().as_secs_f64();
+            let speed = (secs > 1.0 && bytes_done > 0).then(|| (bytes_done as f64 / secs) as u64);
             // what's known when it's the item being worked on
             let info = |h: Option<&crate::fileops::Hand>| Info {
                 done: h.map(|h| h.done),
                 total: h.map(|h| h.total),
                 speed,
                 left: h.zip(speed).filter(|(_, s)| *s > 0).map(|(h, s)| Duration::from_secs_f64((h.total - h.done) as f64 / s as f64)),
-                since: Some(p.started.elapsed()),
+                since: Some(started.elapsed()),
                 heard: None,
                 place: h.filter(|h| h.count > 1).map(|h| (h.index + 1, h.count)),
             };
@@ -429,7 +430,7 @@ impl App {
                 let there = h.src.parent().map(Path::to_path_buf);
                 return Some(Transit { way: Way::Arriving, kind: j.kind, frac: Some(h.frac()), who: None, there, info: info(Some(h)) });
             }
-            if j.sources.iter().any(|s| fsx::same_path(s, path)) {
+            if j.is_source(path) {
                 let mine = hand.as_ref().filter(|h| fsx::same_path(&h.src, path));
                 let way = if j.kind == Kind::Copy { Way::Source } else { Way::Leaving };
                 return Some(Transit { way, kind: j.kind, frac: mine.map(|h| h.frac()), who: None, there: j.dest.clone(), info: info(mine) });
