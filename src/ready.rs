@@ -25,6 +25,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// The pipe, taken in `main` before the window is made, so a second copy started meanwhile stops at once.
 static SERVER: Mutex<Option<Server>> = Mutex::new(None);
 
+/// `--front`: the launcher started this window for someone waiting for it. See `App::ready_window`.
+pub static FRONT_ON_START: AtomicBool = AtomicBool::new(false);
+
 /// Still out of sight. Read by the thread that ends the process when Daleris is uninstalled or the switch goes off.
 static WAITING: AtomicBool = AtomicBool::new(false);
 
@@ -38,6 +41,10 @@ const TAKEN: u8 = 2;
 const GIVEN_UP: u8 = 3;
 /// How long the window may take to pick a request up. Under the launcher's own wait for the answer.
 const TAKE_WITHIN: Duration = Duration::from_millis(1000);
+/// How long after the request the window is out of its cloak, drawn or not.
+const SHOW_WITHIN: Duration = Duration::from_millis(300);
+/// Out of the cloak, by the window's thread or the pipe's, whichever came first.
+static REVEALED: AtomicBool = AtomicBool::new(false);
 /// Held while waiting, so `hookctl::READY` can tell; let go when shown.
 static RUNNING: Mutex<Option<isize>> = Mutex::new(None);
 
@@ -115,7 +122,12 @@ impl Ready {
                 || done.load(std::sync::atomic::Ordering::SeqCst),
                 |request| {
                     let asked = Instant::now();
-                    log::info!("the window kept ready is asked for {request:?}");
+                    let what = match &request {
+                        Request::Show => "a window".to_string(), // i18n-ignore: log text
+                        Request::ThisPc => "This PC".to_string(), // i18n-ignore: log text
+                        Request::Open(p) | Request::Select(p) => crate::logging::private(p),
+                    };
+                    log::info!("the window kept ready is asked for {what}");
                     done.store(true, std::sync::atomic::Ordering::SeqCst);
                     // To the front at once, still cloaked, while the launcher's right to hand that on is fresh: it
                     // lapses with the next key let go, and drawing the place first takes a frame or two.
@@ -126,6 +138,17 @@ impl Ready {
                     ctx.request_repaint();
                     while asked.elapsed() < TAKE_WITHIN {
                         if HANDOVER.load(Ordering::SeqCst) == TAKEN {
+                            // The window comes out of its cloak at its next frame, which Windows sometimes holds
+                            // back for seconds while it's cloaked. Out of it from here then, a frame late at worst.
+                            std::thread::spawn(move || {
+                                std::thread::sleep(SHOW_WITHIN.saturating_sub(asked.elapsed()));
+                                if !REVEALED.load(Ordering::SeqCst) {
+                                    let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+                                    WAITING.store(false, Ordering::SeqCst);
+                                    log::warn!("the window kept ready didn't draw within {} ms: shown from the pipe's thread", SHOW_WITHIN.as_millis());
+                                    show(hwnd, Some(asked));
+                                }
+                            });
                             return true;
                         }
                         std::thread::sleep(Duration::from_millis(5));
@@ -208,6 +231,14 @@ fn taskbar(hwnd: isize, show: bool) -> bool {
 /// Out of the cloak, into the taskbar and in front: Win + E's window.
 pub fn reveal(hwnd: isize, asked_at: Option<Instant>) {
     stop_waiting();
+    show(hwnd, asked_at);
+}
+
+/// The part of `reveal` any thread can do. Once.
+fn show(hwnd: isize, asked_at: Option<Instant>) {
+    if REVEALED.swap(true, Ordering::SeqCst) {
+        return;
+    }
     cloak(hwnd, false);
     taskbar(hwnd, true);
     let how = daleris_integration::front::bring_to_front(hwnd);

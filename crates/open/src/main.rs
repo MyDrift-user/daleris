@@ -158,6 +158,8 @@ fn open(args: &[std::ffi::OsString], feature: daleris_integration::Feature) -> &
             }
         }
         let mut c = std::process::Command::new(&exe);
+        // in front once drawn: the right this process hands on has often lapsed by then
+        c.arg("--front");
         if !show {
             c.arg("--new-window");
         }
