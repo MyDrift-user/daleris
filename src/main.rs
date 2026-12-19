@@ -63,6 +63,9 @@ fn main() -> eframe::Result<()> {
     let mut wanted = app::Wanted::default();
     let mut query: Option<String> = None;
     let mut new_window = false;
+    // the window kept ready for Win + E: it must never take the front while it waits
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut waits_ready = false;
     let mut at: Option<(f32, f32)> = None;
     let mut named: Vec<OsString> = Vec::new();
     // Not `args()`: that panics on a path that isn't valid Unicode, which Windows allows.
@@ -89,6 +92,7 @@ fn main() -> eframe::Result<()> {
                     std::process::exit(0);
                 }
                 new_window = true;
+                waits_ready = true;
             }
             // a tab dragged out: the new window's top left, in points
             "--at" => at = lossy(args.next()).and_then(|v| v.split_once(',').and_then(|(x, y)| Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?)))),
@@ -169,6 +173,11 @@ fn main() -> eframe::Result<()> {
         // a sliver stays on screen, as a window that's wholly off it isn't asked to paint
         let width = test_size().map_or(if is_picker { 920.0 } else { 1280.0 }, |s| s[0]);
         viewport = viewport.with_active(false).with_position([2.0 - width, 40.0]);
+    }
+    // Shown without being activated: it was started by a window that had just come to the front, which Windows lets
+    // take the front once, and that would take the keyboard from whatever the person is typing in, out of sight.
+    if waits_ready {
+        viewport = viewport.with_active(false);
     }
     if is_picker && !background {
         // It takes the place of a window that would be owned by the app, which another process's can't be.
