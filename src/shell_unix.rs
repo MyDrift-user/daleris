@@ -23,6 +23,12 @@ fn spawn_detached(cmd: &mut Command) -> bool {
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
 }
 
+/// A path as an argument no tool can take for one of its options: one that starts with `-` gets `./` in front. Not all
+/// of the tools here know `--`.
+fn not_an_option(path: &Path) -> PathBuf {
+    if path.as_os_str().as_encoded_bytes().first() == Some(&b'-') { Path::new(".").join(path) } else { path.to_path_buf() }
+}
+
 fn has(tool: &str) -> bool {
     // the name as an argument of its own, never as part of the script
     Command::new("sh").args(["-c", "command -v \"$1\"", "sh", tool]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
@@ -157,7 +163,7 @@ pub fn run_program(program: &str, args: &str, dir: &Path) {
 
 pub fn open(path: &Path) {
     let tool = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    spawn_detached(Command::new(tool).arg(path));
+    spawn_detached(Command::new(tool).arg(not_an_option(path)));
 }
 
 /// macOS lets you pick the app; on Linux this opens with the default app.
@@ -167,21 +173,21 @@ pub fn open_with(path: &Path) {
         if let Ok(out) = Command::new("osascript").arg("-e").arg(script).output() {
             let app = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if !app.is_empty() {
-                spawn_detached(Command::new("open").arg("-a").arg(app).arg(path));
+                spawn_detached(Command::new("open").arg("-a").arg(app).arg(not_an_option(path)));
             }
         }
-    } else if !(has("gio") && spawn_detached(Command::new("gio").arg("open").arg(path))) {
+    } else if !(has("gio") && spawn_detached(Command::new("gio").arg("open").arg(not_an_option(path)))) {
         open(path);
     }
 }
 
 pub fn run_as_admin(path: &Path) {
     if cfg!(target_os = "macos") {
-        let p = path.display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
+        let p = not_an_option(path).display().to_string().replace('\\', "\\\\").replace('"', "\\\"");
         let script = format!("do shell script quoted form of \"{p}\" with administrator privileges"); // i18n-ignore: AppleScript
         spawn_detached(Command::new("osascript").arg("-e").arg(script));
     } else {
-        spawn_detached(Command::new("pkexec").arg(path));
+        spawn_detached(Command::new("pkexec").arg(not_an_option(path)));
     }
 }
 
@@ -386,7 +392,7 @@ fn trash(paths: &[PathBuf]) -> Result<(), String> {
         return Ok(());
     }
     // Linux: GVFS knows every trash location (also for other drives); else the freedesktop.org layout
-    if has("gio") && Command::new("gio").arg("trash").args(paths).status().is_ok_and(|s| s.success()) {
+    if has("gio") && Command::new("gio").arg("trash").args(paths.iter().map(|p| not_an_option(p))).status().is_ok_and(|s| s.success()) {
         return Ok(());
     }
     let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/share"));
@@ -604,6 +610,14 @@ mod tests {
         assert_eq!(trash_path(Path::new("/home/a/notes.txt")), "/home/a/notes.txt");
         assert_eq!(trash_path(Path::new("/home/a/b c%\nPath=/etc")), "/home/a/b%20c%25%0APath%3D/etc");
         assert_eq!(trash_path(Path::new("/ä")), "/%C3%A4");
+    }
+
+    #[test]
+    fn a_path_is_never_taken_for_an_option() {
+        assert_eq!(not_an_option(Path::new("-h")), Path::new("./-h"));
+        assert_eq!(not_an_option(Path::new("--version.txt")), Path::new("./--version.txt"));
+        assert_eq!(not_an_option(Path::new("/home/a/-h")), Path::new("/home/a/-h"));
+        assert_eq!(not_an_option(Path::new("a-b")), Path::new("a-b"));
     }
 
     #[test]
