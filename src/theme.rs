@@ -445,6 +445,7 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_PALETTE => ph::PALETTE,
         I_PICTURE => ph::IMAGE,
         I_NAVPANE => ph::SIDEBAR,
+        I_EXPLORER => ph::APP_WINDOW,
         I_FOLDER => ph::FOLDER,
         other => other,
     }
@@ -495,6 +496,8 @@ pub const I_WCLOSE: &str = "\u{E8BB}";
 pub const I_PALETTE: &str = "\u{E790}";
 pub const I_PICTURE: &str = "\u{E8B9}";
 pub const I_NAVPANE: &str = "\u{E700}";
+/// File Explorer's own window, for the page that stands in for it
+pub const I_EXPLORER: &str = "\u{EC50}";
 pub const I_FOLDER: &str = "\u{E8B7}";
 
 pub fn install(ctx: &egui::Context) {
