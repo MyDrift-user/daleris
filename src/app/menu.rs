@@ -742,33 +742,22 @@ impl App {
         }
     }
 
-    pub(super) fn menu_editor(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new(tr("Right-click menu")).heading()).on_hover_text(tr(
-            "This is your menu exactly as it will look. Drag items to reorder them, or drag them into \"Show more options\" or \"Not shown\". \
-             Items from Windows and installed apps (7-Zip, Git, VS Code, Photos…) are included.",
-        ));
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(tr("Preview the menu for")).color(DIM()));
-            for (i, s) in SAMPLES.iter().enumerate() {
-                if i == 5 && self.customizer.target.is_none() {
-                    continue;
-                }
-                let mut choice = ui.selectable_label(self.customizer.sample == i, tr(s));
-                if let (5, Some((items, dir, bg))) = (i, &self.customizer.target) {
-                    let what = if *bg {
-                        trf!("Showing the menu for the background of {folder}", folder = dir.display())
-                    } else {
-                        let list = items.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
-                        trf!("Showing the menu for {items}", items = list)
-                    };
-                    choice = choice.on_hover_text(what);
-                }
-                if choice.clicked() {
-                    self.customizer.sample = i;
-                }
+    fn menu_zones(&mut self, ui: &mut Ui) {
+        // what was right-clicked to open this, when it was, comes last, by what it is in the tooltip
+        let shown: Vec<usize> = (0..SAMPLES.len()).filter(|i| *i != 5 || self.customizer.target.is_some()).collect();
+        let items: Vec<(String, bool)> = shown.iter().map(|i| (tr(SAMPLES[*i]).to_string(), true)).collect();
+        let at = shown.iter().position(|i| *i == self.customizer.sample);
+        let tip = match (&self.customizer.target, self.customizer.sample) {
+            (Some((_, dir, true)), 5) => trf!("Showing the menu for the background of {folder}", folder = dir.display()),
+            (Some((items, _, false)), 5) => {
+                let list = items.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
+                trf!("Showing the menu for {items}", items = list)
             }
-        });
+            _ => String::new(),
+        };
+        if let Some(i) = settings_page::dropdown_row(ui, 0.0, "", tr("Preview the menu for"), &tip, tr(SAMPLES[self.customizer.sample]), &items, at) {
+            self.customizer.sample = shown[i];
+        }
         ui.add_space(8.0);
         let sample = self.customizer.sample;
         let Some((items, dir, background)) = self.sample_target(sample) else {
@@ -790,11 +779,8 @@ impl App {
         self.customizer.tex = tex;
         let list = self.arrange(entries);
 
+        // a menu the policy fixes has the lock beside the page's title
         let pol = policy::current();
-        if pol.menu_locked() {
-            settings_page::managed_note(ui);
-            ui.add_space(6.0);
-        }
         let menu_enabled = !pol.menu_locked();
         let wide = ui.available_width() > 820.0;
         let menu_w = if wide { (ui.available_width() * 0.56).min(520.0) } else { ui.available_width().min(560.0) };
@@ -813,7 +799,7 @@ impl App {
                 ui.add_space(12.0);
                 app.editor_zone(ui, &list, MenuMode::Hide, tr("Not shown"), tr("Never shown. Includes Windows' own copies of commands this menu already has."), handled);
                 ui.add_space(8.0);
-                if ui.button(tr("Reset this menu to defaults")).clicked() {
+                if settings_page::button(ui, None, tr("Reset this menu to defaults"), true).clicked() {
                     let keys: HashSet<String> = list.iter().flat_map(|(e, _)| std::iter::once(e.key.clone()).chain(e.alt_key.clone())).collect();
                     app.settings.menu_rules.retain(|k, _| !keys.contains(k));
                     app.settings.menu_order.retain(|k| !keys.contains(k));
@@ -840,28 +826,37 @@ impl App {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             }
         }
-        ui.add_space(18.0);
-        let managed_title = |ui: &mut Ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(tr("Your own commands")).strong());
-                settings_page::managed_note(ui);
-            });
-        };
-        if pol.no_custom_commands {
-            managed_title(ui);
-        } else if pol.has_fixed(policy::COMMANDS) {
-            managed_title(ui);
-            for cmd in self.settings.commands() {
+    }
+
+    /// The page: the menu and its zones, your own commands, and the Windows items seen so far, each a card.
+    pub(super) fn menu_editor(&mut self, ui: &mut Ui) {
+        settings_page::group(ui, |ui| self.menu_zones(ui));
+        ui.add_space(14.0);
+        let pol = policy::current();
+        let menu_enabled = !pol.menu_locked();
+        settings_page::group(ui, |ui| {
+            let what = tr("Run any program on the right-clicked items. Use {path}, {paths}, {name} and {dir} in the command.");
+            if pol.no_custom_commands || pol.has_fixed(policy::COMMANDS) {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(&cmd.label).strong());
-                    ui.label(egui::RichText::new(&cmd.command).monospace().color(DIM()));
+                    ui.label(egui::RichText::new(tr("Your own commands")).size(15.0).strong()).on_hover_text(what);
+                    settings_page::managed_note(ui);
                 });
+                ui.add_space(8.0);
+                if !pol.no_custom_commands {
+                    for cmd in self.settings.commands() {
+                        settings_page::row(ui, 0.0, &cmd.label, Some(egui::RichText::new(&cmd.command).monospace().size(12.0).color(DIM())), "", |ui| settings_page::managed_lock(ui));
+                    }
+                }
+            } else {
+                ui.add_enabled_ui(menu_enabled, |ui| self.custom_commands_editor(ui));
             }
-        } else {
-            ui.add_enabled_ui(menu_enabled, |ui| self.custom_commands_editor(ui));
+        });
+        if self.has_other_shell_items() {
+            ui.add_space(14.0);
+            settings_page::group(ui, |ui| {
+                ui.add_enabled_ui(menu_enabled, |ui| self.other_shell_items(ui));
+            });
         }
-        ui.add_space(12.0);
-        ui.add_enabled_ui(menu_enabled, |ui| self.other_shell_items(ui));
     }
 
     /// One drop zone of the editor (the menu, the "Show more options" submenu, or hidden).
@@ -1046,18 +1041,17 @@ impl App {
     }
 
     fn custom_commands_editor(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new(tr("Your own commands")).strong()).on_hover_text(tr("Run any program on the right-clicked items. Use {path}, {paths}, {name} and {dir} in the command."));
-        ui.add_space(4.0);
+        let what = tr("Run any program on the right-clicked items. Use {path}, {paths}, {name} and {dir} in the command.");
+        ui.label(egui::RichText::new(tr("Your own commands")).size(15.0).strong()).on_hover_text(what);
+        ui.add_space(8.0);
         let mut remove = None;
         for (i, cmd) in self.settings.custom.iter().enumerate() {
-            ui.horizontal(|ui| {
-                if ui.small_button(egui::RichText::new(ic(I_DELETE)).font(icon_font(12.0))).on_hover_text(tr("Remove")).clicked() {
-                    remove = Some(i);
-                }
-                ui.label(egui::RichText::new(&cmd.label).strong());
-                ui.label(egui::RichText::new(trf!("for {what}", what = applies_text(&cmd.applies))).color(DIM()).small());
-                ui.label(egui::RichText::new(&cmd.command).monospace().color(DIM()));
-            });
+            // the command under its name, and what it shows for, as data
+            let under = format!("{}   {}", cmd.command, trf!("for {what}", what = applies_text(&cmd.applies)));
+            let (_, b) = settings_page::row(ui, 0.0, &cmd.label, Some(egui::RichText::new(under).monospace().size(12.0).color(DIM())), "", |ui| icon_button(ui, I_DELETE, tr("Remove"), true));
+            if b.clicked() {
+                remove = Some(i);
+            }
         }
         if let Some(i) = remove {
             self.settings.custom.remove(i);
@@ -1067,44 +1061,29 @@ impl App {
         if c.new_applies.is_empty() {
             c.new_applies = "all".into();
         }
-        let mut add = false;
-        // two columns: the names, as wide as the longest and kept whole, and what goes with each, which gives way
-        // in a narrow window (a grid can't tell how tall a row that wraps will be)
-        let names = [tr("Name"), tr("Command"), tr("Show for")];
-        let name_w = names.iter().map(|n| ui.fonts_mut(|f| f.layout_no_wrap(n.to_string(), FontId::proportional(14.0), TEXT()).size().x)).fold(0.0, f32::max);
-        let row = |ui: &mut Ui, name: &str, add: &mut dyn FnMut(&mut Ui)| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                ui.allocate_ui_with_layout(vec2(name_w, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.set_min_width(name_w);
-                    ui.add(egui::Label::new(name).extend());
-                });
-                add(ui);
-            });
-            ui.add_space(6.0);
+        // a field as wide as about half the row, at its right edge like every other control; examples are in the
+        // tooltips, not in the fields
+        let field = |ui: &mut Ui, text: &mut String, name: &str| {
+            let w = (ui.available_width() * 0.55).clamp(120.0, 320.0);
+            let f = ui.add(egui::TextEdit::singleline(text).desired_width(w).min_size(vec2(0.0, 30.0)).align(egui::Align2::LEFT_CENTER));
+            f.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, name));
+            f
         };
-        row(ui, names[0], &mut |ui| {
-            ui.add(egui::TextEdit::singleline(&mut c.new_label).hint_text(tr("Open in VS Code")).desired_width(ui.available_width().min(320.0)));
-        });
-        row(ui, names[1], &mut |ui| {
-            ui.add(egui::TextEdit::singleline(&mut c.new_command).hint_text("code {paths}").desired_width(ui.available_width().min(320.0)));
-        });
-        row(ui, names[2], &mut |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (v, l) in [("all", tr("Everything")), ("files", tr("Files")), ("folders", tr("Folders")), ("background", tr("Folder background")), ("ext", tr("File types:"))] {
-                    ui.radio_value(&mut c.new_applies, v.to_string(), l);
-                }
-            });
-        });
+        let example = |e: &str| trf!("For example: {example}", example = e);
+        settings_page::row(ui, 0.0, tr("Name"), None, &example(tr("Open in VS Code")), |ui| field(ui, &mut c.new_label, tr("Name")));
+        settings_page::row(ui, 0.0, tr("Command"), None, &format!("{what}\n{}", example("code {paths}")), |ui| field(ui, &mut c.new_command, tr("Command")));
+        let kinds = [("all", tr("Everything")), ("files", tr("Files")), ("folders", tr("Folders")), ("background", tr("Folder background")), ("ext", tr("File types"))];
+        let items: Vec<(String, bool)> = kinds.iter().map(|(_, l)| (l.to_string(), true)).collect();
+        let at = kinds.iter().position(|(v, _)| *v == c.new_applies).unwrap_or(0);
+        if let Some(i) = settings_page::dropdown_row(ui, 0.0, "", tr("Show for"), "", kinds[at].1, &items, Some(at)) {
+            c.new_applies = kinds[i].0.to_string();
+        }
         if c.new_applies == "ext" {
-            row(ui, "", &mut |ui| {
-                ui.add(egui::TextEdit::singleline(&mut c.new_exts).hint_text("jpg, png, gif").desired_width(ui.available_width().min(200.0)));
-            });
+            settings_page::row(ui, settings_page::SUB, tr("File types"), None, &example("jpg, png, gif"), |ui| field(ui, &mut c.new_exts, tr("File types")));
         }
         let ready = !c.new_label.trim().is_empty() && !c.new_command.trim().is_empty();
-        row(ui, "", &mut |ui| {
-            add = ui.add_enabled(ready, egui::Button::new(egui::RichText::new(format!("{}  {}", ic(I_ADD), tr("Add command"))).font(icon_font(13.0)))).clicked();
-        });
+        ui.add_space(4.0);
+        let add = ui.allocate_ui_with_layout(vec2(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| settings_page::button(ui, Some(I_ADD), tr("Add command"), ready).clicked()).inner;
         if add {
             let c = &mut self.customizer;
             let applies = if c.new_applies == "ext" {
@@ -1120,34 +1099,45 @@ impl App {
         }
     }
 
-    /// Windows items seen on other file types this session, with their rule.
-    fn other_shell_items(&mut self, ui: &mut Ui) {
+    /// Windows items seen on other file types this session, and those with a rule of their own.
+    fn all_shell_items(&self) -> BTreeMap<String, String> {
         let mut all: BTreeMap<String, String> = self.seen_shell.clone();
         for (k, (_, l)) in &self.settings.menu_rules {
             if k.starts_with("v:") || k.starts_with("l:") {
                 all.entry(k.clone()).or_insert(l.clone());
             }
         }
-        if all.is_empty() {
+        all
+    }
+
+    fn has_other_shell_items(&self) -> bool {
+        !self.all_shell_items().is_empty()
+    }
+
+    /// Those items, folded away until asked for, each with where it goes.
+    fn other_shell_items(&mut self, ui: &mut Ui) {
+        let open_id = ui.make_persistent_id("shell-items-open");
+        let mut open = ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
+        let title = tr("All Windows & app items seen so far");
+        let (name, b) = settings_page::row(ui, 0.0, title, None, "", |ui| icon_button(ui, if open { I_CHEV_U } else { I_CHEV_D }, if open { tr("Hide what's in it") } else { tr("Show what's in it") }, true));
+        if b.clicked() || name.clicked() {
+            open = !open;
+            ui.data_mut(|d| d.insert_temp(open_id, open));
+        }
+        if !open {
             return;
         }
-        egui::CollapsingHeader::new(egui::RichText::new(tr("All Windows & app items seen so far")).strong()).default_open(false).show(ui, |ui| {
-            egui::Grid::new("shellrules").num_columns(2).striped(true).spacing(vec2(16.0, 4.0)).show(ui, |ui| {
-                for (key, label) in all {
-                    let probe = MEntry { key: key.clone(), alt_key: None, label: label.clone(), glyph: None, tex: None, shortcut: "", bold: false, enabled: true, group: 0, kind: MKind::Shell(0) };
-                    let mut mode = self.entry_mode(&probe);
-                    ui.label(&label);
-                    ui.horizontal(|ui| {
-                        for (mm, word) in [(MenuMode::Show, tr("In menu")), (MenuMode::More, tr("In \"Show more options\"")), (MenuMode::Hide, tr("Not shown"))] {
-                            if ui.radio_value(&mut mode, mm, word).changed() {
-                                self.set_mode(&probe, mm);
-                            }
-                        }
-                    });
-                    ui.end_row();
-                }
-            });
-        });
+        let modes = [(MenuMode::Show, tr("In menu")), (MenuMode::More, tr("In \"Show more options\"")), (MenuMode::Hide, tr("Not shown"))];
+        let items: Vec<(String, bool)> = modes.iter().map(|(_, w)| (w.to_string(), true)).collect();
+        for (key, label) in self.all_shell_items() {
+            let probe = MEntry { key: key.clone(), alt_key: None, label: label.clone(), glyph: None, tex: None, shortcut: "", bold: false, enabled: true, group: 0, kind: MKind::Shell(0) };
+            let at = modes.iter().position(|(m, _)| *m == self.entry_mode(&probe)).unwrap_or(0);
+            // two items can have the same name: each keeps its own dropdown
+            let picked = ui.push_id(&key, |ui| settings_page::dropdown_row(ui, settings_page::SUB, "", &label, "", modes[at].1, &items, Some(at))).inner;
+            if let Some(i) = picked {
+                self.set_mode(&probe, modes[i].0);
+            }
+        }
     }
 }
 
