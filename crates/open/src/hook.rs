@@ -4,11 +4,13 @@
 //! nothing loads into any other app, and only Win + E is ever kept back; every other key passes straight through
 //! without being stored or looked at further.
 //!
-//! Windows gives a low-level hook a fraction of a second per key. One that takes longer loses that key (and Win + E
-//! opens File Explorer), and after a few of those Windows takes the hook away without a word. So the hook has a thread
-//! of its own that does nothing but answer it, at a high priority, and puts itself in place again every few seconds,
-//! which brings it back should Windows have taken it. Everything slow (the registry, the disk, the log, opening a
-//! window) happens on the main thread.
+//! Windows gives a low-level hook a fraction of a second per key (`LowLevelHooksTimeout`). One that takes longer loses
+//! that key (and Win + E opens File Explorer), and Windows may take the hook away without a word. So the hook has a
+//! thread of its own that does nothing but answer it, at a high priority, and everything slow (the registry, the disk,
+//! the log, opening a window) happens on the main thread. The main thread asks the hook's thread twice a second how
+//! quickly it answers: only when it was slow enough for Windows to have given up on it (a busy PC, this process
+//! stopped, the PC asleep) is the hook put in place again, the new one before the old one goes. Hooks are asked newest
+//! first, so putting it in place again for no reason would keep changing its place among other programs' hooks.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -45,8 +47,40 @@ static PRESSES: AtomicU32 = AtomicU32::new(0);
 
 /// How long a held E takes to repeat, at most: Windows lets the first repeat wait up to a second.
 const REPEAT: u32 = 1100;
-/// How often the hook is put in place again, in milliseconds.
-const RENEW: u32 = 3_000;
+/// Asks the hook's thread how quickly it answers: the time it was sent, in `GetTickCount` milliseconds.
+const WM_PING: u32 = WM_APP + 3;
+/// The hook's thread put the hook in place again, for the log: how late the ping was.
+const WM_RENEWED: u32 = WM_APP + 4;
+/// How often the hook's thread is asked, in milliseconds.
+const PING_EVERY: u32 = 500;
+/// The hook's thread came back late to a ping: Windows may have given up on the hook, and the next key may not reach it.
+static OVERDUE: AtomicBool = AtomicBool::new(false);
+/// `slow_answer`, for the hook itself: a key it hears this late may have been passed on without it.
+static SLOW: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// How late an answer may be before the hook is put in place again: half of what Windows allows a hook, which is
+/// `LowLevelHooksTimeout` in milliseconds when set (at most 1000 on current Windows) and 300 otherwise.
+fn slow_answer() -> u32 {
+    let mut ms = 0u32;
+    let mut len = 4u32;
+    let set = unsafe {
+        windows::Win32::System::Registry::RegGetValueW(
+            windows::Win32::System::Registry::HKEY_CURRENT_USER,
+            windows::core::w!(r"Control Panel\Desktop"),
+            windows::core::w!("LowLevelHooksTimeout"),
+            windows::Win32::System::Registry::RRF_RT_REG_DWORD,
+            None,
+            Some(&mut ms as *mut u32 as *mut _),
+            Some(&mut len),
+        )
+    }
+    .is_ok();
+    renew_after(set.then_some(ms))
+}
+
+fn renew_after(timeout: Option<u32>) -> u32 {
+    (timeout.filter(|&t| t > 0).unwrap_or(300).min(1000) / 2).max(100)
+}
 
 pub fn run() {
     if policy_fixed(Feature::WinEHook) == Some(false) || !Hive::real().is_in_place(Feature::WinEHook) {
@@ -67,16 +101,22 @@ pub fn run() {
     let hook_thread = std::thread::Builder::new().name("keyboard hook".into()).spawn(move || keep_hook(started)); // i18n-ignore: thread name
     let Ok(Some(hook_thread_id)) = hook_thread.map(|_| hooked.recv().ok().flatten()) else { return };
     note("hook in place"); // i18n-ignore: log line
+    let mut pings = 0u32;
     loop {
-        // now and then, as Daleris can be uninstalled or a policy change while this runs
-        let rc = unsafe { MsgWaitForMultipleObjects(Some(&[stop]), false, 5000, QS_ALLINPUT) };
+        let rc = unsafe { MsgWaitForMultipleObjects(Some(&[stop]), false, PING_EVERY, QS_ALLINPUT) };
         if rc == WAIT_OBJECT_0 {
             break;
         }
         if rc == WAIT_TIMEOUT {
-            look_whether_usable();
-            // Task Manager's efficiency mode, or Windows deciding this process doesn't matter
-            daleris_integration::front::stay_quick(true);
+            let sent = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+            let _ = unsafe { PostThreadMessageW(hook_thread_id, WM_PING, WPARAM(0), LPARAM(sent as isize)) };
+            pings += 1;
+            // now and then, as Daleris can be uninstalled or a policy change while this runs
+            if pings % 10 == 0 {
+                look_whether_usable();
+                // Task Manager's efficiency mode, or Windows deciding this process doesn't matter
+                daleris_integration::front::stay_quick(true);
+            }
             continue;
         }
         let mut quit = false;
@@ -90,6 +130,8 @@ pub fn run() {
                 note(&format!("press {n}: Win + E received, opening Daleris")); // i18n-ignore: log line
                 pressed(n);
                 look_whether_usable();
+            } else if msg.message == WM_RENEWED {
+                note(&format!("the hook's thread answered {} ms late, so the hook was put in place again", msg.lParam.0)); // i18n-ignore: log line
             } else if msg.message == WM_NOTE {
                 let bits = msg.lParam.0;
                 let what = ["passed on", "Win's release went unheard: forgotten, E passed on", "kept back"].get(msg.wParam.0).copied().unwrap_or("?"); // i18n-ignore: log line
@@ -107,8 +149,8 @@ pub fn run() {
     let _ = unsafe { CloseHandle(mutex) };
 }
 
-/// The hook's own thread: puts the hook in place, answers it, and puts it in place again every `RENEW`. Sends its
-/// thread id once the hook is in place, or None if Windows refused it.
+/// The hook's own thread: puts the hook in place, answers it, and puts it in place again after answering a ping too
+/// late (see the top of this file). Sends its thread id once the hook is in place, or None if Windows refused it.
 fn keep_hook(started: std::sync::mpsc::Sender<Option<u32>>) {
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
@@ -122,21 +164,32 @@ fn keep_hook(started: std::sync::mpsc::Sender<Option<u32>>) {
             return;
         };
         let _ = started.send(Some(GetCurrentThreadId()));
-        let timer = SetTimer(None, 0, RENEW, None);
+        let slow = slow_answer();
+        SLOW.store(slow, Ordering::SeqCst);
+        let mut late_by = 0u32;
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-            // Between these two calls this thread takes no messages, so no key is seen twice or missed: the new hook
-            // is in place before the old one goes. Not while a key of Win + E is down, as that's remembered.
-            if msg.message == WM_TIMER && !WIN_DOWN.load(Ordering::SeqCst) && !E_KEPT.load(Ordering::SeqCst) {
-                if let Ok(new) = install() {
-                    let _ = UnhookWindowsHookEx(hook);
-                    hook = new;
+            if msg.message == WM_PING {
+                let late = windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(msg.lParam.0 as u32);
+                if late >= slow {
+                    late_by = late_by.max(late);
+                    OVERDUE.store(true, Ordering::SeqCst);
+                }
+                // Between these two calls this thread takes no messages, so no key is seen twice or missed: the new
+                // hook is in place before the old one goes. Not while a key of Win + E is down, as that's remembered;
+                // the next ping does it then.
+                if OVERDUE.load(Ordering::SeqCst) && !WIN_DOWN.load(Ordering::SeqCst) && !E_KEPT.load(Ordering::SeqCst) {
+                    if let Ok(new) = install() {
+                        let _ = UnhookWindowsHookEx(hook);
+                        hook = new;
+                        OVERDUE.store(false, Ordering::SeqCst);
+                        let _ = PostThreadMessageW(THREAD.load(Ordering::SeqCst), WM_RENEWED, WPARAM(0), LPARAM(std::mem::take(&mut late_by) as isize));
+                    }
                 }
                 continue;
             }
             DispatchMessageW(&msg);
         }
-        let _ = KillTimer(None, timer);
         let _ = UnhookWindowsHookEx(hook);
     }
 }
@@ -185,6 +238,9 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
         return next();
     }
     let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+    if windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(info.time) >= SLOW.load(Ordering::Relaxed) {
+        OVERDUE.store(true, Ordering::SeqCst);
+    }
     let vk = VIRTUAL_KEY(info.vkCode as u16);
     let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
     if vk == VK_LWIN || vk == VK_RWIN {
@@ -293,6 +349,15 @@ mod tests {
         // the bug: Win went up on the lock screen, and every E typed afterwards vanished
         assert_eq!(k(true, false, false), ForE::Forget, "a Win release the hook never heard");
         assert_eq!(k(true, false, true), ForE::Forget);
+    }
+
+    #[test]
+    fn the_hook_is_renewed_at_half_of_what_windows_allows() {
+        assert_eq!(renew_after(None), 150, "Windows's default of 300 ms");
+        assert_eq!(renew_after(Some(0)), 150);
+        assert_eq!(renew_after(Some(1000)), 500);
+        assert_eq!(renew_after(Some(5000)), 500, "Windows caps it at a second");
+        assert_eq!(renew_after(Some(50)), 100, "never so soon that a busy moment counts");
     }
 
     #[test]
