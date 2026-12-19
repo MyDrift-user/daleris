@@ -170,6 +170,7 @@ fn entry_of(it: &IShellItem2) -> Entry {
         atime: 0,
         attrs,
         name,
+        raw: None,
     }
 }
 
