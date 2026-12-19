@@ -21,7 +21,7 @@ const PAGES: [(Page, &str, &str); 7] = [
     (Page::Ribbon, I_GRID, tx("Ribbon bar")),
     (Page::ContextMenu, I_MORE, tx("Right-click menu")),
     (Page::Files, I_FOLDER, tx("Files & folders")),
-    (Page::Explorer, I_NAVPANE, tx("Windows Explorer")),
+    (Page::Explorer, I_EXPLORER, tx("Windows Explorer")),
     (Page::About, I_INFO, tx("About & updates")),
 ];
 
@@ -535,6 +535,8 @@ impl App {
             let explorer = self.explorer_decides(ui);
             ui.add_enabled_ui(!policy::is_fixed("theme") && !explorer, |ui| ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
+                // all three on one line, smaller in a narrow window
+                let card_w = ((ui.available_width() - 24.0) / 3.0 - 2.0).floor().clamp(80.0, 178.0);
                 let accent = self.settings.palette().accent;
                 for (i, name) in [(0u8, if cfg!(windows) { tr("Follow Windows") } else { tr("Follow system") }), (1, tr("Dark")), (2, tr("Light"))] {
                     let dark = match i {
@@ -544,7 +546,7 @@ impl App {
                     };
                     // what's in effect: Explorer's look follows Windows
                     let chosen = if explorer { 0 } else { self.settings.theme };
-                    if theme_card(ui, name, Palette::new(dark, accent), chosen == i) {
+                    if theme_card(ui, card_w, name, Palette::new(dark, accent), chosen == i) {
                         self.settings.theme = i;
                         self.apply_theme();
                     }
@@ -554,26 +556,33 @@ impl App {
             managed_heading(ui, tr("Accent colour"), "", "accent2");
             let explorer = self.explorer_decides(ui);
             ui.add_enabled_ui(!policy::is_fixed("accent2") && !explorer, |ui| ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
                 let dark = pal().dark;
                 // Windows' own accent first: it's the default
                 let mut opts: Vec<(usize, String, Color32)> = vec![(ACCENTS.len(), if cfg!(windows) { tr("Windows accent colour (follows your Windows settings)") } else { tr("System accent colour") }.into(), system_accent().unwrap_or(ACCENTS[0].1))];
                 opts.extend(ACCENTS.iter().enumerate().map(|(i, a)| (i, tr(a.0).to_string(), if dark { a.1 } else { a.2 })));
+                // all of them on one line: closer together, then smaller, in a narrow window
+                let count = opts.len() as f32;
+                let room = ui.available_width();
+                let gap = if count * 34.0 + (count - 1.0) * 10.0 <= room { 10.0 } else { 4.0 };
+                let slot = ((room - (count - 1.0) * gap) / count).clamp(24.0, 34.0);
+                let k = slot / 34.0;
+                ui.spacing_mut().item_spacing = vec2(gap, 10.0);
                 for (n, (i, name, c)) in opts.into_iter().enumerate() {
-                    let (r, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
-                    ui.painter().circle_filled(r.center(), 13.0, c);
+                    let (r, resp) = ui.allocate_exact_size(vec2(slot, slot), Sense::click());
+                    let chosen = if explorer { n == 0 } else { self.settings.accent == i };
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), chosen, &name));
+                    ui.painter().circle_filled(r.center(), 13.0 * k, c);
                     if n == 0 {
                         // mark the Windows option with the Windows logo squares
                         for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                            let q = Rect::from_center_size(r.center() + vec2(dx * 2.6, dy * 2.6), vec2(4.2, 4.2));
+                            let q = Rect::from_center_size(r.center() + vec2(dx * 2.6, dy * 2.6) * k, vec2(4.2, 4.2) * k);
                             ui.painter().rect_filled(q, CornerRadius::ZERO, Color32::from_white_alpha(230));
                         }
                     }
-                    let chosen = if explorer { n == 0 } else { self.settings.accent == i };
                     if chosen {
-                        ui.painter().circle_stroke(r.center(), 16.0, Stroke::new(2.0_f32, TEXT()));
-                    } else if resp.hovered() {
-                        ui.painter().circle_stroke(r.center(), 16.0, Stroke::new(1.0_f32, FAINT()));
+                        ui.painter().circle_stroke(r.center(), 16.0 * k, Stroke::new(2.0_f32, TEXT()));
+                    } else if resp.hovered() || resp.has_focus() {
+                        ui.painter().circle_stroke(r.center(), 16.0 * k, Stroke::new(1.0_f32, FAINT()));
                     }
                     if resp.on_hover_text(name).clicked() {
                         self.settings.accent = i;
@@ -1569,20 +1578,31 @@ fn skip_row(ui: &mut Ui, indent: f32, state: Option<bool>, fixed: bool, label: &
 }
 
 /// A clickable miniature of the window in a given theme.
-fn theme_card(ui: &mut Ui, name: &str, p: Palette, selected: bool) -> bool {
-    let (r, resp) = ui.allocate_exact_size(vec2(178.0, 128.0), Sense::click());
+/// A clickable miniature of the window in a given theme, `w` wide (178 at most), drawn to scale.
+fn theme_card(ui: &mut Ui, w: f32, name: &str, p: Palette, selected: bool) -> bool {
+    let s = w / 178.0;
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 96.0 * s + 32.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, name));
     let painter = ui.painter();
-    let shot = Rect::from_min_size(r.min, vec2(r.width(), 96.0));
+    let shot = Rect::from_min_size(r.min, vec2(w, 96.0 * s));
     painter.rect_filled(shot, CornerRadius::same(8), p.bg);
-    painter.rect_filled(Rect::from_min_size(shot.min, vec2(shot.width(), 16.0)), CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, p.chrome);
-    painter.rect_filled(Rect::from_min_size(shot.min + vec2(0.0, 16.0), vec2(46.0, 80.0)), CornerRadius { nw: 0, ne: 0, sw: 8, se: 0 }, p.panel);
+    painter.rect_filled(Rect::from_min_size(shot.min, vec2(w, 16.0 * s)), CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, p.chrome);
+    painter.rect_filled(Rect::from_min_size(shot.min + vec2(0.0, 16.0 * s), vec2(46.0 * s, 80.0 * s)), CornerRadius { nw: 0, ne: 0, sw: 8, se: 0 }, p.panel);
     for i in 0..4 {
-        let y = shot.top() + 26.0 + i as f32 * 16.0;
-        let row = Rect::from_min_size(pos2(shot.left() + 54.0, y), vec2(shot.width() - 64.0, 10.0));
+        let y = shot.top() + (26.0 + i as f32 * 16.0) * s;
+        let row = Rect::from_min_size(pos2(shot.left() + 54.0 * s, y), vec2(w - 64.0 * s, 10.0 * s));
         painter.rect_filled(row, CornerRadius::same(3), if i == 1 { p.sel_strong } else { p.raised });
-        painter.rect_filled(Rect::from_min_size(pos2(shot.left() + 8.0, y), vec2(30.0, 6.0)), CornerRadius::same(3), if i == 0 { p.accent } else { p.line });
+        painter.rect_filled(Rect::from_min_size(pos2(shot.left() + 8.0 * s, y), vec2(30.0 * s, 6.0 * s)), CornerRadius::same(3), if i == 0 { p.accent } else { p.line });
     }
     painter.rect_stroke(shot, CornerRadius::same(8), Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, if selected { ACCENT() } else { LINE() }), StrokeKind::Outside);
-    painter.text(pos2(r.left() + 2.0, r.bottom() - 12.0), Align2::LEFT_CENTER, name, FontId::proportional(13.5), if selected { TEXT() } else { DIM() });
+    if resp.has_focus() {
+        painter.rect_stroke(shot.expand(3.0), CornerRadius::same(10), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
+    }
+    // a long name is cut short, the whole of it in the tooltip
+    let col = if selected { TEXT() } else { DIM() };
+    let gal = truncated(ui, name, FontId::proportional(13.5), col, w - 2.0);
+    let cut = gal.size().x >= w - 3.0;
+    painter.galley(pos2(r.left() + 2.0, r.bottom() - 12.0 - gal.size().y / 2.0), gal, col);
+    let resp = if cut { resp.on_hover_text(name) } else { resp };
     resp.clicked()
 }
