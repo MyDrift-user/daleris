@@ -300,7 +300,13 @@ fn mount_url(url: &str, user: &str, pass: &str) -> Result<PathBuf, String> {
     if !user.is_empty() {
         script += &format!(" as user name \"{}\" with password \"{}\"", q(user), q(pass)); // i18n-ignore: AppleScript
     }
-    let out = Command::new("osascript").arg("-e").arg(script).output().map_err(|e| e.to_string())?;
+    // The script holds the password, so it goes in through stdin: a command line is there for anyone on the Mac to see.
+    let mut child = Command::new("osascript").arg("-").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        let _ = stdin.write_all(script.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
