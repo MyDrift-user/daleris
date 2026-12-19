@@ -70,8 +70,7 @@ pub fn stay_quick(on: bool) {
         StateMask: 0,
     };
     let _ = unsafe { SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state as *const _ as *const _, std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32) };
-    // efficiency mode in Task Manager also drops the priority to the lowest there is
-    if on && unsafe { GetPriorityClass(GetCurrentProcess()) } == IDLE_PRIORITY_CLASS.0 {
-        let _ = unsafe { SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS) };
-    }
+    // A step above other programs while waiting, so a busy PC doesn't keep Win + E waiting: these processes do almost
+    // nothing until then. That also undoes efficiency mode in Task Manager, which drops it to the lowest there is.
+    let _ = unsafe { SetPriorityClass(GetCurrentProcess(), if on { ABOVE_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS }) };
 }

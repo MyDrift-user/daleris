@@ -56,6 +56,9 @@ pub fn claim() -> bool {
     let Some(server) = Server::start_ready() else { return false };
     *SERVER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(server);
     WAITING.store(true, Ordering::SeqCst);
+    // out of sight, Windows would slow this process down, and with it the next Win + E; from its start, which a busy
+    // PC makes slow too
+    daleris_integration::front::stay_quick(true);
     let agent = daleris_integration::hookctl::READY;
     if let Ok(mutex) = unsafe { CreateMutexW(None, true, agent.running) } {
         *RUNNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(mutex.0 as isize);
@@ -112,8 +115,6 @@ impl Ready {
     pub fn begin(ctx: &eframe::egui::Context, hwnd: isize) -> Option<Ready> {
         let server = SERVER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()?;
         cloak(hwnd, true);
-        // out of sight, Windows would slow this process down, and with it the next Win + E
-        daleris_integration::front::stay_quick(true);
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         let _ = std::thread::Builder::new().name("ready window".into()).spawn(move || { // i18n-ignore: thread name

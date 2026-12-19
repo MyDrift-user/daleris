@@ -1038,7 +1038,11 @@ impl App {
             let name_w = [tr("Settings"), tr("Log")].iter().map(|l| button_w(ui, l, FontId::proportional(14.0))).fold(60.0, f32::max);
             for (label, file, button) in [(tr("Settings"), settings, tr("Open settings folder")), (tr("Log"), log, tr("Open log folder"))] {
                 ui.horizontal(|ui| {
-                    ui.add_sized(vec2(name_w, 24.0), egui::Label::new(label).extend());
+                    // at the start of their column, as the buttons below them are
+                    ui.allocate_ui_with_layout(vec2(name_w, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_min_width(name_w);
+                        ui.add(egui::Label::new(label).extend());
+                    });
                     let shown = file.as_ref().map_or(tr("Not available").to_string(), |f| f.display().to_string());
                     ui.add(egui::Label::new(egui::RichText::new(shown).monospace().color(DIM())).truncate());
                 });

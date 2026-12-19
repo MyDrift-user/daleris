@@ -101,6 +101,44 @@ fn start_ready_window() {
     }
 }
 
+/// The window the last plain Win + E started, while this process keeps running for the hook.
+#[cfg(windows)]
+static STARTING: std::sync::Mutex<Option<(std::process::Child, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// Started moments ago, still running, and with no window on screen yet.
+#[cfg(windows)]
+fn still_starting((child, at): &(std::process::Child, std::time::Instant)) -> bool {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible};
+    if at.elapsed() > std::time::Duration::from_secs(15) {
+        return false;
+    }
+    let pid = child.id();
+    let mut alive = 0u32;
+    let h = unsafe { windows::Win32::System::Threading::OpenProcess(windows::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
+    if let Ok(h) = h {
+        let _ = unsafe { windows::Win32::System::Threading::GetExitCodeProcess(h, &mut alive) };
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(h) };
+    }
+    // STILL_ACTIVE
+    if alive != 259 {
+        return false;
+    }
+    unsafe extern "system" fn each(hwnd: HWND, l: LPARAM) -> windows::core::BOOL {
+        let found = unsafe { &mut *(l.0 as *mut (u32, bool)) };
+        let mut owner = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner)) };
+        if owner == found.0 && unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            found.1 = true;
+            return false.into();
+        }
+        true.into()
+    }
+    let mut found = (pid, false);
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut found as *mut _ as isize)) };
+    !found.1
+}
+
 /// Gets the person to the folder. Says which way it went, for the Win + E log.
 #[cfg(windows)]
 fn open(args: &[std::ffi::OsString], feature: daleris_integration::Feature) -> &'static str {
@@ -157,6 +195,12 @@ fn open(args: &[std::ffi::OsString], feature: daleris_integration::Feature) -> &
                 let _ = std::process::Command::new(me).arg("--ready-window").spawn();
             }
         }
+        // Win + E again while the window it started is still on its way, as on a busy PC: that one comes, and
+        // starting more would only slow it down further
+        if show && STARTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().is_some_and(still_starting) {
+            route.set("a window is still on its way: no other started"); // i18n-ignore: log line
+            return true;
+        }
         let mut c = std::process::Command::new(&exe);
         // in front once drawn: the right this process hands on has often lapsed by then
         c.arg("--front");
@@ -180,7 +224,15 @@ fn open(args: &[std::ffi::OsString], feature: daleris_integration::Feature) -> &
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(windows::Win32::UI::WindowsAndMessaging::ASFW_ANY);
         }
-        c.spawn().is_ok()
+        match c.spawn() {
+            Ok(child) => {
+                if show {
+                    *STARTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((child, std::time::Instant::now()));
+                }
+                true
+            }
+            Err(_) => false,
+        }
     };
     let opened = match &target {
         Target::Nothing => launch(&Request::Show),

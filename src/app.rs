@@ -1888,7 +1888,8 @@ impl App {
     fn ready_window(&mut self, ctx: &egui::Context) {
         use daleris_integration::pipe::Request;
         // started by the launcher for Win + E or a folder: in front, as Windows often leaves a new window behind
-        if self.hwnd != 0 && crate::ready::FRONT_ON_START.swap(false, Ordering::SeqCst) {
+        // Not once it took so long that the person has gone on to something else: Windows then flashes it instead.
+        if self.hwnd != 0 && crate::ready::FRONT_ON_START.swap(false, Ordering::SeqCst) && crate::logging::since_start() < Duration::from_secs(8) {
             let how = daleris_integration::front::bring_to_front(self.hwnd);
             log::info!("first window in front {} ms after start ({how:?})", crate::logging::since_start().as_millis());
         }
