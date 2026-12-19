@@ -1013,7 +1013,14 @@ mod skip_tests {
         let dir = std::env::temp_dir().join(format!("daleris-bytes-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let odd = dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
-        std::fs::create_dir_all(&odd).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        // APFS, and other file systems that keep names as Unicode, refuse such a name: nothing to test there
+        if let Err(e) = std::fs::create_dir(&odd) {
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(e.raw_os_error(), Some(libc::EILSEQ), "only a refused name is a reason to skip: {e}");
+            eprintln!("skipped: this file system refuses names that aren't Unicode");
+            return;
+        }
         std::fs::write(odd.join("inside.txt"), "x").unwrap();
         let idx = Index::build(vec![dir.clone()], vec![Lanes::ONE], Skip::default(), eframe::egui::Context::default());
         let start = Instant::now();
