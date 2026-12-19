@@ -363,7 +363,34 @@ fn run_installer(installer: &Path, install: &Install) -> Result<Command, String>
     Ok(c)
 }
 
+/// Puts `new` where `target` is, in one step: a complete copy next to it, on the disk, then renamed over it. Whatever
+/// happens on the way, `target` is either the old program or the new one. A running program's file stays as it was
+/// for as long as it runs.
+#[cfg(unix)]
+fn replace_file(target: &Path, new: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let name = target.file_name().ok_or_else(|| tr("This copy can't update itself").to_string())?;
+    let fresh = target.with_file_name(format!(".{}.new", name.to_string_lossy()));
+    let _ = std::fs::remove_file(&fresh);
+    let placed = (|| -> std::io::Result<()> {
+        std::fs::copy(new, &fresh)?;
+        std::fs::set_permissions(&fresh, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::File::open(&fresh)?.sync_all()?;
+        std::fs::rename(&fresh, target)
+    })();
+    if let Err(e) = placed {
+        let _ = std::fs::remove_file(&fresh);
+        return Err(e.to_string());
+    }
+    // the folder's entry too, so the rename survives a power cut
+    if let Some(dir) = target.parent() {
+        let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+    }
+    Ok(())
+}
+
 /// Puts `new` where `target` is. A running program's file can be moved aside, but not overwritten.
+#[cfg(windows)]
 fn replace_file(target: &Path, new: &Path) -> Result<(), String> {
     let old = target.with_extension("old");
     let _ = std::fs::remove_file(&old);
@@ -372,13 +399,6 @@ fn replace_file(target: &Path, new: &Path) -> Result<(), String> {
         let _ = std::fs::rename(&old, target);
         return Err(e.to_string());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(target, std::fs::Permissions::from_mode(0o755));
-    }
-    #[cfg(not(windows))]
-    let _ = std::fs::remove_file(&old);
     Ok(())
 }
 
@@ -861,6 +881,28 @@ mod tests {
         };
         assert!(run(&good), "the right hash installs");
         assert!(!run(&"0".repeat(64)), "a wrong hash doesn't");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_program_is_swapped_in_one_step() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("daleris-replace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (target, new) = (dir.join("daleris"), dir.join("download"));
+        std::fs::write(&target, b"old").unwrap();
+        std::fs::write(&new, b"new").unwrap();
+        // something running the old one keeps it
+        let running = std::fs::File::open(&target).unwrap();
+        replace_file(&target, &new).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(std::io::read_to_string(running).unwrap(), "old");
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left.len(), 2, "nothing left over: {left:?}");
+        assert!(replace_file(&target, &dir.join("missing")).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"new", "a failed update leaves the program as it was");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

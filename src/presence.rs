@@ -85,7 +85,15 @@ pub fn local_apps(path: &Path) -> Vec<String> {
         if RmRegisterResources(session, Some(&[PCWSTR(w.as_ptr())]), None, None).0 == 0 {
             let mut list = vec![RM_PROCESS_INFO::default(); 16];
             let (mut needed, mut count, mut reasons) = (0u32, list.len() as u32, 0u32);
-            if RmGetList(session, &mut needed, &mut count, Some(list.as_mut_ptr()), &mut reasons).0 == 0 {
+            let mut rc = RmGetList(session, &mut needed, &mut count, Some(list.as_mut_ptr()), &mut reasons).0;
+            // more than fit: once more with room for them all, and a few that start meanwhile
+            if rc == windows::Win32::Foundation::ERROR_MORE_DATA.0 {
+                list = vec![RM_PROCESS_INFO::default(); needed as usize + 8];
+                count = list.len() as u32;
+                rc = RmGetList(session, &mut needed, &mut count, Some(list.as_mut_ptr()), &mut reasons).0;
+            }
+            if rc == 0 {
+                let count = count.min(list.len() as u32);
                 let me = std::process::id();
                 for p in &list[..count as usize] {
                     let shown = [RmMainWindow, RmOtherWindow, RmConsole].contains(&p.ApplicationType);
