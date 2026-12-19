@@ -289,10 +289,11 @@ fn wait(child: &Child, closing: impl Fn() -> Option<HRESULT>, mut tell: impl FnM
         }
         let handles = [child.process.0];
         let rc = unsafe { MsgWaitForMultipleObjectsEx(Some(&handles), 30, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
-        // the process ended: what it said is already on its way down the pipe, so one more pass finds it
+        // The process ended: what it said is already on its way down the pipe. The reader gets it all and stops at the
+        // pipe's end, unless something the picker started still holds that open, so this waits for one or the other.
         if rc == WAIT_OBJECT_0 {
-            std::thread::sleep(Duration::from_millis(20));
-            while let Ok(reply) = child.replies.try_recv() {
+            let until = Instant::now() + Duration::from_millis(500);
+            while let Ok(reply) = child.replies.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 match reply {
                     PickReply::Picked { filter_index, paths } => return Outcome::Picked { filter_index, paths },
                     PickReply::Cancelled => return Outcome::Cancelled,
