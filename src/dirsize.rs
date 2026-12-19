@@ -12,6 +12,8 @@ use crate::fsx::{for_each_raw, is_network_path, A_DIR, A_REPARSE};
 
 /// How long a counted size is trusted before it is counted again.
 const FRESH_FOR: Duration = Duration::from_secs(120);
+/// How many sizes are kept before the stale ones are let go.
+const KEEP: usize = 4096;
 
 #[derive(Clone, Copy, Debug)]
 pub enum DirSize {
@@ -83,7 +85,14 @@ impl DirSizer {
                 }
             }
         }
-        self.inner.cache.lock().unwrap().insert(k, Slot { size: DirSize::Queued, at: Instant::now() });
+        {
+            let mut cache = self.inner.cache.lock().unwrap();
+            // every folder ever shown would stay otherwise: what would be counted again anyway goes
+            if cache.len() >= KEEP {
+                cache.retain(|_, s| !(matches!(s.size, DirSize::Done(_)) && s.at.elapsed() > FRESH_FOR));
+            }
+            cache.insert(k, Slot { size: DirSize::Queued, at: Instant::now() });
+        }
         if is_network_path(dir) {
             self.inner.net_queue.lock().unwrap().push(dir.to_path_buf());
             self.inner.net_wake.notify_one();
