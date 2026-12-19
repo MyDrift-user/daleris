@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime};
 use daleris_integration::pipe::{Request, Server};
 use daleris_integration::reg::{ready_window_wanted, Hive};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
-use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, ReleaseMutex, ResetEvent, WaitForSingleObject, INFINITE};
+use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, ReleaseMutex, ResetEvent, WaitForSingleObject};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
@@ -68,20 +68,37 @@ pub fn claim() -> bool {
         // the event may be left from an earlier ask, for a window that has gone since: this one is wanted
         let _ = unsafe { ResetEvent(stop) };
         let stop = stop.0 as isize;
+        let exe = program_now();
         let _ = std::thread::Builder::new().name("ready window stop".into()).spawn(move || { // i18n-ignore: thread name
+            // Once a minute too, without a frame, as one that waits draws none: Daleris updated, moved or uninstalled,
+            // or the switch turned off, and this one ends rather than wait on as a stale copy.
             loop {
-                unsafe { WaitForSingleObject(HANDLE(stop as *mut _), INFINITE) };
-                if WAITING.load(Ordering::SeqCst) {
+                let asked = unsafe { WaitForSingleObject(HANDLE(stop as *mut _), 60_000) } == windows::Win32::Foundation::WAIT_OBJECT_0;
+                // shown since, and an ordinary window now: what comes next is for the next one
+                if !WAITING.load(Ordering::SeqCst) {
+                    return;
+                }
+                if asked {
                     log::info!("the window kept ready was asked to go");
                     std::process::exit(0);
                 }
-                // shown since, and an ordinary window now: this was for the next one
-                let _ = unsafe { ResetEvent(HANDLE(stop as *mut _)) };
-                std::thread::sleep(Duration::from_secs(5));
+                let hive = Hive::real();
+                if program_now() != exe || hive.program_path() != exe.as_ref().map(|(p, _)| p.clone()) || !ready_window_wanted(&hive) {
+                    log::info!("the window kept ready is no longer wanted, or Daleris changed: ending it");
+                    std::process::exit(0);
+                }
             }
         });
     }
     true
+}
+
+/// This program file and when it was written, to notice an update.
+fn program_now() -> Option<(PathBuf, Option<SystemTime>)> {
+    std::env::current_exe().ok().map(|p| {
+        let modified = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
+        (p, modified)
+    })
 }
 
 /// Shown: no longer waiting, which the next window to wait can say from now on.

@@ -102,13 +102,21 @@ pub fn run() {
     let Ok(Some(hook_thread_id)) = hook_thread.map(|_| hooked.recv().ok().flatten()) else { return };
     note("hook in place"); // i18n-ignore: log line
     let mut pings = 0u32;
+    let mut last_ping: Option<u32> = None;
     loop {
-        let rc = unsafe { MsgWaitForMultipleObjects(Some(&[stop]), false, PING_EVERY, QS_ALLINPUT) };
+        // until the next ping is due, however many messages came in between
+        let since = last_ping.map_or(0, |t| unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(t));
+        let rc = unsafe { MsgWaitForMultipleObjects(Some(&[stop]), false, PING_EVERY.saturating_sub(since), QS_ALLINPUT) };
         if rc == WAIT_OBJECT_0 {
             break;
         }
         if rc == WAIT_TIMEOUT {
-            let sent = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+            // Stamped with when it was due, not now: if this whole process was stopped or the PC slept, the hook's
+            // thread was stopped as long and sees the ping as that late.
+            let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+            let due = last_ping.map_or(now, |t: u32| t.wrapping_add(PING_EVERY));
+            let sent = if (now.wrapping_sub(due) as i32) > 0 { due } else { now };
+            last_ping = Some(now);
             let _ = unsafe { PostThreadMessageW(hook_thread_id, WM_PING, WPARAM(0), LPARAM(sent as isize)) };
             pings += 1;
             // now and then, as Daleris can be uninstalled or a policy change while this runs
