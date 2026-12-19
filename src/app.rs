@@ -415,7 +415,9 @@ fn drop_plan(srcs: &[PathBuf], dest: &Path, mode: DropMode) -> Result<(Op, Vec<P
         return Err(NoDrop::IntoItself);
     }
     // across drives a plain drop copies, like Explorer
-    let same_drive = srcs.iter().all(|s| s.components().next() == dest.components().next());
+    // c: and C:, \\server and \\SERVER are one drive
+    let drive = |p: &Path| p.components().next().map(|c| c.as_os_str().to_string_lossy().to_lowercase());
+    let same_drive = srcs.iter().all(|s| drive(s) == drive(dest));
     let op = match mode {
         DropMode::Copy => Op::Copy,
         DropMode::Move => Op::Move,
@@ -2631,7 +2633,7 @@ impl App {
                 lower: e.lower.clone(),
                 ext: e.ext.clone(),
                 // folders count with their total size, when known
-                size: if e.is_dir && by_size { self.sizer.known(&base.join(&e.name)).unwrap_or(0) } else { e.size },
+                size: if e.is_dir && by_size { self.sizer.known(&base.join(e.os_name())).unwrap_or(0) } else { e.size },
                 mtime: e.mtime,
                 ctime: e.ctime,
             })
@@ -2666,7 +2668,7 @@ impl App {
                     size += e.size;
                 } else if self.settings.folder_sizes {
                     // selected folders add their total size once it's known
-                    size += self.sizer.known(&base.join(&e.name)).unwrap_or(0);
+                    size += self.sizer.known(&base.join(e.os_name())).unwrap_or(0);
                 }
             }
         }
@@ -2721,7 +2723,7 @@ impl App {
                             mtime: e.mtime,
                             ctime: e.ctime,
                             attrs: e.attrs,
-                            path: base.join(&e.name),
+                            path: base.join(e.os_name()),
                             folder: None,
                         }
                     })
@@ -2736,7 +2738,7 @@ impl App {
             v.sort();
             v
         } else if let Some(d) = t.dir() {
-            t.view.iter().map(|&i| &t.entries[i as usize]).filter(|e| t.sel.contains(&e.name)).map(|e| d.join(&e.name)).collect()
+            t.view.iter().map(|&i| &t.entries[i as usize]).filter(|e| t.sel.contains(&e.name)).map(|e| d.join(e.os_name())).collect()
         } else {
             Vec::new()
         }
@@ -3867,6 +3869,16 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_letter_is_one_drive_whatever_its_case() {
+        let plan = drop_plan(&[PathBuf::from(r"c:\Work\a.txt")], Path::new(r"C:\Other"), DropMode::Auto);
+        assert!(matches!(plan, Ok((Op::Move, _))), "a move on the same drive");
+        let plan = drop_plan(&[PathBuf::from(r"\\SERVER\share\a.txt")], Path::new(r"\\server\share\b"), DropMode::Auto);
+        assert!(matches!(plan, Ok((Op::Move, _))));
+        assert!(matches!(drop_plan(&[PathBuf::from(r"C:\a.txt")], Path::new(r"D:\"), DropMode::Auto), Ok((Op::Copy, _))));
+    }
 
     #[test]
     fn a_failed_windows_icon_is_asked_for_again_for_minutes() {

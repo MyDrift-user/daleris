@@ -38,9 +38,17 @@ pub struct Entry {
     pub ctime: u64,
     pub atime: u64,
     pub attrs: u32,
+    /// the name as the disk has it, when `name` can't say it exactly (not valid Unicode): `name` is for showing,
+    /// this is for finding it again
+    pub raw: Option<Box<std::ffi::OsStr>>,
 }
 
 impl Entry {
+    /// The name to build its path with.
+    pub fn os_name(&self) -> &std::ffi::OsStr {
+        self.raw.as_deref().unwrap_or(std::ffi::OsStr::new(&self.name))
+    }
+
     pub fn hidden(&self) -> bool {
         self.attrs & (A_HIDDEN | A_SYSTEM) != 0
     }
@@ -144,6 +152,15 @@ pub struct RawEntry<'a> {
     pub attrs: u32,
     pub size: u64,
     pub mtime: u64,
+    /// as in `Entry`: the name as the disk has it, when `name` can't say it exactly
+    pub raw: Option<std::ffi::OsString>,
+}
+
+impl RawEntry<'_> {
+    /// The name to build its path with.
+    pub fn os_name(&self) -> &std::ffi::OsStr {
+        self.raw.as_deref().unwrap_or(std::ffi::OsStr::new(self.name.as_ref()))
+    }
 }
 
 /// Status of a file in a cloud sync folder (OneDrive / Dropbox / Google Drive / iCloud).
