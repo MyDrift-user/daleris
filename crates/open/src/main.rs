@@ -96,9 +96,23 @@ fn start_ready_window() {
     if !ready_window_wanted(&hive) || daleris_integration::pipe::ready_is_up() {
         return;
     }
-    if let Some(exe) = hive.program_path().filter(|p| p.is_file()) {
-        let _ = std::process::Command::new(exe).arg("--ready-window").spawn();
+    // One start at a time per person and session: several asks at once (Win + E pressed again and again on a busy
+    // PC, a window shown while another was starting) would each start a copy, and all but one would end again.
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+    let Ok(starting) = (unsafe { windows::Win32::System::Threading::CreateMutexW(None, true, windows::core::w!(r"Local\DalerisReadyWindowStarting")) }) else { return };
+    let ours = unsafe { GetLastError() } != ERROR_ALREADY_EXISTS;
+    if ours && !daleris_integration::pipe::ready_is_up() {
+        if let Some(exe) = hive.program_path().filter(|p| p.is_file()) {
+            if let Ok(mut child) = std::process::Command::new(exe).arg("--ready-window").spawn() {
+                // held until it waits, or gave up, or a minute went by
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                while std::time::Instant::now() < until && !daleris_integration::pipe::ready_is_up() && matches!(child.try_wait(), Ok(None)) {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            }
+        }
     }
+    let _ = unsafe { CloseHandle(starting) };
 }
 
 /// The window the last plain Win + E started, while this process keeps running for the hook.
