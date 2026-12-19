@@ -1258,14 +1258,24 @@ impl Settings {
         }
     }
 
+    /// The settings file's form, written as `version=` under its first line. A file without one is version 0, whose
+    /// old lines (`explorer_look`, `pin`) `load` turns into today's. A new form adds one here and its step in `load`.
+    /// A file from a newer Daleris is read as far as this one understands it, and saving it drops the rest.
+    const VERSION: u32 = 1;
+
     fn load() -> Settings {
+        Self::load_from(Self::file().and_then(|f| crate::util::read_safely(&f)))
+    }
+
+    /// The settings from the text of a settings file, or for the first run.
+    fn load_from(saved: Option<String>) -> Settings {
         let pol = policy::current();
         let mut s = Settings::baseline();
         let mut sections: Vec<SectionCfg> = Vec::new();
         let mut legacy_pins: Vec<PathBuf> = Vec::new();
         let mut spins: Vec<(String, PathBuf)> = Vec::new();
-        let saved = Self::file().and_then(|f| std::fs::read_to_string(f).ok());
         let first_run = saved.is_none();
+        let version: u32 = saved.as_deref().and_then(|t| t.lines().find_map(|l| l.strip_prefix("version="))).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
         let mut old_look: Option<bool> = None;
         let mut old_mica = true;
         let mut own_patterns = false;
@@ -1379,12 +1389,13 @@ impl Settings {
                 sec.pins.push(p);
             }
         }
-        if let Some(q) = s.section_mut("quick") {
+        // version 0: pins were all Quick access's
+        if let Some(q) = s.section_mut("quick").filter(|_| version == 0) {
             q.pins.extend(legacy_pins);
         }
-        // A file from before: "Look like Windows Explorer" stood in for its parts, which kept the person's own choices
+        // Version 0: "Look like Windows Explorer" stood in for its parts, which kept the person's own choices
         // underneath, and Mica, on by default then (so not written), only showed with it.
-        if let Some(look) = old_look {
+        if let Some(look) = old_look.filter(|_| version == 0) {
             if look {
                 s.apply_look(true);
             }
@@ -1409,15 +1420,14 @@ impl Settings {
     fn save(&self, tabs: &[PathBuf]) {
         let Some(f) = Self::file() else { return };
         let _ = std::fs::create_dir_all(f.parent().unwrap());
-        let mut out = String::from(SETTINGS_HEADER);
+        let mut out = format!("{SETTINGS_HEADER}version={}\n", Self::VERSION);
         out += &self.body();
         for p in tabs {
             out += &format!("tab={}\n", p.display());
         }
-        if let Err(e) = std::fs::write(&f, out) {
-            log::warn!("couldn't save {}: {e}", f.display());
+        if let Err(e) = crate::util::write_safely(&f, &out) {
+            log::warn!("couldn't save the settings: {e}");
         }
-
     }
 
     /// Everything but the tab list, always in the same order, so two copies can be compared.
@@ -4023,6 +4033,16 @@ mod tests {
         assert_eq!(drop_plan(&[p(r"C:\Work\Plans")], &p(r"C:\Work\Plans\2026"), DropMode::Auto).map(|(op, _)| op), Err(NoDrop::IntoItself));
         let (_, kept) = drop_plan(&files, &p(r"C:\Work\Plans"), DropMode::Auto).unwrap();
         assert_eq!(kept, [p(r"C:\Work\a.txt")], "the folder dropped on itself stays where it is");
+    }
+
+    #[test]
+    fn an_old_settings_file_is_brought_up_to_date() {
+        let old = Settings::load_from(Some("explorer_look=1\nexplorer_mica=0\npin=/srv/work\n".into()));
+        assert!(old.explorer_colours && !old.explorer_mica, "its look is now the settings it stood for");
+        assert!(old.sections.iter().any(|s| s.id == "quick" && s.pins.contains(&PathBuf::from("/srv/work"))), "its pins are Quick access's");
+        let new = Settings::load_from(Some(format!("{SETTINGS_HEADER}version={}\nexplorer_look=1\npin=/srv/work\n", Settings::VERSION)));
+        assert_eq!(new.explorer_colours, Settings::defaults().explorer_colours, "lines from before mean nothing in a newer file");
+        assert!(!new.sections.iter().any(|s| s.pins.contains(&PathBuf::from("/srv/work"))));
     }
 
     #[test]
