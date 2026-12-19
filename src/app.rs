@@ -1862,7 +1862,7 @@ impl App {
         }
         let Some(ready) = self.ready.as_mut() else { return };
         if ready.reveal_next {
-            crate::ready::reveal(self.hwnd);
+            crate::ready::reveal(self.hwnd, ready.asked_at);
             self.ready = None;
             READY_WAITING.store(false, Ordering::Relaxed);
             log::info!("the window kept ready is shown");
@@ -1877,6 +1877,7 @@ impl App {
         }
         let Some(request) = ready.take_request() else { return };
         ready.reveal_next = true;
+        crate::ready::place_where_pointer_is(self.hwnd);
         // what has changed since sign-in, as a window started now would see it
         self.settings = Settings::load();
         *self.saved_body.borrow_mut() = self.settings.body();

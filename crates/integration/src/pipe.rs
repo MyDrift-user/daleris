@@ -165,7 +165,8 @@ fn talk(pipe: HANDLE, request: &Request) -> Option<()> {
     if !same_user_and_session(server_pid) {
         return None;
     }
-    // lets the window that takes this come to the front
+    // lets the window that takes this come to the front, which this process may only hand on while it may itself
+    crate::front::claim_input();
     let _ = unsafe { AllowSetForegroundWindow(server_pid) };
     let mode = PIPE_READMODE_MESSAGE;
     unsafe { SetNamedPipeHandleState(pipe, Some(&mode), None, None) }.ok()?;
@@ -251,8 +252,9 @@ impl Server {
     }
 
     /// Serves requests until `stop` says otherwise, which it's asked after each connection. The handler runs on this
-    /// thread. `wake` below gets a server that waits for its next connection to look at `stop`.
-    pub fn run(self, stop: impl Fn() -> bool, mut handle: impl FnMut(Request)) {
+    /// thread, and says whether the request was taken: the caller hears "ok" only then, and opens a window of its own
+    /// otherwise. `wake` below gets a server that waits for its next connection to look at `stop`.
+    pub fn run(self, stop: impl Fn() -> bool, mut handle: impl FnMut(Request) -> bool) {
         let pipe = self.pipe;
         std::mem::forget(self);
         while !stop() {
@@ -262,9 +264,9 @@ impl Server {
             }
             if !stop() {
                 if let Some(request) = read_request(pipe) {
+                    let reply: &[u8] = if handle(request) { b"ok" } else { b"no" };
                     let mut written = 0;
-                    let _ = unsafe { WriteFile(pipe, Some(b"ok"), Some(&mut written), None) };
-                    handle(request);
+                    let _ = unsafe { WriteFile(pipe, Some(reply), Some(&mut written), None) };
                 }
             }
             let _ = unsafe { FlushFileBuffers(pipe) };

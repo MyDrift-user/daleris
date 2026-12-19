@@ -8,7 +8,7 @@
 //! by itself when it's no longer wanted (a switch turned off) or no longer current (Daleris updated or moved).
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
@@ -27,6 +27,17 @@ static SERVER: Mutex<Option<Server>> = Mutex::new(None);
 
 /// Still out of sight. Read by the thread that ends the process when Daleris is uninstalled or the switch goes off.
 static WAITING: AtomicBool = AtomicBool::new(false);
+
+/// Where a request from Win + E is, between the pipe's thread and the window's. The pipe answers "ok" only once the
+/// window has taken it: a window that can't (its thread stuck, its graphics gone after a display change) says no,
+/// Win + E starts a new window instead, and this one ends.
+static HANDOVER: AtomicU8 = AtomicU8::new(NONE);
+const NONE: u8 = 0;
+const ASKED: u8 = 1;
+const TAKEN: u8 = 2;
+const GIVEN_UP: u8 = 3;
+/// How long the window may take to pick a request up. Under the launcher's own wait for the answer.
+const TAKE_WITHIN: Duration = Duration::from_millis(1000);
 /// Held while waiting, so `hookctl::READY` can tell; let go when shown.
 static RUNNING: Mutex<Option<isize>> = Mutex::new(None);
 
@@ -78,9 +89,11 @@ pub fn claimed() -> bool {
 }
 
 pub struct Ready {
-    requests: Receiver<Request>,
+    requests: Receiver<(Request, Instant)>,
     /// the place to show was drawn: out of the cloak at the next frame
     pub reveal_next: bool,
+    /// when the request came, for the log
+    pub asked_at: Option<Instant>,
     hidden_from_taskbar: bool,
     /// the program file as it was when this copy started, to notice an update
     exe: Option<(PathBuf, Option<SystemTime>)>,
@@ -92,6 +105,8 @@ impl Ready {
     pub fn begin(ctx: &eframe::egui::Context, hwnd: isize) -> Option<Ready> {
         let server = SERVER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()?;
         cloak(hwnd, true);
+        // out of sight, Windows would slow this process down, and with it the next Win + E
+        daleris_integration::front::stay_quick(true);
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         let _ = std::thread::Builder::new().name("ready window".into()).spawn(move || { // i18n-ignore: thread name
@@ -99,10 +114,32 @@ impl Ready {
             server.run(
                 || done.load(std::sync::atomic::Ordering::SeqCst),
                 |request| {
+                    let asked = Instant::now();
                     log::info!("the window kept ready is asked for {request:?}");
-                    let _ = tx.send(request);
                     done.store(true, std::sync::atomic::Ordering::SeqCst);
+                    // To the front at once, still cloaked, while the launcher's right to hand that on is fresh: it
+                    // lapses with the next key let go, and drawing the place first takes a frame or two.
+                    let how = daleris_integration::front::bring_to_front(hwnd);
+                    log::info!("to the front while still out of sight: {how:?}, {} ms after the ask", asked.elapsed().as_millis());
+                    HANDOVER.store(ASKED, Ordering::SeqCst);
+                    let _ = tx.send((request, asked));
                     ctx.request_repaint();
+                    while asked.elapsed() < TAKE_WITHIN {
+                        if HANDOVER.load(Ordering::SeqCst) == TAKEN {
+                            return true;
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    if HANDOVER.compare_exchange(ASKED, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                        log::warn!("the window kept ready didn't take Win + E within {} ms: ending it, a new window opens instead", TAKE_WITHIN.as_millis());
+                        // after the answer is written: the launcher opens a window of its own on "no"
+                        std::thread::spawn(|| {
+                            std::thread::sleep(Duration::from_millis(200));
+                            std::process::exit(0);
+                        });
+                        return false;
+                    }
+                    true
                 },
             );
         });
@@ -110,12 +147,17 @@ impl Ready {
             let modified = std::fs::metadata(&p).and_then(|m| m.modified()).ok();
             (p, modified)
         });
-        Some(Ready { requests: rx, reveal_next: false, hidden_from_taskbar: false, exe, checked: Instant::now() })
+        Some(Ready { requests: rx, reveal_next: false, asked_at: None, hidden_from_taskbar: false, exe, checked: Instant::now() })
     }
 
-    /// The place Win + E asked for, once.
+    /// The place Win + E asked for, once, unless the pipe's thread already gave up on this window.
     pub fn take_request(&mut self) -> Option<Request> {
-        self.requests.try_recv().ok()
+        let (request, asked) = self.requests.try_recv().ok()?;
+        if HANDOVER.compare_exchange(ASKED, TAKEN, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            return None;
+        }
+        self.asked_at = Some(asked);
+        Some(request)
     }
 
     /// Out of the taskbar, which shows the window's button once it's shown, cloak or not. Called each frame while
@@ -164,16 +206,46 @@ fn taskbar(hwnd: isize, show: bool) -> bool {
 }
 
 /// Out of the cloak, into the taskbar and in front: Win + E's window.
-pub fn reveal(hwnd: isize) {
+pub fn reveal(hwnd: isize, asked_at: Option<Instant>) {
     stop_waiting();
     cloak(hwnd, false);
     taskbar(hwnd, true);
+    let how = daleris_integration::front::bring_to_front(hwnd);
+    daleris_integration::front::stay_quick(false);
+    let ms = asked_at.map_or(0, |t| t.elapsed().as_millis());
+    if how == daleris_integration::front::Front::Behind {
+        log::warn!("Win + E: shown {ms} ms after the ask, but Windows kept it behind the window in front");
+    } else {
+        log::info!("Win + E: shown in front {ms} ms after the ask ({how:?})");
+    }
+}
+
+/// Moves the window onto the screen the pointer is on, when it isn't there or doesn't fit there any more: it was
+/// placed at sign-in, and screens come and go and change size since. Keeps its size where that fits.
+pub fn place_where_pointer_is(hwnd: isize) {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
     let hwnd = HWND(hwnd as *mut _);
     unsafe {
-        if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
+        let mut p = POINT::default();
+        let mut r = RECT::default();
+        if GetCursorPos(&mut p).is_err() || GetWindowRect(hwnd, &mut r).is_err() || IsZoomed(hwnd).as_bool() {
+            return;
         }
-        let _ = SetForegroundWindow(hwnd);
+        let screen = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(screen, &mut info).as_bool() {
+            return;
+        }
+        let work = info.rcWork;
+        let inside = r.left >= work.left && r.top >= work.top && r.right <= work.right && r.bottom <= work.bottom;
+        if MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) == screen && inside {
+            return;
+        }
+        let (w, h) = ((r.right - r.left).min(work.right - work.left), (r.bottom - r.top).min(work.bottom - work.top));
+        let (x, y) = (work.left + (work.right - work.left - w) / 2, work.top + (work.bottom - work.top - h) / 2);
+        log::info!("the window kept ready moves to the screen the pointer is on");
+        let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
 
