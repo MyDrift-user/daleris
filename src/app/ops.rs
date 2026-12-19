@@ -430,7 +430,7 @@ impl App {
                 let there = h.src.parent().map(Path::to_path_buf);
                 return Some(Transit { way: Way::Arriving, kind: j.kind, frac: Some(h.frac()), who: None, there, info: info(Some(h)) });
             }
-            if j.sources.iter().any(|s| fsx::same_path(s, path)) {
+            if j.is_source(path) {
                 let mine = hand.as_ref().filter(|h| fsx::same_path(&h.src, path));
                 let way = if j.kind == Kind::Copy { Way::Source } else { Way::Leaving };
                 return Some(Transit { way, kind: j.kind, frac: mine.map(|h| h.frac()), who: None, there: j.dest.clone(), info: info(mine) });
