@@ -170,7 +170,7 @@ impl App {
         if fsx::is_network_path(dir) {
             let d = dir.to_path_buf();
             if bg::within(dir, Duration::from_millis(400), move || fsx::check_folder(&d)).is_none_or(|r| r.is_err()) {
-                log::info!("no Windows menu: {} isn't answering", dir.display());
+                log::info!("no Windows menu: {} isn't answering", crate::logging::private(dir));
                 return;
             }
         }

@@ -2229,7 +2229,7 @@ impl App {
                         t.stalled = false;
                         t.probe_at = Instant::now() + PROBE_EVERY;
                         if let Err(e) = result {
-                            log::warn!("{} went away: {}", t.loc.title(), e.detail);
+                            log::warn!("{} went away: {}", t.loc.path().map_or_else(|| t.loc.title(), crate::logging::private), e.detail);
                             t.retry_wait = FIRST_RETRY;
                             t.retry_at = e.may_recover().then(|| Instant::now() + FIRST_RETRY);
                             t.error = Some(e);
@@ -2340,7 +2340,7 @@ impl App {
                                 }
                             }
                             Some(e) => {
-                                log::warn!("{} can't be opened: {}", t.loc.title(), e.detail);
+                                log::warn!("{} can't be opened: {}", t.loc.path().map_or_else(|| t.loc.title(), crate::logging::private), e.detail);
                                 t.watcher = None;
                                 t.watched = None;
                                 // again and again, less and less often, until it answers
@@ -2439,7 +2439,7 @@ impl App {
                         egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba)
                     };
                     if let Some((_, n)) = self.icon_retry.remove(&r.key) {
-                        log::info!("Windows gave the icon for {} on try {}", r.key, n + 1);
+                        log::info!("Windows gave the icon for {} on try {}", crate::logging::private(&r.key), n + 1);
                     }
                     let opts = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
                     Slot::Ready(self.ctx.load_texture(&r.key, ci, opts))
@@ -2449,7 +2449,7 @@ impl App {
                         let now = self.ctx.input(|i| i.time);
                         let e = self.icon_retry.entry(r.key.clone()).or_insert((now, 0));
                         *e = (now, e.1 + 1);
-                        log::warn!("Windows gave no icon for {} (try {})", r.key, e.1);
+                        log::warn!("Windows gave no icon for {} (try {})", crate::logging::private(&r.key), e.1);
                     }
                     Slot::Failed
                 }
@@ -2518,7 +2518,8 @@ impl App {
     fn toast(&mut self, s: impl Into<String>, err: bool) {
         let s = s.into();
         if err {
-            log::warn!("{s}");
+            // it names the person's files, so only when DALERIS_LOG asks for more
+            log::debug!("{s}");
         }
         self.toast = Some((s, Instant::now(), err));
 
@@ -2793,7 +2794,7 @@ impl App {
             }
             // no answer for long enough that the call has likely hung: asked again, as another worker takes over then
             Some(Slot::Pending) if self.icon_asked.get(key).is_some_and(|&(at, n)| n < 3 && self.ctx.input(|i| i.time) - at >= 15.0) => {
-                log::warn!("no answer from Windows for the icon {key} in 15 s; asking again");
+                log::warn!("no answer from Windows for the icon {} in 15 s; asking again", crate::logging::private(key));
                 self.ask(key, req());
                 None
             }
