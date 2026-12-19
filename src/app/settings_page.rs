@@ -237,7 +237,7 @@ impl App {
                     chosen = Some(false);
                 }
                 if super::LOOKS.iter().any(|(k, ..)| policy::is_fixed(k)) {
-                    ui.label(egui::RichText::new(ic(I_LOCK)).font(icon_font(11.0)).color(DIM())).on_hover_text(tr("What your organization manages stays as it is."));
+                    ui.label(egui::RichText::new(ic(I_LOCK)).font(icon_font(11.0)).color(DIM())).on_hover_text(format!("{}\n{}", tr(MANAGED), tr("What your organization manages stays as it is.")));
                 }
             });
             if let Some(explorer) = chosen {
@@ -619,7 +619,13 @@ impl App {
     // ------------------------------------------------------------------ sidebar editor
 
     fn page_sidebar(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new(tr("Sidebar")).heading());
+        let locked = policy::current().sidebar_locked();
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(tr("Sidebar")).heading());
+            if locked {
+                managed_note(ui);
+            }
+        });
         ui.label(
             egui::RichText::new(tr(
                 "Show, hide and reorder sections and the places in them. In the sidebar itself you can also drag places to reorder them, \
@@ -627,10 +633,6 @@ impl App {
             ))
             .color(DIM()),
         );
-        let locked = policy::current().sidebar_locked();
-        if locked {
-            managed_note(ui);
-        }
         ui.add_space(10.0);
         ui.add_enabled_ui(!locked, |ui| self.sidebar_editor(ui));
     }
@@ -932,7 +934,7 @@ impl App {
             if policy::current().no_updates {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(tr("Updates")).size(15.0).strong());
-                    ui.label(egui::RichText::new(ic(I_LOCK)).font(icon_font(11.0)).color(DIM())).on_hover_text(tr("Your organization installs new versions of Daleris, so it doesn't look for updates itself."));
+                    ui.label(egui::RichText::new(ic(I_LOCK)).font(icon_font(11.0)).color(DIM())).on_hover_text(format!("{}\n{}", tr(MANAGED), tr("Your organization installs new versions of Daleris, so it doesn't look for updates itself.")));
                 });
                 return;
             }
