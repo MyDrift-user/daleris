@@ -91,6 +91,8 @@ pub struct Job {
     /// the top-level item being worked on, as the list shows it
     in_hand: Mutex<Option<InHand>>,
     cancel: AtomicBool,
+    /// `sources` as `is_source` compares them, made the first time it's asked
+    source_keys: std::sync::OnceLock<std::collections::HashSet<String>>,
 }
 
 impl Job {
@@ -117,6 +119,7 @@ impl Job {
             answers: (Mutex::new(tx), Mutex::new(rx)),
             in_hand: Mutex::new(None),
             cancel: AtomicBool::new(false),
+            source_keys: std::sync::OnceLock::new(),
         }
     }
 
@@ -182,6 +185,13 @@ impl Job {
 
     pub fn bytes_done(&self) -> u64 {
         self.progress.lock().unwrap().bytes_done
+    }
+
+    /// Whether `p` is one of the items the person chose, asked for every row drawn: the sources are put in the form
+    /// paths are compared in once, not for every row.
+    pub fn is_source(&self, p: &Path) -> bool {
+        let keys = self.source_keys.get_or_init(|| self.sources.iter().map(|s| crate::listing::folder_key(s)).collect());
+        keys.contains(&crate::listing::folder_key(p))
     }
 
     /// When it started, without copying the whole progress, for what's asked for every row drawn.
@@ -334,6 +344,7 @@ impl Run<'_> {
         let is_dir = md.is_dir() && !md.file_type().is_symlink();
         let link = md.file_type().is_symlink();
         let mut dst = dst.to_path_buf();
+        let mut replacing = false;
         if let Ok(there) = std::fs::symlink_metadata(&dst) {
             let there_dir = there.is_dir() && !there.file_type().is_symlink();
             // the very file it would replace, reached by another way such as a link: writing over it would empty it,
@@ -373,11 +384,8 @@ impl Run<'_> {
                                 let _ = std::fs::set_permissions(&dst, perm);
                             }
                         }
-                        // a link there is replaced, never written through to what it points to; a link from here
-                        // can't be made over something
-                        if moving || link || there.file_type().is_symlink() {
-                            let _ = remove_one(&dst);
-                        }
+                        // what's there stays until the new one is complete: see `copy_over`
+                        replacing = true;
                     }
                 }
             }
@@ -416,10 +424,11 @@ impl Run<'_> {
         let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         job.update(|p| p.current = name);
         let base = job.bytes_done();
+        // a rename takes the place of what's there in one step, on every system
         let moved = moving && std::fs::rename(src, &dst).is_ok();
         if !moved {
             let to_dir = link && std::fs::metadata(src).is_ok_and(|m| m.is_dir());
-            let copied = self.attempt(src, || copy_file(job, src, &dst, link, to_dir, moving))?;
+            let copied = self.attempt(src, || if replacing { copy_over(job, src, &dst, link, to_dir, moving) } else { copy_file(job, src, &dst, link, to_dir, moving) })?;
             if copied.is_some() && moving {
                 self.attempt(src, || remove_one(src))?;
             }
@@ -590,6 +599,17 @@ fn filetime(t: SystemTime) -> u64 {
     crate::fscommon::unix_secs_to_filetime(d.as_secs() as i64, d.subsec_nanos())
 }
 
+/// Gives `from` a new name, never taking one that's in use: the system's rename would replace what has it without a
+/// word. A change of case only, on a drive that doesn't tell case apart, is the same item and goes ahead.
+/// ponytail: checked just before, so a file made in between can still be replaced; renameat2 with RENAME_NOREPLACE
+/// would close that on Linux.
+pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(to).is_ok() && !same_file(from, to, true) {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    std::fs::rename(from, to)
+}
+
 /// Whether `a` and `b` are the same file on disk, whatever the paths say. With `link`, the links themselves are compared,
 /// not what they point to.
 fn same_file(a: &Path, b: &Path, link: bool) -> bool {
@@ -627,6 +647,22 @@ fn remove_one(path: &Path) -> std::io::Result<()> {
         }
         other => other,
     }
+}
+
+/// Copies over what's at `dst` without touching it until the copy is complete: into a new name beside it, then renamed
+/// into its place in one step (MoveFileEx with MOVEFILE_REPLACE_EXISTING on Windows). A copy that fails or is stopped
+/// leaves the old one as it was.
+fn copy_over(job: &Job, src: &Path, dst: &Path, link: bool, link_to_dir: bool, moving: bool) -> std::io::Result<()> {
+    let dir = dst.parent().unwrap_or(Path::new("."));
+    let mut part = std::ffi::OsString::from(".");
+    part.push(dst.file_name().unwrap_or_default());
+    part.push(".daleris-part"); // i18n-ignore: a file name on disk
+    let tmp = free_name(dir, &part);
+    let done = copy_file(job, src, &tmp, link, link_to_dir, moving).and_then(|()| std::fs::rename(&tmp, dst));
+    if done.is_err() {
+        let _ = remove_one(&tmp);
+    }
+    done
 }
 
 /// Copies one file with its times and attributes, reporting bytes as they go. A link is copied as a link.
@@ -847,6 +883,45 @@ mod tests {
         assert_eq!(asked.len(), 1);
         assert!(!std::fs::symlink_metadata(d.join("to/b.txt")).unwrap().file_type().is_symlink());
         assert_eq!((read(d.join("to/b.txt")), read(d.join("other.txt"))), ("new b".into(), "other".into()));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_replace_that_stops_leaves_the_old_file() {
+        let d = scratch("replace-stop");
+        std::fs::write(d.join("to/a.txt"), "old a").unwrap();
+        let job = Job::new(Kind::Copy, vec![d.join("from/a.txt")], Some(d.join("to")));
+        // stopped right after saying Replace, before a byte is written
+        job.run(&|_| {
+            job.cancel();
+            Answer::Conflict(Choice::Replace, false)
+        });
+        assert!(job.progress().cancelled);
+        assert_eq!(read(d.join("to/a.txt")), "old a");
+        let left: Vec<_> = std::fs::read_dir(d.join("to")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["a.txt"], "nothing half done is left beside it");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_job_knows_its_own_items() {
+        let sep = std::path::MAIN_SEPARATOR;
+        let job = Job::new(Kind::Copy, vec![PathBuf::from(format!("{sep}work{sep}Report.txt"))], None);
+        assert!(job.is_source(Path::new(&format!("{sep}work{sep}Report.txt{sep}"))));
+        assert_eq!(job.is_source(Path::new(&format!("{sep}work{sep}report.txt"))), cfg!(any(windows, target_os = "macos")), "case counts where the system says");
+        assert!(!job.is_source(Path::new(&format!("{sep}work{sep}Other.txt"))));
+    }
+
+    #[test]
+    fn a_rename_never_takes_a_name_in_use() {
+        let d = scratch("rename");
+        std::fs::write(d.join("from/b.txt"), "b").unwrap();
+        let e = rename_no_replace(&d.join("from/a.txt"), &d.join("from/b.txt")).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!((read(d.join("from/a.txt")), read(d.join("from/b.txt"))), ("new a".into(), "b".into()));
+        assert!(rename_no_replace(&d.join("from/a.txt"), &d.join("from/sub")).is_err(), "nor a folder's");
+        rename_no_replace(&d.join("from/a.txt"), &d.join("from/A.txt")).unwrap();
+        assert_eq!(read(d.join("from/A.txt")), "new a", "a change of case only");
         let _ = std::fs::remove_dir_all(d);
     }
 
