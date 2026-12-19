@@ -3148,6 +3148,8 @@ fn icon_button_sized(ui: &mut Ui, glyph: &'static str, size: egui::Vec2, tip: &s
 /// An icon button whose icon has a colour of its own while it can be used.
 fn icon_button_in(ui: &mut Ui, glyph: &'static str, size: egui::Vec2, tip: &str, enabled: bool, colour: Option<Color32>) -> Response {
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    // named by its tooltip for a screen reader
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
     if enabled && resp.hovered() {
         ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER());
     }

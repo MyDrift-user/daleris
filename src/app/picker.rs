@@ -747,8 +747,8 @@ pub(super) fn field_dropdown(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt:
     ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, line), StrokeKind::Inside);
     let text_col = if enabled { TEXT() } else { FAINT() };
-    let gal = truncated(ui, current, FontId::proportional(13.5), text_col, width - 40.0);
-    let full = gal.size().x >= width - 41.0;
+    let gal = truncated(ui, current, FontId::proportional(13.5), text_col, width - 34.0);
+    let full = gal.size().x >= width - 35.0;
     ui.painter().galley(pos2(rect.left() + 10.0, rect.center().y - gal.size().y / 2.0), gal, text_col);
     ui.painter().text(rect.right_center() - vec2(14.0, 0.0), Align2::CENTER_CENTER, ic(I_CHEV_D), icon_font(10.0), if enabled { DIM() } else { FAINT() });
     let mut picked = None;
