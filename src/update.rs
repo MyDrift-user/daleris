@@ -204,7 +204,7 @@ fn asset_suffix(install: &Install) -> Option<String> {
 
 // ---------------------------------------------------------------- downloading
 
-fn hidden(tool: &str) -> Command {
+fn hidden(tool: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(tool);
     #[cfg(windows)]
@@ -241,8 +241,10 @@ fn base_url(service: bool) -> Option<String> {
 }
 
 fn download(url: &str, to: &Path, tested: bool) -> Result<(), String> {
-    let mut c = hidden(&system_tool("curl"));
-    c.args(["-fsSL", "--retry", "2", "--connect-timeout", "20", "-o"]).arg(to).arg(url);
+    let mut c = hidden(system_tool("curl"));
+    // A stalled transfer gives up after a minute below 1 KB/s, and none takes more than an hour or 512 MB, so that
+    // neither the updater's thread nor the scheduled task can be held up for good.
+    c.args(["-fsSL", "--retry", "2", "--connect-timeout", "20", "--speed-limit", "1024", "--speed-time", "60", "--max-time", "3600", "--max-filesize", "536870912", "-o"]).arg(to).arg(url);
     if !tested {
         c.args(["--proto", "=https", "--proto-redir", "=https"]);
     }
@@ -274,8 +276,9 @@ fn fetch_manifest(dir: &Path, service: bool) -> Result<Manifest, String> {
     verified_manifest(&read(&list)?, &read(&sig)?)
 }
 
-/// Downloads the file this install needs and checks it against the signed list.
-fn fetch_asset(manifest: &Manifest, install: &Install, dir: &Path, service: bool) -> Result<PathBuf, String> {
+/// Downloads the file this install needs and checks it against the signed list. Gives back its path and hash, for
+/// checking again right before it runs.
+fn fetch_asset(manifest: &Manifest, install: &Install, dir: &Path, service: bool) -> Result<(PathBuf, String), String> {
     let suffix = asset_suffix(install).ok_or(tr("This copy can't update itself"))?;
     let name = format!("daleris-v{}-{suffix}", manifest.version);
     let hash = manifest.files.iter().find(|(n, _)| *n == name).map(|(_, h)| h.as_str()).ok_or_else(|| trf!("The release has no {name}", name = name))?;
@@ -292,7 +295,7 @@ fn fetch_asset(manifest: &Manifest, install: &Install, dir: &Path, service: bool
             return Err(tr("The downloaded update didn't match its signed checksum, so it was deleted").into());
         }
     }
-    Ok(path)
+    Ok((path, hash.to_string()))
 }
 
 /// Removes what earlier updates left behind.
@@ -345,12 +348,12 @@ fn run_installer(installer: &Path, install: &Install) -> Result<Command, String>
             true
         }
         Install::PerUser { msi: false } => {
-            c = hidden(&installer.to_string_lossy());
+            c = hidden(installer);
             c.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"]);
             false
         }
         Install::Machine { msi: false } => {
-            c = hidden(&installer.to_string_lossy());
+            c = hidden(installer);
             c.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/ALLUSERS"]);
             false
         }
@@ -432,8 +435,8 @@ enum Order {
 #[derive(Default)]
 struct Shared {
     status: Option<Status>,
-    /// Stays set, for `run_pending_on_exit`.
-    pending_installer: Option<PathBuf>,
+    /// Stays set, for `run_pending_on_exit`: the installer and its signed hash.
+    pending_installer: Option<(PathBuf, String)>,
 }
 
 pub struct Updater {
@@ -495,13 +498,18 @@ impl Updater {
 
 fn install_pending(shared: &Mutex<Shared>, install: &Install) {
     let pending = shared.lock().unwrap_or_else(PoisonError::into_inner).pending_installer.take();
-    let Some(installer) = pending else { return };
+    let Some((installer, hash)) = pending else { return };
     if crate::policy::current().no_updates {
         return log::info!("update: updates are managed by the administrator, so nothing is installed");
     }
     // the installer can't replace a program that's running: the last window to close installs it
     if another_copy_running() {
         return log::info!("update: another window is still open, so the update waits");
+    }
+    // It waited in a folder this person can write to since it was checked, so it's checked again right before it runs.
+    if sha256_of(&installer).as_deref() != Some(hash.as_str()) {
+        let _ = std::fs::remove_file(&installer);
+        return log::error!("update: {} changed since it was checked, so it was deleted and not run", installer.display());
     }
     match run_installer(&installer, install).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
         Ok(_) => log::info!("update: installing {}", installer.display()),
@@ -563,19 +571,19 @@ impl Worker {
         let version = manifest.version.clone();
         let Some(dir) = updates_dir(false) else { return self.fail(tr("There's no folder to download updates to").into()) };
         self.set(Status::Downloading(version.clone()));
-        let path = match fetch_asset(&manifest, &self.install, &dir, false) {
-            Ok(path) => path,
+        let (path, hash) = match fetch_asset(&manifest, &self.install, &dir, false) {
+            Ok(found) => found,
             Err(e) => return self.fail(e),
         };
         clean_dir(&dir, Some(&path));
         let result = match &self.install {
             Install::PerUser { .. } => {
-                self.shared.lock().unwrap_or_else(PoisonError::into_inner).pending_installer = Some(path.clone());
+                self.shared.lock().unwrap_or_else(PoisonError::into_inner).pending_installer = Some((path.clone(), hash));
                 return self.set(Status::InstallsOnClose(version));
             }
             Install::Portable(target) | Install::AppImage(target) => replace_file(target, &path),
             Install::MacApp(app) => replace_mac_app(app, &path),
-            Install::LinuxPackage(packager) => install_linux_package(*packager, &path),
+            Install::LinuxPackage(packager) => install_linux_package(*packager, &path, &hash),
             Install::Machine { .. } | Install::Unmanaged => Err(tr("This copy can't update itself").to_string()),
         };
         match result {
@@ -588,16 +596,35 @@ impl Worker {
     }
 }
 
-/// Asks for the password through the desktop's own dialog.
-fn install_linux_package(packager: LinuxPackager, package: &Path) -> Result<(), String> {
+/// What runs as root: a copy of the package in a folder only root can write to, checked against the signed hash, is
+/// what gets installed. The package itself sits in a folder this person can write to, for as long as the password
+/// prompt is up and longer, so checking it here first wouldn't be enough.
+const ROOT_INSTALL: &str = r#"set -eu
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+f="$d/$(basename -- "$1")"
+cp -- "$1" "$f"
+echo "$2  $f" | sha256sum -c --quiet -
+shift 2
+"$@" "$f"
+"#; // i18n-ignore: a shell script
+
+/// `tool` with the checked copy of `package` after it, as root.
+fn root_install(package: &Path, hash: &str, tool: &[&str]) -> Command {
     let mut c = Command::new("pkexec");
-    match packager {
-        LinuxPackager::Apt => c.args(["apt-get", "install", "-y"]),
-        LinuxPackager::Dnf => c.args(["dnf", "install", "-y"]),
-        LinuxPackager::Zypper => c.args(["zypper", "-n", "--no-gpg-checks", "in", "--allow-unsigned-rpm"]),
-        LinuxPackager::Pacman => c.args(["pacman", "-U", "--noconfirm"]),
+    c.args(["/bin/sh", "-c", ROOT_INSTALL, "sh"]).arg(package).arg(hash).args(tool);
+    c
+}
+
+/// Asks for the password through the desktop's own dialog.
+fn install_linux_package(packager: LinuxPackager, package: &Path, hash: &str) -> Result<(), String> {
+    let tool: &[&str] = match packager {
+        LinuxPackager::Apt => &["apt-get", "install", "-y"],
+        LinuxPackager::Dnf => &["dnf", "install", "-y"],
+        LinuxPackager::Zypper => &["zypper", "-n", "--no-gpg-checks", "in", "--allow-unsigned-rpm"],
+        LinuxPackager::Pacman => &["pacman", "-U", "--noconfirm"],
     };
-    let status = c.arg(package).status().map_err(|e| e.to_string())?;
+    let status = root_install(package, hash, tool).status().map_err(|e| e.to_string())?;
     if status.success() {
         Ok(())
     } else {
@@ -688,8 +715,8 @@ fn run_service() -> i32 {
         log::info!("update service: {} is waiting for Daleris to close", manifest.version);
         return 0;
     }
-    let path = match fetch_asset(&manifest, &install, &dir, true) {
-        Ok(p) => p,
+    let (path, _) = match fetch_asset(&manifest, &install, &dir, true) {
+        Ok(found) => found,
         Err(e) => {
             log::warn!("update service: {e}");
             return 1;
@@ -816,6 +843,25 @@ mod tests {
         assert!(!may(&default("0"), None));
         assert!(may(&default("0"), Some(true)), "someone's choice beats a default");
         assert!(!may(&Policy { no_updates: true, ..fixed("1") }, Some(true)), "turned off altogether");
+    }
+
+    /// The script that runs as root, run here without pkexec: only a package that matches its hash reaches the tool.
+    #[cfg(unix)]
+    #[test]
+    fn root_installs_only_the_checked_copy() {
+        let dir = std::env::temp_dir().join(format!("daleris-root-install-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let package = dir.join("daleris-v9.9.9-linux-x64.deb");
+        std::fs::write(&package, b"package").unwrap();
+        let good = sha256_of(&package).unwrap();
+        let run = |hash: &str| {
+            let c = root_install(&package, hash, &["grep", "-q", "package"]);
+            let args: Vec<_> = c.get_args().collect();
+            Command::new(args[0]).args(&args[1..]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap().success()
+        };
+        assert!(run(&good), "the right hash installs");
+        assert!(!run(&"0".repeat(64)), "a wrong hash doesn't");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
