@@ -236,7 +236,13 @@ impl Inner {
             note(&format!("Windows' own dialog: {why}"));
             return self.show_windows(owner);
         }
-        let mut request = self.request(owner)?;
+        let mut request = match self.request(owner) {
+            Ok(r) => r,
+            Err(e) => {
+                note(&format!("Windows' own dialog: couldn't read what the app set: {:?}", e.code()));
+                return self.show_windows(owner);
+            }
+        };
         note(&format!("picker for {:?} in {:?}, name {:?}", request.kind, request.folder, request.file_name));
         loop {
             request.controls = self.st().controls.clone();
@@ -457,12 +463,13 @@ impl Inner {
     fn results(&self) -> windows::core::Result<IShellItemArray> {
         let paths = self.st().picked.clone().ok_or(windows::core::Error::from(E_UNEXPECTED))?;
         let mut ids: Vec<*const ITEMIDLIST> = Vec::with_capacity(paths.len());
-        for p in &paths {
-            let item = item_of(p)?;
-            let pidl = unsafe { SHGetIDListFromObject(&item) }?;
+        // the lists made so far are freed however this ends, a path that fails half way included
+        let made: windows::core::Result<()> = paths.iter().try_for_each(|p| {
+            let pidl = unsafe { SHGetIDListFromObject(&item_of(p)?) }?;
             ids.push(pidl as *const ITEMIDLIST);
-        }
-        let array = unsafe { SHCreateShellItemArrayFromIDLists(&ids) };
+            Ok(())
+        });
+        let array = made.and_then(|()| unsafe { SHCreateShellItemArrayFromIDLists(&ids) });
         for id in ids {
             unsafe { CoTaskMemFree(Some(id as *const c_void)) };
         }
@@ -564,14 +571,15 @@ macro_rules! dialog_impls {
         impl IModalWindow_Impl for $impl_type {
             fn Show(&self, owner: HWND) -> windows::core::Result<()> {
                 // A panic here would take the app's dialog with it: fall back on the real one.
+                // Only a panic: an E_FAIL can be the app's own, from Close, or the real dialog's, which was shown already.
                 let me: IFileDialog = self.to_interface::<IFileDialog2>().cast()?;
                 let me_custom: IFileDialogCustomize = self.to_interface();
-                match guard(|| self.0.show(owner, &me, &me_custom)) {
-                    Err(e) if e.code() == E_FAIL => {
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.0.show(owner, &me, &me_custom))) {
+                    Ok(result) => result,
+                    Err(_) => {
                         note("Windows' own dialog: Show failed");
                         unsafe { self.0.real.Show(Some(owner)) }
                     }
-                    other => other,
                 }
             }
         }
