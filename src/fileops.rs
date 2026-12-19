@@ -180,8 +180,13 @@ impl Job {
         f(&mut self.progress.lock().unwrap());
     }
 
-    fn bytes_done(&self) -> u64 {
+    pub fn bytes_done(&self) -> u64 {
         self.progress.lock().unwrap().bytes_done
+    }
+
+    /// When it started, without copying the whole progress, for what's asked for every row drawn.
+    pub fn started(&self) -> Instant {
+        self.progress.lock().unwrap().started
     }
 
     /// Does the whole job, asking `ask` whenever it needs a decision.
@@ -266,14 +271,21 @@ impl Run<'_> {
         let job = self.job;
         let moving = job.kind == Kind::Move;
         let Some(dest) = job.dest.clone() else { return Ok(()) };
+        // the same folders with links and junctions resolved, so one reached through a link is still caught
+        let real = |p: &Path| std::fs::canonicalize(p).ok();
+        let real_dest = real(&dest);
         let mut todo = Vec::new();
         for src in &job.sources {
             let Some(name) = src.file_name() else { continue };
-            if fsx::same_path(src, &dest) || fsx::is_under(&dest, src) {
+            let real_parent = src.parent().and_then(real);
+            // a link itself is what's copied, so only the folder it's in is resolved
+            let real_src = real_parent.as_ref().map(|p| p.join(name));
+            let into_itself = fsx::same_path(src, &dest) || fsx::is_under(&dest, src) || real_src.as_ref().zip(real_dest.as_ref()).is_some_and(|(s, d)| fsx::is_under(d, s));
+            if into_itself {
                 job.update(|p| p.failed.push(trf!("{name}: a folder can't go into itself", name = name.to_string_lossy())));
                 continue;
             }
-            let here = src.parent().is_some_and(|p| fsx::same_path(p, &dest));
+            let here = src.parent().is_some_and(|p| fsx::same_path(p, &dest)) || real_parent.as_ref().zip(real_dest.as_ref()).is_some_and(|(p, d)| fsx::same_path(p, d));
             if here && moving {
                 continue;
             }
@@ -320,11 +332,22 @@ impl Run<'_> {
         }
         let Some(md) = self.attempt(src, || std::fs::symlink_metadata(src))? else { return Ok(()) };
         let is_dir = md.is_dir() && !md.file_type().is_symlink();
+        let link = md.file_type().is_symlink();
         let mut dst = dst.to_path_buf();
         if let Ok(there) = std::fs::symlink_metadata(&dst) {
             let there_dir = there.is_dir() && !there.file_type().is_symlink();
-            // a folder goes into a folder of the same name, as in Explorer: only the files inside can clash
-            if !(is_dir && there_dir) {
+            // the very file it would replace, reached by another way such as a link: writing over it would empty it,
+            // and a move would delete it. A copy is a second one next to it, a move has nothing to do.
+            if !is_dir && same_file(src, &dst, link) {
+                if moving {
+                    job.update(|p| {
+                        p.files_done += 1;
+                        p.bytes_done += if link { 0 } else { md.len() };
+                    });
+                    return Ok(());
+                }
+                dst = free_name(dst.parent().unwrap_or(&dst), dst.file_name().unwrap_or_default());
+            } else if !(is_dir && there_dir) {
                 match self.decide(&dst, &md, &there)? {
                     Choice::Skip => {
                         let mut t = Tally::default();
@@ -338,15 +361,22 @@ impl Run<'_> {
                     }
                     Choice::KeepBoth => dst = free_name(dst.parent().unwrap_or(&dst), dst.file_name().unwrap_or_default()),
                     Choice::Replace => {
-                        // a read-only file can't be written over
-                        let mut perm = there.permissions();
-                        if perm.readonly() {
-                            #[allow(clippy::permissions_set_readonly_false)]
-                            perm.set_readonly(false);
-                            let _ = std::fs::set_permissions(&dst, perm);
+                        // a read-only file can't be written over, nor on Windows a hidden one
+                        #[cfg(windows)]
+                        let _ = fsx::set_attrs(&dst, Some(false), Some(false));
+                        #[cfg(not(windows))]
+                        {
+                            let mut perm = there.permissions();
+                            if perm.readonly() && !there.file_type().is_symlink() {
+                                #[allow(clippy::permissions_set_readonly_false)]
+                                perm.set_readonly(false);
+                                let _ = std::fs::set_permissions(&dst, perm);
+                            }
                         }
-                        if moving {
-                            let _ = std::fs::remove_file(&dst);
+                        // a link there is replaced, never written through to what it points to; a link from here
+                        // can't be made over something
+                        if moving || link || there.file_type().is_symlink() {
+                            let _ = remove_one(&dst);
                         }
                     }
                 }
@@ -386,11 +416,10 @@ impl Run<'_> {
         let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         job.update(|p| p.current = name);
         let base = job.bytes_done();
-        let link = md.file_type().is_symlink();
         let moved = moving && std::fs::rename(src, &dst).is_ok();
         if !moved {
             let to_dir = link && std::fs::metadata(src).is_ok_and(|m| m.is_dir());
-            let copied = self.attempt(src, || copy_file(job, src, &dst, link, to_dir))?;
+            let copied = self.attempt(src, || copy_file(job, src, &dst, link, to_dir, moving))?;
             if copied.is_some() && moving {
                 self.attempt(src, || remove_one(src))?;
             }
@@ -507,7 +536,8 @@ impl Run<'_> {
         self.attempt(path, || remove_one(path))?;
         job.update(|p| {
             p.files_done += 1;
-            p.bytes_done += md.len();
+            // as `count` adds them up: a link has no bytes of its own
+            p.bytes_done += if md.file_type().is_symlink() { 0 } else { md.len() };
         });
         Ok(())
     }
@@ -560,9 +590,30 @@ fn filetime(t: SystemTime) -> u64 {
     crate::fscommon::unix_secs_to_filetime(d.as_secs() as i64, d.subsec_nanos())
 }
 
+/// Whether `a` and `b` are the same file on disk, whatever the paths say. With `link`, the links themselves are compared,
+/// not what they point to.
+fn same_file(a: &Path, b: &Path, link: bool) -> bool {
+    let look = |p: &Path| if link { std::fs::symlink_metadata(p) } else { std::fs::metadata(p) };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(x), Ok(y)) = (look(a), look(b)) {
+            return x.dev() == y.dev() && x.ino() == y.ino();
+        }
+        false
+    }
+    // ponytail: by resolved path, which misses two hard links to one file; the file index would catch those
+    #[cfg(not(unix))]
+    {
+        let real = |p: &Path| if link { p.parent().and_then(|d| std::fs::canonicalize(d).ok()).zip(p.file_name()).map(|(d, n)| d.join(n)) } else { std::fs::canonicalize(p).ok() };
+        look(a).is_ok() && look(b).is_ok() && real(a).zip(real(b)).is_some_and(|(x, y)| fsx::same_path(&x, &y))
+    }
+}
+
 /// Removes one file or link, also when it's read-only. A link to a folder goes, never what it points to.
 fn remove_one(path: &Path) -> std::io::Result<()> {
-    let first = std::fs::remove_file(path).or_else(|e| if cfg!(windows) && path.is_dir() { std::fs::remove_dir(path) } else { Err(e) });
+    // a link to a folder, or a junction, is a folder entry on Windows, whether or not what it points to is still there
+    let first = std::fs::remove_file(path).or_else(|e| if cfg!(windows) { std::fs::remove_dir(path).map_err(|_| e) } else { Err(e) });
     match first {
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             let mut perm = std::fs::symlink_metadata(path)?.permissions();
@@ -580,7 +631,7 @@ fn remove_one(path: &Path) -> std::io::Result<()> {
 
 /// Copies one file with its times and attributes, reporting bytes as they go. A link is copied as a link.
 #[cfg(windows)]
-fn copy_file(job: &Job, src: &Path, dst: &Path, link: bool, link_to_dir: bool) -> std::io::Result<()> {
+fn copy_file(job: &Job, src: &Path, dst: &Path, link: bool, link_to_dir: bool, _moving: bool) -> std::io::Result<()> {
     use std::ffi::c_void;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::*;
@@ -599,14 +650,16 @@ fn copy_file(job: &Job, src: &Path, dst: &Path, link: bool, link_to_dir: bool) -
         if t.job.cancelled() { PROGRESS_CANCEL } else { PROGRESS_CONTINUE }
     }
     let t = Tick { job, base: job.bytes_done() };
-    let (s, d) = (crate::util::wide(src), crate::util::wide(dst));
+    // with the long form, so paths past 260 characters work too
+    let (s, d) = (fsx::long_path(src), fsx::long_path(dst));
     let flags = if link { COPY_FILE_COPY_SYMLINK } else { COPYFILE_FLAGS(0) };
     unsafe { CopyFileExW(PCWSTR(s.as_ptr()), PCWSTR(d.as_ptr()), Some(tick), Some(&t as *const Tick as *const c_void), None, flags) }
         .map_err(|e| std::io::Error::from_raw_os_error((e.code().0 as u32 & 0xFFFF) as i32))
 }
 
+/// `moving`: the original is deleted next, so the copy is written out to the disk first.
 #[cfg(not(windows))]
-fn copy_file(job: &Job, src: &Path, dst: &Path, link: bool, _link_to_dir: bool) -> std::io::Result<()> {
+fn copy_file(job: &Job, src: &Path, dst: &Path, link: bool, _link_to_dir: bool, moving: bool) -> std::io::Result<()> {
     use std::io::{Read, Write};
     if link {
         return std::os::unix::fs::symlink(std::fs::read_link(src)?, dst);
@@ -615,23 +668,35 @@ fn copy_file(job: &Job, src: &Path, dst: &Path, link: bool, _link_to_dir: bool) 
     let md = from.metadata()?;
     let mut to = std::fs::File::create(dst)?;
     let base = job.bytes_done();
-    let mut buf = vec![0u8; 1 << 20];
+    // no bigger than the file: thousands of small files shouldn't each cost a megabyte
+    let mut buf = vec![0u8; md.len().clamp(64 << 10, 1 << 20) as usize];
     let mut done = 0u64;
-    loop {
-        if job.cancelled() {
-            drop(to);
-            let _ = std::fs::remove_file(dst);
-            return Err(std::io::ErrorKind::Interrupted.into());
+    let copied = (|| {
+        loop {
+            if job.cancelled() {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            let n = match from.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
+            to.write_all(&buf[..n])?;
+            done += n as u64;
+            job.update(|p| p.bytes_done = base + done);
         }
-        let n = from.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        to.write_all(&buf[..n])?;
-        done += n as u64;
-        job.update(|p| p.bytes_done = base + done);
+        // a full disk or share can show only when the data is written out, and then the original must stay
+        if moving { to.sync_all() } else { Ok(()) }
+    })();
+    if copied.is_err() {
+        // half a file is worse than none
+        drop(to);
+        let _ = std::fs::remove_file(dst);
+        return copied;
     }
-    to.set_permissions(md.permissions())?;
+    // FAT drives and some shares keep no permissions, which is no reason to call the copy failed
+    let _ = to.set_permissions(md.permissions());
     if let Ok(m) = md.modified() {
         let _ = to.set_modified(m);
     }
@@ -741,6 +806,47 @@ mod tests {
         assert!(asked.is_empty());
         assert_eq!(p.failed.len(), 1);
         assert!(!d.join("from/sub/from").exists());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_reached_through_a_link_is_still_itself() {
+        let d = scratch("linked");
+        std::os::unix::fs::symlink(d.join("from"), d.join("here")).unwrap();
+        std::os::unix::fs::symlink(d.join("from/sub"), d.join("deeper")).unwrap();
+        // into its own folder by another name: a second one, never a question that could empty it
+        let (_, asked) = run(Kind::Copy, vec![d.join("from/a.txt")], Some(d.join("here")), &[Answer::Conflict(Choice::Replace, false)]);
+        assert!(asked.is_empty(), "{asked:?}");
+        assert_eq!((read(d.join("from/a.txt")), read(d.join("from/a (2).txt"))), ("new a".into(), "new a".into()));
+        // a move there has nothing to do
+        let (p, asked) = run(Kind::Move, vec![d.join("from/a.txt")], Some(d.join("here")), &[Answer::Conflict(Choice::Replace, false)]);
+        assert!(asked.is_empty() && p.failed.is_empty(), "{asked:?} {:?}", p.failed);
+        assert_eq!(read(d.join("from/a.txt")), "new a");
+        // into a folder inside itself by a link
+        let (p, _) = run(Kind::Copy, vec![d.join("from")], Some(d.join("deeper")), &[]);
+        assert_eq!(p.failed.len(), 1);
+        assert!(!d.join("from/sub/from").exists());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_link_never_writes_through_it() {
+        let d = scratch("through");
+        std::fs::write(d.join("other.txt"), "other").unwrap();
+        // the same file, by a link: replacing it would have emptied the original
+        std::os::unix::fs::symlink(d.join("from/a.txt"), d.join("to/a.txt")).unwrap();
+        std::os::unix::fs::symlink(d.join("other.txt"), d.join("to/b.txt")).unwrap();
+        let (_, asked) = run(Kind::Copy, vec![d.join("from/a.txt")], Some(d.join("to")), &[Answer::Conflict(Choice::Replace, false)]);
+        assert!(asked.is_empty(), "{asked:?}");
+        assert_eq!((read(d.join("from/a.txt")), read(d.join("to/a (2).txt"))), ("new a".into(), "new a".into()));
+        // a link to something else is replaced by the file, and what it pointed to stays as it was
+        std::fs::rename(d.join("from/sub/b.txt"), d.join("from/b.txt")).unwrap();
+        let (_, asked) = run(Kind::Copy, vec![d.join("from/b.txt")], Some(d.join("to")), &[Answer::Conflict(Choice::Replace, false)]);
+        assert_eq!(asked.len(), 1);
+        assert!(!std::fs::symlink_metadata(d.join("to/b.txt")).unwrap().file_type().is_symlink());
+        assert_eq!((read(d.join("to/b.txt")), read(d.join("other.txt"))), ("new b".into(), "other".into()));
         let _ = std::fs::remove_dir_all(d);
     }
 
