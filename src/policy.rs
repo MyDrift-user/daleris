@@ -268,11 +268,37 @@ const POLICY_FILE: &str = if cfg!(target_os = "macos") { "/Library/Application S
 
 #[cfg(not(windows))]
 fn read() -> Policy {
-    let mut paths = vec![POLICY_FILE.to_string()];
+    let mut texts: Vec<String> = admin_file(POLICY_FILE).into_iter().collect();
     // test hook: another file after the real one, so it can only add to a policy, never overrule it
-    paths.extend(std::env::var("DALERIS_TEST_POLICY_FILE"));
-    let files: Vec<_> = paths.iter().filter_map(|p| std::fs::read_to_string(p).ok()).map(|text| parse_file(&text)).collect();
+    texts.extend(std::env::var("DALERIS_TEST_POLICY_FILE").ok().and_then(|p| std::fs::read_to_string(p).ok()));
+    let files: Vec<_> = texts.iter().map(|text| parse_file(text)).collect();
     build(|name| files.iter().find_map(|(fixed, _)| value_of(fixed, name)), |name| files.iter().find_map(|(_, default)| value_of(default, name)))
+}
+
+/// The policy file's text, if only an administrator can have written it: owned by root and writable by no one else.
+/// Anything else is ignored, so a policy can't be planted.
+#[cfg(not(windows))]
+fn admin_file(path: &str) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    // checked on the file opened, so it can't be swapped in between
+    let mut f = std::fs::File::open(path).ok()?;
+    let meta = f.metadata().ok()?;
+    if !only_root_writes(meta.uid(), meta.mode()) {
+        static TOLD: AtomicBool = AtomicBool::new(false);
+        if !TOLD.swap(true, Ordering::Relaxed) {
+            log::warn!("{path} is ignored: it must belong to root and be writable by no one else");
+        }
+        return None;
+    }
+    let mut text = String::new();
+    f.read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
+#[cfg(any(not(windows), test))]
+fn only_root_writes(uid: u32, mode: u32) -> bool {
+    uid == 0 && mode & 0o022 == 0
 }
 
 /// A value from the policy file. A list takes a line per item, so its lines are joined, one item per line.
@@ -473,6 +499,27 @@ mod tests {
         }
     }
 
+    /// Each policy in the templates writes where `read` looks, under the value name the code reads, and the templates
+    /// hold nothing the code doesn't read.
+    #[test]
+    fn the_templates_write_what_the_code_reads() {
+        let attr = |text: &str, name: &str| text.split(&format!(r#"{name}=""#)).nth(1).map(|s| s[..s.find('"').unwrap()].to_string());
+        let policies: Vec<&str> = ADMX.split("<policy name=").skip(1).map(|s| &s[..s.find("</policy>").unwrap()]).collect();
+        assert_eq!(policies.len(), 2 * VALUES.len() + LOCKS.len());
+        for block in policies {
+            let policy = attr(&format!("name={block}"), "name").unwrap();
+            let (key, value) = match policy.split_once('_') {
+                Some(("Fixed", v)) => (r"Software\Policies\Daleris", v),
+                Some(("Rec", v)) => (r"Software\Policies\Daleris\Recommended", v),
+                _ => (r"Software\Policies\Daleris", policy.as_str()),
+            };
+            assert!(VALUES.iter().any(|(n, _, _)| *n == value) || LOCKS.contains(&value), "the code doesn't read {policy}");
+            assert_eq!(attr(block, "key").as_deref(), Some(key), "{policy} is written somewhere else");
+            let names: Vec<String> = block.split(r#"valueName=""#).skip(1).map(|s| s[..s.find('"').unwrap()].to_string()).collect();
+            assert!(!names.is_empty() && names.iter().all(|n| n == value), "{policy} writes {names:?}, the code reads {value}");
+        }
+    }
+
     #[test]
     fn the_templates_name_everything_they_use_in_every_language() {
         let en = include_str!("../PolicyDefinitions/en-US/Daleris.adml");
@@ -484,6 +531,15 @@ mod tests {
                     assert!(text.contains(&format!(r#"{to}{used}""#)), "{language} has no {used}");
                 }
             }
+        }
+        // and nothing more: the three hold the same strings, none left over from a policy that's gone
+        let ids = |text: &str| -> std::collections::BTreeSet<String> {
+            [r#"<string id=""#, r#"<presentation id=""#].iter().flat_map(|to| text.split(to).skip(1).map(|s| s[..s.find('"').unwrap()].to_string())).collect()
+        };
+        let used = ids(&ADMX.replace("$(string.", r#"<string id=""#).replace("$(presentation.", r#"<presentation id=""#).replace(')', "\""));
+        for (language, text) in [("en-US", en), ("de-DE", de), ("it-IT", it)] {
+            let unused: Vec<_> = ids(text).difference(&used).cloned().collect();
+            assert!(unused.is_empty(), "{language} holds strings no policy uses: {unused:?}");
         }
     }
 
@@ -514,6 +570,30 @@ mod tests {
         assert!(p.menu_locked());
         assert!(!Policy { recommended: vec![(MENU_HIDDEN, "app:sort".into())], ..Default::default() }.menu_locked(), "a default leaves it open");
         assert!(Policy { fixed: vec![(SIDEBAR_PINS, "C:\\x".into())], ..Default::default() }.is_fixed("spin"));
+    }
+
+    #[test]
+    fn a_policy_file_counts_only_when_only_root_can_change_it() {
+        assert!(only_root_writes(0, 0o100644));
+        assert!(only_root_writes(0, 0o100600));
+        assert!(!only_root_writes(1000, 0o100644), "someone else's file");
+        assert!(!only_root_writes(0, 0o100664), "writable by its group");
+        assert!(!only_root_writes(0, 0o100646), "writable by anyone");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_policy_file_anyone_could_have_written_is_ignored() {
+        use std::os::unix::fs::PermissionsExt;
+        let file = std::env::temp_dir().join(format!("daleris-policy-{}.conf", std::process::id()));
+        std::fs::write(&file, "DisableUpdates=1\n").unwrap();
+        let path = file.to_str().unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert_eq!(admin_file(path), None);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        // only a test run as root makes a file root's
+        assert_eq!(admin_file(path).is_some(), unsafe { libc::geteuid() } == 0);
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

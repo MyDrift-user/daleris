@@ -207,7 +207,8 @@ LINUX AND MACOS
   Linux:  /etc/daleris/policy.conf
   macOS:  /Library/Application Support/Daleris/policy.conf
 
-  Make it writable only by root. It uses the names above, one per line, as text. Values before any
+  It must belong to root and be writable by no one else (chown root, chmod 644); Daleris ignores the
+  file otherwise, and says so in its log. It uses the names above, one per line, as text. Values before any
   heading, or after [Fixed], are fixed. Those after [Recommended] are defaults:
 
     # a comment
