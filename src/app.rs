@@ -33,11 +33,13 @@ mod ops;
 mod props;
 mod settings_page;
 mod sidebar;
+mod transfers;
 
 use actions::*;
 use chrome::{action_button, page_column, primary_button, secondary_button};
 use picker::field_dropdown;
 pub use integration_page::{handle_integration_command, Wanted};
+pub use transfers::serve as serve_transfers;
 pub use picker::{end_with_parent as end_pick_with_parent, read_request as read_pick_request, Picker};
 use file_icons::{Art, IconFor};
 
@@ -333,6 +335,8 @@ enum Msg {
     DriveDetail(Drive),
     Clouds(Vec<CloudRoot>),
     OpDone(Result<(), String>),
+    /// from the process that copies; None when it's gone
+    Transfer(Option<transfers::TransferNews>),
     /// a server was mounted (Linux/macOS): where it appeared
     #[allow(dead_code)]
     Connected(Result<PathBuf, String>),
@@ -498,6 +502,7 @@ enum Act {
     MapDrive,
     Disconnect(char),
     SelectAll,
+    Undo,
     /// `elevate`: the system does it, asking for administrator rights
     Drop { srcs: Vec<PathBuf>, dest: PathBuf, mode: DropMode, elevate: bool },
     Import(Vec<PathBuf>),
@@ -607,6 +612,9 @@ fn default_sections() -> Vec<SectionCfg> {
         .map(|(id, t)| SectionCfg { id: id.to_string(), title: t.to_string(), visible: true, collapsed: false, pins: Vec::new() })
         .collect()
 }
+
+/// The settings as they are, until they're on the disk; see `Settings::save_soon`.
+static UNSAVED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 pub struct Settings {
     show_hidden: bool,
@@ -1285,7 +1293,9 @@ impl Settings {
     const VERSION: u32 = 1;
 
     fn load() -> Settings {
-        Self::load_from(Self::file().and_then(|f| crate::util::read_safely(&f)))
+        // what's still on its way to the disk is newer than what's there
+        let unsaved = UNSAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        Self::load_from(unsaved.or_else(|| Self::file().and_then(|f| crate::util::read_safely(&f))))
     }
 
     /// The settings from the text of a settings file, or for the first run.
@@ -1439,14 +1449,54 @@ impl Settings {
         s
     }
     fn save(&self, tabs: &[PathBuf]) {
-        let Some(f) = Self::file() else { return };
-        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        Self::write(&self.text(tabs));
+    }
+
+    /// Saves without waiting for the disk. The window does this after everything a person does in it, and a disk that's
+    /// busy with a big copy can take seconds to say a file is safely written.
+    fn save_soon(&self, tabs: &[PathBuf]) {
+        let lock = || UNSAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // one that's being written already is followed by this one
+        if lock().replace(self.text(tabs)).is_some() {
+            return;
+        }
+        let started = bg::spawn("settings", move || {
+            loop {
+                let Some(text) = lock().clone() else { return };
+                Self::write(&text);
+                let mut newest = lock();
+                if newest.as_ref() == Some(&text) {
+                    *newest = None;
+                    return;
+                }
+            }
+        });
+        if !started {
+            *lock() = None;
+            self.save(tabs);
+        }
+    }
+
+    /// Waits until `save_soon` is done, for the end of the program.
+    fn saved() {
+        while UNSAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn text(&self, tabs: &[PathBuf]) -> String {
         let mut out = format!("{SETTINGS_HEADER}version={}\n", Self::VERSION);
         out += &self.body();
         for p in tabs {
             out += &format!("tab={}\n", p.display());
         }
-        if let Err(e) = crate::util::write_safely(&f, &out) {
+        out
+    }
+
+    fn write(text: &str) {
+        let Some(f) = Self::file() else { return };
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        if let Err(e) = crate::util::write_safely(&f, text) {
             log::warn!("couldn't save the settings: {e}");
         }
     }
@@ -1605,7 +1655,9 @@ pub struct App {
     preview_wanted: Arc<std::sync::atomic::AtomicU64>,
     /// the 'Connect to server' dialog (Linux/macOS): url, user, password
     /// copies, moves and deletes that are running, see `ops`
-    ops: Vec<Arc<crate::fileops::Job>>,
+    transfers: transfers::Transfers,
+    /// what Ctrl+Z takes back, the last one first
+    did: Vec<ops::Did>,
     /// what's about to be deleted for good, once the person says so
     confirm_delete: Option<Vec<PathBuf>>,
     /// the pictures other people's notes carry, by who
@@ -1792,7 +1844,8 @@ impl App {
             drop_checks: HashMap::new(),
             drive_poll: Instant::now(),
             preview_wanted: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            ops: Vec::new(),
+            transfers: Default::default(),
+            did: Vec::new(),
             confirm_delete: None,
             faces: HashMap::new(),
             hwnd: 0,
@@ -2429,6 +2482,7 @@ impl App {
                     }
                     Err(e) => self.toast(e, true),
                 },
+                Msg::Transfer(news) => self.transfer_news(news),
                 Msg::OpDone(r) => {
                     // copies, moves and deletes change folder sizes
                     self.sizer.clear();
@@ -3272,7 +3326,7 @@ impl App {
         self.drag_overlay(ctx);
         self.toast_overlay(ctx);
         self.update_notice(ctx);
-        self.file_ops(ctx);
+        self.delete_check(ctx);
 
         self.tabs[self.active] = t;
         for a in std::mem::take(&mut self.acts) {
@@ -3464,11 +3518,13 @@ impl eframe::App for App {
         if self.jump_told.is_some() {
             crate::integration::clear_jump_folder();
         }
+        Settings::saved();
         // nothing changed in this window: keep what another window saved, only update the tabs
         if self.writes_settings() && self.settings.body() == *self.saved_body.borrow() {
             Settings::load().save(&self.tab_list());
         } else {
             self.save_settings();
+            Settings::saved();
         }
         if let Some(updater) = &self.updater {
             updater.run_pending_on_exit();
@@ -3494,7 +3550,7 @@ impl App {
 
     fn save_settings(&self) {
         if self.writes_settings() {
-            self.settings.save(&self.tab_list());
+            self.settings.save_soon(&self.tab_list());
             *self.saved_body.borrow_mut() = self.settings.body();
         }
     }
@@ -3775,6 +3831,7 @@ impl App {
                         Key::Comma if m.command => self.acts.push(Act::OpenSettings(None)),
                         Key::F10 if m.shift =>self.acts.push(Act::NativeMenu(!t.sel.is_empty())),
                         Key::A if m.command => self.acts.push(Act::SelectAll),
+                        Key::Z if m.command && !m.shift => self.acts.push(Act::Undo),
                         Key::Escape => {
                             if t.searching() || !t.query.is_empty() {
                                 t.query.clear();

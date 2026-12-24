@@ -1124,10 +1124,27 @@ impl App {
         }
     }
 
+    /// How far this window's copies are, all together; a click brings their window.
+    fn transfer_status(&mut self, ui: &mut Ui) {
+        let jobs = &self.transfers.jobs;
+        // as long as it takes for the window with the progress to come up
+        if !jobs.iter().any(|j| j.started.elapsed() > Duration::from_millis(700)) {
+            return;
+        }
+        let done = jobs.iter().map(|j| j.frac.unwrap_or(0.0)).sum::<f32>() / jobs.len() as f32;
+        let text = format!("{}  {:.0} %", ic(I_COPY), done * 100.0);
+        let label = egui::Label::new(egui::RichText::new(text).font(icon_font(12.0)).color(ACCENT())).sense(Sense::click());
+        if ui.add(label).on_hover_text(tr("Show the file transfers")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.transfers.show();
+        }
+        ui.add_space(14.0);
+    }
+
     pub(super) fn status_bar(&mut self, root: &mut Ui, t: &Tab) {
         let frame = egui::Frame::new().fill(STATUS()).inner_margin(egui::Margin::symmetric(12, 4));
         egui::Panel::bottom("status").exact_size(26.0).frame(frame).show_separator_line(false).show(root, |ui| {
             ui.horizontal_centered(|ui| {
+                self.transfer_status(ui);
                 let small = |s: String| egui::RichText::new(s).size(12.0).color(DIM());
                 if let Some(s) = &t.search {
                     let idx = &s.index;

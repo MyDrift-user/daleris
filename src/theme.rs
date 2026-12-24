@@ -409,6 +409,8 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_SEARCH => ph::MAGNIFYING_GLASS,
         I_ADD => ph::PLUS,
         I_CLOSE => ph::X,
+        I_PAUSE => ph::PAUSE,
+        I_PLAY => ph::PLAY,
         I_COPY => ph::COPY,
         I_CUT => ph::SCISSORS,
         I_PASTE => ph::CLIPBOARD,
@@ -459,6 +461,8 @@ pub const I_REFRESH: &str = "\u{E72C}";
 pub const I_SEARCH: &str = "\u{E721}";
 pub const I_ADD: &str = "\u{E710}";
 pub const I_CLOSE: &str = "\u{E711}";
+pub const I_PAUSE: &str = "\u{E769}";
+pub const I_PLAY: &str = "\u{E768}";
 pub const I_COPY: &str = "\u{E8C8}";
 pub const I_CUT: &str = "\u{E8C6}";
 pub const I_PASTE: &str = "\u{E77F}";

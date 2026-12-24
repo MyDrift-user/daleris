@@ -829,16 +829,103 @@ pub fn file_op(op: Op, src: Vec<PathBuf>, dest: Option<PathBuf>, done: impl FnOn
         crate::shellns::file_op(op, src, dest, done);
         return;
     }
+    let same_dir = dest.as_ref().is_some_and(|d| src.iter().all(|s| s.parent() == Some(d.as_path())));
+    let flags = if op == Op::Copy && same_dir { FOF_RENAMEONCOLLISION.0 } else { 0 };
+    windows_op(op, multi_sz(&src), dest.map(|d| multi_sz(&[d])), flags, done);
+}
+
+/// The same with a place and name of its own for each: what Daleris couldn't do for want of rights, wherever in the
+/// folders it was copying that turned up.
+pub fn file_op_each(op: Op, pairs: Vec<(PathBuf, PathBuf)>, done: impl FnOnce(Result<(), String>) + Send + 'static) {
+    let (src, dst): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+    windows_op(op, multi_sz(&src), Some(multi_sz(&dst)), FOF_MULTIDESTFILES.0 | FOF_NOCONFIRMMKDIR.0, done);
+}
+
+/// Lets another process put its window in front, which only the one in front can.
+pub fn may_come_to_front(process: u32) {
+    let _ = unsafe { AllowSetForegroundWindow(process) };
+}
+
+pub fn minimized(hwnd: isize) -> bool {
+    unsafe { IsIconic(HWND(hwnd as *mut _)) }.as_bool()
+}
+
+/// In front of every other window, without taking the keyboard from the one that has it.
+pub fn raise(hwnd: isize) {
+    for after in [HWND_TOPMOST, HWND_NOTOPMOST] {
+        let _ = unsafe { SetWindowPos(HWND(hwnd as *mut _), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    }
+}
+
+/// Up, when it has grown past the end of its screen's work area.
+pub fn keep_on_screen(hwnd: isize) {
+    let hwnd = HWND(hwnd as *mut _);
+    unsafe {
+        let mut r = RECT::default();
+        let mut m = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetWindowRect(hwnd, &mut r).is_err() || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() {
+            return;
+        }
+        let top = r.top.min(m.rcWork.bottom - (r.bottom - r.top)).max(m.rcWork.top);
+        if top != r.top {
+            let _ = SetWindowPos(hwnd, None, r.left, top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+}
+
+/// Up from the taskbar without taking the keyboard from the window in front. From any thread.
+pub fn unminimize(hwnd: isize) {
+    let _ = unsafe { ShowWindowAsync(HWND(hwnd as *mut _), SW_SHOWNOACTIVATE) };
+}
+
+/// Flashes the taskbar button until the person looks, unless the window is in front already.
+pub fn flash(hwnd: isize) {
+    let hwnd = HWND(hwnd as *mut _);
+    unsafe {
+        if GetForegroundWindow() != hwnd {
+            let _ = FlashWindowEx(&FLASHWINFO { cbSize: std::mem::size_of::<FLASHWINFO>() as u32, hwnd, dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG, uCount: 3, dwTimeout: 0 });
+        }
+    }
+}
+
+/// How far the file operations are, for the taskbar button; each in percent.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TaskbarState {
+    Off,
+    Going(u8),
+    Paused(u8),
+    Asking(u8),
+}
+
+pub fn taskbar_state(hwnd: isize, state: TaskbarState) {
+    thread_local!(static LIST: Option<ITaskbarList3> = {
+        init_com();
+        unsafe { CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER) }.ok().filter(|l| unsafe { l.HrInit() }.is_ok())
+    });
+    let (flag, percent) = match state {
+        TaskbarState::Off => (TBPF_NOPROGRESS, None),
+        TaskbarState::Going(p) => (TBPF_NORMAL, Some(p)),
+        TaskbarState::Paused(p) => (TBPF_PAUSED, Some(p)),
+        TaskbarState::Asking(p) => (TBPF_ERROR, Some(p)),
+    };
+    LIST.with(|l| {
+        let Some(l) = l else { return };
+        let hwnd = HWND(hwnd as *mut _);
+        unsafe {
+            if let Some(p) = percent {
+                // never nothing, or yellow and red wouldn't show
+                let _ = l.SetProgressValue(hwnd, p.max(3) as u64, 100);
+            }
+            let _ = l.SetProgressState(hwnd, flag);
+        }
+    });
+}
+
+fn windows_op(op: Op, from: Vec<u16>, to: Option<Vec<u16>>, more_flags: u32, done: impl FnOnce(Result<(), String>) + Send + 'static) {
     let owner = main_hwnd().0 as isize;
     crate::bg::spawn("shell-op", move || {
         init_com();
-        let from = multi_sz(&src);
-        let to = dest.as_ref().map(|d| multi_sz(std::slice::from_ref(d)));
-        let same_dir = dest.as_ref().is_some_and(|d| src.iter().all(|s| s.parent() == Some(d.as_path())));
-        let mut flags = FOF_ALLOWUNDO.0;
-        if op == Op::Copy && same_dir {
-            flags |= FOF_RENAMEONCOLLISION.0;
-        }
+        let mut flags = FOF_ALLOWUNDO.0 | more_flags;
         // Daleris says itself what went wrong; Windows still warns before something too big for the bin is deleted for good
         if op == Op::Recycle {
             flags |= FOF_SILENT.0 | FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0 | FOF_WANTNUKEWARNING.0;
