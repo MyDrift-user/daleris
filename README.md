@@ -39,9 +39,9 @@ Out of the box on Windows, Daleris has Explorer's colours, lines, Mica, icons an
 <p align="center"><img src="assets/screenshots/daleris-look.png" width="820" alt="Daleris's own look in dark, with photo thumbnails"></p>
 
 ### 📦 See what's happening to your files
-A copy or move shows on the item itself: a ring filling with its progress, and badges for where it's copied from and what's being written. The progress card has the speed and time left, and conflicts ask once, with both files side by side.
+Copies, moves and deletes work on many files at once, several times as fast as File Explorer with lots of small files. They run in a window of their own that you can pause, stop and undo, and that carries on when you close Daleris. On the item itself a ring fills with its progress, with badges for where it's copied from and what's being written. A name that's taken or a file that's open somewhere never holds up the rest.
 
-<p align="center"><img src="assets/screenshots/copying.png" width="900" alt="A folder being copied, with a progress ring on the copy, and the progress card with its speed"></p>
+<p align="center"><img src="assets/screenshots/copying.png" width="512" alt="A folder being copied, with a progress ring on the copy, and the window with its speed"></p>
 
 **Who has a file open** shows as a picture next to its name: programs on this PC, people named by Office's and LibreOffice's lock files, and, on a network share, other people's Daleris, with what they copy, move or delete there. Point at it for who, in which program and since when.
 
@@ -151,6 +151,7 @@ You can manage every setting as a fixed value or a default, including the langua
 | `Ctrl+L` or `Alt+D` | Edit the address |
 | `Alt+Left` / `Alt+Right` / `Alt+Up` | Back / forward / up, also the mouse's side buttons for back and forward |
 | `F5` | Refresh |
+| `Ctrl+Z` | Undo the last copy, move, rename or delete |
 | `Ctrl+Shift+N` | New folder |
 | `Alt+P` | Show or hide the preview pane |
 | `Ctrl+,` | Settings |
@@ -274,6 +275,9 @@ src/
   main.rs                 entry point
   app.rs, app/            the interface: tabs, list, sidebar, menus, properties, settings
   app/picker.rs           Daleris as an app's Open or Save dialog
+  app/transfers.rs        the process and window for file transfers
+  fileops.rs              copying, moving, deleting and undoing, on many files at once
+  recycled.rs             putting things back from the Recycle Bin
   theme.rs                colours, icons and logo
   search.rs               parallel crawler, index and query language
   listing.rs              sorting and the filter panel

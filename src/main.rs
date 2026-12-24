@@ -20,6 +20,7 @@ mod marks;
 mod newitems;
 mod policy;
 mod presence;
+mod recycled;
 #[cfg(windows)]
 mod ready;
 mod search;
@@ -42,6 +43,14 @@ use daleris_integration::target::{self, Target};
 
 fn main() -> eframe::Result<()> {
     logging::init();
+    // Copying for another window of this program, see src/app/transfers.rs
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--transfers") {
+        #[cfg(windows)]
+        unsafe {
+            let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::w!("MyDrift.Daleris"));
+        }
+        return app::serve_transfers();
+    }
     // A picker is part of another app's dialog, and does nothing but that.
     let picker = if std::env::args_os().nth(1).is_some_and(|a| a == "--pick") {
         let Some(request) = app::read_pick_request() else { std::process::exit(2) };

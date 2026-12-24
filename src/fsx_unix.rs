@@ -657,7 +657,35 @@ pub fn background_io() {
     }
 }
 
-/// Whether the drive is a hard disk isn't asked here; searches read it as an SSD.
+/// What the kernel says about the disk `p` is on; None for what isn't one disk, such as a share or a Btrfs volume.
+#[cfg(target_os = "linux")]
+fn disk_says(p: &Path, what: &str) -> Option<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let dev = std::fs::metadata(p).ok()?.dev();
+    let at = PathBuf::from(format!("/sys/dev/block/{}:{}", libc::major(dev), libc::minor(dev)));
+    // a partition has it on the disk it's part of
+    let said = std::fs::read_to_string(at.join(what)).or_else(|_| std::fs::read_to_string(std::fs::canonicalize(&at)?.join("..").join(what))).ok()?;
+    Some(said.trim() == "1")
+}
+
+/// Is the drive `p` is on a hard disk, which slows down when read in many places at once? None when nobody can tell.
+#[cfg(target_os = "linux")]
+pub fn seek_penalty(p: &Path) -> Option<bool> {
+    disk_says(p, "queue/rotational")
+}
+
+/// Is `p` on a USB stick or a memory card?
+#[cfg(target_os = "linux")]
+pub fn is_stick(p: &Path) -> bool {
+    disk_says(p, "removable") == Some(true)
+}
+
+#[cfg(not(target_os = "linux"))]
 pub fn seek_penalty(_p: &Path) -> Option<bool> {
     None
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn is_stick(_p: &Path) -> bool {
+    false
 }

@@ -307,6 +307,7 @@ impl App {
                 }
                 self.refresh_drives();
             }
+            Act::Undo => self.undo(),
             Act::SelectAll => {
                 let n = self.row_count(&t);
                 t.sel = self.rows(&t, 0..n).into_iter().map(|r| r.key).collect();
@@ -487,6 +488,7 @@ impl App {
             Op::Move => crate::fileops::Kind::Move,
             Op::Recycle => {
                 let tx = self.tx.clone();
+                self.did(super::ops::Did::Recycle(files.clone()));
                 shell::file_op(op, files, dest, move |r| {
                     let _ = tx.send(Msg::OpDone(r));
                 });
@@ -521,7 +523,12 @@ impl App {
         let dest = r.path.with_file_name(&new);
         let (from, to) = (r.path.clone(), dest);
         // never over something else of that name, which the system's rename would replace without a word
-        match bg::within(&from.clone(), DISK_WAIT, move || crate::fileops::rename_no_replace(&from, &to)) {
+        let done = super::ops::Did::Rename(from.clone(), to.clone());
+        let renamed = bg::within(&from.clone(), DISK_WAIT, move || crate::fileops::rename_no_replace(&from, &to));
+        if matches!(renamed, Some(Ok(()))) {
+            self.did(done);
+        }
+        match renamed {
             Some(Ok(())) if !t.searching() => {
                 t.sel.clear();
                 t.sel.insert(new.clone());

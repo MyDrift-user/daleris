@@ -1,11 +1,23 @@
-//! Copying, moving and deleting in Daleris's own look: a card with progress for each job in the corner, a question when
-//! one needs an answer, and a check before anything is deleted for good.
+//! What the window shows of the copies, moves and deletes it started (see `transfers`), a check before anything is
+//! deleted for good, and Ctrl+Z.
 
 use super::*;
-use crate::fileops::{Answer, Choice, Job, Kind, Progress, Question, Side, Stage};
+use super::settings_page::button;
+use super::transfers::TransferNews;
+use crate::fileops::{Answer, Hand, Job, Kind, Progress, Stage};
+
+/// Something the person did that Ctrl+Z takes back.
+pub(super) enum Did {
+    /// a copy or move, by its number
+    Transfer(u64),
+    /// `from`, `to`
+    Rename(PathBuf, PathBuf),
+    /// to the Recycle Bin
+    Recycle(Vec<PathBuf>),
+}
 
 impl App {
-    /// Starts a copy, move or delete on its own thread; a move to the Recycle Bin is left to the system.
+    /// Starts a copy, move or delete in the process for those; a move to the Recycle Bin is left to the system.
     pub(super) fn start_job(&mut self, kind: Kind, files: Vec<PathBuf>, dest: Option<PathBuf>) {
         // Daleris's own copy can't reach a phone or camera: Windows does it, with its own progress
         #[cfg(windows)]
@@ -15,6 +27,7 @@ impl App {
                 Kind::Copy => ShellOp::Copy,
                 Kind::Move => ShellOp::Move,
                 Kind::Delete => ShellOp::Delete,
+                Kind::Undo => return,
             };
             let tx = self.tx.clone();
             crate::shellns::file_op(op, files, dest, move |r| {
@@ -22,213 +35,74 @@ impl App {
             });
             return;
         }
-        let job = Arc::new(Job::new(kind, files, dest));
-        let (j, ctx) = (job.clone(), self.ctx.clone());
-        bg::spawn("file-op", move || {
-            j.run(&|q| {
-                ctx.request_repaint();
-                j.wait_for(q)
-            });
-            ctx.request_repaint();
-        });
-        // on a share, a note in each folder it touches tells other people's Daleris what's going on
-        let shared = job.sources.iter().chain(job.dest.iter()).any(|p| fsx::is_network_path(p));
-        if shared && self.settings.share_marks {
-            let j = job.clone();
-            bg::spawn("share-notes", move || note_job(&j));
+        if let Err(e) = self.transfers.start(kind, files, dest, self.settings.share_marks, &self.tx, &self.ctx) {
+            log::error!("the process for file transfers didn't start: {e}");
+            self.toast(trf!("Couldn't start it: {error}", error = e), true);
         }
-        self.ops.push(job);
     }
 
-    /// True while a question or check is up, so the list's shortcuts stay out of its way.
+    /// True while a check is up, so the list's shortcuts stay out of its way.
     pub(super) fn op_dialog_open(&self) -> bool {
-        self.confirm_delete.is_some() || self.ops.iter().any(|j| j.question().is_some())
+        self.confirm_delete.is_some()
     }
 
-    pub(super) fn file_ops(&mut self, ctx: &egui::Context) {
-        let mut finished = Vec::new();
-        self.ops.retain(|j| {
-            let done = j.finished();
-            if done {
-                finished.push(j.clone());
+    pub(super) fn transfer_news(&mut self, news: Option<TransferNews>) {
+        let Some(news) = news else {
+            if self.transfers.gone() {
+                self.toast(tr("The file transfer ended unexpectedly. What was done already stays done."), true);
             }
-            !done
-        });
-        for j in finished {
-            self.job_finished(&j);
-        }
-        if !self.ops.is_empty() {
-            ctx.request_repaint_after(Duration::from_millis(150));
-            self.ops_cards(ctx);
-            self.op_question(ctx);
-        }
-        self.delete_check(ctx);
-    }
-
-    fn job_finished(&mut self, j: &Job) {
+            self.did.retain(|d| !matches!(d, Did::Transfer(_)));
+            return;
+        };
+        let Some(f) = self.transfers.hear(news) else { return };
         // copies, moves and deletes change folder sizes
         self.sizer.clear();
-        let p = j.progress();
-        if !p.handed_off.is_empty() {
-            let op = if j.kind == Kind::Move { Op::Move } else { Op::Copy };
-            let tx = self.tx.clone();
-            shell::file_op(op, p.handed_off.clone(), j.dest.clone(), move |r| {
-                let _ = tx.send(Msg::OpDone(r));
-            });
+        if f.can_undo {
+            self.did(Did::Transfer(f.id));
         }
-        if p.cancelled {
-            self.toast(tr("Stopped. What was done already stays done."), false);
-        } else if let [one] = p.failed.as_slice() {
-            let text = match j.kind {
-                Kind::Copy => trf!("Couldn't copy {name}", name = one),
-                Kind::Move => trf!("Couldn't move {name}", name = one),
-                Kind::Delete => trf!("Couldn't delete {name}", name = one),
-            };
-            self.toast(text, true);
-        } else if !p.failed.is_empty() {
-            let (n, first) = (p.failed.len(), &p.failed[0]);
-            let text = match j.kind {
-                Kind::Copy => trn!(n, "{n} item couldn't be copied: {first}", "{n} items couldn't be copied. The first: {first}", first = first),
-                Kind::Move => trn!(n, "{n} item couldn't be moved: {first}", "{n} items couldn't be moved. The first: {first}", first = first),
-                Kind::Delete => trn!(n, "{n} item couldn't be deleted: {first}", "{n} items couldn't be deleted. The first: {first}", first = first),
-            };
-            self.toast(text, true);
+        if f.failed == 0 {
+            return;
+        }
+        let (n, first) = (f.failed, &f.first);
+        let text = match (f.kind, n) {
+            (Kind::Copy, 1) => trf!("Couldn't copy {name}", name = first),
+            (Kind::Move, 1) => trf!("Couldn't move {name}", name = first),
+            (Kind::Delete, 1) => trf!("Couldn't delete {name}", name = first),
+            (Kind::Copy, _) => trn!(n, "{n} item couldn't be copied: {first}", "{n} items couldn't be copied. The first: {first}", first = first),
+            (Kind::Move, _) => trn!(n, "{n} item couldn't be moved: {first}", "{n} items couldn't be moved. The first: {first}", first = first),
+            (Kind::Delete, _) => trn!(n, "{n} item couldn't be deleted: {first}", "{n} items couldn't be deleted. The first: {first}", first = first),
+            (Kind::Undo, _) => return,
+        };
+        self.toast(text, true);
+    }
+
+    pub(super) fn did(&mut self, d: Did) {
+        self.did.push(d);
+        if self.did.len() > 20 {
+            self.did.remove(0);
         }
     }
 
-    fn ops_cards(&mut self, ctx: &egui::Context) {
-        egui::Area::new(egui::Id::unique("file_ops")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -44.0)).show(ctx, |ui| {
-            for j in &self.ops {
-                let p = j.progress();
-                egui::Frame::new().fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(8).inner_margin(12).show(ui, |ui| {
-                    ui.set_width(340.0);
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(job_title(j)).strong()).truncate());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(egui::Button::new(egui::RichText::new(ic(I_CLOSE)).font(icon_font(12.0))).frame(false)).on_hover_text(tr("Stop")).clicked() {
-                                j.cancel();
-                            }
-                        });
-                    });
-                    let r = readout(j.kind, &p);
-                    // what's being worked on, and which of how many
-                    ui.horizontal(|ui| {
-                        let name = if j.question().is_some() { tr("Waiting for your answer").to_string() } else { p.current.clone() };
-                        ui.add(egui::Label::new(egui::RichText::new(name).color(DIM())).truncate());
-                        if !r.count.is_empty() {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(egui::RichText::new(&r.count).small().color(FAINT()));
-                            });
-                        }
-                    });
-                    ui.add_space(4.0);
-                    ui.add(egui::ProgressBar::new(r.frac.unwrap_or(0.0)).desired_height(6.0).animate(r.frac.is_none()));
-                    ui.add_space(6.0);
-                    // two columns: how much on the left, how far and how long on the right
-                    let pair = |ui: &mut Ui, left: &str, right: &str, strong: bool| {
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(left).color(if strong { TEXT() } else { DIM() }));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(egui::RichText::new(right).color(if strong { TEXT() } else { DIM() }));
-                            });
-                        });
-                    };
-                    let percent = r.frac.map(|f| format!("{:.0} %", f * 100.0)).unwrap_or_default();
-                    pair(ui, &r.amount, &percent, true);
-                    if r.speed.is_some() || r.left.is_some() {
-                        pair(ui, r.speed.as_deref().unwrap_or(""), r.left.as_deref().unwrap_or(""), false);
-                    }
+    /// Ctrl+Z: takes back the last thing done to files in this window.
+    pub(super) fn undo(&mut self) {
+        match self.did.pop() {
+            None => {}
+            Some(Did::Transfer(id)) => self.transfers.undo(id),
+            Some(Did::Rename(from, to)) => {
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                bg::submit(&to.clone(), "undo", move || {
+                    let done = crate::fileops::rename_no_replace(&to, &from).map_err(|e| trf!("Rename failed: {error}", error = e));
+                    let _ = tx.send(Msg::OpDone(done));
+                    ctx.request_repaint();
                 });
-                ui.add_space(8.0);
             }
-        });
-    }
-
-    /// The first question any job has, in front of everything else.
-    fn op_question(&mut self, ctx: &egui::Context) {
-        let Some((job, q)) = self.ops.iter().find_map(|j| j.question().map(|q| (j.clone(), q))) else { return };
-        let all_id = egui::Id::unique(("op_all", Arc::as_ptr(&job) as usize));
-        let mut all = ctx.data(|d| d.get_temp::<bool>(all_id).unwrap_or(false));
-        let mut answer = None;
-        let modal = egui::Modal::new(egui::Id::unique("op_question")).frame(dialog_frame(ctx)).show(ctx, |ui| {
-            ui.set_width(440.0);
-            match &q {
-                Question::Conflict { dst, from, there, can_replace, others } => {
-                    let name = file_name(dst);
-                    let folder = dst.parent().map(|p| file_name(p)).unwrap_or_default();
-                    ui.label(egui::RichText::new(if there.is_dir { tr("There's already a folder with this name") } else { tr("There's already a file with this name") }).size(16.0).strong());
-                    ui.add_space(6.0);
-                    ui.label(trf!("\"{name}\" is in \"{folder}\" already.", name = name, folder = folder));
-                    ui.add_space(10.0);
-                    let newer = |a: &Side, b: &Side| a.modified.zip(b.modified).is_some_and(|(x, y)| x > y);
-                    side_row(ui, if job.kind == Kind::Move { tr("Being moved") } else { tr("Being copied") }, from, newer(from, there));
-                    side_row(ui, tr("Already there"), there, newer(there, from));
-                    if *others > 0 {
-                        ui.add_space(8.0);
-                        tick_box(ui, egui::Checkbox::new(&mut all, trn!(*others, "Do the same for the other one", "Do the same for the other {n}")));
-                    }
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        if *can_replace && ui.button(tr("Replace")).clicked() {
-                            answer = Some(Answer::Conflict(Choice::Replace, all));
-                        }
-                        if ui.button(tr("Keep both")).on_hover_text(tr("The new one gets a number after its name")).clicked() {
-                            answer = Some(Answer::Conflict(Choice::KeepBoth, all));
-                        }
-                        if ui.button(tr("Skip")).clicked() {
-                            answer = Some(Answer::Conflict(Choice::Skip, all));
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button(tr("Stop")).clicked() {
-                                answer = Some(Answer::Cancel);
-                            }
-                        });
-                    });
-                }
-                Question::Error { path, message, needs_admin } => {
-                    let name = file_name(path);
-                    let title = match job.kind {
-                        Kind::Copy => trf!("Couldn't copy \"{name}\"", name = name),
-                        Kind::Move => trf!("Couldn't move \"{name}\"", name = name),
-                        Kind::Delete => trf!("Couldn't delete \"{name}\"", name = name),
-                    };
-                    ui.label(egui::RichText::new(title).size(16.0).strong());
-                    ui.add_space(6.0);
-                    ui.label(message);
-                    if *needs_admin {
-                        ui.add_space(6.0);
-                        ui.label(egui::RichText::new(tr("This place may need administrator rights. Windows can do the rest and ask for them.")).small().color(DIM()));
-                    }
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(tr("Try again")).clicked() {
-                            answer = Some(Answer::Retry);
-                        }
-                        if ui.button(tr("Skip")).clicked() {
-                            answer = Some(Answer::Skip);
-                        }
-                        if ui.button(tr("Skip all that fail")).clicked() {
-                            answer = Some(Answer::SkipAll);
-                        }
-                        if *needs_admin && ui.button(tr("Let Windows do it")).clicked() {
-                            answer = Some(Answer::HandOff);
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button(tr("Stop")).clicked() {
-                                answer = Some(Answer::Cancel);
-                            }
-                        });
-                    });
-                }
+            Some(Did::Recycle(paths)) => {
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                bg::spawn("undo", move || {
+                    let _ = tx.send(Msg::OpDone(crate::recycled::restore(&paths)));
+                    ctx.request_repaint();
+                });
             }
-        });
-        // Escape, or a click beside it, leaves this one out rather than stopping everything
-        if answer.is_none() && modal.should_close() {
-            answer = Some(if matches!(q, Question::Conflict { .. }) { Answer::Conflict(Choice::Skip, false) } else { Answer::Skip });
-        }
-        ctx.data_mut(|d| d.insert_temp(all_id, all));
-        if let Some(a) = answer {
-            job.answer(a);
         }
     }
 
@@ -239,7 +113,7 @@ impl App {
     }
 
     /// Deleting for good can't be undone, so it's asked first.
-    fn delete_check(&mut self, ctx: &egui::Context) {
+    pub(super) fn delete_check(&mut self, ctx: &egui::Context) {
         let Some(paths) = self.confirm_delete.clone() else { return };
         let (mut go, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("delete_check")).frame(dialog_frame(ctx)).show(ctx, |ui| {
@@ -269,88 +143,103 @@ impl App {
     }
 }
 
+/// What failed, all in one list, once the rest is done.
+pub(super) fn errors(ui: &mut Ui, kind: Kind, count: usize, shown: &[(PathBuf, String)], needs_admin: bool) -> Option<Answer> {
+    let mut answer = None;
+    let title = match (kind, shown) {
+        (Kind::Copy, [(one, _)]) => trf!("Couldn't copy \"{name}\"", name = file_name(one)),
+        (Kind::Move, [(one, _)]) => trf!("Couldn't move \"{name}\"", name = file_name(one)),
+        (Kind::Delete | Kind::Undo, [(one, _)]) => trf!("Couldn't delete \"{name}\"", name = file_name(one)),
+        (Kind::Copy, _) => trn!(count, "{n} item couldn't be copied", "{n} items couldn't be copied"),
+        (Kind::Move, _) => trn!(count, "{n} item couldn't be moved", "{n} items couldn't be moved"),
+        (Kind::Delete | Kind::Undo, _) => trn!(count, "{n} item couldn't be deleted", "{n} items couldn't be deleted"),
+    };
+    ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
+    ui.add_space(4.0);
+    if let [(path, why)] = shown {
+        ui.label(egui::RichText::new(why).color(DIM())).on_hover_text(path.display().to_string());
+    } else {
+        egui::ScrollArea::vertical().id_salt("op_errors").max_height(132.0).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (path, why) in shown {
+                ui.add(egui::Label::new(file_name(path)).truncate()).on_hover_text(path.display().to_string());
+                ui.add(egui::Label::new(egui::RichText::new(why).small().color(DIM())).truncate());
+                ui.add_space(4.0);
+            }
+            if count > shown.len() {
+                ui.label(egui::RichText::new(trn!(count - shown.len(), "and {n} more", "and {n} more")).color(DIM()));
+            }
+        });
+    }
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        if button(ui, None, tr("Try again"), true).clicked() {
+            answer = Some(Answer::Retry);
+        }
+        if needs_admin && button(ui, None, tr("Let Windows do it"), true).on_hover_text(tr("This place may need administrator rights. Windows can do the rest and ask for them.")).clicked() {
+            answer = Some(Answer::HandOff);
+        }
+        if button(ui, None, tr("Skip"), true).clicked() {
+            answer = Some(Answer::Skip);
+        }
+    });
+    answer
+}
+
 fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::window(&ctx.global_style()).fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(10).inner_margin(20)
 }
 
-fn tick_box(ui: &mut Ui, check: egui::Checkbox) -> egui::Response {
-    ui.scope(|ui| {
-        ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0_f32, FAINT());
-        ui.add(check)
-    })
-    .inner
-}
-
-fn side_row(ui: &mut Ui, label: &str, s: &Side, newer: bool) {
-    // as wide as the widest of the three labels in the language shown, so both rows line up
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let w = [tr("Being moved"), tr("Being copied"), tr("Already there")].iter().map(|l| ui.fonts_mut(|f| f.layout_no_wrap(l.to_string(), font.clone(), DIM()).size().x)).fold(0.0, f32::max) + 12.0;
-    ui.horizontal(|ui| {
-        ui.add_sized(vec2(w.max(110.0), 18.0), egui::Label::new(egui::RichText::new(label).color(DIM())));
-        let mut parts = Vec::new();
-        if !s.is_dir {
-            parts.push(crate::util::fmt_size(s.size));
-        }
-        if let Some(m) = s.modified {
-            parts.push(trf!("changed {date}", date = crate::util::fmt_filetime(m)));
-        }
-        ui.label(parts.join(", "));
-        if newer {
-            ui.label(egui::RichText::new(tr("newer")).small().color(ACCENT()));
-        }
-    });
-}
-
-fn file_name(p: &Path) -> String {
+pub(super) fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
 }
 
-fn job_title(j: &Job) -> String {
-    let to = j.dest.as_deref().map(file_name).unwrap_or_default();
-    match (j.kind, j.sources.as_slice()) {
-        (Kind::Copy, [one]) => trf!("Copying \"{name}\" to {folder}", name = file_name(one), folder = to),
-        (Kind::Copy, more) => trf!("Copying {count} items to {folder}", count = more.len(), folder = to),
-        (Kind::Move, [one]) => trf!("Moving \"{name}\" to {folder}", name = file_name(one), folder = to),
-        (Kind::Move, more) => trf!("Moving {count} items to {folder}", count = more.len(), folder = to),
-        (Kind::Delete, [one]) => trf!("Deleting \"{name}\"", name = file_name(one)),
-        (Kind::Delete, more) => trf!("Deleting {count} items", count = more.len()),
-    }
-}
-
 /// What the card shows about how far along a job is, each in its own place.
-struct Readout {
+pub(super) struct Readout {
     /// None while that isn't known yet
-    frac: Option<f32>,
+    pub frac: Option<f32>,
     /// "1.2 GB of 4.8 GB", or "3 of 12 files"
-    amount: String,
+    pub amount: String,
     /// "file 3 of 12", beside the name being worked on
-    count: String,
-    speed: Option<String>,
-    left: Option<String>,
+    pub count: String,
+    pub speed: Option<String>,
+    pub left: Option<String>,
 }
 
-fn readout(kind: Kind, p: &Progress) -> Readout {
+pub(super) fn readout(kind: Kind, p: &Progress) -> Readout {
     let n = |v: u64| crate::util::fmt_count(v as usize);
     // only worth saying when there's more than one
     let count = if p.files_total > 1 { trf!("file {done} of {total}", done = n((p.files_done + 1).min(p.files_total)), total = n(p.files_total)) } else { String::new() };
     if p.stage == Stage::Counting {
-        return Readout { frac: None, amount: tr("Finding out how much there is").into(), count: String::new(), speed: None, left: None };
+        // the first files are on their way already
+        let amount = if p.bytes_done > 0 { crate::util::fmt_size(p.bytes_done) } else { tr("Finding out how much there is").into() };
+        return Readout { frac: None, amount, count: String::new(), speed: None, left: None };
     }
-    if kind == Kind::Delete || p.bytes_total == 0 {
-        let frac = if p.files_total == 0 { 1.0 } else { p.files_done as f32 / p.files_total as f32 };
+    if matches!(kind, Kind::Delete | Kind::Undo) || p.bytes_total == 0 {
+        if p.files_total == 0 {
+            // only folders, or nothing that could be started on
+            return Readout { frac: Some(0.0), amount: String::new(), count: String::new(), speed: None, left: None };
+        }
+        let frac = p.files_done as f32 / p.files_total as f32;
         let amount = if p.files_total == 1 { trf!("{done} of {total} file", done = n(p.files_done), total = n(p.files_total)) } else { trf!("{done} of {total} files", done = n(p.files_done), total = n(p.files_total)) };
         return Readout { frac: Some(frac), amount, count: String::new(), speed: None, left: None };
     }
     let frac = (p.bytes_done as f32 / p.bytes_total as f32).clamp(0.0, 1.0);
     let amount = trf!("{done} of {total}", done = crate::util::fmt_size(p.bytes_done), total = crate::util::fmt_size(p.bytes_total));
-    let secs = p.started.elapsed().as_secs_f64();
-    let (speed, left) = if secs > 1.0 && p.bytes_done > 0 {
-        let speed = p.bytes_done as f64 / secs;
-        (Some(format!("{}/s", crate::util::fmt_size(speed as u64))), Some(time_left(p.bytes_total.saturating_sub(p.bytes_done) as f64 / speed)))
-    } else {
-        (None, None)
-    };
+    let speed = p.speed.filter(|s| s.0 >= 1.0).map(|(bytes, _)| format!("{}/s", crate::util::fmt_size(bytes as u64)));
+    let left = p.speed.and_then(|s| secs_left(p, s)).map(time_left);
     Readout { frac: Some(frac), amount, count, speed, left }
+}
+
+/// What's left takes as long as its bytes, or, when it's small files, as their number if that's more: those are slow
+/// however few bytes they have.
+fn secs_left(p: &Progress, (bytes, files): (f64, f64)) -> Option<f64> {
+    let part = |left: u64, speed: f64| if left == 0 { Some(0.0) } else { (speed > 0.0).then(|| left as f64 / speed) };
+    let (bytes_left, files_left) = (p.bytes_total.saturating_sub(p.bytes_done), p.files_total.saturating_sub(p.files_done));
+    let a = part(bytes_left, bytes)?;
+    // that no file finished lately says nothing when they're big
+    let b = if bytes_left < files_left << 20 { part(files_left, files).unwrap_or(0.0) } else { 0.0 };
+    Some(a.max(b)).filter(|s| *s < 100.0 * 3600.0)
 }
 
 fn time_left(secs: f64) -> String {
@@ -410,30 +299,26 @@ impl App {
     /// Whether a copy, move or delete is working on the item at `path`, and how: this window's own first, then what
     /// other people's notes in `t`'s folder say, then whether it has been changing.
     pub(super) fn transit(&self, t: &Tab, path: &Path) -> Option<Transit> {
-        for j in &self.ops {
-            let hand = j.hand();
-            // this runs for every row drawn, so not the whole progress with its list of what failed
-            let (started, bytes_done) = (j.started(), j.bytes_done());
-            let secs = started.elapsed().as_secs_f64();
-            let speed = (secs > 1.0 && bytes_done > 0).then(|| (bytes_done as f64 / secs) as u64);
-            // what's known when it's the item being worked on
-            let info = |h: Option<&crate::fileops::Hand>| Info {
-                done: h.map(|h| h.done),
-                total: h.map(|h| h.total),
-                speed,
-                left: h.zip(speed).filter(|(_, s)| *s > 0).map(|(h, s)| Duration::from_secs_f64((h.total - h.done) as f64 / s as f64)),
-                since: Some(started.elapsed()),
-                heard: None,
-                place: h.filter(|h| h.count > 1).map(|h| (h.index + 1, h.count)),
+        for j in &self.transfers.jobs {
+            let info = |h: &Hand, working: bool| {
+                let speed = j.speed.filter(|_| working);
+                Info {
+                    done: working.then_some(h.done),
+                    total: working.then_some(h.total),
+                    speed,
+                    left: speed.map(|s| Duration::from_secs_f64((h.total - h.done) as f64 / s as f64)),
+                    since: Some(j.started.elapsed()),
+                    heard: None,
+                    place: (h.count > 1).then_some((h.index + 1, h.count)),
+                }
             };
-            if let Some(h) = hand.as_ref().filter(|h| h.dst.as_deref().is_some_and(|d| fsx::same_path(d, path))) {
+            if let Some(h) = j.arriving(path) {
                 let there = h.src.parent().map(Path::to_path_buf);
-                return Some(Transit { way: Way::Arriving, kind: j.kind, frac: Some(h.frac()), who: None, there, info: info(Some(h)) });
+                return Some(Transit { way: Way::Arriving, kind: j.kind, frac: Some(h.frac()), who: None, there, info: info(&h, true) });
             }
-            if j.is_source(path) {
-                let mine = hand.as_ref().filter(|h| fsx::same_path(&h.src, path));
+            if let Some((h, working)) = j.leaving(path) {
                 let way = if j.kind == Kind::Copy { Way::Source } else { Way::Leaving };
-                return Some(Transit { way, kind: j.kind, frac: mine.map(|h| h.frac()), who: None, there: j.dest.clone(), info: info(mine) });
+                return Some(Transit { way, kind: j.kind, frac: working.then(|| h.frac()), who: None, there: j.dest.clone(), info: info(&h, working) });
             }
         }
         if t.dir().is_some_and(|d| path.parent().is_some_and(|p| fsx::same_path(p, d))) {
@@ -666,7 +551,7 @@ impl Transit {
 /// Keeps this job's notes in the shared folders it touches up to date until it's done, then takes them away. A note is
 /// written again only when its progress moved on by 5 %, or every 15 seconds, so other people's folders don't reload
 /// all the time.
-fn note_job(job: &Job) {
+pub(super) fn note_job(job: &Job) {
     use crate::marks::{self, Mark};
     static JOBS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let file = marks::file_name(JOBS.fetch_add(1, Ordering::Relaxed));
@@ -675,38 +560,36 @@ fn note_job(job: &Job) {
         Kind::Copy => 'c',
         Kind::Move => 'm',
         Kind::Delete => 'd',
+        Kind::Undo => return,
     };
     let mut written: HashMap<PathBuf, (Instant, Option<f32>)> = HashMap::new();
     loop {
         let done = job.finished();
         let mut by_dir: HashMap<PathBuf, Vec<Mark>> = HashMap::new();
-        let hand = job.in_hand();
-        let frac_now = hand.as_ref().map(|h| h.2);
-        // the details other people's tooltips show: when it started, and this item's bytes and time left
+        let hands = job.hands();
+        // the details other people's tooltips show: when it started, and each item's bytes and time left
+        let started = marks::now().saturating_sub(job.started.elapsed().as_secs());
+        let speed = job.speed().map(|s| s.0).filter(|s| *s > 0.0);
         let p = job.progress();
-        let started = marks::now().saturating_sub(p.started.elapsed().as_secs());
-        let speed = (p.started.elapsed().as_secs_f64() > 1.0).then(|| p.bytes_done as f64 / p.started.elapsed().as_secs_f64()).filter(|s| *s > 0.0);
-        let detail = job.hand();
+        let frac_now = (p.bytes_total > 0).then(|| p.bytes_done as f32 / p.bytes_total as f32);
         if !done {
             let at = marks::now();
-            let mut note = |path: &Path, way: marks::Way, frac: Option<f32>| {
+            let mut note = |path: &Path, way: marks::Way, h: Option<&Hand>| {
                 if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
                     if fsx::is_network_path(path) {
-                        // bytes and time left only for the item being worked on
-                        let mine = detail.as_ref().filter(|h| fsx::same_path(&h.src, path) || h.dst.as_deref().is_some_and(|d| fsx::same_path(d, path)));
-                        let (done, total) = (mine.map(|h| h.done), mine.map(|h| h.total));
-                        let left = mine.zip(speed).map(|(h, s)| ((h.total - h.done) as f64 / s) as u64);
-                        let m = Mark { name: name.to_string_lossy().into_owned(), way, kind, frac, who: who.clone(), at, started, done, total, left, app: None };
+                        let left = h.zip(speed).map(|(h, s)| ((h.total - h.done) as f64 / s) as u64);
+                        let m = Mark { name: name.to_string_lossy().into_owned(), way, kind, frac: h.map(Hand::frac), who: who.clone(), at, started, done: h.map(|h| h.done), total: h.map(|h| h.total), left, app: None };
                         by_dir.entry(dir.to_path_buf()).or_default().push(m);
                     }
                 }
             };
-            if let Some((_, Some(dst), frac)) = &hand {
-                note(dst, marks::Way::Arriving, Some(*frac));
+            for h in &hands {
+                if let Some(dst) = &h.dst {
+                    note(dst, marks::Way::Arriving, Some(h));
+                }
             }
             for s in &job.sources {
-                let frac = hand.as_ref().filter(|h| fsx::same_path(&h.0, s)).map(|h| h.2);
-                note(s, if job.kind == Kind::Copy { marks::Way::Source } else { marks::Way::Leaving }, frac);
+                note(s, if job.kind == Kind::Copy { marks::Way::Source } else { marks::Way::Leaving }, hands.iter().find(|h| h.src == *s));
             }
         }
         for (dir, list) in &by_dir {
@@ -748,5 +631,15 @@ mod tests {
         assert_eq!(time_left(40.0), "about 40 s left");
         assert_eq!(time_left(61.0), "about 2 min left");
         assert_eq!(time_left(3700.0), "about 1 h 1 min left");
+    }
+
+    #[test]
+    fn many_small_files_take_as_long_as_their_number_says() {
+        let p = Progress { stage: Stage::Working, files_total: 1001, files_done: 1, bytes_total: 2000, bytes_done: 1000, current: String::new(), speed: None, skipped: 0, failed: vec![], handed_off: vec![], cancelled: false };
+        assert_eq!(secs_left(&p, (1000.0, 100.0)), Some(10.0));
+        assert_eq!(secs_left(&p, (10.0, 1000.0)), Some(100.0));
+        assert_eq!(secs_left(&p, (0.0, 0.0)), None, "nothing to go by");
+        let p = Progress { files_total: 4, files_done: 3, bytes_total: 6000 << 20, bytes_done: 5000 << 20, ..p };
+        assert_eq!(secs_left(&p, ((100 << 20) as f64, 0.01)), Some(10.0), "one big file left");
     }
 }

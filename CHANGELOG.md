@@ -2,6 +2,20 @@
 
 What changed for people using Daleris, compared with the version before. A release's notes on GitHub are its section here.
 
+## Unreleased
+
+- Copy, move and delete work on many files at once, as many as the drives can keep busy, and start right away instead of counting first. On a test PC with Windows's virus scanner on, 20,000 small files took 6 seconds instead of 21, and 40 with File Explorer. Hard disks, USB sticks and cards still get little at once
+- File transfers have a window and a program of their own: closing Daleris, or a crash in it, no longer stops a copy halfway. The window comes up when one takes longer than a moment, shows the speed over the whole way, and closes by itself; closing it only puts it away. The taskbar button shows the progress, and the status bar has it too
+- Pause and continue a transfer. One that was stopped offers to take back what it did
+- Ctrl+Z takes back the last copy, move, rename or delete to the Recycle Bin. It never replaces anything and never deletes a copy that was changed since or whose original is gone
+- A name that's taken or a file that can't be copied no longer holds up the rest. Taken names are asked about while the others go on, with "Only if newer" as a new answer, and everything that failed is asked about once, at the end, with the program that has the file open
+- Moving something that can't be deleted where it is, because it's open or needs other rights, says so before anything is copied
+- The time left counts files as well as bytes, so it's right for many small files too
+- The PC doesn't go to sleep while files are on their way
+- The window no longer stands still for seconds while the disk is busy: settings are saved in the background
+- Search reads hard disks one folder at a time, as it was meant to. It took every disk for an SSD
+- Linux: copies on Btrfs and XFS take no time and no space, and a file server copies on its own side where it can
+
 ## 0.0.8
 
 - Settings > Windows Explorer: "Keep a window ready for Win + E" shows off and greyed out while both Win + E switches are off, instead of on and greyed out

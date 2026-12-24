@@ -1507,7 +1507,7 @@ fn row_label(ui: &mut Ui, text: egui::RichText, keep: f32) {
 }
 
 /// A small icon button, named for a screen reader by its tooltip.
-fn small_btn(ui: &mut Ui, glyph: &'static str, tip: &str) -> bool {
+pub(super) fn small_btn(ui: &mut Ui, glyph: &'static str, tip: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
     if resp.hovered() {

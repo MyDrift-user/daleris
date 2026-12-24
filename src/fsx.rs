@@ -889,6 +889,11 @@ pub fn background_io() {
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
 }
 
+/// Is `p` on a USB stick or a memory card, as Windows sees it? A disk in a USB enclosure isn't one.
+pub fn is_stick(p: &Path) -> bool {
+    drive_letter(p).is_some_and(|l| unsafe { GetDriveTypeW(PCWSTR(wide(&format!(r"{l}:\")).as_ptr())) } == 2)
+}
+
 /// Is the drive `p` is on a hard disk, which slows down when read in many places at once? None when Windows can't
 /// tell, as for some RAID and USB enclosures. Asked once per drive letter.
 pub fn seek_penalty(p: &Path) -> Option<bool> {
@@ -908,7 +913,7 @@ pub fn seek_penalty(p: &Path) -> Option<bool> {
     }
     let ask = || -> Option<bool> {
         // no access asked for: needs no administrator rights, only lets the drive be asked about itself
-        let dev = wide(&format!(r"\.\{letter}:"));
+        let dev = wide(&format!(r"\\.\{letter}:"));
         let h = unsafe { CreateFileW(PCWSTR(dev.as_ptr()), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) }.ok()?;
         let query = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceSeekPenaltyProperty, QueryType: PropertyStandardQuery, ..Default::default() };
         let mut out = DEVICE_SEEK_PENALTY_DESCRIPTOR::default();
