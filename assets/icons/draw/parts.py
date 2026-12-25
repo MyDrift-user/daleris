@@ -30,12 +30,15 @@ lighter = lambda c, t=.3: mix(c, '#ffffff', t)
 darker = lambda c, t=.25: mix(c, '#10131a', t)
 
 
-def languages(path):
+def languages(path, prefix='code-'):
+    """The rows of languages.txt or tools.txt by id."""
     out = {}
     for row in open(path, encoding='utf-8'):
         if row.strip() and not row.startswith('#'):
             letters, colour, endings = (p.strip() for p in row.split('|'))
-            out['code-' + letters.lower().replace('+', 'p').replace('#', 'sharp')] = (letters, colour, endings.split())
+            i = prefix + letters.lower().replace('+', 'p').replace('#', 'sharp')
+            assert i not in out, i
+            out[i] = (letters, colour, endings.split())
     return out
 
 

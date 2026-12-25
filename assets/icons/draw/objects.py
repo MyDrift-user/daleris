@@ -223,6 +223,11 @@ for k, m, c in (('sql', 'database', '#efb23a'), ('json', 'braces', '#f2b53a'), (
 I['patch'] = paper("<rect x='16' y='22' width='32' height='9' rx='2' fill='#c9efd6'/><rect x='16' y='41' width='32' height='9' rx='2' fill='#fbd3d0'/>" + line('M21 26.500h5M23.500 24v5M30 26.500h13', '#23985a', 2.400) + line('M21 45.500h5M30 45.500h9', '#d8453f', 2.400) + line('M18 14h14M18 36h24'))
 for k, (letters, c, _) in languages(HERE + '/../languages.txt').items():
     I[k], SMALL[k] = code(letters, c)
+for k, (letters, c, _) in languages(HERE + '/../tools.txt', 'tool-').items():
+    # the light card, with a cog: a tool's settings
+    light = lambda inner, w: svg(f"<rect x='6' y='6' width='52' height='52' rx='7' fill='url(#k)' stroke='{EDGE}' stroke-width='1.200'/><path d='M6 13a7 7 0 0 1 7-7h{w - 7}v52h-{w - 7}a7 7 0 0 1-7-7z' fill='{darker(c, .08)}'/>" + inner, grad('k', '#ffffff', '#dde3ec'))
+    I[k] = light(word(letters, 36.7, 34, 35, 30, darker(c, .42)) + cog(46.500, 47, 9.500, '#67768c', '#eef1f5', 8), 9)
+    SMALL[k] = light(word(letters, 38, 43.5, 38, 42, darker(c, .45)), 13)
 
 # ------------------------------------------------------------ settings, keys, safety
 
@@ -268,3 +273,29 @@ I['readme'] = svg("<path d='M32 13C25 8 16 6 4 6v45c12 0 21 1.500 28 7 7-5.500 1
 I['changelog'] = paper(put('history', 33, 38, 30, '#2f73da', '#fff') + line('M18 13h14'))
 I['unknown'] = paper('')
 I['blank'] = paper(line('M18 24h27M18 32h27M18 40h27M18 48h14'))
+
+# ------------------------------------------------------------ files known by name
+
+for k, c in (('agent', '#1f9c8a'), ('agent-claude', '#d97046'), ('agent-gemini', '#4a7ff0'), ('agent-openai', '#4a5568'), ('agent-cursor', '#59657a'), ('agent-copilot', '#8a55e6')):
+    # instructions with the one they're for
+    I[k] = paper(line('M18 13h14M18 20h10') + f"<path d='M32 25v5' stroke='{darker(c, .2)}' stroke-width='2.600'/><circle cx='32' cy='24.500' r='2.800' fill='{c}'/><rect x='14.500' y='37' width='4' height='9' rx='2' fill='{darker(c, .2)}'/><rect x='45.500' y='37' width='4' height='9' rx='2' fill='{darker(c, .2)}'/><rect x='17' y='29.500' width='30' height='24' rx='6.500' fill='url(#a)'/><rect x='21' y='34.500' width='22' height='13.500' rx='5' fill='#1f2633'/><circle cx='27.500' cy='41' r='2.500' fill='#fff'/><circle cx='36.500' cy='41' r='2.500' fill='#fff'/>", grad('a', lighter(c, .25), darker(c, .08)))
+    SMALL[k] = svg(f"<path d='M12 2h27l15 15v40a5 5 0 0 1-5 5H12a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5z' fill='#f5f7fa' stroke='#8d99aa' stroke-width='2.400'/><path d='M39 2l15 15H42a3 3 0 0 1-3-3z' fill='#b9c3d0'/><rect x='4' y='22' width='54' height='34' rx='9' fill='{c}'/><rect x='11' y='29' width='40' height='20' rx='7' fill='#1f2633'/><circle cx='22.500' cy='39' r='5' fill='#fff'/><circle cx='39.500' cy='39' r='5' fill='#fff'/>")
+I['modelfile'], SMALL['modelfile'] = pictured('robot', '#5fd3c2', 34)
+for k, m, c in (('story', 'components', '#ff6a9a'), ('typedef', 'code', '#4a8fe0'), ('kubernetes', 'wheel', '#5a8ae8'), ('webserver', 'server', '#7cc27a'), ('unit', 'power', '#9aa7ba')):
+    I[k], SMALL[k] = pictured(m, c, 33)
+I['test'] = svg("<path d='M22 4h20v5h-3v15l16 27a6 6 0 0 1-5.200 9H14.200A6 6 0 0 1 9 51l16-27V9h-3z' fill='#e4f1f6' stroke='#8ea3b8' stroke-width='1.600'/><path d='M20 36h24l10 16.500a4.500 4.500 0 0 1-3.900 6H13.900a4.500 4.500 0 0 1-3.900-6z' fill='url(#a)'/><rect x='20' y='3' width='24' height='6.500' rx='3' fill='#8b97aa'/><circle cx='27' cy='46' r='3.200' fill='#fff' opacity='.8'/><circle cx='37' cy='51' r='2.400' fill='#fff' opacity='.8'/><circle cx='35' cy='42' r='1.800' fill='#fff' opacity='.8'/>", grad('a', '#74dc95', '#2a9d58'))
+for k, m, c in (('people', 'people', '#2f73da'), ('funding', 'heart', '#e0508a'), ('security', 'shield', '#d9433d'), ('howto', 'wrench', '#59657a'), ('design', 'diagram', '#5560d8'), ('issue', 'bug', '#d9433d'), ('quality', 'gauge', '#319a55'), ('update', 'history', '#1f9c8a'), ('docsite', 'book', '#2f73da'), ('hosts', 'globe', '#1f9c8a'), ('startfile', 'power', '#59657a'), ('workspace', 'sliders', '#2f73da')):
+    I[k] = paper(line('M18 13h14') + put(m, 32, 38.500, 31, 'url(#a)', '#f6f8fb', lighter(c, .5)), span('a', lighter(c, .15), darker(c, .1)))
+    SMALL[k] = svg(f"<path d='M12 2h27l15 15v40a5 5 0 0 1-5 5H12a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5z' fill='#fbfcfe' stroke='#8d99aa' stroke-width='2.400'/><path d='M39 2l15 15H42a3 3 0 0 1-3-3z' fill='#b9c3d0'/>" + put(m, 30.500, 38.500, 38, darker(c, .05), '#fbfcfe', lighter(c, .45)))
+I['todo'] = svg(f"<rect x='9' y='8' width='46' height='53' rx='5' fill='url(#b)'/><rect x='14' y='14' width='36' height='42' rx='2' fill='url(#w)'/><rect x='21' y='3' width='22' height='11' rx='3.500' fill='#8b97aa'/><circle cx='32' cy='7' r='2' fill='#3a4152'/>" + ''.join(f"<rect x='18.500' y='{y}' width='8' height='8' rx='2' fill='{'#35b06b' if y < 40 else '#fff'}' stroke='{'#35b06b' if y < 40 else '#a9b3c1'}' stroke-width='1.600'/>" for y in (20, 31.5, 43)) + line('M20.500 24l1.700 1.700 2.800-3.400M20.500 35.500l1.700 1.700 2.800-3.400', '#fff', 1.900) + line('M31 24h14M31 35.500h14M31 47h9'), grad('b', '#d3a272', '#a5703f') + grad('w', *WHITE))
+I['version'] = svg("<path d='M30 5h22a6 6 0 0 1 6 6v22a6 6 0 0 1-1.800 4.300L36 57.500a6 6 0 0 1-8.500 0L6.500 36.500a6 6 0 0 1 0-8.500L25.700 6.800A6 6 0 0 1 30 5z' fill='url(#a)'/><circle cx='46.500' cy='16.500' r='4.500' fill='#fff'/>" + "<g transform='rotate(-45 28 35)'>" + text('v1', 28, 35, 18, 13, '#fff') + '</g>', grad('a', '#ffb06a', '#e06a24'))
+I['ci'] = svg(line('M14 32h36', '#8b97aa', 5) + "<circle cx='12' cy='32' r='9.500' fill='#35b06b'/><circle cx='32' cy='32' r='9.500' fill='#35b06b'/><circle cx='52' cy='32' r='9.500' fill='#f0a52c'/>" + line('M8 32.200l3 3 5-6M28 32.200l3 3 5-6', '#fff', 3) + line('M52 26.500V32l3.500 2.200', '#fff', 2.800) + line('M12 14v5M12 14h20M52 50v-5M52 50H32', '#8b97aa', 3.600) + "<circle cx='32' cy='14' r='4' fill='#59657a'/><circle cx='32' cy='50' r='4' fill='#59657a'/>")
+SMALL['ci'] = svg(line('M16 32h34', '#8b97aa', 6) + "<circle cx='16' cy='32' r='14' fill='#35b06b'/><circle cx='48' cy='32' r='14' fill='#f0a52c'/>" + line('M9.500 32.500l5 5 8-10', '#fff', 5) + line('M48 24v8.500l5 3', '#fff', 5))
+I['hosting'] = svg(CLOUD_AT + "<path d='M32 29l9 10h-5.500v9h-7v-9H23z' fill='#fff'/>", grad('a', '#8d97f7', '#5560d8'))
+I['website'] = screen('#e8eef7', put('search', 32, 38.500, 28, '#2f73da', '#f4f7fb'), '#67768c')
+I['systemfile'] = svg(f"<rect x='7' y='5' width='50' height='54' rx='6' fill='url(#a)'/><rect x='13' y='11' width='38' height='42' rx='3' fill='#fff' opacity='.16'/>" + cog(32, 32, 15, '#f3f5f8', '#67768c'), grad('a', '#9aa7ba', '#5f6d82'))
+I['translation'] = svg("<path d='M9 5h32a6 6 0 0 1 6 6v18a6 6 0 0 1-6 6H22L11 44v-9H9a6 6 0 0 1-6-6V11a6 6 0 0 1 6-6z' fill='url(#a)'/>" + text('A', 25, 20, 17, 17, '#fff') + "<path d='M27 24h28a6 6 0 0 1 6 6v17a6 6 0 0 1-6 6h-2v8l-11-8H27a6 6 0 0 1-6-6V30a6 6 0 0 1 6-6z' fill='#f7f9fc' stroke='#8d99aa' stroke-width='1.600'/>" + line('M41 28v3.500M32 32.500h18M46 33c-1.500 6.500-6 11-12.500 13.500M36 33c1.500 6 6 10.500 12.500 13.500', '#2a67c6', 3), grad('a', '#6fadfa', '#2f73da'))
+I['template'] = svg(f"<rect x='7' y='5' width='50' height='54' rx='6' fill='url(#w)' stroke='#1f9c8a' stroke-width='2.600' stroke-dasharray='5.500 4' stroke-linecap='round'/><rect x='14' y='12' width='36' height='10' rx='2.500' fill='#1f9c8a'/><rect x='14' y='27' width='15' height='25' rx='2.500' fill='#8fd9cd'/><rect x='34' y='27' width='16' height='11' rx='2.500' fill='#8fd9cd'/><rect x='34' y='42' width='16' height='10' rx='2.500' fill='#cfeee9'/>", grad('w', *WHITE))
+I['feed'] = svg("<rect x='5' y='5' width='54' height='54' rx='12' fill='url(#a)'/><circle cx='18.500' cy='45.500' r='5' fill='#fff'/>" + line('M14 30a20 20 0 0 1 20 20M14 16.500a33.500 33.500 0 0 1 33.500 33.500', '#fff', 6), grad('a', '#ffab5e', '#e8692a'))
+I['request'] = screen('#7c51d8', line('M14 34h27l-7-6.500M50 45H23l7 6.500', '#fff', 4.200))
+
