@@ -249,8 +249,8 @@ pub fn item(p: &Path) -> Result<IShellItem, FolderError> {
         // what's in the folder is remembered on the way, so the next look needn't walk it again
         each_child(&it, &never, |child, idl| {
             let e = entry_of(child);
-            let hit = e.lower == want;
-            remember(&here.join(&e.name), idl, Some(e));
+            let hit = *e.lower == want;
+            remember(&here.join(&*e.name), idl, Some(e));
             if hit {
                 found = child.cast::<IShellItem>().ok();
             }
@@ -274,7 +274,7 @@ pub fn list(p: &Path, cancel: &AtomicBool, mut emit: impl FnMut(Vec<Entry>)) -> 
     let mut last = Instant::now();
     each_child(&folder, cancel, |child, idl| {
         let e = entry_of(child);
-        remember(&p.join(&e.name), idl, Some(e.clone()));
+        remember(&p.join(&*e.name), idl, Some(e.clone()));
         batch.push(e);
         if batch.len() >= 512 || last.elapsed() > Duration::from_millis(250) {
             emit(std::mem::take(&mut batch));
@@ -720,7 +720,7 @@ mod tests {
 
     fn names(p: &Path) -> Vec<(String, bool, u64)> {
         let mut got = Vec::new();
-        list(p, &AtomicBool::new(false), |b| got.extend(b.into_iter().map(|e| (e.name, e.is_dir, e.size)))).unwrap();
+        list(p, &AtomicBool::new(false), |b| got.extend(b.into_iter().map(|e| (e.name.to_string(), e.is_dir, e.size)))).unwrap();
         got.sort();
         got
     }
