@@ -76,6 +76,7 @@ VALUES
                                       button isn't shown
   ReopenTabs                DWORD     0 off, 1 on
   NoTabs                    DWORD     0 off, 1 on: every folder opens in a window of its own
+  OpenArchives              DWORD     1 on, 0 off: ZIP, 7z, RAR and tar files open like folders
   NewTabOpens               SZ        thispc (the default), home, same (the folder of the tab in front), or a folder's
                                       path: where a new tab opens. With Shift, it's always the folder of the tab in front
   WindowsPropertiesDialog   DWORD     0 Daleris's, 1 the Windows dialog

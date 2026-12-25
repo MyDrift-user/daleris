@@ -40,7 +40,7 @@ const G_QUICK: u32 = 0;
 const G_OPEN: u32 = 10;
 const G_EDIT: u32 = 15;
 const G_SHELL: u32 = 20;
-const G_ORG: u32 = 80;
+pub(super) const G_ORG: u32 = 80;
 const G_TAIL: u32 = 90;
 
 #[derive(Clone)]
@@ -75,7 +75,7 @@ pub(super) struct MEntry {
 }
 
 impl MEntry {
-    fn act(key: &str, glyph: &'static str, label: impl Into<String>, shortcut: &'static str, group: u32, act: Act) -> MEntry {
+    pub(super) fn act(key: &str, glyph: &'static str, label: impl Into<String>, shortcut: &'static str, group: u32, act: Act) -> MEntry {
         MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, shortcut, bold: false, enabled: true, group, kind: MKind::Act(act), alt_key: None }
     }
     fn sub(key: &str, glyph: &'static str, label: impl Into<String>, group: u32, kids: Vec<MEntry>) -> MEntry {
@@ -183,7 +183,12 @@ impl App {
         self.popup_serial += 1;
         let serial = self.popup_serial;
         let pos = self.ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default();
+        let sealed = crate::archive::of(&target.1).is_some();
         self.popup_wanted = Some(PopupWanted { at: self.ctx.input(|i| i.time), pos, ctx: m, background, target: target.clone() });
+        // Windows knows of nothing in an archive
+        if sealed {
+            return self.open_wanted_popup();
+        }
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         ShellMenu::build(target.0, target.1, extended, move |sm| {
             let _ = tx.send(Msg::Then(Box::new(move |app| {
@@ -336,7 +341,8 @@ impl App {
         let single = n == 1;
         let kind = kind_of(&row.ext, row.is_dir);
         let is_root = row.is_dir && row.path.parent().is_none();
-        let paste_into = (row.is_dir && single && shell::clipboard_has_files()).then(|| row.path.clone());
+        let sealed = crate::archive::is_inside(&row.path);
+        let paste_into = (row.is_dir && single && !sealed && shell::clipboard_has_files()).then(|| row.path.clone());
         v.push(MEntry {
             key: "app:quickrow".into(),
             label: tr("Cut, Copy, Paste, Rename, Delete").into(),
@@ -346,7 +352,7 @@ impl App {
             bold: false,
             enabled: true,
             group: G_QUICK,
-            kind: MKind::Quick(QuickRow { cut: !is_root, paste_into, rename: !is_root, delete: !is_root }),
+            kind: MKind::Quick(QuickRow { cut: !is_root && !sealed, paste_into, rename: !is_root && !sealed, delete: !is_root && !sealed }),
             alt_key: None,
         });
         let open_label = if kind == Kind::App && row.ext != "lnk" { tr("Run") } else { tr("Open") };
@@ -358,12 +364,12 @@ impl App {
                 v.push(MEntry::act("app:newtab", I_ADD, tr("Open in new tab"), tr("Ctrl+Enter"), G_OPEN, Act::NavigateNewTab(Loc::Dir(row.path.clone()))));
             }
             v.push(MEntry::act("app:newwindow", I_PANE, tr("Open in new window"), if tabs { "" } else { tr("Ctrl+Enter") }, G_OPEN, Act::NewWindow(row.path.clone())));
-            if single {
+            if single && !sealed {
                 v.push(MEntry::act("app:terminal", I_TERMINAL, tr("Open in Terminal"), "", G_OPEN, Act::TerminalAt(row.path.clone())));
             }
         }
         if !row.is_dir && single {
-            if matches!(row.ext.as_str(), "exe" | "msi" | "bat" | "cmd" | "lnk") {
+            if !sealed && matches!(row.ext.as_str(), "exe" | "msi" | "bat" | "cmd" | "lnk") {
                 v.push(MEntry::act("app:runadmin", I_INFO, tr("Run as administrator"), "", G_OPEN, Act::RunAdmin(row.path.clone())));
             }
             if row.ext == "lnk" {
@@ -392,15 +398,18 @@ impl App {
                 v.push(MEntry::act("app:cloudfree", I_CLOUD, tr("Free up space"), "", G_ORG, Act::KeepLocal(false)));
             }
         }
-        if row.is_dir && single {
+        v.extend(self.archive_entries(&m.paths, row));
+        if row.is_dir && single && !sealed {
             v.push(self.pin_entry(&row.path, m.pinned));
         }
         v.push(MEntry::act("app:copypath", I_COPY, if single { tr("Copy as path") } else { tr("Copy as paths") }, "", G_ORG, Act::CopyPath));
-        v.extend(self.custom_entries(Some(row)));
-        if !is_root {
+        if !sealed {
+            v.extend(self.custom_entries(Some(row)));
+        }
+        if !is_root && !sealed {
             v.push(MEntry::act("app:deleteperm", I_DELETE, tr("Delete permanently"), tr("Shift+Del"), G_ORG, Act::Delete(true)));
         }
-        if cfg!(windows) {
+        if cfg!(windows) && !sealed {
             v.push(MEntry::act("app:more", I_MORE, tr("Classic Windows menu"), tr("Shift+F10"), G_TAIL, Act::NativeMenu(true)));
         }
         v.push(MEntry::act("app:properties", I_INFO, tr("Properties"), tr("Alt+Enter"), G_TAIL + 1, Act::Properties(row.path.clone())));
@@ -434,23 +443,28 @@ impl App {
         v.push(MEntry::sub("app:sort", I_SORT, tr("Sort by"), G_OPEN, sort));
         v.push(MEntry::act("app:refresh", I_REFRESH, tr("Refresh"), "F5", G_OPEN, Act::Refresh));
         let mut paste = MEntry::act("app:paste", I_PASTE, tr("Paste"), tr("Ctrl+V"), G_EDIT, Act::Paste);
-        paste.enabled = shell::clipboard_has_files();
+        let sealed = m.dir.as_deref().is_some_and(|d| crate::archive::of(d).is_some());
+        paste.enabled = !sealed && shell::clipboard_has_files();
         v.push(paste);
-        v.push(MEntry::act("app:new", I_NEWFOLDER, tr("New folder"), tr("Ctrl+Shift+N"), G_EDIT, Act::NewFolder));
-        if shell.is_none() {
-            v.push(MEntry::act("app:newtext", I_RENAME, tr("New text document"), "", G_EDIT, Act::NewTextFile));
-        }
-        if let Some(d) = &m.dir {
-            v.push(MEntry::act("app:terminal", I_TERMINAL, tr("Open in Terminal"), "", G_EDIT, Act::TerminalAt(d.clone())));
+        if !sealed {
+            v.push(MEntry::act("app:new", I_NEWFOLDER, tr("New folder"), tr("Ctrl+Shift+N"), G_EDIT, Act::NewFolder));
+            if shell.is_none() {
+                v.push(MEntry::act("app:newtext", I_RENAME, tr("New text document"), "", G_EDIT, Act::NewTextFile));
+            }
+            if let Some(d) = &m.dir {
+                v.push(MEntry::act("app:terminal", I_TERMINAL, tr("Open in Terminal"), "", G_EDIT, Act::TerminalAt(d.clone())));
+            }
         }
         v.push(MEntry::act("app:selectall", I_COPY, tr("Select all"), tr("Ctrl+A"), G_EDIT, Act::SelectAll));
         if let Some((sm, tex)) = shell {
             v.extend(self.shell_entries(&sm.entries, tex, true));
         }
         if let Some(d) = &m.dir {
-            v.push(self.pin_entry(d, m.pinned));
-            v.extend(self.custom_entries(None));
-            if cfg!(windows) {
+            if !sealed {
+                v.push(self.pin_entry(d, m.pinned));
+                v.extend(self.custom_entries(None));
+            }
+            if cfg!(windows) && !sealed {
                 v.push(MEntry::act("app:more", I_MORE, tr("Classic Windows menu"), tr("Shift+F10"), G_TAIL, Act::NativeMenu(false)));
             }
             v.push(MEntry::act("app:properties", I_INFO, tr("Properties"), "", G_TAIL + 1, Act::Properties(d.clone())));

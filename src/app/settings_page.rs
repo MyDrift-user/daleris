@@ -1194,6 +1194,7 @@ impl App {
                 self.tabs.iter_mut().for_each(|t| t.dirty = true);
                 ch = true;
             }
+            ch |= switch_row(ui, 0.0, &mut self.settings.open_archives, "open_archives", tr("Open archives like folders"), tr("ZIP, 7z, RAR and tar files show what's in them here, without being extracted."), None);
             if switch_row(ui, 0.0, &mut self.settings.no_tabs, "no_tabs", tr("No tabs"), tr("Every folder opens in a window of its own, and the title bar shows its name where the tabs were."), None) {
                 ch = true;
                 if self.settings.no_tabs {

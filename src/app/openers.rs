@@ -16,7 +16,7 @@ impl App {
         let share = self.settings.share_marks.then(crate::marks::open_file_name);
         let Some(t) = self.tabs.get_mut(self.active) else { return };
         let wanted = match &t.loc {
-            Loc::Dir(dir) if !t.entries.is_empty() => Some((t.id, share.is_some(), dir.clone())),
+            Loc::Dir(dir) if !t.entries.is_empty() && !archives::in_archive(t) => Some((t.id, share.is_some(), dir.clone())),
             _ => None,
         };
         if t.loading || (t.presence_known && self.looks_for == wanted) {

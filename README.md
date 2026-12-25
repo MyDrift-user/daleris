@@ -97,6 +97,7 @@ English, German and Italian, following the language Windows is shown in, or chos
 - A filter panel for kind, extension, date, size and name, per tab, showing how much of the folder it leaves on screen
 - Folder sizes counted in the background
 - Preview pane for pictures, text files and folder summaries, plus a details panel for files
+- ZIP, 7z, RAR and tar archives open like folders, locked ones too: look inside, preview, search and take out what you need. "Extract to" and "Compress to ZIP" are in the right-click menu
 - Rename many files at once (`F2` with several selected): numbers, dates, find and replace, upper and lower case, with every new name shown first
 - Cut, copy, paste, rename and delete, including drag and drop onto folders, tabs, the sidebar and any part of the path
 - Select by dragging a rectangle from empty space, and rename by clicking the name of the selected item again, as in Explorer

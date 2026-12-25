@@ -119,6 +119,8 @@ pub enum FailKind {
     /// a drive BitLocker keeps locked (Windows)
     #[cfg_attr(not(windows), allow(dead_code))]
     Locked,
+    /// an archive that needs its password
+    Password,
     /// the person stopped waiting
     Cancelled,
     Other,

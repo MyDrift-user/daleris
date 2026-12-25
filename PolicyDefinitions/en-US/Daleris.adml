@@ -38,6 +38,7 @@
       <string id="TitleBarBrandSettings">The logo and name open Settings, in place of the settings button</string>
       <string id="ReopenTabs">Reopen tabs at startup</string>
       <string id="NoTabs">No tabs: every folder in a window of its own</string>
+      <string id="OpenArchives">Open archives like folders</string>
       <string id="WindowsPropertiesDialog">Use the Windows Properties dialog</string>
       <string id="FolderSizes">Show folder sizes</string>
       <string id="FolderSizesNetwork">Show folder sizes on network drives</string>

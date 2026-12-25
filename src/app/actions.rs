@@ -8,6 +8,10 @@ impl App {
     pub(super) fn apply(&mut self, a: Act) {
         let ai = self.active;
         let mut t = std::mem::replace(&mut self.tabs[ai], Tab::new(0, Loc::ThisPc));
+        if self.not_in_archives(&a, &t) {
+            self.tabs[ai] = t;
+            return;
+        }
         match a {
             Act::Navigate(loc) => self.navigate(&mut t, loc),
             Act::NavigateNewTab(loc) => {
@@ -17,11 +21,24 @@ impl App {
             }
             Act::Open(p) => {
                 if !self.picker_takes_open(std::slice::from_ref(&p), &mut t) {
-                    shell::open(&p);
+                    self.open_file(&mut t, p);
                 }
             }
+            Act::OpenWith(p) if crate::archive::is_inside(&p) => self.with_copy_of(p, |_, p| shell::open_with(&p)),
             Act::OpenWith(p) => shell::open_with(&p),
             Act::RunAdmin(p) => shell::run_as_admin(&p),
+            Act::Extract(file) => self.extract_archive(file, None),
+            Act::ExtractTo(paths) => self.pick_folder(move |app, to| match paths.as_slice() {
+                [one] if !crate::archive::is_inside(one) => app.extract_archive(one.clone(), Some(to)),
+                _ => app.run_op(Op::Copy, paths, Some(to)),
+            }),
+            Act::Pack(paths) => self.pack(paths),
+            Act::Unseal => {
+                if let Some((file, _)) = t.dir().and_then(crate::archive::of) {
+                    let wrong = crate::archive::password(&file).is_some();
+                    self.ask_password(file, wrong, |app| app.acts.push(Act::Retry));
+                }
+            }
             Act::OpenLocation(p) => {
                 if let Some(parent) = p.parent() {
                     let name = p.file_name().map(|n| n.to_string_lossy().to_string());
@@ -230,7 +247,7 @@ impl App {
             }
             Act::OpenMany(paths) => {
                 if !self.picker_takes_open(&paths, &mut t) {
-                    paths.iter().for_each(|p| shell::open(p));
+                    paths.into_iter().for_each(|p| self.open_file(&mut t, p));
                 }
             }
             Act::TerminalAt(d) => shell::open_terminal(&d),
@@ -361,6 +378,7 @@ impl App {
                     });
                 }
             }
+            Act::CopyContents(p) if crate::archive::is_inside(&p) => self.with_copy_of(p, |app, p| app.acts.push(Act::CopyContents(p))),
             Act::CopyContents(p) => {
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
                 bg::submit(&p.clone(), "read", move || {

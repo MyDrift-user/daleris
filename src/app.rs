@@ -21,6 +21,7 @@ use crate::theme::*;
 use crate::util::*;
 
 mod actions;
+mod archives;
 mod chrome;
 mod file_icons;
 mod phosphor_icons;
@@ -387,7 +388,7 @@ enum Msg {
     #[allow(dead_code)]
     Connected(Result<PathBuf, String>),
     PropSize { generation: u64, bytes: u64, files: usize, dirs: usize, done: bool },
-    Preview { generation: u64, content: PvContent },
+    Preview { generation: u64, content: PvContent, copy: Option<PathBuf> },
 }
 
 #[derive(Clone)]
@@ -405,6 +406,8 @@ struct Preview {
     entry: Option<Entry>,
     generation: u64,
     content: PvContent,
+    /// a file in an archive, as a copy that can be read
+    copy: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -534,6 +537,14 @@ enum Act {
     Paste,
     CopyPath,
     StartRename,
+    /// an archive into a new folder beside it
+    Extract(PathBuf),
+    /// an archive, or things in one, into a folder that's asked for
+    ExtractTo(Vec<PathBuf>),
+    /// into a ZIP beside them
+    Pack(Vec<PathBuf>),
+    /// the archive in front needs its password
+    Unseal,
     CommitRename,
     Delete(bool),
     NewFolder,
@@ -730,6 +741,8 @@ pub struct Settings {
     restore_tabs: bool,
     /// every folder in a window of its own, and no tab strip
     no_tabs: bool,
+    /// ZIP, 7z, RAR and tar open like folders
+    open_archives: bool,
     auto_update: bool,
     /// use the Windows Properties dialog instead of ours
     native_props: bool,
@@ -931,6 +944,7 @@ impl Settings {
             side_order: HashMap::new(),
             restore_tabs: false,
             no_tabs: false,
+            open_archives: true,
             auto_update: true,
             native_props: false,
             folder_sizes: true,
@@ -1214,6 +1228,7 @@ impl Settings {
             "new_tab" => self.new_tab = if v.trim().is_empty() { "thispc".into() } else { v.trim().to_string() },
             "restore_tabs2" => self.restore_tabs = on,
             "no_tabs" => self.no_tabs = on,
+            "open_archives" => self.open_archives = on,
             "auto_update" => self.auto_update = on,
             "exp_folders" => self.exp_folders = on,
             "exp_win_e" => self.exp_win_e = on,
@@ -1267,6 +1282,7 @@ impl Settings {
             ("new_tab", self.new_tab.clone()),
             ("restore_tabs2", b(self.restore_tabs)),
             ("no_tabs", b(self.no_tabs)),
+            ("open_archives", b(self.open_archives)),
             ("auto_update", b(self.auto_update)),
             ("native_props", b(self.native_props)),
             ("folder_sizes", b(self.folder_sizes)),
@@ -1739,6 +1755,7 @@ pub struct App {
     /// what's about to be deleted for good, once the person says so
     confirm_delete: Option<ops::Erase>,
     rename_many: Option<rename_many::RenameMany>,
+    password_asked: Option<archives::PasswordAsked>,
     /// deletes on a share whose server keeps the files, by their job's number
     kept_by_server: Vec<(u64, crate::recycle::Server, Vec<PathBuf>)>,
     /// the pictures other people's notes carry, by who
@@ -1838,6 +1855,7 @@ impl App {
         }
         policy::watch(cc.egui_ctx.clone());
         watch_colours(cc.egui_ctx.clone());
+        bg::spawn("clear-temp", crate::archive::clear_temp);
         if std::env::var("DALERIS_VIEW").as_deref() == Ok("icons") {
             settings.view = View::Icons;
         }
@@ -1883,7 +1901,7 @@ impl App {
             indexes: Vec::new(),
             net_deep_asked: false,
             drag_left_window: false,
-            preview: Preview { path: None, entry: None, generation: 0, content: PvContent::Nothing },
+            preview: Preview { path: None, entry: None, generation: 0, content: PvContent::Nothing, copy: None },
             toast: None,
             drop_hint: None,
             drag_tab_hover: None,
@@ -1934,6 +1952,7 @@ impl App {
             did: Vec::new(),
             confirm_delete: None,
             rename_many: None,
+            password_asked: None,
             kept_by_server: Vec::new(),
             faces: HashMap::new(),
             hwnd: 0,
@@ -2609,7 +2628,7 @@ impl App {
                                         ctx.request_repaint();
                                     });
                                 }
-                                if let (Loc::Dir(p), None) = (&t.loc, &t.watcher) {
+                                if let (Loc::Dir(p), None, false) = (&t.loc, &t.watcher, archives::in_archive(t)) {
                                     let (tx, id, ctx) = (self.tx.clone(), t.id, self.ctx.clone());
                                     t.watcher = Some(fsx::watch(p, move || {
                                         let _ = tx.send(Msg::Changed { tab: id });
@@ -2697,8 +2716,9 @@ impl App {
                         p.size = (bytes, files, dirs, done);
                     }
                 }
-                Msg::Preview { generation, content } => {
+                Msg::Preview { generation, content, copy } => {
                     if generation == self.preview.generation {
+                        self.preview.copy = copy;
                         self.preview.content = content;
                     }
                 }
@@ -3036,6 +3056,15 @@ impl App {
         }
     }
 
+    /// What's selected, and which of it are folders, as the list has it.
+    fn selected_kinds(&self, t: &Tab) -> Vec<(PathBuf, bool)> {
+        if t.searching() {
+            return self.rows(t, 0..self.row_count(t)).into_iter().filter(|r| t.sel.contains(&r.key)).map(|r| (r.path, r.is_dir)).collect();
+        }
+        let Some(d) = t.dir() else { return Vec::new() };
+        t.view.iter().map(|&i| &t.entries[i as usize]).filter(|e| t.sel.contains(&*e.name)).map(|e| (d.join(e.os_name()), e.is_dir)).collect()
+    }
+
     fn cloud_of(&self, path: &Path, attrs: u32, t: &Tab) -> Cloud {
         let in_root = if t.searching() { self.clouds.iter().any(|c| fsx::is_under(path, &c.path)) } else { t.in_cloud };
         fsx::cloud_state(attrs, in_root)
@@ -3280,6 +3309,12 @@ impl App {
         let px = (rect.width().max(rect.height()) * ui.ctx().pixels_per_point()).round().clamp(32.0, 512.0) as i32;
         let online_only = attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) != 0;
         let kind = kind_of(row_ext, is_dir);
+        // the system knows nothing of what's in an archive, only of a kind of file
+        if !is_dir && crate::archive::is_inside(path) {
+            let side = rect.width().min(rect.height()) * 0.8;
+            self.draw_icon(ui, Rect::from_center_size(rect.center(), vec2(side, side)), path, row_ext, is_dir, attrs);
+            return;
+        }
         let own_icons = self.settings.pack() != "system";
         // with an icon pack, a picture or video only replaces its icon when it has a real preview
         let packed = own_icons && (online_only || !matches!(kind, Kind::Image | Kind::Video));
@@ -3531,6 +3566,7 @@ impl App {
         self.update_notice(ctx);
         self.delete_check(ctx);
         self.rename_many_dialog(ctx);
+        self.password_dialog(ctx);
 
         self.tabs[self.active] = t;
         for a in std::mem::take(&mut self.acts) {
@@ -3917,6 +3953,10 @@ impl App {
     #[cfg(windows)]
     fn drag_out_of_window(&mut self, ctx: &egui::Context) {
         let Some(files) = egui::DragAndDrop::payload::<DragFiles>(ctx) else { return };
+        // other apps can't read what's in an archive
+        if files.0.first().is_some_and(|p| crate::archive::is_inside(p)) {
+            return;
+        }
         let (pos, down) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
         // a window in front of Daleris takes the files too, as does the taskbar under a maximized one
         let inside = pos.is_some_and(|p| ctx.content_rect().shrink(2.0).contains(p)) && !shell::pointer_over_other_window(self.hwnd);
@@ -4056,9 +4096,8 @@ impl App {
                             }
                         }
                         Key::Enter => {
-                            for p in self.selected_paths(t) {
-                                // no answer in time: going there will say what's wrong
-                                if matches!(target::kind_within(&p, Duration::from_millis(150)), target::PathKind::Dir | target::PathKind::Unknown) {
+                            for (p, is_dir) in self.selected_kinds(t) {
+                                if is_dir {
                                     self.acts.push(if m.command { Act::NavigateNewTab(Loc::Dir(p)) } else { Act::Navigate(Loc::Dir(p)) });
                                     break;
                                 }
