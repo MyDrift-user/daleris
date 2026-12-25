@@ -578,7 +578,10 @@ fn window() -> eframe::Result<()> {
     if let Some((_, pos)) = shell::fit_window([WIDTH, 360.0], [WIDTH, 170.0], 0, [16.0, 39.0]) {
         viewport = viewport.with_position(pos);
     }
-    let options = eframe::NativeOptions { viewport, centered: !cfg!(windows), run_and_return: true, ..Default::default() };
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut options = eframe::NativeOptions { viewport, centered: !cfg!(windows), run_and_return: true, renderer: eframe::Renderer::Glow, ..Default::default() };
+    #[cfg(windows)]
+    shell::choose_renderer(&mut options);
     let shown = eframe::run_native(
         "Daleris", // i18n-ignore: the app's name, used as its id
         options,

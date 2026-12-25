@@ -14,7 +14,8 @@ What changed for people using Daleris, compared with the version before. A relea
 - Archives open like folders: ZIP, 7z, RAR and tar (also .tar.gz, .tar.bz2, .tar.xz and .tar.zst). Look around in them, preview and open files, search, and copy or drag things out with the same progress, questions and Ctrl+Z as any copy. Ones with a password ask for it. Files that came from the internet stay marked as such when they're taken out, and nothing in an archive can write outside the folder it's extracted to. Settings > Files & folders > "Open archives like folders" turns it off, as does the OpenArchives policy
 - "Extract to" and "Compress to ZIP" in the right-click menu, both on all processor cores for ZIP files
 - Names in Chinese, Japanese, Korean, Hindi, Thai and other scripts are shown instead of boxes, with the system's own fonts
-- Windows: on a PC whose graphics driver can't show the window, Daleris says so instead of just not starting
+- Windows: pasting many thousands of files no longer stops the window for seconds
+- Windows: runs on PCs whose graphics driver has no OpenGL too, such as many virtual machines and remote desktops. It draws with Direct3D there, and without any driver on the processor. It just didn't start before
 - THIRD-PARTY-NOTICES.txt has the licences of all libraries, not only of the icons
 - Enter opens at once. It asked the disk about each item first
 - Rename many items at once: select them and press F2. A new name with their own name, a number or the date in it, find and replace (also with regular expressions), upper and lower case, and every new name shown before anything happens. Ctrl+Z takes it all back

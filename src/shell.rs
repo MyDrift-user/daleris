@@ -37,7 +37,7 @@ pub fn init_com() {
 /// Without a graphics driver that knows OpenGL there's no window to say so in, as on a PC that only has the one Windows
 /// comes with. It would just not start.
 pub fn say_no_window(error: &str) {
-    let text = trf!("Daleris can't open its window, as this PC's graphics driver doesn't offer OpenGL 2.0. Installing the driver from the maker of the graphics card usually helps.\n\n{error}", error = error);
+    let text = trf!("Daleris can't open its window, as this PC's graphics driver offers neither OpenGL 2.0 nor Direct3D 12. Installing the driver from the maker of the graphics card usually helps.\n\n{error}", error = error);
     let (text, title) = (wide(&text), w!("Daleris")); // i18n-ignore: the app's name
     unsafe {
         MessageBoxW(None, PCWSTR(text.as_ptr()), title, MB_OK | MB_ICONERROR);
@@ -864,7 +864,7 @@ pub enum Op {
 fn multi_sz(paths: &[PathBuf]) -> Vec<u16> {
     let mut v = Vec::new();
     for p in paths {
-        v.extend(p.as_os_str().to_string_lossy().encode_utf16());
+        v.extend(std::os::windows::ffi::OsStrExt::encode_wide(p.as_os_str()));
         v.push(0);
     }
     v.push(0);
@@ -1093,6 +1093,18 @@ pub fn clipboard_get_text() -> Option<String> {
     }
 }
 
+/// The files in a CF_HDROP block. Windows' own DragQueryFile goes through the list from its start for every single one,
+/// which takes seconds for many thousands. None if the names aren't Unicode.
+fn listed_files(block: &[u8]) -> Option<Vec<PathBuf>> {
+    use std::os::windows::ffi::OsStringExt;
+    let at = u32::from_le_bytes(block.get(..4)?.try_into().ok()?) as usize;
+    if block.get(16..20)? == [0; 4] {
+        return None;
+    }
+    let names: Vec<u16> = block.get(at..)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    Some(names.split(|c| *c == 0).take_while(|n| !n.is_empty()).map(|n| PathBuf::from(std::ffi::OsString::from_wide(n))).collect())
+}
+
 /// Files on the clipboard and whether they were cut.
 pub fn clipboard_get_files() -> Option<(Vec<PathBuf>, bool)> {
     unsafe {
@@ -1102,15 +1114,23 @@ pub fn clipboard_get_files() -> Option<(Vec<PathBuf>, bool)> {
         OpenClipboard(Some(main_hwnd())).ok()?;
         let r = (|| {
             let h = GetClipboardData(CF_HDROP.0 as u32).ok()?;
-            let hdrop = HDROP(h.0);
-            let n = DragQueryFileW(hdrop, 0xFFFF_FFFF, None);
-            let mut out = Vec::new();
-            for i in 0..n {
-                let len = DragQueryFileW(hdrop, i, None) as usize;
-                let mut buf = vec![0u16; len + 1];
-                DragQueryFileW(hdrop, i, Some(&mut buf));
-                out.push(PathBuf::from(from_wide(&buf)));
+            let p = GlobalLock(HGLOBAL(h.0)) as *const u8;
+            if p.is_null() {
+                return None;
             }
+            // SAFETY: locked until below, and as large as Windows says
+            let listed = listed_files(std::slice::from_raw_parts(p, GlobalSize(HGLOBAL(h.0))));
+            let _ = GlobalUnlock(HGLOBAL(h.0));
+            // one of the old kind, without Unicode, is left to Windows
+            let out = listed.unwrap_or_else(|| {
+                let hdrop = HDROP(h.0);
+                let name = |i| {
+                    let mut buf = vec![0u16; DragQueryFileW(hdrop, i, None) as usize + 1];
+                    DragQueryFileW(hdrop, i, Some(&mut buf));
+                    PathBuf::from(from_wide(&buf))
+                };
+                (0..DragQueryFileW(hdrop, 0xFFFF_FFFF, None)).map(name).collect()
+            });
             let fmt = RegisterClipboardFormatW(w!("Preferred DropEffect")); // i18n-ignore: Windows's clipboard format name
             let mut cut = false;
             if let Ok(he) = GetClipboardData(fmt) {
@@ -1957,4 +1977,58 @@ fn shrink(img: RawImg, px: u32) -> RawImg {
         }
     }
     RawImg { w, h, rgba: out, premultiplied: img.premultiplied }
+}/// How to draw: OpenGL starts faster and takes less memory, so it's the first choice. DALERIS_RENDERER=direct3d, which
+/// `start_with_direct3d` sets, takes Direct3D 12: on the graphics card or, without a driver for one, on the processor.
+const RENDERER: (&str, &str) = ("DALERIS_RENDERER", "direct3d");
+
+/// Starts the program again with Direct3D, for a PC without a graphics driver that knows OpenGL. A program can only make
+/// one try at a window, so it takes a second process, and what that ended with is given back. None if this already is it.
+pub fn start_with_direct3d() -> Option<i32> {
+    if std::env::var(RENDERER.0).as_deref() == Ok(RENDERER.1) {
+        return None;
+    }
+    log::warn!("OpenGL doesn't work here, trying Direct3D");
+    let ended = std::process::Command::new(std::env::current_exe().ok()?).args(std::env::args_os().skip(1)).env(RENDERER.0, RENDERER.1).status().ok()?;
+    Some(ended.code().unwrap_or(1))
+}
+
+pub fn choose_renderer(options: &mut eframe::NativeOptions) {
+    if std::env::var(RENDERER.0).as_deref() != Ok(RENDERER.1) {
+        return;
+    }
+    use eframe::egui_wgpu::{SurfaceConfig, WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
+    let mut setup = WgpuSetupCreateNew::without_display_handle();
+    setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    // the card that's awake already
+    setup.power_preference = wgpu::PowerPreference::LowPower;
+    // the only one that lets Mica through
+    setup.instance_descriptor.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
+    // it would set aside 256 MB at once for what takes a few
+    let usual = setup.device_descriptor.clone();
+    setup.device_descriptor = std::sync::Arc::new(move |a| wgpu::DeviceDescriptor { memory_hints: wgpu::MemoryHints::MemoryUsage, ..usual(a) });
+    options.renderer = eframe::Renderer::Wgpu;
+    // paced by `pace_frame`, as with OpenGL
+    options.wgpu_options = WgpuConfiguration { surface: SurfaceConfig { present_mode: wgpu::PresentMode::AutoNoVsync, desired_maximum_frame_latency: Some(1) }, wgpu_setup: WgpuSetup::CreateNew(setup), ..Default::default() };
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn a_long_list_of_files_is_read_in_one_go() {
+        use std::os::windows::ffi::OsStringExt;
+        let mut files: Vec<PathBuf> = (0..50_000).map(|i| PathBuf::from(format!(r"C:\a folder\ä {i}.txt"))).collect();
+        // half a character, which Windows allows in a name
+        files.push(PathBuf::from(std::ffi::OsString::from_wide(&[0x43, 0x3A, 0x5C, 0xD800])));
+        let mut block = vec![0u8; std::mem::size_of::<DROPFILES>()];
+        (block[0], block[16]) = (block.len() as u8, 1);
+        block.extend(multi_sz(&files).iter().flat_map(|c| c.to_le_bytes()));
+        block.extend([7; 9]);
+        let begun = std::time::Instant::now();
+        assert!(listed_files(&block).unwrap() == files);
+        assert!(begun.elapsed().as_millis() < 500, "{:?}", begun.elapsed());
+        block[16] = 0;
+        assert_eq!((listed_files(&block), listed_files(&[]), listed_files(&[255; 20])), (None, None, None));
+    }
 }

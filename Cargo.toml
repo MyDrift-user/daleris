@@ -40,6 +40,8 @@ daleris-integration = { path = "crates/integration" }
 sevenz-rust2 = { version = "0.30", default-features = false, features = ["aes256", "compress"] }
 
 [target.'cfg(windows)'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["wgpu_no_default_features"] }
+wgpu = { version = "30", default-features = false, features = ["dx12"] }
 # the window's own handle, for asking Windows for Mica behind it
 raw-window-handle = "0.6"
 # COM objects of our own, such as the drop target for files that aren't on a disk
