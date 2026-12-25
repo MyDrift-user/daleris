@@ -20,6 +20,7 @@ mod listing;
 mod logging;
 mod marks;
 mod newitems;
+mod pdf;
 mod policy;
 mod presence;
 mod recycle;

@@ -31,6 +31,7 @@ mod menu;
 mod picker;
 mod openers;
 mod panes;
+mod pdf_view;
 mod ops;
 mod props;
 mod quick_look;
@@ -4044,6 +4045,9 @@ impl App {
         }
 
         for ev in &events {
+            if self.quick_look_takes(ev, typing) {
+                continue;
+            }
             match ev {
                 // the side buttons of a mouse, on letting go as in Explorer
                 egui::Event::PointerButton { button: egui::PointerButton::Extra1, pressed: false, .. } => self.acts.push(Act::Back),
