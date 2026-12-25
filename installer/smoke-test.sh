@@ -23,7 +23,7 @@ fail() { echo "FAILED: $1"; failed=1; }
 run() {
   "$bin" "$@" &
   local pid=$!
-  ( sleep 90; kill -9 "$pid" 2>/dev/null ) &
+  ( sleep 90; if [ "$(uname)" = Darwin ]; then sample "$pid" 2 -file "$out/stuck-$pid.txt" >/dev/null 2>&1; fi; kill -9 "$pid" 2>/dev/null ) &
   local watchdog=$!
   wait "$pid"
   local code=$?
@@ -60,7 +60,9 @@ done
 # A film in the quick preview, opened with the keyboard.
 mkdir "$HOME/film"
 cp src/testdata/clip.mp4 "$HOME/film/"
-DALERIS_TEST_CLICK="key:ArrowDown;key:Space" DALERIS_TEST_SHOT_FRAMES=900 run --screenshot "$out/film.png" --path "$HOME/film" || fail "film exited with $?"
+# a virtual screen draws over 200 frames a second, the Macs that run this about 20
+if [ "$(uname)" = Darwin ]; then frames=300; else frames=900; fi
+DALERIS_LOG=debug DALERIS_TEST_CLICK="key:ArrowDown;key:Space" DALERIS_TEST_SHOT_FRAMES=$frames run --screenshot "$out/film.png" --path "$HOME/film" || fail "film exited with $?"
 if grep -q "can't play it" "$log"; then fail "the film didn't play"; fi
 
 [ -s "$log" ] || fail "no log file at $log"
