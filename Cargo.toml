@@ -23,7 +23,7 @@ tar = { version = "0.4", default-features = false }
 zip = { version = "9.10", default-features = false, features = ["aes-crypto", "bzip2", "deflate-flate2-zlib-rs", "deflate64", "lzma", "xz", "zstd"] }
 zstd = { version = "0.14", default-features = false }
 ed25519-dalek = { version = "3", default-features = false }
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "clipboard"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "clipboard", "system_fonts"] }
 egui-phosphor = { version = "0.14", default-features = false, features = ["regular", "fill"] }
 log = "0.4"
 png = "0.18"

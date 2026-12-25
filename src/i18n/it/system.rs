@@ -38,4 +38,5 @@ pub const T: &[(&str, &str)] = &[
     ("Couldn't disconnect {name}", "Impossibile disconnettere {name}"),
     ("bad path", "Percorso non valido"),
     ("no destination", "Nessuna destinazione"),
+    ("Daleris can't open its window, as this PC's graphics driver doesn't offer OpenGL 2.0. Installing the driver from the maker of the graphics card usually helps.\n\n{error}", "Daleris non può aprire la finestra, perché il driver grafico di questo PC non offre OpenGL 2.0. Di solito basta installare il driver del produttore della scheda grafica.\n\n{error}"),
 ];
