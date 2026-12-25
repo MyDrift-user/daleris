@@ -31,7 +31,8 @@ struct Binned {
     item: PathBuf,
     note: PathBuf,
     from: PathBuf,
-    when: u64,
+    /// when it was thrown away: as the note says, and for two in the same second what else tells them apart
+    when: (u64, u128, usize),
 }
 
 /// Windows keeps `$R` and the item beside `$I` and the note, in a folder for each person on each drive.
@@ -49,7 +50,7 @@ fn binned(paths: &[PathBuf]) -> Vec<Binned> {
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let Some(rest) = e.file_name().to_str().and_then(|n| n.strip_prefix("$I").map(str::to_string)) else { continue };
             let Some((from, when)) = std::fs::read(e.path()).ok().as_deref().and_then(note) else { continue };
-            out.push(Binned { item: dir.join(format!("$R{rest}")), note: e.path(), from, when });
+            out.push(Binned { item: dir.join(format!("$R{rest}")), note: e.path(), from, when: (when, 0, 0) });
         }
     }
     out
@@ -113,7 +114,9 @@ fn binned(paths: &[PathBuf]) -> Vec<Binned> {
             // "2026-12-24T17:30:05", so its digits are in order
             let when = line("DeletionDate=").map(|d| d.chars().filter(char::is_ascii_digit).collect::<String>()).and_then(|d| d.parse().ok()).unwrap_or(0);
             let from = top.join(PathBuf::from(std::ffi::OsString::from_vec(unescape(path))));
-            out.push(Binned { item: trash.join("files").join(&stem), note: e.path(), from, when });
+            // it says whole seconds only. The note was written then, and a later one of the same name has a number added.
+            let written = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+            out.push(Binned { item: trash.join("files").join(&stem), note: e.path(), from, when: (when, written, stem.len()) });
         }
     }
     out
