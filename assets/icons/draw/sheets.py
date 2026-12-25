@@ -89,6 +89,10 @@ for k, m, c in (('markdown', 'markdown', '#2f73da'), ('latex', 'formula', '#1f9c
                 ('json', 'braces', '#d29016'), ('xml', 'angles', '#e8692a'), ('yaml', 'sliders', '#67768c'), ('settings', 'gear', '#8794a6'), ('registry', 'blocks', '#1f9c8a'), ('lock', 'lock', '#d6962a'), ('key', 'key', '#d6962a'), ('passwords', 'vault', '#59657a'), ('certificate', 'seal', '#d6962a'), ('encrypted', 'shield', '#1f8f80'), ('checksum', 'hash', '#319a55'),
                 ('model', 'cube', '#7c51d8'), ('scene', 'cube', '#ec7a26'), ('cad', 'ruler', '#1f9382'), ('print3d', 'nozzle', '#ec7a26'), ('circuit', 'circuit', '#23985a'), ('map', 'pin', '#d9433d'), ('cartridge', 'cartridge', '#67768c'), ('gamedata', 'gamepad', '#6a43cc'), ('savegame', 'save', '#7c51d8'), ('aimodel', 'robot', '#1f9c8a'),
                 ('link', 'link', '#2f8fe0'), ('remote', 'remote', '#2f73da'), ('download', 'download', '#23985a'), ('torrent', 'magnet', '#d9433d'), ('backup', 'backup', '#a5703f'), ('temporary', 'hourglass', '#94a1b4'), ('crash', 'bug', '#d9433d'), ('help', 'question', '#2f73da'), ('theme', 'brush', '#d9478a'),
+                ('translation', 'language', '#2f73da'), ('template', 'template', '#1f9c8a'), ('feed', 'feed', '#e8692a'), ('request', 'arrows', '#7c51d8'), ('agent', 'robot', '#1f9c8a'), ('agent-claude', 'robot', '#d97046'), ('agent-gemini', 'robot', '#4a7ff0'), ('agent-openai', 'robot', '#4a5568'), ('agent-cursor', 'cursor', '#59657a'), ('agent-copilot', 'robot', '#8a55e6'), ('modelfile', 'robot', '#23a08e'),
+                ('story', 'components', '#e8558a'), ('typedef', 'code', '#2f73da'), ('kubernetes', 'wheel', '#2f6fe0'), ('webserver', 'server', '#319a55'), ('unit', 'power', '#67768c'), ('test', 'flask', '#319a55'), ('people', 'people', '#2f73da'), ('funding', 'heart', '#e0508a'), ('security', 'shield', '#d9433d'),
+                ('howto', 'wrench', '#59657a'), ('design', 'diagram', '#5560d8'), ('issue', 'bug', '#d9433d'), ('quality', 'gauge', '#319a55'), ('update', 'history', '#1f9c8a'), ('docsite', 'book', '#5560d8'), ('hosts', 'globe', '#1f9c8a'), ('startfile', 'power', '#59657a'), ('workspace', 'sliders', '#2f73da'),
+                ('todo', 'checklist', '#319a55'), ('version', 'star', '#e8692a'), ('ci', 'rocket', '#319a55'), ('hosting', 'cloud', '#5560d8'), ('website', 'search', '#2f73da'), ('systemfile', 'gear', '#94a1b4'),
                 ('docker', 'containers', '#2795d3'), ('git', 'branch', '#e2572f'), ('build', 'hammer', '#67768c'), ('readme', 'book', '#2f73da'), ('changelog', 'history', '#2f73da')):
     leaf(k, m, c)
 
@@ -136,5 +140,9 @@ for k, (letters, c, _) in languages(HERE + '/../languages.txt').items():
     ink = darker(c, .22)
     I[k] = page(c, line('M14.500 16h11', lighter(c, .25), 3.400) + word(letters, 31.500, 50.500, 36, 33, ink))
     SMALL[k] = little(c, word(SHORT.get(letters, letters), 31.500, 52, 42, 41, ink))
+for k, (letters, c, _) in languages(HERE + '/../tools.txt', 'tool-').items():
+    ink = darker(c, .42)
+    I[k] = page(c, cog(20.500, 17.500, 8.500, '#8794a6', '#f8fafc', 8) + word(letters, 31.500, 49.500, 36, 33, ink))
+    SMALL[k] = little(c, word(letters, 31.500, 52, 42, 41, ink))
 I['unknown'], SMALL['unknown'] = page('#c3ccd8', ''), little('#aeb9c8', '')
 I['blank'], SMALL['blank'] = page('#c3ccd8', line('M14.500 30h34M14.500 40h34M14.500 50h20', '#c3ccd8', 3.200)), little('#aeb9c8', line('M16 34h31M16 46h18', '#aeb9c8', 5.500))

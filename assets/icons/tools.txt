@@ -1,0 +1,75 @@
+# Tools with a settings file of their own: letters | colour | file names (a * stands for anything). Each gets the tool
+# icon with its letters and colour.
+ts | #4a8fe0 | tsconfig.json tsconfig.* jsconfig.json tslint.json
+es | #7a78e8 | .eslintrc .eslintrc.* eslint.config.* .eslintignore .eslintcache
+pr | #e8a93a | .prettierrc .prettierrc.* prettier.config.* .prettierignore
+bi | #6a9cf0 | biome.json biome.jsonc
+sl | #a8b2c0 | .stylelintrc .stylelintrc.* stylelint.config.* .stylelintignore
+vi | #a07af5 | vite.config.* vite-env.d.ts
+vt | #7cc24a | vitest.config.* vitest.workspace.* vitest.setup.*
+wp | #5ab4e8 | webpack.config.* webpack.*.js webpack.mix.js
+ro | #e8605a | rollup.config.* rolldown.config.*
+eb | #f0d040 | esbuild.config.* esbuild.*
+sw | #f0a03a | .swcrc swc.config.*
+ba | #f0d050 | .babelrc .babelrc.* babel.config.*
+pc | #e0704a | postcss.config.* .postcssrc .postcssrc.*
+tw | #35c0e0 | tailwind.config.* tailwind.css
+uno | #a8b2c0 | uno.config.* unocss.config.*
+nx | #c5ccd8 | next.config.* next-env.d.ts nx.json .nxignore
+nu | #3fcf8a | nuxt.config.* .nuxtrc
+sv | #ff6a3d | svelte.config.*
+as | #b58af5 | astro.config.*
+ng | #e8506a | angular.json .angular-cli.json ngsw-config.json
+vu | #4fc58a | vue.config.*
+rm | #8fa8e0 | remix.config.* react-router.config.*
+gt | #a070d8 | gatsby-config.* gatsby-node.* gatsby-browser.* gatsby-ssr.*
+sb | #ff6a9a | main.stories.*
+je | #d8605a | jest.config.* jest.setup.* jest.preset.*
+pw | #4ac07a | playwright.config.* playwright-ct.config.*
+cy | #60c8a8 | cypress.config.* cypress.json cypress.env.json
+ka | #58b8a0 | karma.conf.* wdio.conf.*
+mo | #b08a60 | .mocharc .mocharc.* mocha.opts
+npm | #e0504a | .npmignore npm-shrinkwrap.json .npmpackagejsonlintrc.json
+yn | #4aa0d0 | .yarnrc .yarnrc.yml .yarnclean .yarnignore
+pn | #f0a838 | .pnpmfile.cjs pnpm-workspace.yaml pnpm-workspace.yml
+bun | #f0d8b0 | bunfig.toml bun.lock bun.lockb
+de | #c5ccd8 | deno.json deno.jsonc deno.lock
+no | #6cc04a | .nvmrc .node-version .noderc nodemon.json
+tu | #f0609a | turbo.json turbo.jsonc
+le | #9a7ff0 | lerna.json
+dz | #c0e04a | drizzle.config.*
+pm | #6a88b8 | schema.prisma prisma.config.*
+om | #f0a85a | orval.config.* openapi.json openapi.yaml openapi.yml swagger.json swagger.yaml swagger.yml
+ex | #c5ccd8 | app.json app.config.js app.config.ts eas.json metro.config.* expo-env.d.ts
+cap | #5ac0f0 | capacitor.config.* ionic.config.json
+el | #70b8d0 | electron-builder.* electron.vite.config.* forge.config.*
+ta | #f0c040 | tauri.conf.json tauri.*.conf.json
+cl | #5a90e0 | commitlint.config.* .commitlintrc .commitlintrc.* .czrc .cz.json
+ls | #e06a8a | .lintstagedrc .lintstagedrc.* lint-staged.config.*
+pre | #f0b84a | .pre-commit-config.yaml .pre-commit-hooks.yaml lefthook.yml lefthook.yaml
+ec | #b8c2d0 | .editorconfig
+cs | #7a9ae8 | cspell.json .cspell.json cspell.config.* .codespellrc
+ml | #6a9ce0 | .markdownlint.json .markdownlint.jsonc .markdownlint.yaml .markdownlintrc .markdownlintignore
+rf | #e8854a | .rustfmt.toml rustfmt.toml clippy.toml .clippy.toml rust-toolchain rust-toolchain.toml deny.toml
+gl | #35bcd8 | .golangci.yml .golangci.yaml .golangci.toml go.work .air.toml
+ru | #d0e060 | ruff.toml .ruff.toml .flake8 .pylintrc pylintrc mypy.ini .mypy.ini pyrightconfig.json .isort.cfg
+pt | #4a9ce0 | pytest.ini tox.ini conftest.py noxfile.py .coveragerc
+pi | #5a88d0 | pipfile setup.py setup.cfg manifest.in environment.yml environment.yaml .python-version uv.toml requirements-*.txt
+rb | #e0585a | .rubocop.yml .ruby-version .rspec gemfile.local config.ru
+php | #8a93d8 | phpunit.xml phpunit.xml.dist phpstan.neon phpstan.neon.dist .php-cs-fixer.php .php-cs-fixer.dist.php artisan
+net | #8a6ae0 | global.json nuget.config directory.build.props directory.build.targets directory.packages.props launchsettings.json appsettings.json appsettings.*.json web.config app.config packages.config
+gr | #6ab0a8 | gradle.properties settings.gradle settings.gradle.kts gradlew gradlew.bat gradle-wrapper.properties libs.versions.toml
+mv | #d8704a | mvnw mvnw.cmd maven.config
+an | #4cc07a | androidmanifest.xml proguard-rules.pro local.properties google-services.json
+fl | #5ac0f0 | pubspec.yaml pubspec.lock analysis_options.yaml .metadata l10n.yaml
+sp | #f07a4a | package.swift package.resolved podfile podfile.lock cartfile info.plist .swiftlint.yml
+bz | #60c04a | build.bazel workspace.bazel module.bazel .bazelrc .bazelversion
+cm | #6a9ae0 | cmakepresets.json cmakecache.txt .clang-tidy .clang-format .clangd compile_commands.json conanfile.txt conanfile.py vcpkg.json
+nix | #7aaee8 | flake.nix default.nix shell.nix configuration.nix .envrc.nix
+mi | #c08af0 | mise.toml .mise.toml .tool-versions .sdkmanrc devbox.json
+vg | #5a8ae8 | vagrantfile
+ab | #e05a5a | ansible.cfg playbook.yml playbook.yaml inventory.ini
+pg | #5a90c0 | .psqlrc postgresql.conf pg_hba.conf my.cnf .my.cnf redis.conf mongod.conf
+vim | #5ab070 | .vimrc .gvimrc init.vim init.lua .ideavimrc .nanorc
+tm | #5ac060 | .tmux.conf tmux.conf starship.toml alacritty.toml alacritty.yml kitty.conf .wezterm.lua wezterm.lua
+sty | #f0b0c8 | stylua.toml .stylua.toml selene.toml .luacheckrc .luarc.json

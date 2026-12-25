@@ -1,5 +1,6 @@
 //! Daleris's own icon packs, Objects and Sheets. What gets which icon is in the tables in `assets/icons`: `types.txt` for
-//! files, `languages.txt` for code and `folders.txt` for folders with a well-known name. The pictures are drawn by
+//! files, `languages.txt` for code, `tools.txt` for the settings files of tools and `folders.txt` for folders with a
+//! well-known name. The pictures are drawn by
 //! `assets/icons/draw`, which says how. The Phosphor pack is separate, in `phosphor_icons.rs`.
 
 use std::collections::HashMap;
@@ -67,8 +68,33 @@ pub(super) fn picture(pack: &str, id: &str, side: u32) -> Option<&'static str> {
 struct Types {
     by_ending: HashMap<&'static str, &'static str>,
     by_name: HashMap<&'static str, &'static str>,
-    /// names with any ending ("readme.*") or anything before it ("*.pkg.tar.zst"): the fixed part, and whether it's the start
-    by_part: Vec<(&'static str, bool, &'static str)>,
+    /// names with stars in them, such as "readme.*" or "*.test.*"
+    by_pattern: Vec<(&'static str, &'static str)>,
+}
+
+impl Types {
+    fn add_names(&mut self, names: &'static str, id: &'static str) {
+        for name in names.split_whitespace() {
+            if name.contains('*') {
+                self.by_pattern.push((name, id));
+            } else {
+                self.by_name.insert(name, id);
+            }
+        }
+    }
+}
+
+/// Whether a name fits a pattern, where a star stands for anything, also nothing.
+fn fits(name: &str, pattern: &str) -> bool {
+    let Some((start, rest)) = pattern.split_once('*') else { return name == pattern };
+    let Some(mut left) = name.strip_prefix(start) else { return false };
+    let mut parts: Vec<&str> = rest.split('*').collect();
+    let end = parts.pop().unwrap_or("");
+    for part in parts {
+        let Some(at) = left.find(part) else { return false };
+        left = &left[at + part.len()..];
+    }
+    left.ends_with(end)
 }
 
 fn rows(text: &'static str) -> impl Iterator<Item = Vec<&'static str>> {
@@ -76,8 +102,8 @@ fn rows(text: &'static str) -> impl Iterator<Item = Vec<&'static str>> {
 }
 
 /// "c++" is "code-cpp": ids are plain letters.
-fn language_id(letters: &str) -> String {
-    format!("code-{}", letters.to_lowercase().replace('+', "p").replace('#', "sharp"))
+fn letters_id(kind: &str, letters: &str) -> String {
+    format!("{kind}-{}", letters.to_lowercase().replace('+', "p").replace('#', "sharp"))
 }
 
 static TYPES: LazyLock<Types> = LazyLock::new(|| {
@@ -85,21 +111,18 @@ static TYPES: LazyLock<Types> = LazyLock::new(|| {
     for row in rows(include_str!("../../assets/icons/types.txt")) {
         let [id, endings, names] = row[..] else { continue };
         t.by_ending.extend(endings.split_whitespace().map(|e| (e, id)));
-        for name in names.split_whitespace() {
-            if let Some(start) = name.strip_suffix('*') {
-                t.by_part.push((start, true, id));
-            } else if let Some(end) = name.strip_prefix('*') {
-                t.by_part.push((end, false, id));
-            } else {
-                t.by_name.insert(name, id);
-            }
-        }
+        t.add_names(names, id);
     }
     for row in rows(include_str!("../../assets/icons/languages.txt")) {
         let [letters, _, endings] = row[..] else { continue };
         // the ids as the pictures have them, which live as long as the program
-        let Some((id, _)) = OBJECTS.get_key_value(language_id(letters).as_str()) else { continue };
+        let Some((id, _)) = OBJECTS.get_key_value(letters_id("code", letters).as_str()) else { continue };
         t.by_ending.extend(endings.split_whitespace().map(|e| (e, *id)));
+    }
+    for row in rows(include_str!("../../assets/icons/tools.txt")) {
+        let [letters, _, names] = row[..] else { continue };
+        let Some((id, _)) = OBJECTS.get_key_value(letters_id("tool", letters).as_str()) else { continue };
+        t.add_names(names, id);
     }
     t
 });
@@ -116,7 +139,7 @@ static FOLDERS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(||
 });
 
 fn by_file_name(name: &str) -> Option<&'static str> {
-    TYPES.by_name.get(name).copied().or_else(|| TYPES.by_part.iter().find(|(part, start, _)| if *start { name.starts_with(part) } else { name.ends_with(part) }).map(|(_, _, id)| *id))
+    TYPES.by_name.get(name).copied().or_else(|| TYPES.by_pattern.iter().find(|(pattern, _)| fits(name, pattern)).map(|(_, id)| *id))
 }
 
 fn by_place(place: &str) -> Option<&'static str> {
@@ -259,14 +282,17 @@ mod tests {
         for row in rows(include_str!("../../assets/icons/types.txt")) {
             assert_eq!(row.len(), 3, "{row:?}");
             assert!(OBJECTS.contains_key(row[0]), "no picture for {}", row[0]);
-            for e in row[1].split_whitespace().chain(row[2].split_whitespace()) {
-                assert!(seen.insert(e.to_string()) && e == e.to_lowercase(), "{e} is there twice or not in lowercase");
+            // "lock" is an ending and also a file's whole name
+            for (e, kind) in row[1].split_whitespace().map(|e| (e, "ending")).chain(row[2].split_whitespace().map(|n| (n, "name"))) {
+                assert!(seen.insert((e, kind)) && e == e.to_lowercase(), "{e} is there twice or not in lowercase");
             }
         }
-        for row in rows(include_str!("../../assets/icons/languages.txt")) {
-            assert!(OBJECTS.contains_key(language_id(row[0]).as_str()), "no picture for {}", row[0]);
-            for e in row[2].split_whitespace() {
-                assert!(seen.insert(e.to_string()), "{e} is there twice");
+        for (kind, table) in [("code", include_str!("../../assets/icons/languages.txt")), ("tool", include_str!("../../assets/icons/tools.txt"))] {
+            for row in rows(table) {
+                assert!(OBJECTS.contains_key(letters_id(kind, row[0]).as_str()), "no picture for {}", row[0]);
+                for e in row[2].split_whitespace() {
+                    assert!(seen.insert((e, if kind == "code" { "ending" } else { "name" })) && e == e.to_lowercase(), "{e} is there twice or not in lowercase");
+                }
             }
         }
         let mut names = HashSet::new();
@@ -283,7 +309,9 @@ mod tests {
     fn files_get_their_icon_by_name_first_and_then_by_ending() {
         for (name, id) in [
             ("letter.docx", "word"), ("a.rs", "code-rs"), ("a.cpp", "code-cpp"), ("a.cs", "code-csharp"), ("a.zip", "zip"), ("a.7z", "7z"), ("package.json", "package"), ("other.json", "json"), ("readme.md", "readme"), ("notes.md", "markdown"),
-            (".env.local", "key"), ("dockerfile", "docker"), ("arch.pkg.tar.zst", "linuxpackage"), ("a.zst", "zst"), ("license", "certificate"), ("cargo.lock", "lock"), ("noending", "blank"), ("a.qqqq", "unknown"),
+            (".env.local", "key"), ("dockerfile", "docker"), ("arch.pkg.tar.zst", "linuxpackage"), ("a.zst", "zst"), ("license", "certificate"), ("cargo.lock", "lock"),
+            ("agents.md", "agent"), ("claude.md", "agent-claude"), ("copilot-instructions.md", "agent-copilot"), ("vite.config.ts", "tool-vi"), ("tsconfig.build.json", "tool-ts"), ("login.test.tsx", "test"), ("index.d.ts", "typedef"), ("docker-compose.prod.yml", "docker"),
+            ("security.md", "security"), ("security.ts", "code-ts"), ("history.js", "code-js"), ("robots.txt", "website"), ("desktop.ini", "systemfile"), ("ci.yml", "ci"), ("de.json", "translation"), (".env.example", "template"), ("app.sqlite-wal", "database"), ("noending", "blank"), ("a.qqqq", "unknown"),
         ] {
             assert_eq!(id_of(&file(name)), id, "{name}");
         }
@@ -293,7 +321,7 @@ mod tests {
     fn well_known_folders_have_their_own_icon_unless_switched_off() {
         for (name, id) in [
             ("appdata", "folder-appdata"), ("roaming", "folder-roaming"), ("local", "folder-local"), ("locallow", "folder-locallow"), (".git", "folder-git"), (".github", "folder-github"), ("node_modules", "folder-node_modules"),
-            ("templates", "folder-templates"), ("vorlagen", "folder-templates"), ("games", "folder-games"), ("spiele", "folder-games"), ("anything", "folder"),
+            ("templates", "folder-templates"), ("vorlagen", "folder-templates"), ("games", "folder-games"), ("spiele", "folder-games"), (".claude", "folder-claude"), (".cursor", "folder-cursor"), ("skills", "folder-skills"), ("anything", "folder"),
         ] {
             assert_eq!(id_of(&folder(name)), id, "{name}");
             assert_eq!(id_of(&IconFor { named_folders: false, ..folder(name) }), "folder", "{name}, switched off");
@@ -313,6 +341,12 @@ mod tests {
         for id in ids {
             assert!(picture("flat", id, 48).is_some() && picture(SHEETS_PACK, id, 16).is_some(), "{id}");
         }
+    }
+
+    #[test]
+    fn a_star_stands_for_anything() {
+        assert!(fits("readme.de.md", "readme.*") && fits("a.pkg.tar.zst", "*.pkg.tar.zst") && fits("a.b.test.ts", "*.test.*") && fits("webpack.prod.js", "webpack.*.js"));
+        assert!(!fits("readme", "readme.*") && !fits("latest.ts", "*.test.*") && !fits("webpack.js", "webpack.*.js") && !fits("a.testing", "*.test.*"));
     }
 
     #[test]

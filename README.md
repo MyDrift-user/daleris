@@ -75,7 +75,7 @@ The **filter panel** narrows the folder by kind, extension, date, size and name,
 
 ### 🎨 Make it yours
 - Daleris's look or Explorer's, dark, light or following Windows, with a choice of accent colours
-- Icon packs: Objects and Sheets, drawn for Daleris with icons for over 700 file types and 1,000 folder names from AppData to node_modules (a switch turns the folder ones off), Phosphor, the real Windows icons on Windows, or your own pack made from PNG files
+- Icon packs: Objects and Sheets, drawn for Daleris with icons for over 700 file types, for files known by name such as AGENTS.md or vite.config.ts, and for 1,700 folder names from AppData to node_modules (a switch turns the folder ones off), Phosphor, the real Windows icons on Windows, or your own pack made from PNG files
 - A sidebar, ribbon bar and right-click menu you can rearrange, hide parts of and add your own commands to, using `{path}`, `{paths}`, `{name}` and `{dir}`
 - No tabs at all, if you like a window for each folder better, or where new tabs open
 - Which switches the search box shows, whether the logo is the settings button, and a custom title bar or the standard one

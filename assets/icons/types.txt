@@ -1,4 +1,4 @@
-# What gets which icon. id | file endings | whole file names (name.* means any ending). Lowercase.
+# What gets which icon. id | file endings | whole file names (a * stands for anything). Lowercase.
 # The first match by name wins over the ending. draw/draw.py makes the icons.
 
 # Documents
@@ -9,7 +9,7 @@ pdf | pdf |
 print | ps eps xps oxps prn |
 text | txt text nfo diz |
 log | log out err |
-markdown | md markdown mdx rst adoc asciidoc org textile |
+markdown | md markdown mdx rst adoc asciidoc org textile | sources.md index.md notes.md
 latex | tex latex sty cls bib |
 ebook | epub mobi azw azw3 kf8 fb2 lit djvu |
 comic | cbz cbr cb7 cbt |
@@ -21,13 +21,13 @@ excel | xls xlsx xlsm xlsb xlt xltx xltm xlam ods ots fods numbers et |
 csv | csv tsv tab |
 powerpoint | ppt pptx pptm pps ppsx ppsm pot potx potm odp otp fodp dps |
 access | mdb accdb accde accdr odb |
-database | db sqlite sqlite3 db3 dbf mdf ldf ndf frm ibd fdb |
+database | db sqlite sqlite3 db3 dbf mdf ldf ndf frm ibd fdb db-journal db-wal db-shm sqlite-journal sqlite-wal sqlite-shm ldb journal kv realm sdf rdb |
 columns | parquet avro orc feather arrow hdf5 h5 nc sas7bdat dta rds rdata mat |
 diagram | vsd vsdx vsdm vss vssx vst vstx drawio dio puml mmd |
 project | mpp mpt |
 
 # Mail, calendar, people
-mail | eml emlx msg oft |
+mail | eml emlx msg oft | .mailrc mbsyncrc
 mailbox | pst ost mbox |
 calendar | ics ical ifb |
 contact | vcf vcard contact |
@@ -73,37 +73,37 @@ virtualdisk | vhd vhdx vmdk vdi qcow qcow2 ova ovf vbox vmx |
 # Programs
 program | exe com scr pif |
 installer | msi msix msixbundle appx appxbundle appinstaller msp msu mst application |
-linuxpackage | appimage deb rpm snap flatpak flatpakref pacman run | *.pkg.tar.zst *.pkg.tar.xz
+linuxpackage | appimage deb rpm snap flatpak flatpakref pacman run | *.pkg.tar.zst *.pkg.tar.xz pkgbuild .srcinfo snapcraft.yaml
 macpackage | app dmg pkg mpkg ipa |
 androidpackage | apk aab xapk apks apkm |
 extension | vsix vsixpackage crx xpi unitypackage |
-package | nupkg snupkg whl egg gem crate jar war ear apkg | package.json cargo.toml pyproject.toml requirements.txt go.mod gemfile pom.xml composer.json
+package | nupkg snupkg whl egg gem crate jar war ear apkg aar asar phar rbz mrpack oxt | package.json cargo.toml pyproject.toml requirements.txt go.mod gemfile pom.xml composer.json manifest.webmanifest *.nuspec
 library | dll so dylib lib a o ocx drv sys ko cpl |
 compiled | class pyc pyo wasm elf pdb |
 binary | bin dat hex |
 script | bat cmd ps1 psm1 psd1 sh bash zsh fish csh ksh nu vbs ahk applescript | .bashrc .bash_profile .zshrc .profile .bash_history .zsh_history
 
 # Code that isn't a language of its own in languages.txt
-web | html htm xhtml mhtml shtml |
+web | html htm xhtml mhtml shtml webarchive maff |
 shader | glsl hlsl wgsl shader vert frag comp metal |
 sql | sql |
-projectfile | sln slnx csproj vbproj fsproj vcxproj xcodeproj code-workspace iml |
+projectfile | sln slnx csproj vbproj fsproj vcxproj xcodeproj code-workspace iml pbxproj xcscheme xcworkspacedata xcworkspace xcconfig xcsettings storyboard xib entitlements pbxuser suo user ecproj fcproj esproj sqlproj wixproj pyproj njsproj props targets kicad_pro |
 patch | patch diff |
 
 # Settings and data
-json | json jsonc json5 jsonl ndjson |
-xml | xml xsd xsl xslt dtd plist resx xaml wxs |
+json | json jsonc json5 jsonl ndjson ron avsc har map jsonnet libsonnet webmanifest cson hjson |
+xml | xml xsd xsl xslt dtd plist resx xaml wxs rels manifest appxmanifest xmp qrc ui glade xul opml |
 yaml | yaml yml toml |
-settings | ini cfg conf config env properties editorconfig inf rc prefs | .editorconfig .prettierrc .eslintrc .clang-format .rustfmt.toml rustfmt.toml tsconfig.json
+settings | ini cfg conf config env properties editorconfig inf rc prefs | .gitattributes.local dunstrc mimeapps.list .xinitrc .xresources .inputrc .curlrc .wgetrc .profile.local config config.json config.toml config.yml config.yaml config.xml config.lua config.js config.ts settings.json settings.toml settings.yml settings.yaml settings.txt settings.xml settings.py preferences options.txt options.json prefs.json components.json .stignore .rsyncignore .ignore .fdignore .rgignore
 registry | reg admx adml pol policy |
-lock | lock | package-lock.json pnpm-lock.yaml go.sum
+lock | lock pid | package-lock.json pnpm-lock.yaml go.sum uv.lock *.lock.json .lock lock
 
 # Keys and safety
-key | key pem pub ppk | .env .env.* .envrc .npmrc .netrc id_rsa id_ed25519 authorized_keys known_hosts
+key | key pem pub ppk | .env .env.* .envrc .npmrc .netrc .pgpass .htpasswd id_rsa id_ed25519 id_ecdsa authorized_keys known_hosts secrets.json secrets.yml secrets.yaml secrets.toml secrets.ini secrets.txt credentials credentials.json credentials.yml credentials.yaml credentials.toml credentials.ini credentials.txt
 passwords | kdbx kdb 1pux |
-certificate | crt cer der p12 pfx csr p7b jks | license license.* licence licence.* copying copying.* notice notice.*
+certificate | crt cer der p12 pfx csr p7b jks cat keystore pkcs12 crl spc mobileprovision | license license.md license.txt license.rst license.adoc licence licence.md licence.txt licence.rst licence.adoc copying copying.md copying.txt copying.rst copying.adoc notice notice.md notice.txt notice.rst notice.adoc third-party-notices.md third-party-notices.txt third_party_notices.txt thirdpartynotices.txt eula.txt eula.rtf copyright copyright.txt patents
 encrypted | gpg pgp asc sig age enc |
-checksum | md5 sha1 sha256 sha512 sfv |
+checksum | md5 sha1 sha256 sha512 sfv checksum hash integrity blake3 b3 | checksums.txt sha256sums sha256sums.txt sha512sums md5sums shasums256.txt
 
 # Fonts, 3D, building, maps
 font | ttf otf ttc woff woff2 eot fnt fon pfb bdf |
@@ -116,7 +116,7 @@ map | gpx kml kmz shp geojson osm fit tcx |
 
 # Games and AI
 cartridge | nes sfc smc gba gb gbc nds n64 z64 nsp xci rom |
-gamedata | pak vpk bsp wad uasset unity prefab esp esm |
+gamedata | pak vpk bsp wad uasset unity prefab esp esm vdf resource assets ress bundle vmf mdl gcf bik pck gdns tscn tres |
 savegame | sav save |
 aimodel | gguf ggml safetensors onnx pt pth ckpt tflite pb |
 
@@ -125,13 +125,50 @@ link | lnk url webloc website desktop |
 remote | rdp vnc |
 download | crdownload part partial download opdownload |
 torrent | torrent |
-backup | bak old orig bkp |
+backup | bak old orig bkp bak2 bkf backup |
 temporary | tmp temp swp swo cache |
 crash | dmp mdmp core crash |
 help | chm hlp man |
 theme | theme themepack deskthemepack |
-docker | | dockerfile dockerfile.* containerfile compose.yml compose.yaml docker-compose.yml docker-compose.yaml .dockerignore
-git | | .gitignore .gitattributes .gitmodules .gitconfig .mailmap .gitkeep
-build | | makefile gnumakefile justfile cmakelists.txt meson.build rakefile build.rs jenkinsfile build.gradle build.gradle.kts
+docker | | dockerfile dockerfile.* *.dockerfile containerfile compose.yml compose.yaml compose.*.yml compose.*.yaml docker-compose.yml docker-compose.yaml docker-compose.*.yml docker-compose.*.yaml docker-bake.hcl .dockerignore devcontainer.json
+git |  | .gitignore .gitattributes .gitmodules .gitconfig .mailmap .gitkeep .keep .git-blame-ignore-revs .gitmessage commit_editmsg .hgignore .svnignore .git .gitinclude fetch_head orig_head packed-refs
+build | mk mak ninja cmake am ac m4 iss nsi nsh wxi in | makefile gnumakefile justfile cmakelists.txt meson.build rakefile build.rs build.gradle build.gradle.kts gulpfile.* gruntfile.* taskfile.yml taskfile.yaml rules.mk configure configure.ac autogen.sh sconstruct package.nix nfpm.yaml
 readme | | readme readme.*
-changelog | | changelog changelog.* changes changes.* history history.*
+changelog | | changelog changelog.md changelog.txt changelog.rst changelog.adoc changes changes.md changes.txt changes.rst changes.adoc history history.md history.txt history.rst history.adoc releases.md release-notes.md release-notes.txt release-notes.rst release-notes.adoc release_notes.md release_notes.txt release_notes.rst release_notes.adoc news news.md news.txt news.rst news.adoc
+
+# Files known by name only
+agent | mdc prompt prompty | agents.md agents.*.md agent.md .agentrc llms.txt llms-full.txt skill.md skills.md soul.md memory.md .mcp.json mcp.json mcp_config.json *.agent.md *.prompt.md *.instructions.md *.chatmode.md opencode.json opencode.jsonc .aiignore .aider.* .aiderignore .goosehints goose.yaml crush.md crush.json warp.md qwen.md grok.md .junie-guidelines.md .continuerc.json .continueignore .roomodes .roorules .rooignore .kilocodemodes .clinerules .clineignore .augmentignore amp.md kiro.md
+agent-claude | | claude.md claude.*.md .claude.json claude.json .claudeignore claude_desktop_config.json
+agent-gemini | | gemini.md gemini.*.md .geminiignore gemini-extension.json
+agent-openai | | codex.md .codexignore openai.json openai.yaml
+agent-cursor | | .cursorrules .cursorignore .cursorindexingignore .windsurfrules .codeiumignore
+agent-copilot | | copilot-instructions.md copilot-setup-steps.yml .copilotignore
+modelfile | | modelfile modelfile.* model_index.json tokenizer.json tokenizer_config.json tokenizer.model generation_config.json
+test | | *.test.* *.spec.* *_test.go *_test.py test_*.py *_spec.rb *.e2e.* *.feature
+story | | *.stories.*
+typedef | | *.d.ts *.d.mts *.d.cts
+ci |  | .gitlab-ci.yml .gitlab-ci.yaml .travis.yml jenkinsfile jenkinsfile.* azure-pipelines.yml azure-pipelines.yaml bitbucket-pipelines.yml .drone.yml .woodpecker.yml .cirrus.yml appveyor.yml .appveyor.yml buildspec.yml cloudbuild.yaml circle.yml action.yml action.yaml .actrc ci.yml ci.yaml cd.yml release.yml release.yaml build.yml build.yaml test.yml tests.yml test.yaml deploy.yml deploy.yaml lint.yml publish.yml docker.yml pages.yml codeql.yml release-drafter.yml workflow.yml pipeline.yml stale.yml labeler.yml labels.yml nightly.yml
+update | | renovate.json renovate.json5 .renovaterc .renovaterc.json dependabot.yml dependabot.yaml .ncurc .ncurc.json .release-please-manifest.json release-please-config.json .releaserc .releaserc.* release.config.* .changeset .versionrc .versionrc.* .bumpversion.cfg cliff.toml .goreleaser.yml .goreleaser.yaml
+quality | | codecov.yml .codecov.yml sonar-project.properties .codeclimate.yml .coveralls.yml .deepsource.toml lighthouserc.* .lighthouserc.* .snyk .trivyignore .gitleaks.toml .semgrep.yml
+hosting | | vercel.json .vercelignore netlify.toml _redirects _headers wrangler.toml wrangler.json wrangler.jsonc fly.toml render.yaml railway.json railway.toml procfile app.yaml serverless.yml serverless.yaml firebase.json .firebaserc firestore.rules firestore.indexes.json storage.rules supabase.toml amplify.yml cname .nojekyll _config.yml samconfig.toml cdk.json pulumi.yaml pulumi.*.yaml
+kubernetes | | chart.yaml chart.lock values.yaml values.*.yaml kustomization.yaml kustomization.yml skaffold.yaml helmfile.yaml .helmignore kubeconfig tiltfile
+webserver | | .htaccess nginx.conf httpd.conf apache2.conf caddyfile traefik.yml traefik.yaml traefik.toml haproxy.cfg varnish.vcl php.ini
+website | | robots.txt sitemap.xml sitemap.* humans.txt ads.txt browserconfig.xml manifest.json site.webmanifest service-worker.* sw.js
+docsite | | mkdocs.yml mkdocs.yaml docusaurus.config.* .vitepress .vuepress book.toml typedoc.json jsdoc.json conf.py doxyfile .readthedocs.yml .readthedocs.yaml mint.json _sidebar.md
+people | | contributing contributing.md contributing.txt contributing.rst contributing.adoc contributors contributors.md contributors.txt contributors.rst contributors.adoc authors authors.md authors.txt authors.rst authors.adoc maintainers maintainers.md maintainers.txt maintainers.rst maintainers.adoc codeowners code_of_conduct code_of_conduct.md code_of_conduct.txt code_of_conduct.rst code_of_conduct.adoc code-of-conduct.md code-of-conduct.txt code-of-conduct.rst code-of-conduct.adoc governance.md support support.md support.txt support.rst support.adoc thanks.md thanks.txt thanks.rst thanks.adoc credits credits.md credits.txt credits.rst credits.adoc
+funding | | funding.yml funding.json sponsors.md
+security | | security security.md security.txt security.rst security.adoc .well-known
+todo | todo | todo.md todo.txt todo.rst todo.adoc roadmap roadmap.md roadmap.txt roadmap.rst roadmap.adoc backlog.md backlog.txt backlog.rst backlog.adoc tasks.md plan.md milestones.md
+howto |  | install install.md install.txt faq faq.md faq.txt faq.rst faq.adoc usage.md getting-started.md getting-started.txt getting-started.rst getting-started.adoc quickstart.md quickstart.txt quickstart.rst quickstart.adoc howto.md howto.txt howto.rst howto.adoc tutorial.md tutorial.txt tutorial.rst tutorial.adoc troubleshooting.md troubleshooting.txt troubleshooting.rst troubleshooting.adoc deploy.md deployment.md development.md setup.md hacking.md building.md build.md testing.md glossary.md guide.md commands.md cheatsheet.md
+design |  | architecture.md design.md spec.md requirements.md prd.md adr.md decisions.md plan-*.md *-plan.md concept.md konzept.md proposal.md schema.json schema.graphql openapi.md api.md
+issue | | issue_template.md bug_report.md bug_report.yml bug_report.yaml feature_request.md feature_request.yml pull_request_template.md merge_request_template.md
+version | | version version.txt .version version.json
+workspace | sublime-project sublime-workspace | .vscodeignore extensions.json launch.json tasks.json
+systemfile |  | desktop.ini thumbs.db ehthumbs.db ehthumbs_vista.db .ds_store .localized .spotlight-v100 .fseventsd .apdisk .directory .hidden pagefile.sys hiberfil.sys swapfile.sys dumpstack.log dumpstack.log.tmp bootmgr bootnxt bootsect.bak bcd ntldr boot.ini autorun.inf ntuser.dat ntuser.ini ntuser.dat.* usrclass.dat iconcache.db config.sys autoexec.bat io.sys msdos.sys wpsettings.dat indexervolumeguid ntuser.pol system.ini win.ini dberr.txt msdtc.ini pagefile hiberfil .trashinfo .nomedia .thumbnails
+hosts | | hosts hosts.allow hosts.deny hostname resolv.conf networks services
+startfile | | fstab crontab sudoers passwd group shadow profile grub.cfg vmlinuz vmlinuz-* initrd.img initrd.img-* initramfs-*
+unit | service timer socket mount automount slice |
+translation | po mo xlf xliff arb grd strings stringsdict lang wxl tmx | i18n.json i18n.yaml l10n.json crowdin.yml crowdin.yaml en.json en-us.json de.json de-ch.json de-de.json it.json fr.json es.json pt.json pt-br.json nl.json pl.json ru.json ja.json ko.json zh.json zh-cn.json tr.json
+template | template tmpl tpl sample example dist default stub j2 jinja jinja2 mustache cookiecutter | .env.example .env.sample .env.template .env.dist
+feed | rss atom | feed.xml rss.xml atom.xml
+request | http rest httpie bru | postman_collection.json *.postman_collection.json insomnia.json
