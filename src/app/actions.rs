@@ -156,6 +156,8 @@ impl App {
                     let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                     let key = if t.searching() { p.to_string_lossy().to_string() } else { name.clone() };
                     t.rename = Some(Rename { key, path: p.clone(), buf: name, focus: true });
+                } else if !paths.is_empty() && !paths.iter().any(|p| fsx::is_shell(p)) {
+                    self.ask_rename_many(&t, paths);
                 }
             }
             Act::CommitRename => {
@@ -551,13 +553,16 @@ impl App {
             return;
         }
         let (from, to) = (r.path.clone(), r.path.with_file_name(&new));
-        let done = super::ops::Did::Rename(from.clone(), to.clone());
+        let done = super::ops::Did::Rename(vec![(from.clone(), to.clone())]);
         let id = t.id;
         // never over something else of that name, which the system's rename would replace without a word
         self.away(&r.path.clone(), "rename", move || crate::fileops::rename_no_replace(&from, &to), move |app, renamed| match renamed {
             Ok(()) => {
-                app.did(done);
                 app.with_tab(id, |app, t| {
+                    if let super::ops::Did::Rename(steps) = &done {
+                        t.renamed(steps);
+                    }
+                    app.did(done);
                     if !t.searching() && t.dir().is_some_and(|d| r.path.parent().is_some_and(|p| fsx::same_path(p, d))) {
                         t.sel.clear();
                         t.sel.insert(new.clone());
@@ -586,7 +591,7 @@ impl App {
         let mut name = format!("{base}{ext}");
         let mut k = 2;
         // what's in the list is what's there, and asking the disk could take as long as a server takes to not answer
-        let taken: HashSet<&str> = t.entries.iter().map(|e| e.lower.as_str()).collect();
+        let taken: HashSet<&str> = t.entries.iter().map(|e| &*e.lower).collect();
         while taken.contains(name.to_lowercase().as_str()) {
             name = format!("{base} ({k}){ext}");
             k += 1;

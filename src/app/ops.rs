@@ -10,8 +10,8 @@ use crate::fileops::{Answer, Hand, Job, Kind, Progress, Stage};
 pub(super) enum Did {
     /// a copy or move, by its number
     Transfer(u64),
-    /// `from`, `to`
-    Rename(PathBuf, PathBuf),
+    /// `from`, `to`, in the order they were done
+    Rename(Vec<(PathBuf, PathBuf)>),
     /// to the Recycle Bin
     Recycle(Vec<PathBuf>),
     /// deleted on a share whose server keeps it
@@ -68,7 +68,7 @@ impl App {
 
     /// True while a check is up, so the list's shortcuts stay out of its way.
     pub(super) fn op_dialog_open(&self) -> bool {
-        self.confirm_delete.is_some()
+        self.confirm_delete.is_some() || self.rename_many.is_some()
     }
 
     pub(super) fn transfer_news(&mut self, news: Option<TransferNews>) {
@@ -119,10 +119,12 @@ impl App {
         match self.did.pop() {
             None => {}
             Some(Did::Transfer(id)) => self.transfers.undo(id),
-            Some(Did::Rename(from, to)) => {
+            Some(Did::Rename(steps)) => {
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-                bg::submit(&to.clone(), "undo", move || {
-                    let done = crate::fileops::rename_no_replace(&to, &from).map_err(|e| trf!("Rename failed: {error}", error = e));
+                let lane = steps[0].0.clone();
+                bg::submit(&lane, "undo", move || {
+                    // the last first, as a name can have been free only by then
+                    let done = steps.iter().rev().try_for_each(|(from, to)| crate::fileops::rename_no_replace(to, from)).map_err(|e| trf!("Rename failed: {error}", error = e));
                     let _ = tx.send(Msg::OpDone(done));
                     ctx.request_repaint();
                 });
@@ -235,7 +237,7 @@ pub(super) fn errors(ui: &mut Ui, kind: Kind, count: usize, shown: &[(PathBuf, S
     answer
 }
 
-fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
+pub(super) fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::window(&ctx.global_style()).fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(10).inner_margin(20)
 }
 

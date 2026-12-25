@@ -142,7 +142,7 @@ pub fn sort_for(
 pub struct SortRow {
     pub index: u32,
     pub is_dir: bool,
-    pub lower: String,
+    pub lower: std::sync::Arc<str>,
     /// only where the sort goes by it
     pub ext: String,
     pub size: u64,
@@ -403,7 +403,7 @@ mod tests {
 
     fn row(i: u32, name: &str, is_dir: bool, size: u64, mtime: u64, ctime: u64) -> SortRow {
         let ext = if is_dir { String::new() } else { name.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_default() };
-        SortRow { index: i, is_dir, lower: name.to_lowercase(), ext, size, mtime, ctime }
+        SortRow { index: i, is_dir, lower: name.to_lowercase().into(), ext, size, mtime, ctime }
     }
 
     fn sample() -> Vec<SortRow> {

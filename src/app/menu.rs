@@ -346,7 +346,7 @@ impl App {
             bold: false,
             enabled: true,
             group: G_QUICK,
-            kind: MKind::Quick(QuickRow { cut: !is_root, paste_into, rename: single && !is_root, delete: !is_root }),
+            kind: MKind::Quick(QuickRow { cut: !is_root, paste_into, rename: !is_root, delete: !is_root }),
             alt_key: None,
         });
         let open_label = if kind == Kind::App && row.ext != "lnk" { tr("Run") } else { tr("Open") };
@@ -754,14 +754,14 @@ impl App {
 
     fn sample_ctx(&self, items: &[PathBuf], dir: &Path, background: bool) -> MenuCtx {
         let row = items.first().filter(|_| !background).and_then(|p| { let q = p.clone(); bg::within(p, Duration::from_millis(300), move || fsx::stat(&q)).flatten().map(|e| (p, e)) }).map(|(p, e)| Row {
-            key: e.name.clone(),
+            key: e.name.to_string(),
             ext: ext_of(&e.name, e.is_dir),
             is_dir: e.is_dir,
             size: e.size,
             mtime: e.mtime,
             ctime: e.ctime,
             attrs: e.attrs,
-            name: e.name,
+            name: e.name.to_string(),
             path: p.clone(),
             folder: None,
         });

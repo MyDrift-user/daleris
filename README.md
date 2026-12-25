@@ -97,6 +97,7 @@ English, German and Italian, following the language Windows is shown in, or chos
 - A filter panel for kind, extension, date, size and name, per tab, showing how much of the folder it leaves on screen
 - Folder sizes counted in the background
 - Preview pane for pictures, text files and folder summaries, plus a details panel for files
+- Rename many files at once (`F2` with several selected): numbers, dates, find and replace, upper and lower case, with every new name shown first
 - Cut, copy, paste, rename and delete, including drag and drop onto folders, tabs, the sidebar and any part of the path
 - Select by dragging a rectangle from empty space, and rename by clicking the name of the selected item again, as in Explorer
 - The mouse's side buttons go back and forward
@@ -158,6 +159,7 @@ You can manage every setting as a fixed value or a default, including the langua
 | `Delete` | To the Recycle Bin (`Cmd+Backspace` on macOS) |
 | `Shift+Delete` | Delete for good, after asking (`Shift+Backspace` on a Mac without a Delete key) |
 | `Ctrl+Z` | Undo the last copy, move, rename or delete |
+| `F2` | Rename, also many at once |
 | `Ctrl+Shift+N` | New folder |
 | `Alt+P` | Show or hide the preview pane |
 | `Ctrl+,` | Settings |

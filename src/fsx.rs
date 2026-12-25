@@ -212,13 +212,14 @@ pub fn check_folder(path: &Path) -> Result<(), FolderError> {
 
 fn entry_from(d: &WIN32_FIND_DATAW) -> Option<Entry> {
     let (name, raw) = name_of(&d.cFileName);
-    if name == "." || name == ".." {
+    let name: std::sync::Arc<str> = name.into();
+    if &*name == "." || &*name == ".." {
         return None;
     }
     let attrs = d.dwFileAttributes;
     let is_dir = attrs & A_DIR != 0;
     Some(Entry {
-        lower: name.to_lowercase(),
+        lower: lower_of(&name),
         name,
         is_dir,
         size: ((d.nFileSizeHigh as u64) << 32) | d.nFileSizeLow as u64,
@@ -300,10 +301,10 @@ pub fn stat(path: &Path) -> Option<Entry> {
     let w = long_path(path);
     let mut data = WIN32_FILE_ATTRIBUTE_DATA::default();
     unsafe { GetFileAttributesExW(PCWSTR(w.as_ptr()), GetFileExInfoStandard, &mut data as *mut _ as *mut _) }.ok()?;
-    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string_lossy().to_string());
+    let name: std::sync::Arc<str> = path.file_name().map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy()).into();
     let is_dir = data.dwFileAttributes & A_DIR != 0;
     Some(Entry {
-        lower: name.to_lowercase(),
+        lower: lower_of(&name),
         name,
         is_dir,
         size: ((data.nFileSizeHigh as u64) << 32) | data.nFileSizeLow as u64,
@@ -330,13 +331,13 @@ fn list_shares(server: &str) -> Result<Vec<Entry>, FolderError> {
     unsafe {
         let items = std::slice::from_raw_parts(buf as *const SHARE_INFO_1, read as usize);
         for it in items {
-            let name = it.shi1_netname.to_string().unwrap_or_default();
+            let name: std::sync::Arc<str> = it.shi1_netname.to_string().unwrap_or_default().into();
             // disk shares only; skip admin `$` shares
             if it.shi1_type.0 & 0xFF != 0 || name.ends_with('$') {
                 continue;
             }
             out.push(Entry {
-                lower: name.to_lowercase(),
+                lower: lower_of(&name),
                 name,
                 is_dir: true,
                 size: 0,

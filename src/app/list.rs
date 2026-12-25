@@ -1103,7 +1103,7 @@ impl App {
             self.preview.generation += 1;
             self.preview.path = target.clone();
             // from the list, which has it already; a look at the disk could stop the window on a dead server
-            let listed = |p: &PathBuf| p.file_name().and_then(|n| t.entries.iter().find(|e| e.name.as_str() == n.to_string_lossy())).cloned();
+            let listed = |p: &PathBuf| p.file_name().and_then(|n| t.entries.iter().find(|e| *e.name == n.to_string_lossy())).cloned();
             self.preview.entry = target.as_ref().and_then(listed).filter(|_| !t.searching());
             self.preview.content = PvContent::Nothing;
             self.preview_wanted.store(self.preview.generation, Ordering::Relaxed);
@@ -1135,7 +1135,7 @@ impl App {
                     self.draw_thumb(ui, r.shrink(12.0), &path, e.ext(), e.is_dir, e.attrs, e.mtime);
                     ui.add_space(side * 0.78 + 12.0);
                 }
-                ui.add(egui::Label::new(egui::RichText::new(&e.name).size(16.0).strong()).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(&*e.name).size(16.0).strong()).wrap());
                 ui.label(egui::RichText::new(self.type_name(e.ext(), e.is_dir)).color(DIM()));
                 ui.add_space(8.0);
                 match &self.preview.content {

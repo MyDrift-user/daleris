@@ -1261,6 +1261,58 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
+/// Gives many items new names: the steps that were done, for taking them back from the last to the first, and what
+/// couldn't be. A name another of them still has is waited for, and where they'd wait for each other, as when two swap
+/// names, one steps aside under a name of its own meanwhile.
+pub fn rename_many(pairs: &[(PathBuf, PathBuf)]) -> (Vec<(PathBuf, PathBuf)>, Vec<(PathBuf, std::io::Error)>) {
+    let key = |p: &Path| if cfg!(target_os = "linux") { p.to_path_buf() } else { PathBuf::from(p.to_string_lossy().to_lowercase()) };
+    use std::collections::{HashMap, HashSet};
+    // what's in a folder before the folder, whose new name would make its path wrong
+    let mut todo: Vec<(PathBuf, PathBuf)> = pairs.to_vec();
+    todo.sort_by_key(|(from, _)| std::cmp::Reverse(from.components().count()));
+    let mut held: HashSet<PathBuf> = todo.iter().map(|(from, _)| key(from)).collect();
+    let (mut steps, mut failed) = (Vec::new(), Vec::new());
+    // stepped aside: the name for now, the one it had
+    let mut aside: HashMap<PathBuf, PathBuf> = HashMap::new();
+    while !todo.is_empty() {
+        let before = todo.len();
+        let mut later = Vec::new();
+        for (from, to) in todo {
+            let mine = key(&from);
+            if key(&to) != mine && held.contains(&key(&to)) {
+                later.push((from, to));
+                continue;
+            }
+            held.remove(&mine);
+            match rename_no_replace(&from, &to) {
+                Ok(()) => steps.push((from, to)),
+                Err(e) => {
+                    let first = aside.remove(&from);
+                    if let Some(back) = first.as_ref().filter(|b| rename_no_replace(&from, b).is_ok()) {
+                        steps.push((from.clone(), back.clone()));
+                    }
+                    failed.push((first.unwrap_or(from), e));
+                }
+            }
+        }
+        if later.len() == before {
+            let (from, to) = later.remove(0);
+            let for_now = from.with_file_name(format!(".daleris-{}-{}", std::process::id(), steps.len()));
+            held.remove(&key(&from));
+            match rename_no_replace(&from, &for_now) {
+                Ok(()) => {
+                    steps.push((from.clone(), for_now.clone()));
+                    aside.insert(for_now.clone(), from);
+                    later.push((for_now, to));
+                }
+                Err(e) => failed.push((from, e)),
+            }
+        }
+        todo = later;
+    }
+    (steps, failed)
+}
+
 /// A rename the system itself refuses when `to` is taken; None when it can't do that here.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn rename_exclusive(from: &Path, to: &Path) -> Option<std::io::Result<()>> {
@@ -1498,6 +1550,30 @@ mod tests {
             answers.get(a.len() - 1).copied().unwrap_or(Answer::Cancel)
         });
         (job.progress(), asked.into_inner())
+    }
+
+    #[test]
+    fn many_get_new_names_and_the_old_ones_back() {
+        let d = std::env::temp_dir().join(format!("daleris-many-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("dir")).unwrap();
+        for n in ["a", "b", "c", "x", "dir/in"] {
+            std::fs::write(d.join(n), n).unwrap();
+        }
+        let list = |pairs: &[(&str, &str)]| pairs.iter().map(|(a, b)| (d.join(a), d.join(b))).collect::<Vec<_>>();
+        let read = |n: &str| std::fs::read_to_string(d.join(n)).unwrap_or_default();
+        // a circle, a chain into it, and a folder together with what's in it
+        let (steps, failed) = rename_many(&list(&[("dir", "new"), ("a", "b"), ("b", "c"), ("c", "a"), ("dir/in", "dir/out")]));
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!((read("a").as_str(), read("b").as_str(), read("c").as_str(), read("new/out").as_str()), ("c", "a", "b", "dir/in"));
+        for (from, to) in steps.iter().rev() {
+            rename_no_replace(to, from).unwrap();
+        }
+        assert_eq!((read("a").as_str(), read("b").as_str(), read("c").as_str(), read("dir/in").as_str()), ("a", "b", "c", "dir/in"));
+        // one that can't: "x" is taken by something that stays, and "a" keeps its name
+        let (_, failed) = rename_many(&list(&[("a", "x"), ("b", "A2")]));
+        assert_eq!((failed.len(), read("a").as_str(), read("x").as_str(), read("A2").as_str()), (1, "a", "x", "b"));
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 5);
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

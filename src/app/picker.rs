@@ -841,7 +841,7 @@ impl App {
         let selected = self.selected_paths(t);
         if selected != p.seen_selection {
             p.seen_selection = selected.clone();
-            let dirs: HashSet<&str> = t.entries.iter().filter(|e| e.is_dir).map(|e| e.name.as_str()).collect();
+            let dirs: HashSet<&str> = t.entries.iter().filter(|e| e.is_dir).map(|e| &*e.name).collect();
             let is_dir = |s: &PathBuf| s.file_name().is_some_and(|n| dirs.contains(n.to_string_lossy().as_ref()));
             let names = |want_dirs: bool| -> Vec<String> { selected.iter().filter(|s| is_dir(s) == want_dirs).filter_map(|s| s.file_name().map(|n| n.to_string_lossy().into_owned())).collect() };
             match p.request.kind {
