@@ -277,6 +277,12 @@ pub const T: &[(&str, &str)] = &[
     ("Couldn't compress {name}", "Impossibile comprimere {name}"),
     ("Compressing \"{name}\" to {folder}", "Compressione di \"{name}\" in {folder}"),
     ("Compressing {count} items to {folder}", "Compressione di {count} elementi in {folder}"),
+    // quick_look.rs
+    ("Only online. Opening it downloads it", "Solo online. Aprendolo viene scaricato"),
+    ("Too large to show out of an archive", "Troppo grande per mostrarlo da un archivio"),
+    ("Close (Space)", "Chiudi (Spazio)"),
+    ("Open (Enter)", "Apri (Invio)"),
+    ("Only the beginning is shown", "È mostrato solo l'inizio"),
     ("Delete for good?", "Eliminare definitivamente?"),
     ("Daleris deletes \"{name}\" without putting it in the Recycle Bin. This can't be undone.", "Daleris elimina \"{name}\" senza spostarlo nel Cestino. L'operazione non può essere annullata."),
     ("Daleris deletes \"{name}\" without putting it in the Trash. This can't be undone.", "Daleris elimina \"{name}\" senza spostarlo nel Cestino. L'operazione non può essere annullata."),
