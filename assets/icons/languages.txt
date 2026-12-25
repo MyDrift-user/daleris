@@ -1,0 +1,63 @@
+# Languages: letters | colour | file endings. Each gets the code icon with its letters and colour.
+rs | #e8854a | rs
+py | #4b9ce8 | py pyw pyi
+js | #efc52f | js mjs cjs
+jsx | #3cc4e0 | jsx
+ts | #4a8fe0 | ts cts
+tsx | #35b6d6 | tsx
+c | #6f9be0 | c
+h | #9a8fe0 | h
+c++ | #5a86d8 | cpp cc cxx c++ hh hpp hxx
+m | #7f9bb8 | m mm
+c# | #a273e0 | cs csx
+f# | #38b0d0 | fs fsx
+vb | #7a88e6 | vb
+go | #35bcd8 | go
+dart | #2fb7c4 | dart
+java | #e87a5a | java
+kt | #b07af0 | kt kts
+sc | #e0605a | scala sc
+gvy | #5aa9c8 | groovy gradle
+clj | #7cc25a | clj cljs
+sw | #f5794a | swift
+rb | #e0585a | rb erb
+php | #8a93d8 | php phtml
+pl | #7fa0c8 | pl pm
+hs | #9a7fc8 | hs
+ml | #f09a4a | ml mli
+ex | #a57fd0 | ex exs
+erl | #d8506a | erl
+elm | #5ab8d0 | elm
+cr | #a8b2c0 | cr
+lua | #6a85e8 | lua luau
+R | #5f9be0 | r
+jl | #a874d0 | jl
+f90 | #8a78c8 | f f90 f95
+nim | #f0d050 | nim
+zig | #f5a83a | zig
+v | #6a9ad8 | v
+d | #d86a5a | d
+asm | #8fa3b8 | asm s
+sol | #9aa5b8 | sol
+pas | #e8b84a | pas dpr
+cob | #6a94c0 | cob cbl
+lsp | #6ac08a | lisp el
+scm | #d8707a | scm rkt
+pro | #d89a5a | pro
+tcl | #d8b45a | tcl
+gd | #5a9ed0 | gd
+css | #e874b0 | css
+scss | #e0609a | scss sass
+less | #6f8fd8 | less styl
+vue | #4fc58a | vue
+sv | #ff6a3d | svelte
+astr | #b58af5 | astro
+asp | #6a9ae0 | asp aspx cshtml razor
+jsp | #e08a5a | jsp
+tpl | #c0a870 | ejs hbs pug twig liquid
+cu | #7ac04a | cu cl
+gql | #e85aa8 | graphql gql
+pb | #7ab0a0 | proto
+tf | #8f6af0 | tf tfvars hcl
+nix | #7aaee8 | nix
+bcp | #4aa8e0 | bicep

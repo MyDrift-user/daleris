@@ -338,6 +338,12 @@
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><text id="IconPack" valueName="IconPack" /></elements>
     </policy>
+    <policy name="Fixed_FolderIcons" class="Both" displayName="$(string.FolderIcons)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="FolderIcons">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="Fixed_NewTabOpens" class="Both" displayName="$(string.NewTabOpens)" explainText="$(string.NewTabOpensExplain_ExplainFixed)" presentation="$(presentation.NewTabOpens)" key="Software\Policies\Daleris">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -808,6 +814,12 @@
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><text id="IconPack" valueName="IconPack" /></elements>
+    </policy>
+    <policy name="Rec_FolderIcons" class="Both" displayName="$(string.FolderIcons)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="FolderIcons">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
     </policy>
     <policy name="Rec_NewTabOpens" class="Both" displayName="$(string.NewTabOpens)" explainText="$(string.NewTabOpensExplain_ExplainRecommended)" presentation="$(presentation.NewTabOpens)" key="Software\Policies\Daleris\Recommended">
       <parentCategory ref="Recommended" />

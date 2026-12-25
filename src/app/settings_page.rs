@@ -636,7 +636,7 @@ impl App {
         ui.add_space(14.0);
         group(ui, |ui| {
             managed_heading(ui, tr("Icon pack"), tr("How files and folders are drawn everywhere in the app."), "iconpack");
-            let mut packs: Vec<(String, String)> = vec![("flat".into(), "Daleris".into()), ("phosphor".into(), "Phosphor".into())]; // i18n-ignore: names of icon packs
+            let mut packs: Vec<(String, String)> = vec![("flat".into(), tr("Objects").into()), (file_icons::SHEETS_PACK.into(), tr("Sheets").into()), ("phosphor".into(), "Phosphor".into())]; // i18n-ignore: names of icon packs
             if !prefers_bundled_icons() {
                 packs.insert(0, ("system".into(), tr("Windows (system icons)").into()));
             }
@@ -670,6 +670,14 @@ impl App {
                     self.save_settings();
                 }
                 ui.add_space(6.0);
+            }
+            // Windows's icons are Windows's: it has none for these
+            let own = self.settings.pack() != "system";
+            let mut off = false;
+            let shown = if own { &mut self.settings.named_folders } else { &mut off };
+            let tip = tr("Folders with a well-known name, such as AppData, Games, Templates, .git or node_modules, have an icon of their own. Documents, Downloads and the other personal folders always do. Not with the Windows icons.");
+            if ui.add_enabled_ui(own, |ui| switch_row(ui, 0.0, shown, "folder_icons", tr("Icons for well-known folders"), tip, None)).inner {
+                self.save_settings();
             }
             ui.add_space(4.0);
             let how = tr(
@@ -736,6 +744,7 @@ impl App {
             samples.push((d, String::new(), true));
         }
         samples.push((PathBuf::from(r"C:\_sample_folder"), String::new(), true));
+        samples.push((PathBuf::from(if cfg!(windows) { r"C:\_sample\Games" } else { "/_sample/games" }), String::new(), true));
         for e in ["txt", "pdf", "jpg", "mp3", "mp4", "zip", "rs", "exe"] {
             samples.push((PathBuf::from(format!("sample.{e}")), e.into(), false));
         }

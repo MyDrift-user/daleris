@@ -1,0 +1,129 @@
+# Folders with an icon of their own, by name in lowercase. id | colour | picture | names, separated by commas.
+# The pictures are in draw/motifs.py; draw/draw.py makes the icons.
+
+# Windows
+appdata | slate | window | appdata, application data, anwendungsdaten, dati applicazioni
+roaming | slate | roaming | roaming
+local | slate | pc | local, .local, local settings, lokale einstellungen, impostazioni locali
+locallow | slate | shield | locallow
+programdata | slate | database | programdata
+programs | blue | window | program files, program files (x86), programs, programme, programme (x86), applications, programmi, apps, software
+windows | blue | panes | windows, winnt
+system32 | slate | chip | system32, syswow64, system, drivers, driver, treiber, firmware
+users | blue | people | users, benutzer, utenti, home
+startmenu | slate | panes | start menu, startmenü
+startup | slate | power | startup, autostart, init.d, launchagents, launchdaemons
+recent | slate | history | recent, history, verlauf, cronologia, .history
+temp | slate | hourglass | temp, tmp, .tmp, .temp, cache, .cache, caches, __pycache__, .pytest_cache, .mypy_cache, .ruff_cache, .parcel-cache, .turbo, inetcache
+logs | slate | document | logs, log, protokolle, crashdumps, crash reports, diagnosticreports
+trash | slate | trash | trash, .trash, $recycle.bin, recycler, papierkorb, cestino, .trash-1000
+prefetch | slate | gauge | prefetch, perflogs
+packages-windows | slate | archive | winsxs, installer, softwaredistribution, package cache
+
+# Linux and macOS
+etc | slate | sliders | etc, .config, config, configs, configuration, settings, einstellungen, impostazioni, preferences, conf, conf.d
+mounts | slate | disc | mnt, volumes, run
+root | red | person | root
+linux | amber | penguin | linux, wsl, boot
+macos | slate | apple | macos, mac, darwin, osx, ios
+library | slate | book | library, bibliothek, libreria
+
+# Everyday
+games | violet | gamepad | games, spiele, giochi, gaming, my games, steam, .steam, steamapps, steamlibrary, epic games, gog games, gog galaxy, riot games, battle.net, ubisoft, ea games, origin games, xboxgames, roms, emulators, lutris, heroic
+savedgames | violet | save | saved games, gespeicherte spiele, saves, savegames, giochi salvati
+blocks | green | blocks | .minecraft, minecraft, resourcepacks, shaderpacks
+mods | violet | puzzle | mods, plugins, plugin, extensions, extension, addons, add-ons, erweiterungen
+templates | teal | template | templates, template, vorlagen, vorlage, modelli, layouts, layout, benutzerdefinierte office-vorlagen, custom office templates
+work | blue | briefcase | work, arbeit, lavoro, office, büro, business, company, firma, geschäft, clients, kunden, clienti
+school | indigo | cap | school, schule, scuola, university, universität, uni, studium, study, studies, education, course, courses, kurse, corsi, bildung, homework, hausaufgaben, bms, lehre
+finance | green | coins | finance, finanzen, finanze, bank, banking, money, geld, budget, accounting, buchhaltung, contabilità, steuern, steuer, tax, taxes, tasse, crypto, vorsorge
+invoices | green | receipt | invoices, invoice, rechnungen, rechnung, fatture, receipts, quittungen, belege, bills, offers, offerten, angebote, orders, bestellungen
+contracts | blue | signature | contracts, contract, verträge, vertrag, contratti, agreements, signed, unterschrieben
+legal | slate | scales | legal, recht, law, compliance, licenses, licences, lizenzen
+insurance | teal | umbrella | insurance, versicherung, versicherungen, assicurazione, assicurazioni
+health | red | cross | health, gesundheit, salute, medical, medizin, arzt
+sport | orange | dumbbell | sport, sports, fitness, training
+travel | sky | plane | travel, reisen, reise, viaggi, trips, holiday, holidays, vacation, ferien, urlaub, vacanze
+car | red | car | car, cars, auto, autos, fahrzeug, vehicle
+home-things | orange | home | house, haus, wohnung, casa, flat, apartment, household, haushalt
+family | pink | heart | family, familie, famiglia, kids, kinder, wedding, hochzeit
+private | red | lock | private, privat, personal, persönlich, privato, personale, secret, geheim, confidential, vertraulich
+recipes | orange | food | recipes, rezepte, ricette, cooking, kochen, food
+shopping | amber | cart | shopping, einkauf, einkaufen, shop, store
+books | brown | book | books, bücher, buch, libri, ebooks, e-books, calibre library, reading, comics
+notes | amber | notebook | notes, notizen, note, appunti, journal, diary, tagebuch, obsidian, vault
+ideas | amber | bulb | ideas, ideen, idee, inspiration, brainstorming
+projects | indigo | board | projects, projekte, progetti, project, projekt, repos, repositories, repo, git, github, workspace, workspaces, dev, development, developer, entwicklung, coding, codebase
+presentations | orange | pie | presentations, präsentationen, presentazioni, slides
+reports | blue | chart | reports, report, berichte, bericht, rapporti, statistics, statistik, analytics, metrics, coverage, .nyc_output, htmlcov
+photos | sky | camera | photos, fotos, foto, camera, kamera, dcim, camera roll, eigene aufnahmen
+screenshots | sky | crop | screenshots, bildschirmfotos, bildschirmaufnahmen, screens, captures, schermate, screen recordings
+wallpapers | sky | brush | wallpapers, wallpaper, hintergrundbilder, hintergründe, backgrounds, sfondi, themes, theme, .themes, designs, design
+recordings | red | mic | recordings, recording, aufnahmen, aufnahme, registrazioni, sound recordings, podcasts, podcast, voice
+scans | slate | scan | scans, scan, gescannte dokumente, scanned documents, eingescannt, scansioni
+mail | blue | mail | mail, mails, email, emails, e-mail, outlook, outlook files, outlook-dateien, thunderbird, .thunderbird, letters, briefe, correspondence, korrespondenz
+inbox | blue | inbox | inbox, posteingang, eingang, incoming, to do, todo
+contacts | blue | person | contacts, kontakte, contatti
+calendar | red | calendar | calendar, kalender, calendario, events, termine
+links | sky | link | links, bookmarks, lesezeichen, sendto, shortcuts, verknüpfungen
+searches | slate | search | searches, suchvorgänge, gespeicherte suchen, ricerche
+favorites | amber | star | favorites, favourites, favoriten, preferiti, starred, important, wichtig, best
+shared | teal | share | shared, share, geteilt, freigaben, freigabe, condivisi, condivisa, dropbox, nextcloud, syncthing, sync, public documents
+public | teal | people | öffentlich, pubblica, common, gemeinsam, teams, team, microsoft teams chat files, microsoft teams-chatdateien
+archive | brown | archive | archive, archives, archiv, archivio, archived, alt, old, zip, zips
+backup | brown | backup | backup, backups, sicherung, sicherungen, .backup, snapshots, windows.old, file history, dateiversionsverlauf
+cad | teal | ruler | cad, drawings, zeichnungen, plans, pläne, autocad, blueprints
+models3d | violet | cube | 3d objects, 3d-objekte, 3d, 3d models, models3d, stl, meshes, blender
+print3d | orange | nozzle | 3d print, 3d-druck, 3d prints, 3d printing, gcode, slicer
+machines | slate | machines | virtual machines, vms, vm, virtualbox vms, vmware, hyper-v, virtuelle computer, parallels, qemu, .vagrant, .vagrant.d
+images-disk | slate | disc | iso, isos, disk images, abbilder
+printers | slate | printer | print, prints, printhood, druckumgebung, druck, drucken, printer, printers
+ai | teal | robot | ai, ki, ollama, .ollama, lm studio, .lmstudio, checkpoints, weights, huggingface, .claude, .codex, .cursor, prompts, agents, stable-diffusion
+android | green | droid | android, .android, androidstudioprojects
+phone | slate | phone | phone, handy, mobile, telefono, iphone, whatsapp
+torrents | teal | magnet | torrents, torrent
+
+# Development
+git | orange | branch | .git, .svn, .hg, .gitea
+github | slate | pullrequest | .github, .gitlab, .forgejo, .azuredevops, .bitbucket
+node_modules | green | box | node_modules, .node_modules, vendor, packages, package, bower_components, .npm, .pnpm-store, .yarn, .nuget, .cargo, .rustup, .m2, site-packages, dist-packages, crates, gems, .gem, deps, dependencies, third_party, thirdparty, external, .bun
+src | indigo | code | src, source, sources, code, quellcode, include, includes, headers, app, core, inc
+lib | indigo | layers | lib, libs, lib64, libraries, modules, module, internal, pkg
+build | slate | hammer | build, dist, target, out, output, obj, debug, .next, .nuxt, .output, .svelte-kit, .gradle, .angular, cmake, cmake-build-debug, cmake-build-release, deriveddata, artifacts
+bin | slate | terminal | bin, sbin, cmd, cli, shell, .oh-my-zsh, .powershell, windowspowershell, powershell
+release | green | rocket | release, releases, deploy, deployment, publish, prod, production, delivery
+docs | blue | document | doc, docs, my documents, eigene dateien, documentation, dokumentation, documentazione, wiki, manual, manuals, handbuch, handbücher, anleitungen, guides
+tests | green | flask | test, tests, testing, spec, specs, __tests__, __mocks__, e2e, fixtures, mocks, testdata, lab, labs, cypress, playwright
+examples | teal | bulb | examples, example, samples, sample, demo, demos, beispiele, esempi, playground, sandbox
+benches | orange | gauge | bench, benches, benchmark, benchmarks, performance, profiling
+assets | pink | picture | assets, asset, images, image, img, imgs, bilder, immagini, pics, icons, icon, .icons, resources, res, static, ressourcen, sprites, textures, thumbnails, gallery, media
+fonts | pink | font | fonts, font, schriften, schriftarten, .fonts, caratteri
+sounds | pink | note | audio, sounds, sound, sfx, songs, albums, playlists, musik, musica, lieder
+videos | violet | film | video, movies, filme, film, films, series, serien, clips, footage, tv shows, anime, obs
+styles | pink | palette | styles, style, css, scss, sass, less, stylesheets, colors, colours, palettes
+web | orange | globe | web, www, wwwroot, htdocs, public_html, public, site, sites, website, websites, webseite, webseiten, frontend, front-end, inetpub, html, browser
+server | slate | server | server, servers, backend, back-end, srv, services, service, daemon, hosting, infrastructure, infra
+api | teal | plug | api, apis, graphql, rest, rpc, proto, endpoints, webhooks, adapters, integrations, sdk
+database | amber | database | database, databases, datenbank, datenbanken, db, data, daten, dati, sql, migrations, migration, seeds, seeders, prisma, dataset, datasets, sqlite, mysql, postgres
+components | indigo | components | components, component, komponenten, widgets, widget, ui, elements, blocks, partials, .storybook, stories
+pages | indigo | window | pages, page, views, view, dialogs, forms
+hooks | violet | hook | hooks, hook, .husky, composables, triggers
+routes | indigo | signpost | routes, route, router, routing, routers, middleware, middlewares, controllers, controller, handlers
+models | indigo | diagram | models, model, entities, entity, schemas, schema, types, @types, typings, interfaces, domain, diagrams, architecture
+utils | slate | wrench | utils, util, utilities, helpers, helper, tools, tool, werkzeuge, strumenti, tooling, toolbox
+scripts | green | terminal | scripts, script, skripte, skript, automation, tasks, jobs, macros, makros, autohotkey, ansible, playbooks
+i18n | sky | language | i18n, l10n, locale, locales, lang, langs, languages, language, translations, translation, übersetzungen, sprachen, lingue
+editor | blue | sliders | .vscode, .idea, .vs, .fleet, .zed, .vim, .nvim, nvim, vim, .emacs.d, .settings, .devcontainer, sublime text, jetbrains
+docker | sky | containers | .docker, docker, containers, container, compose, podman
+kubernetes | blue | wheel | .kube, kube, kubernetes, k8s, helm, charts, manifests, .helm
+cloud | sky | cloud | .aws, aws, .azure, azure, gcp, .gcloud, cloud, terraform, .terraform, .serverless, cloudflare, .wrangler, .vercel, .netlify
+ssh | amber | key | .ssh, ssh, keys, schlüssel, .gnupg, gnupg, credentials, passwords, passwörter, secrets, .secrets, bitwarden, keepass, .password-store
+certs | amber | seal | certs, certificates, certificate, zertifikate, zertifikat, certificati, ssl, tls, .certbot, letsencrypt
+security | red | shield | security, sicherheit, sicurezza, auth, authentication, pentest, ctf, quarantine, quarantäne
+ci | indigo | gear | .circleci, .buildkite, .woodpecker, ci, pipelines, pipeline, workflows, workflow, actions
+python | blue | #py | .venv, venv, .virtualenvs, virtualenvs, .conda, anaconda3, miniconda3, .pyenv, python, .ipython, .jupyter
+bugs | red | bug | bugs, bug, issues, issue, errors, error, tickets, crashes
+patches | orange | patch | patches, patch, updates, update, fixes, hotfix
+state | indigo | save | state, stores, redux, context, session, sessions
+maps | green | map | maps, map, karten, karte, mappe, gps, gis, gpx, tracks
+network | teal | globe | network, netzwerk, nethood, netzwerkumgebung, networks, rete, vpn, .wireguard, wireguard

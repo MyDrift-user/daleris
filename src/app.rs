@@ -660,8 +660,10 @@ pub struct Settings {
     language: String,
     /// index into ACCENTS; ACCENTS.len() = Windows accent colour
     accent: usize,
-    /// "system", "flat" (the Daleris pack), "phosphor", or the name of a folder in the icon packs folder
+    /// "system", "flat" (Objects), "sheets", "phosphor", or the name of a folder in the icon packs folder
     icon_pack: String,
+    /// folders with a well-known name, such as AppData, Games or .git, have an icon of their own. Not with Windows's icons
+    named_folders: bool,
     /// 0 compact, 1 normal, 2 comfortable
     density: u8,
     title_custom: bool,
@@ -858,6 +860,7 @@ impl Settings {
             language: "system".into(),
             accent: ACCENTS.len(),
             icon_pack: if prefers_bundled_icons() { "flat" } else { "system" }.into(),
+            named_folders: true,
             density: if cfg!(windows) { 0 } else { 1 },
             title_custom: true,
             title_logo: true,
@@ -1141,6 +1144,7 @@ impl Settings {
             "rright" => self.ribbon_right = list().collect(),
             "rhide" => self.ribbon_hidden = list().collect(),
             "ribbon_colours" => self.ribbon_colours = on,
+            "folder_icons" => self.named_folders = on,
             "iconpack" => self.icon_pack = if v == "system" && prefers_bundled_icons() { "flat".to_string() } else { v.to_string() },
             "density" => self.density = v.parse().unwrap_or(1),
             "title_custom" => self.title_custom = on,
@@ -1193,6 +1197,7 @@ impl Settings {
             ("language", self.language.clone()),
             ("accent2", self.accent.to_string()),
             ("iconpack", self.icon_pack.clone()),
+            ("folder_icons", b(self.named_folders)),
             ("density", self.density.to_string()),
             ("title_custom", b(self.title_custom)),
             ("title_logo", b(self.title_logo)),
@@ -2959,15 +2964,16 @@ impl App {
     /// An icon of the built-in pack. Pictures are drawn once per size and kept, so they stay sharp and cheap.
     fn draw_builtin(&mut self, ui: &Ui, rect: Rect, target: &IconFor) {
         let art = if self.settings.pack() == "phosphor" { phosphor_icons::resolve(target) } else { file_icons::resolve(target) };
-        let Art::Svg { id, svg, label } = &art else {
+        let Art::Picture { id, label } = &art else {
             file_icons::paint_font_art(ui.painter(), rect, &art, target.dim);
             return;
         };
-        let wanted = (rect.height() * ui.ctx().pixels_per_point()).ceil() as u32;
-        let side = [16, 20, 24, 32, 40, 48, 64, 96, 128, 192, 256].into_iter().find(|&s| s >= wanted).unwrap_or(256);
-        let key = format!("svg:{id}:{side}");
+        // at exactly the size it's shown, so it's never resampled
+        let side = (rect.height() * ui.ctx().pixels_per_point()).round().clamp(8.0, 256.0) as u32;
+        let pack = if self.settings.pack() == file_icons::SHEETS_PACK { file_icons::SHEETS_PACK } else { "objects" };
+        let key = format!("own:{pack}:{id}:{side}");
         if !self.icons.contains_key(&key) {
-            let slot = match file_icons::render_svg(&file_icons::svg_bytes(svg), side) {
+            let slot = match file_icons::picture(pack, id, side).and_then(|svg| file_icons::render_svg(svg, side)) {
                 Some(img) => Slot::Ready(self.ctx.load_texture(&key, img, egui::TextureOptions::LINEAR)),
                 None => {
                     log::warn!("couldn't draw the icon {id}");
@@ -2978,9 +2984,11 @@ impl App {
         }
         if let Some(Slot::Ready(tex)) = self.icons.get(&key) {
             let tint = if target.dim { Color32::from_white_alpha(130) } else { Color32::WHITE };
-            ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+            // a larger one is drawn from 256 pixels, stretched
+            let at = if side < 256 { self.on_pixels(ui, rect, &key) } else { rect };
+            ui.painter().image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
             if let Some(label) = label {
-                file_icons::paint_label(ui.painter(), rect, label, target.dim);
+                file_icons::paint_label(ui.painter(), rect, label, Color32::from_rgb(0x5f, 0x6d, 0x82), target.dim);
             }
         } else {
             file_icons::paint_font_art(ui.painter(), rect, &Art::Page { color: Color32::GRAY, label: None }, target.dim);
@@ -3030,12 +3038,11 @@ impl App {
         let place_name = place.as_ref().map(|p| p.0.clone());
 
         let kind = kind_of(ext, is_dir);
-        let target = IconFor { kind, ext, name: &name, place: place_name.as_deref(), drive, is_root, is_system: is_dir && is_system_root(path), cloud: cloud.as_deref(), dim };
-
+        let target = IconFor { kind, ext, name: &name, place: place_name.as_deref(), drive, is_root, is_system: is_dir && is_system_root(path), cloud: cloud.as_deref(), dim, named_folders: self.settings.named_folders && self.settings.pack() != "system" };
 
         match self.settings.pack().to_string().as_str() {
             "system" => {}
-            "flat" | "phosphor" => {
+            "flat" | file_icons::SHEETS_PACK | "phosphor" => {
                 self.draw_builtin(ui, rect, &target);
                 return;
             }

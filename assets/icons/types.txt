@@ -1,0 +1,137 @@
+# What gets which icon. id | file endings | whole file names (name.* means any ending). Lowercase.
+# The first match by name wins over the ending. draw/draw.py makes the icons.
+
+# Documents
+word | doc docx docm dot dotx dotm odt ott fodt wps wpd hwp hwpx |
+pages | pages |
+richtext | rtf wri |
+pdf | pdf |
+print | ps eps xps oxps prn |
+text | txt text nfo diz |
+log | log out err |
+markdown | md markdown mdx rst adoc asciidoc org textile |
+latex | tex latex sty cls bib |
+ebook | epub mobi azw azw3 kf8 fb2 lit djvu |
+comic | cbz cbr cb7 cbt |
+notebook | ipynb rmd qmd |
+onenote | one onetoc2 onepkg |
+
+# Tables, slides, data
+excel | xls xlsx xlsm xlsb xlt xltx xltm xlam ods ots fods numbers et |
+csv | csv tsv tab |
+powerpoint | ppt pptx pptm pps ppsx ppsm pot potx potm odp otp fodp dps |
+access | mdb accdb accde accdr odb |
+database | db sqlite sqlite3 db3 dbf mdf ldf ndf frm ibd fdb |
+columns | parquet avro orc feather arrow hdf5 h5 nc sas7bdat dta rds rdata mat |
+diagram | vsd vsdx vsdm vss vssx vst vstx drawio dio puml mmd |
+project | mpp mpt |
+
+# Mail, calendar, people
+mail | eml emlx msg oft |
+mailbox | pst ost mbox |
+calendar | ics ical ifb |
+contact | vcf vcard contact |
+
+# Pictures and design
+photo | jpg jpeg jpe jfif png webp bmp dib tif tiff heic heif avif jxl jp2 tga pcx qoi pbm pgm ppm |
+gif | gif apng |
+rawphoto | raw cr2 cr3 crw nef nrw arw srf sr2 dng orf rw2 raf pef x3f 3fr |
+cursor | ico icns cur ani |
+texture | dds exr hdr ktx ktx2 vtf |
+vector | svg svgz wmf emf |
+layered | psd psb xcf kra clip procreate afphoto pdn ora |
+drawing | ai cdr afdesign |
+pagelayout | indd idml afpub qxd |
+uidesign | fig sketch xd |
+palette | ase aco gpl act cube icc icm |
+
+# Sound and video
+music | mp3 aac m4a ogg oga opus wma amr ra mka 3ga mp2 ac3 dts |
+lossless | flac wav wave aiff aif alac ape wv dsf dff pcm au caf |
+audiobook | m4b aax aa |
+midi | mid midi kar mscz musicxml mxl |
+playlist | m3u m3u8 pls cue wpl xspf asx |
+musicproject | als flp logicx ptx rpp cpr aup aup3 band |
+video | mp4 m4v mov qt mkv webm ogv avi wmv asf divx xvid flv f4v rm rmvb mpg mpeg mpe m2v mts m2ts vob 3gp 3g2 mxf |
+subtitles | srt vtt ass ssa sub idx sbv |
+videoproject | prproj aep drp fcpxml veg kdenlive mlt |
+
+# Archives and disk images
+zip | zip zipx |
+7z | 7z |
+rar | rar r00 r01 |
+tar | tar cpio shar |
+gz | gz gzip tgz z |
+bz | bz bz2 tbz tbz2 |
+xz | xz txz lzma |
+zst | zst zstd tzst |
+lz | lz lz4 lzo br |
+cab | cab arc ace arj sit sitx lha lzh ar wim swm esd |
+discimage | iso img nrg mds toast ccd cso chd |
+virtualdisk | vhd vhdx vmdk vdi qcow qcow2 ova ovf vbox vmx |
+
+# Programs
+program | exe com scr pif |
+installer | msi msix msixbundle appx appxbundle appinstaller msp msu mst application |
+linuxpackage | appimage deb rpm snap flatpak flatpakref pacman run | *.pkg.tar.zst *.pkg.tar.xz
+macpackage | app dmg pkg mpkg ipa |
+androidpackage | apk aab xapk apks apkm |
+extension | vsix vsixpackage crx xpi unitypackage |
+package | nupkg snupkg whl egg gem crate jar war ear apkg | package.json cargo.toml pyproject.toml requirements.txt go.mod gemfile pom.xml composer.json
+library | dll so dylib lib a o ocx drv sys ko cpl |
+compiled | class pyc pyo wasm elf pdb |
+binary | bin dat hex |
+script | bat cmd ps1 psm1 psd1 sh bash zsh fish csh ksh nu vbs ahk applescript | .bashrc .bash_profile .zshrc .profile .bash_history .zsh_history
+
+# Code that isn't a language of its own in languages.txt
+web | html htm xhtml mhtml shtml |
+shader | glsl hlsl wgsl shader vert frag comp metal |
+sql | sql |
+projectfile | sln slnx csproj vbproj fsproj vcxproj xcodeproj code-workspace iml |
+patch | patch diff |
+
+# Settings and data
+json | json jsonc json5 jsonl ndjson |
+xml | xml xsd xsl xslt dtd plist resx xaml wxs |
+yaml | yaml yml toml |
+settings | ini cfg conf config env properties editorconfig inf rc prefs | .editorconfig .prettierrc .eslintrc .clang-format .rustfmt.toml rustfmt.toml tsconfig.json
+registry | reg admx adml pol policy |
+lock | lock | package-lock.json pnpm-lock.yaml go.sum
+
+# Keys and safety
+key | key pem pub ppk | .env .env.* .envrc .npmrc .netrc id_rsa id_ed25519 authorized_keys known_hosts
+passwords | kdbx kdb 1pux |
+certificate | crt cer der p12 pfx csr p7b jks | license license.* licence licence.* copying copying.* notice notice.*
+encrypted | gpg pgp asc sig age enc |
+checksum | md5 sha1 sha256 sha512 sfv |
+
+# Fonts, 3D, building, maps
+font | ttf otf ttc woff woff2 eot fnt fon pfb bdf |
+model | obj stl fbx gltf glb dae 3ds ply usd usda usdz 3mf |
+scene | blend max ma mb c4d |
+cad | dwg dxf dwf step stp iges igs skp f3d sldprt sldasm ipt iam rvt ifc |
+print3d | gcode bgcode |
+circuit | kicad_pcb kicad_sch gbr brd sch ino |
+map | gpx kml kmz shp geojson osm fit tcx |
+
+# Games and AI
+cartridge | nes sfc smc gba gb gbc nds n64 z64 nsp xci rom |
+gamedata | pak vpk bsp wad uasset unity prefab esp esm |
+savegame | sav save |
+aimodel | gguf ggml safetensors onnx pt pth ckpt tflite pb |
+
+# The rest
+link | lnk url webloc website desktop |
+remote | rdp vnc |
+download | crdownload part partial download opdownload |
+torrent | torrent |
+backup | bak old orig bkp |
+temporary | tmp temp swp swo cache |
+crash | dmp mdmp core crash |
+help | chm hlp man |
+theme | theme themepack deskthemepack |
+docker | | dockerfile dockerfile.* containerfile compose.yml compose.yaml docker-compose.yml docker-compose.yaml .dockerignore
+git | | .gitignore .gitattributes .gitmodules .gitconfig .mailmap .gitkeep
+build | | makefile gnumakefile justfile cmakelists.txt meson.build rakefile build.rs jenkinsfile build.gradle build.gradle.kts
+readme | | readme readme.*
+changelog | | changelog changelog.* changes changes.* history history.*
