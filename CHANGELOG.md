@@ -12,7 +12,7 @@ What changed for people using Daleris, compared with the version before. A relea
 - Rename many items at once: select them and press F2. A new name with their own name, a number or the date in it, find and replace (also with regular expressions), upper and lower case, and every new name shown before anything happens. Ctrl+Z takes it all back
 - A renamed file no longer shows for a moment as if somebody were writing it
 - A window at rest uses next to no processor time, and a click is answered up to a frame sooner
-- Large folders open faster and take less memory
+- Large folders open faster
 - Icons of the commands other programs add to the right-click menu no longer go missing at random
 - The Recycle Bin takes no time any more, also for folders with many thousands of files, on the PC's drives, USB disks and sticks that have one. Where there's none, Daleris asks in its own window and deletes with its own engine
 - On a share whose server keeps deleted files, as Synology (#recycle), QNAP (@Recycle) and Samba (.recycle) can, Daleris says so, and Ctrl+Z gets them back from there
