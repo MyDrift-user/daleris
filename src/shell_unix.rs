@@ -131,34 +131,26 @@ pub fn picture(path: &Path, size: u32) -> Option<RawImg> {
     thumbnail(path, size)
 }
 
-/// The first page of a document or the like, as the system's own tools draw it: Quick Look on macOS, which knows films
-/// too, and on Linux Poppler for a PDF, where it's installed.
+/// The first page of a document, a picture out of a film or the like, as Quick Look on macOS draws it.
+#[cfg(target_os = "macos")]
 pub fn document(path: &Path, side: u32) -> Option<RawImg> {
     use std::os::unix::fs::DirBuilderExt;
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let mac = cfg!(target_os = "macos");
-    if !mac && !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
-        return None;
-    }
     let dir = std::env::temp_dir().join(format!("daleris-page-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
     // a path of its own, never an option, whatever the name starts with
     let path = std::path::absolute(path).ok()?;
-    let side = side.to_string();
-    let mut c = Command::new(if mac { "/usr/bin/qlmanage" } else { "pdftoppm" });
-    if mac {
-        c.args(["-t", "-s", &side, "-o"]).arg(&dir).arg(&path);
-    } else {
-        c.args(["-png", "-singlefile", "-scale-to", &side]).arg(&path).arg(dir.join("page"));
-    }
+    let mut c = Command::new("/usr/bin/qlmanage");
+    c.args(["-t", "-s", &side.to_string(), "-o"]).arg(&dir).arg(&path);
     let ran = spawn_wait(&mut c, std::time::Duration::from_secs(10));
     let made = std::fs::read_dir(&dir).ok().and_then(|mut d| d.find_map(|e| e.ok().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "png"))));
-    let img = made.filter(|_| ran).and_then(|p| std::fs::read(p).ok()).and_then(|b| crate::util::png(&b));
+    let img = made.filter(|_| ran).and_then(|p| thumbnail(&p, side));
     let _ = std::fs::remove_dir_all(dir);
     img
 }
 
 /// Runs a tool that says nothing. False if it isn't there, fails or takes longer than `most`.
+#[cfg(target_os = "macos")]
 fn spawn_wait(c: &mut Command, most: std::time::Duration) -> bool {
     let Ok(mut child) = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
     let begun = std::time::Instant::now();

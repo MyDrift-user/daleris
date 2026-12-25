@@ -277,6 +277,15 @@ pub const T: &[(&str, &str)] = &[
     ("Couldn't compress {name}", "{name} konnte nicht komprimiert werden"),
     ("Compressing \"{name}\" to {folder}", "„{name}“ wird in {folder} komprimiert"),
     ("Compressing {count} items to {folder}", "{count} Elemente werden in {folder} komprimiert"),
+    // pdf.rs, pdf_view.rs
+    ("It isn't a PDF, or it's damaged", "Es ist kein PDF, oder es ist beschädigt"),
+    ("Something in it can't be read", "Etwas darin lässt sich nicht lesen"),
+    ("Next (Enter)", "Weiter (Enter)"),
+    ("Previous (Shift+Enter)", "Zurück (Umschalt+Enter)"),
+    ("Find (Ctrl+F)", "Suchen (Strg+F)"),
+    ("Larger (Ctrl++)", "Grösser (Strg++)"),
+    ("Smaller (Ctrl+-)", "Kleiner (Strg+-)"),
+    ("Fit the width (Ctrl+0)", "An die Breite anpassen (Strg+0)"),
     // quick_look.rs
     ("Only online. Opening it downloads it", "Nur online. Beim Öffnen wird es heruntergeladen"),
     ("Too large to show out of an archive", "Zu gross, um es aus einem Archiv zu zeigen"),

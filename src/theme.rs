@@ -407,6 +407,7 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_UP => ph::ARROW_UP,
         I_REFRESH => ph::ARROW_CLOCKWISE,
         I_SEARCH => ph::MAGNIFYING_GLASS,
+        I_MINUS => ph::MINUS,
         I_ADD => ph::PLUS,
         I_CLOSE => ph::X,
         I_EJECT => ph::EJECT,
@@ -461,6 +462,7 @@ pub const I_FWD: &str = "\u{E72A}";
 pub const I_UP: &str = "\u{E74A}";
 pub const I_REFRESH: &str = "\u{E72C}";
 pub const I_SEARCH: &str = "\u{E721}";
+pub const I_MINUS: &str = "\u{E738}";
 pub const I_ADD: &str = "\u{E710}";
 pub const I_CLOSE: &str = "\u{E711}";
 pub const I_EJECT: &str = "\u{F847}";

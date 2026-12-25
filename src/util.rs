@@ -164,21 +164,6 @@ fn trim_zeros(s: &[u8]) -> &[u8] {
     &s[n.min(s.len().saturating_sub(1))..]
 }
 
-/// A PNG as pixels.
-pub fn png(bytes: &[u8]) -> Option<crate::shell::RawImg> {
-    let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
-    d.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
-    let mut r = d.read_info().ok()?;
-    let mut buf = vec![0u8; r.output_buffer_size()?];
-    let i = r.next_frame(&mut buf).ok()?;
-    let rgba = match i.color_type {
-        png::ColorType::Rgba => buf[..i.buffer_size()].to_vec(),
-        png::ColorType::GrayscaleAlpha => buf[..i.buffer_size()].chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
-        _ => return None,
-    };
-    Some(crate::shell::RawImg { w: i.width as usize, h: i.height as usize, rgba, premultiplied: false })
-}
-
 pub fn fmt_size(n: u64) -> String {
     const U: [&str; 5] = ["KB", "MB", "GB", "TB", "PB"];
     if n < 1024 {

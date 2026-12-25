@@ -13,6 +13,8 @@ members = [".", "crates/integration", "crates/open", "crates/dialogs", "crates/s
 update-test = []
 
 [dependencies]
+# PDF files, drawn and read without any unsafe code
+hayro = "0.10"
 # archives, opened like folders and packed: each format by the library that's best kept for it, all of them Rust but zstd
 bzip2 = "0.6"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
@@ -46,11 +48,6 @@ windows-core = "0.62"
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
-    # the pages of a PDF, for the quick preview
-    "Data_Pdf",
-    "Foundation",
-    "Storage",
-    "Storage_Streams",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Properties",
     "Win32_Foundation",

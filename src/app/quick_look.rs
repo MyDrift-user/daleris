@@ -20,6 +20,7 @@ pub(super) enum Look {
     Nothing,
     Picture(TextureHandle),
     Text { lines: Vec<String>, more: bool },
+    Pdf(Box<pdf_view::PdfView>),
     /// in a folder or an archive: names, whether each is a folder, and sizes
     List { items: Vec<(String, bool, u64)>, more: usize },
     /// only its icon, and why if that's worth saying
@@ -28,6 +29,7 @@ pub(super) enum Look {
 
 /// The same before it's in the graphics card's memory, made away from the window.
 enum Read {
+    Pdf(PathBuf),
     Picture(egui::ColorImage),
     Text { lines: Vec<String>, more: bool },
     List { items: Vec<(String, bool, u64)>, more: usize },
@@ -66,7 +68,13 @@ fn read(p: &Path, e: &Entry, side: u32) -> Read {
             return Read::Text { lines, more };
         }
     }
-    match shell::picture(p, side).or_else(|| shell::document(p, side)) {
+    if e.ext() == "pdf" {
+        return Read::Pdf(p.to_path_buf());
+    }
+    let shown = shell::picture(p, side);
+    #[cfg(target_os = "macos")]
+    let shown = shown.or_else(|| shell::document(p, side));
+    match shown {
         Some(i) if i.w > 0 && i.h > 0 => {
             let size = [i.w, i.h];
             Read::Picture(if i.premultiplied { egui::ColorImage::from_rgba_premultiplied(size, &i.rgba) } else { egui::ColorImage::from_rgba_unmultiplied(size, &i.rgba) })
@@ -136,6 +144,7 @@ impl App {
                     Read::Picture(i) => Look::Picture(ctx.load_texture("quick-look", i, egui::TextureOptions::LINEAR)),
                     Read::Text { lines, more } => Look::Text { lines, more },
                     Read::List { items, more } => Look::List { items, more },
+                    Read::Pdf(p) => Look::Pdf(Box::new(pdf_view::PdfView::open(p, &ctx))),
                     Read::Icon(why) => Look::Icon(why),
                 };
             }
@@ -147,7 +156,7 @@ impl App {
             return;
         }
         self.follow_quick_look(t, false);
-        let Some(q) = self.quick_look.take() else { return };
+        let Some(mut q) = self.quick_look.take() else { return };
         let mut keep = true;
         let room = ctx.content_rect().size() - vec2(96.0, 72.0);
         let size = vec2(room.x.clamp(320.0, 1500.0), room.y.clamp(240.0, 1100.0));
@@ -166,34 +175,56 @@ impl App {
                     self.acts.push(if q.is_dir { Act::Navigate(Loc::Dir(q.path.clone())) } else { Act::Open(q.path.clone()) });
                     keep = false;
                 }
+                if let Look::Pdf(p) = &mut q.content {
+                    ui.add_space(8.0);
+                    p.bar(ui);
+                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let about = ui.fonts_mut(|f| f.layout_no_wrap(q.about.clone(), FontId::proportional(12.5), DIM()));
-                    let name = truncated(ui, &q.name, FontId::proportional(15.0), TEXT(), ui.available_width() - about.size().x - 24.0);
+                    // the name before what's about it, where there isn't room for both
+                    let wide = ui.available_width() > about.size().x + 160.0;
+                    let name = truncated(ui, &q.name, FontId::proportional(15.0), TEXT(), ui.available_width() - if wide { about.size().x + 24.0 } else { 8.0 });
                     let y = bar.center().y;
                     let x = ui.cursor().left();
                     ui.painter().galley(pos2(x, y - name.size().y / 2.0), name.clone(), TEXT());
-                    ui.painter().galley(pos2(x + name.size().x + 12.0, y - about.size().y / 2.0), about, DIM());
+                    if wide {
+                        ui.painter().galley(pos2(x + name.size().x + 12.0, y - about.size().y / 2.0), about, DIM());
+                    }
                 });
             });
             ui.painter().hline(all.x_range(), bar.bottom(), Stroke::new(1.0_f32, LINE()));
             let body = Rect::from_min_max(pos2(all.left(), bar.bottom() + 1.0), all.max);
             let corners = CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 };
             ui.painter().rect_filled(body.shrink2(vec2(1.0, 0.0)), corners, BG());
-            ui.scope_builder(egui::UiBuilder::new().max_rect(body.shrink(12.0)), |ui| self.quick_look_body(ui, &q));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(body.shrink(12.0)), |ui| self.quick_look_body(ui, &mut q));
         });
         if keep && !modal.backdrop_response.clicked() {
             self.quick_look = Some(q);
         }
     }
 
-    fn quick_look_body(&mut self, ui: &mut Ui, q: &QuickLook) {
+    /// Keys the document in front has use for, instead of the list behind it.
+    pub(super) fn quick_look_takes(&mut self, ev: &egui::Event, typing: bool) -> bool {
+        let Some(QuickLook { content: Look::Pdf(p), .. }) = &mut self.quick_look else { return false };
+        match ev {
+            egui::Event::Copy if !typing => p.selected().is_some_and(|t| {
+                shell::clipboard_set_text(&t);
+                true
+            }),
+            egui::Event::Key { key, pressed: true, modifiers, .. } if !typing || modifiers.command || matches!(key, Key::Escape | Key::F3) => p.key(*key, *modifiers),
+            _ => false,
+        }
+    }
+
+    fn quick_look_body(&mut self, ui: &mut Ui, q: &mut QuickLook) {
         let area = ui.max_rect();
         let more_below = |ui: &mut Ui, text: String| {
             ui.add_space(8.0);
             ui.label(egui::RichText::new(text).color(DIM()));
         };
-        match &q.content {
+        match &mut q.content {
             Look::Nothing => {}
+            Look::Pdf(p) => p.ui(ui),
             Look::Picture(tex) => {
                 let size = tex.size_vec2() / ui.ctx().pixels_per_point();
                 let r = fit_rect(area, size);
@@ -259,37 +290,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A PDF with one empty page, 200 by 100 points.
-    fn pdf() -> String {
-        let parts = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>"]; // i18n-ignore: a PDF's inside
-        let mut out = String::from("%PDF-1.4\n");
-        let mut at = Vec::new();
-        for (i, p) in parts.iter().enumerate() {
-            at.push(out.len());
-            out += &format!("{} 0 obj\n{p}\nendobj\n", i + 1);
-        }
-        let table = out.len();
-        out += "xref\n0 4\n0000000000 65535 f \n";
-        at.iter().for_each(|a| out += &format!("{a:010} 00000 n \n"));
-        out + &format!("trailer\n<</Size 4/Root 1 0 R>>\nstartxref\n{table}\n%%EOF\n")
-    }
-
-    #[test]
-    fn draws_the_first_page_of_a_pdf() {
-        let p = std::env::temp_dir().join(format!("-daleris look {}.pdf", std::process::id()));
-        std::fs::write(&p, pdf()).unwrap();
-        let page = shell::document(&p, 400);
-        // Linux only has it with Poppler
-        if cfg!(windows) || page.is_some() {
-            let page = page.expect("a page");
-            assert_eq!((page.w, page.h), (400, 200));
-            assert!(page.rgba.len() == 400 * 200 * 4 && page.rgba.iter().all(|c| *c == 255), "white paper");
-        }
-        std::fs::write(&p, "%PDF-1").unwrap();
-        assert!(shell::document(&p, 400).is_none());
-        let _ = std::fs::remove_file(p);
-    }
 
     #[test]
     fn reads_text_in_what_editors_write() {
