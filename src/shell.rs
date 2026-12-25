@@ -685,6 +685,30 @@ pub fn picture(path: &Path, size: u32) -> Option<RawImg> {
     unsafe { thumbnail(path, size as i32, false, true) }
 }
 
+/// The first page of a PDF, `side` pixels at its longer side, drawn by Windows itself: it has no thumbnail for one
+/// unless some PDF program brings that along.
+pub fn document(path: &Path, side: u32) -> Option<RawImg> {
+    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
+    use windows::Storage::{StorageFile, Streams::{DataReader, InMemoryRandomAccessStream}};
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+        return None;
+    }
+    init_com();
+    let file = StorageFile::GetFileFromPathAsync(&windows::core::HSTRING::from(path.as_os_str())).ok()?.join().ok()?;
+    let page = PdfDocument::LoadFromFileAsync(&file).ok()?.join().ok()?.GetPage(0).ok()?;
+    let size = page.Size().ok()?;
+    let options = PdfPageRenderOptions::new().ok()?;
+    if size.Width > size.Height { options.SetDestinationWidth(side) } else { options.SetDestinationHeight(side) }.ok()?;
+    let out = InMemoryRandomAccessStream::new().ok()?;
+    page.RenderWithOptionsToStreamAsync(&out, &options).ok()?.join().ok()?;
+    let len = u32::try_from(out.Size().ok()?).ok()?;
+    let reader = DataReader::CreateDataReader(&out.GetInputStreamAt(0).ok()?).ok()?;
+    reader.LoadAsync(len).ok()?.join().ok()?;
+    let mut bytes = vec![0u8; len as usize];
+    reader.ReadBytes(&mut bytes).ok()?;
+    crate::util::png(&bytes)
+}
+
 unsafe fn thumbnail(path: &Path, size: i32, icon_only: bool, preview_only: bool) -> Option<RawImg> { unsafe {
     let f: IShellItemImageFactory = if crate::shellpath::is_shell(path) {
         crate::shellns::item(path).ok()?.cast().ok()?

@@ -66,7 +66,7 @@ fn read(p: &Path, e: &Entry, side: u32) -> Read {
             return Read::Text { lines, more };
         }
     }
-    match shell::picture(p, side) {
+    match shell::picture(p, side).or_else(|| shell::document(p, side)) {
         Some(i) if i.w > 0 && i.h > 0 => {
             let size = [i.w, i.h];
             Read::Picture(if i.premultiplied { egui::ColorImage::from_rgba_premultiplied(size, &i.rgba) } else { egui::ColorImage::from_rgba_unmultiplied(size, &i.rgba) })
@@ -198,6 +198,8 @@ impl App {
                 let size = tex.size_vec2() / ui.ctx().pixels_per_point();
                 let r = fit_rect(area, size);
                 ui.painter().image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                // the edge of a white page
+                ui.painter().rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0_f32, LINE()), StrokeKind::Outside);
             }
             Look::Text { lines, more } => {
                 let row = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
@@ -257,6 +259,37 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A PDF with one empty page, 200 by 100 points.
+    fn pdf() -> String {
+        let parts = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>"]; // i18n-ignore: a PDF's inside
+        let mut out = String::from("%PDF-1.4\n");
+        let mut at = Vec::new();
+        for (i, p) in parts.iter().enumerate() {
+            at.push(out.len());
+            out += &format!("{} 0 obj\n{p}\nendobj\n", i + 1);
+        }
+        let table = out.len();
+        out += "xref\n0 4\n0000000000 65535 f \n";
+        at.iter().for_each(|a| out += &format!("{a:010} 00000 n \n"));
+        out + &format!("trailer\n<</Size 4/Root 1 0 R>>\nstartxref\n{table}\n%%EOF\n")
+    }
+
+    #[test]
+    fn draws_the_first_page_of_a_pdf() {
+        let p = std::env::temp_dir().join(format!("-daleris look {}.pdf", std::process::id()));
+        std::fs::write(&p, pdf()).unwrap();
+        let page = shell::document(&p, 400);
+        // Linux only has it with Poppler
+        if cfg!(windows) || page.is_some() {
+            let page = page.expect("a page");
+            assert_eq!((page.w, page.h), (400, 200));
+            assert!(page.rgba.len() == 400 * 200 * 4 && page.rgba.iter().all(|c| *c == 255), "white paper");
+        }
+        std::fs::write(&p, "%PDF-1").unwrap();
+        assert!(shell::document(&p, 400).is_none());
+        let _ = std::fs::remove_file(p);
+    }
 
     #[test]
     fn reads_text_in_what_editors_write() {
