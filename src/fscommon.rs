@@ -31,7 +31,6 @@ pub const UNIX_EPOCH_AS_FILETIME_SECS: u64 = 11_644_473_600;
 pub struct Entry {
     pub name: String,
     pub lower: String,
-    pub ext: String,
     pub is_dir: bool,
     pub size: u64,
     pub mtime: u64,
@@ -47,6 +46,15 @@ impl Entry {
     /// The name to build its path with.
     pub fn os_name(&self) -> &std::ffi::OsStr {
         self.raw.as_deref().unwrap_or(std::ffi::OsStr::new(&self.name))
+    }
+
+    /// What its name ends with after the last dot, in lower case; nothing for a folder. Not kept, as a long list would
+    /// take a good deal more memory for it.
+    pub fn ext(&self) -> &str {
+        match self.lower.rfind('.') {
+            Some(i) if i > 0 && !self.is_dir => &self.lower[i + 1..],
+            _ => "",
+        }
     }
 
     pub fn hidden(&self) -> bool {

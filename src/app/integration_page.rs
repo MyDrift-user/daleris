@@ -71,22 +71,10 @@ impl App {
             return;
         }
         let wanted = (self.settings.explorer_switches(), self.settings.exp_exclude.clone());
-        if self.explorer_applied.as_ref() != Some(&wanted) {
-            if let Err(e) = integration::sync(&wanted.0, &wanted.1) {
-                self.toast(e, true);
-                // what just got turned on doesn't stay on, so that the switch says what's true
-                let before = self.explorer_applied.as_ref().map(|(w, _)| w.clone()).unwrap_or_default();
-                for (f, on) in wanted.0.iter().copied() {
-                    let was_on = before.iter().any(|(g, o)| *g == f && *o);
-                    if on && !was_on && !policy::is_fixed(switch_key(f)) {
-                        *self.settings.switch_mut(f) = false;
-                    }
-                }
-                self.save_settings();
-            }
-            self.explorer_applied = Some((self.settings.explorer_switches(), self.settings.exp_exclude.clone()));
-            self.explorer_status_at = None;
-            self.explorer_processes(ctx);
+        if !self.explorer_syncing && self.explorer_applied.as_ref() != Some(&wanted) {
+            self.explorer_syncing = true;
+            let ctx = ctx.clone();
+            self.aside("explorer", move || (integration::sync(&wanted.0, &wanted.1), wanted), move |app, (done, wanted)| app.explorer_synced(&ctx, done, wanted));
         }
         self.take_requests();
         // the window in front is the one Ctrl + G goes by, when several are open
@@ -97,6 +85,30 @@ impl App {
                 self.jump_told = Some(dir);
             }
         }
+    }
+
+    /// The system does what the switches in `wanted` say, or why it doesn't.
+    fn explorer_synced(&mut self, ctx: &egui::Context, done: Result<(), String>, wanted: (Vec<(Feature, bool)>, String)) {
+        self.explorer_syncing = false;
+        if let Err(e) = done {
+            self.toast(e, true);
+            // what just got turned on doesn't stay on, so that the switch says what's true
+            let before = self.explorer_applied.as_ref().map(|(w, _)| w.clone()).unwrap_or_default();
+            let mut applied = wanted.clone();
+            for (f, on) in applied.0.iter_mut() {
+                let was_on = before.iter().any(|(g, o)| g == f && *o);
+                if *on && !was_on && !policy::is_fixed(switch_key(*f)) {
+                    *self.settings.switch_mut(*f) = false;
+                    *on = false;
+                }
+            }
+            self.save_settings();
+            self.explorer_applied = Some(applied);
+        } else {
+            self.explorer_applied = Some(wanted);
+        }
+        self.explorer_status_at = None;
+        self.explorer_processes(ctx);
     }
 
     /// What of the switches runs inside this process.

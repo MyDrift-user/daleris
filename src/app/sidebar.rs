@@ -279,8 +279,9 @@ impl App {
         }
         if sec.accepts_pins {
             if let Some(drag) = resp.dnd_release_payload::<DragFiles>() {
-                for p in drag.0.iter().filter(|p| p.is_dir()) {
-                    self.pin_to(&sec.id, p.clone());
+                if let Some(first) = drag.0.first().cloned() {
+                    let (paths, id) = (drag.0.clone(), sec.id.clone());
+                    self.away(&first, "pin", move || paths.into_iter().filter(|p| p.is_dir()).collect::<Vec<_>>(), move |app, dirs| dirs.into_iter().for_each(|p| app.pin_to(&id, p)));
                 }
             }
         }

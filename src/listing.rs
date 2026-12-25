@@ -143,10 +143,18 @@ pub struct SortRow {
     pub index: u32,
     pub is_dir: bool,
     pub lower: String,
+    /// only where the sort goes by it
     pub ext: String,
     pub size: u64,
     pub mtime: u64,
     pub ctime: u64,
+}
+
+impl SortRow {
+    pub fn of(index: usize, e: &crate::fscommon::Entry, key: SortKey) -> SortRow {
+        let ext = if matches!(key, SortKey::Extension | SortKey::Type) { e.ext().to_string() } else { String::new() };
+        SortRow { index: index as u32, is_dir: e.is_dir, lower: e.lower.clone(), ext, size: e.size, mtime: e.mtime, ctime: e.ctime }
+    }
 }
 
 fn kind_rank(r: &SortRow) -> u8 {

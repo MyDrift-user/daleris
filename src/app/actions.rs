@@ -208,11 +208,8 @@ impl App {
                 if let Some(dir) = t.dir().map(|d| d.to_path_buf()) {
                     let paths = if items { self.selected_paths(&t) } else { Vec::new() };
                     let base = if items { paths.first().and_then(|p| p.parent()).map(|p| p.to_path_buf()).unwrap_or(dir) } else { dir };
-                    if let Some(act) = own_act(shell::native_menu(&paths, &base), &paths) {
-                        self.tabs[ai] = t;
-                        self.apply(act);
-                        return;
-                    }
+                    let items = paths.clone();
+                    self.aside("windows-menu", move || shell::native_menu(&items, &base), move |app, chosen| app.acts.extend(own_act(chosen, &paths)));
                 }
             }
             Act::PinTo(..) | Act::NewSectionWith(_) | Act::Unpin(_) if policy::current().sidebar_locked() => {}
@@ -278,8 +275,7 @@ impl App {
             Act::MapDrive => {
                 #[cfg(windows)]
                 {
-                    shell::map_network_drive();
-                    self.refresh_drives();
+                    self.aside("map-drive", shell::map_network_drive, |app, ()| app.refresh_drives());
                 }
                 #[cfg(not(windows))]
                 {
@@ -301,17 +297,18 @@ impl App {
                 let _ = (url, user, pass);
             }
             Act::Disconnect(l) => {
-                #[cfg(windows)]
-                let r = shell::disconnect_drive(l);
-                #[cfg(not(windows))]
-                let r = match self.drives.iter().find(|d| d.letter == l) {
-                    Some(d) => shell::unmount(&d.root),
-                    None => Ok(()),
-                };
-                if let Err(e) = r {
-                    self.toast(e, true);
+                if let Some(root) = self.drives.iter().find(|d| d.letter == l).map(|d| d.root.clone()) {
+                    #[cfg(windows)]
+                    let job = move || shell::disconnect_drive(l);
+                    #[cfg(not(windows))]
+                    let job = { let root = root.clone(); move || shell::unmount(&root) };
+                    self.away(&root, "disconnect", job, |app, r| {
+                        if let Err(e) = r {
+                            app.toast(e, true);
+                        }
+                        app.refresh_drives();
+                    });
                 }
-                self.refresh_drives();
             }
             Act::Eject(l) => {
                 if let Some(d) = self.drives.iter().find(|d| d.letter == l).cloned().filter(|_| !self.ejecting.contains(&l)) {
@@ -354,10 +351,12 @@ impl App {
                 }
             }
             Act::ShellInvoke(id) => {
-                if let Some(act) = self.shell_menu.as_ref().and_then(|sm| own_act(sm.invoke(id), &sm.items)) {
-                    self.tabs[ai] = t;
-                    self.apply(act);
-                    return;
+                if let Some(sm) = &self.shell_menu {
+                    let (tx, ctx, items) = (self.tx.clone(), self.ctx.clone(), sm.items.clone());
+                    sm.invoke(id, move |chosen| {
+                        let _ = tx.send(Msg::Then(Box::new(move |app| app.acts.extend(own_act(chosen, &items)))));
+                        ctx.request_repaint();
+                    });
                 }
             }
             Act::CopyContents(p) => {
@@ -368,17 +367,18 @@ impl App {
                     ctx.request_repaint();
                 });
             }
-            Act::OpenTarget(lnk) => match shell::shortcut_target(&lnk) {
-                Some(target) => {
-                    let parent = target.parent().map(|p| p.to_path_buf());
-                    if let Some(parent) = parent {
-                        let name = target.file_name().map(|n| n.to_string_lossy().to_string());
-                        self.navigate(&mut t, Loc::Dir(parent));
-                        t.select_after_load = name;
-                    }
-                }
-                None => self.toast(tr("This shortcut doesn't point to a file or folder"), true),
-            },
+            Act::OpenTarget(lnk) => {
+                let id = t.id;
+                self.away(&lnk.clone(), "shortcut", move || shell::shortcut_target(&lnk), move |app, target| match target {
+                    Some(target) => app.with_tab(id, |app, t| {
+                        if let Some(parent) = target.parent() {
+                            app.navigate(t, Loc::Dir(parent.to_path_buf()));
+                            t.select_after_load = target.file_name().map(|n| n.to_string_lossy().to_string());
+                        }
+                    }),
+                    None => app.toast(tr("This shortcut doesn't point to a file or folder"), true),
+                });
+            }
             Act::NewWindow(p) => {
                 self.new_window_with(&Loc::Dir(p), None);
             }
@@ -550,30 +550,29 @@ impl App {
             t.select_after_load = Some(new);
             return;
         }
-        let dest = r.path.with_file_name(&new);
-        let (from, to) = (r.path.clone(), dest);
-        // never over something else of that name, which the system's rename would replace without a word
+        let (from, to) = (r.path.clone(), r.path.with_file_name(&new));
         let done = super::ops::Did::Rename(from.clone(), to.clone());
-        let renamed = bg::within(&from.clone(), DISK_WAIT, move || crate::fileops::rename_no_replace(&from, &to));
-        if matches!(renamed, Some(Ok(()))) {
-            self.did(done);
-        }
-        match renamed {
-            Some(Ok(())) if !t.searching() => {
-                t.sel.clear();
-                t.sel.insert(new.clone());
-                t.select_after_load = Some(new);
-                self.start_load(t, true);
+        let id = t.id;
+        // never over something else of that name, which the system's rename would replace without a word
+        self.away(&r.path.clone(), "rename", move || crate::fileops::rename_no_replace(&from, &to), move |app, renamed| match renamed {
+            Ok(()) => {
+                app.did(done);
+                app.with_tab(id, |app, t| {
+                    if !t.searching() && t.dir().is_some_and(|d| r.path.parent().is_some_and(|p| fsx::same_path(p, d))) {
+                        t.sel.clear();
+                        t.sel.insert(new.clone());
+                        t.select_after_load = Some(new);
+                        app.start_load(t, true);
+                    }
+                });
             }
-            Some(Ok(())) => {}
-            Some(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                // by the list, as a look at the disk could wait on a server
-                let taken = if t.entries.iter().any(|e| e.is_dir && e.name.eq_ignore_ascii_case(&new)) { tr("There's already a folder with this name") } else { tr("There's already a file with this name") };
-                self.toast(trf!("Rename failed: {error}", error = taken), true);
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let folder = app.tabs.iter().any(|t| t.id == id && t.entries.iter().any(|e| e.is_dir && e.name.eq_ignore_ascii_case(&new)));
+                let taken = if folder { tr("There's already a folder with this name") } else { tr("There's already a file with this name") };
+                app.toast(trf!("Rename failed: {error}", error = taken), true);
             }
-            Some(Err(e)) => self.toast(trf!("Rename failed: {error}", error = e), true),
-            None => self.toast(tr("The server isn't answering yet. The new name will show if it gets there."), true),
-        }
+            Err(e) => app.toast(trf!("Rename failed: {error}", error = e), true),
+        });
     }
 
     /// A new folder (`what` None) or file, named so it doesn't clash, then renamed by the person.
@@ -643,7 +642,8 @@ impl App {
         }
         let shortcut = matches!(how, Some(How::Shortcut));
         let target = p.clone();
-        let done = bg::within(dir, DISK_WAIT, move || {
+        let (id, folder) = (t.id, dir.to_path_buf());
+        let make = move || {
             use std::io::Write;
             // the list can be behind the disk: a file of that name made meanwhile is never written over
             let fresh = || std::fs::OpenOptions::new().write(true).create_new(true).open(&target);
@@ -654,37 +654,34 @@ impl App {
                 Some(_) => fresh().map(|_| ()),
             };
             made.map(|()| fsx::stat(&target))
-        });
-        match done {
-            Some(Ok(entry)) => {
-                if let Some(e) = entry {
+        };
+        self.away(dir, "new", make, move |app, made| {
+            let entry = match made {
+                Ok(entry) => entry,
+                Err(e) => return app.toast(trf!("Couldn't create it: {error}", error = e), true),
+            };
+            // Windows's wizard asks what it points to and names it
+            if shortcut {
+                let (prog, args) = crate::newitems::command_line("rundll32.exe appwiz.cpl,NewLinkHere %1", &p); // i18n-ignore: a command line
+                shell::run_program(&prog, &args, &folder);
+                return;
+            }
+            app.with_tab(id, |app, t| {
+                if !t.dir().is_some_and(|d| fsx::same_path(d, &folder)) {
+                    return;
+                }
+                // unless the folder was read again in the meantime
+                if let Some(e) = entry.filter(|e| !t.entries.iter().any(|x| x.name == e.name)) {
                     t.entries.push(e);
                     t.order_for = None;
                 }
-            }
-            Some(Err(e)) => {
-                self.toast(trf!("Couldn't create it: {error}", error = e), true);
-                return;
-            }
-            None => {
-                self.toast(tr("The server isn't answering yet. It will show up here if it gets there."), true);
-                return;
-            }
-        }
-        // Windows's wizard asks what it points to and names it
-        if shortcut {
-            let (prog, args) = crate::newitems::command_line("rundll32.exe appwiz.cpl,NewLinkHere %1", &p); // i18n-ignore: a command line
-            shell::run_program(&prog, &args, dir);
-            return;
-        }
-        t.select_after_load = Some(name.clone());
-        self.rebuild_view(t);
-        t.rename = Some(Rename { key: name.clone(), path: p, buf: name, focus: true });
+                t.select_after_load = Some(name.clone());
+                app.rebuild_view(t);
+                t.rename = Some(Rename { key: name.clone(), path: p, buf: name, focus: true });
+            });
+        });
     }
 }
-
-/// How long the window waits for a file operation someone just asked for. It goes on by itself after that.
-const DISK_WAIT: Duration = Duration::from_millis(300);
 
 pub(super) fn display_name(row: &Row, show_ext: bool) -> String {
     if show_ext || row.is_dir || row.ext.is_empty() || row.name.len() <= row.ext.len() + 1 {
@@ -745,7 +742,7 @@ pub(super) fn load_preview(p: &Path, e: &Entry) -> PvContent {
     if e.attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) != 0 {
         return PvContent::CloudOnly;
     }
-    if !is_text_ext(&e.ext) || e.size > 64 * 1024 * 1024 {
+    if !is_text_ext(e.ext()) || e.size > 64 * 1024 * 1024 {
         return PvContent::Binary;
     }
     use std::io::Read;

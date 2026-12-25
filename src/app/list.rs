@@ -796,9 +796,8 @@ impl App {
             let base = paths.first().and_then(|p| p.parent()).map(|p| p.to_path_buf()).or_else(|| t.dir().map(|d| d.to_path_buf()));
             if let Some(base) = base {
                 let extended = ui.input(|i| i.modifiers.shift);
-                self.open_shell_menu(&paths, &base, extended);
                 let m = self.menu_ctx(t, Some(row));
-                self.open_popup(m, false, (paths, base));
+                self.ask_for_popup(m, false, (paths, base), extended);
             }
         }
     }
@@ -914,9 +913,8 @@ impl App {
             t.sel.clear();
             self.update_sel_info(t);
             let extended = ui.input(|i| i.modifiers.shift);
-            self.open_shell_menu(&[], &dir, extended);
             let m = self.menu_ctx(t, None);
-            self.open_popup(m, true, (Vec::new(), dir));
+            self.ask_for_popup(m, true, (Vec::new(), dir), extended);
         }
     }
 
@@ -1082,8 +1080,23 @@ impl App {
 
     // ------------------------------------------------------------------ preview
 
+    /// Reads what the preview shows of the item it's for.
+    fn read_preview(&mut self) {
+        let (Some(p), Some(e)) = (self.preview.path.clone(), self.preview.entry.clone()) else { return };
+        self.preview.content = PvContent::Loading;
+        let (tx, generation, ctx, wanted) = (self.tx.clone(), self.preview.generation, self.ctx.clone(), self.preview_wanted.clone());
+        bg::submit(&p.clone(), "preview", move || {
+            // moved on while this was waiting its turn
+            if wanted.load(Ordering::Relaxed) != generation {
+                return;
+            }
+            let content = load_preview(&p, &e);
+            let _ = tx.send(Msg::Preview { generation, content });
+            ctx.request_repaint();
+        });
+    }
+
     pub(super) fn preview_panel(&mut self, root: &mut Ui, t: &Tab) {
-        let ctx = &root.ctx().clone();
         let paths = if t.sel.is_empty() { Vec::new() } else { self.selected_paths(t) };
         let target: Option<PathBuf> = if paths.len() == 1 { paths.first().cloned() } else { None };
         if target != self.preview.path {
@@ -1091,28 +1104,18 @@ impl App {
             self.preview.path = target.clone();
             // from the list, which has it already; a look at the disk could stop the window on a dead server
             let listed = |p: &PathBuf| p.file_name().and_then(|n| t.entries.iter().find(|e| e.name.as_str() == n.to_string_lossy())).cloned();
-            self.preview.entry = target.as_ref().and_then(|p| {
-                if t.searching() {
-                    let q = p.clone();
-                    bg::within(p, Duration::from_millis(150), move || fsx::stat(&q)).flatten()
-                } else {
-                    listed(p)
-                }
-            });
+            self.preview.entry = target.as_ref().and_then(listed).filter(|_| !t.searching());
             self.preview.content = PvContent::Nothing;
             self.preview_wanted.store(self.preview.generation, Ordering::Relaxed);
-            if let (Some(p), Some(e)) = (&target, &self.preview.entry) {
-                self.preview.content = PvContent::Loading;
-                let (tx, generation, ctx2, p2, e) = (self.tx.clone(), self.preview.generation, ctx.clone(), p.clone(), e.clone());
-                let wanted = self.preview_wanted.clone();
-                bg::submit(p, "preview", move || {
-                    // moved on while this was waiting its turn
-                    if wanted.load(Ordering::Relaxed) != generation {
-                        return;
+            if self.preview.entry.is_some() {
+                self.read_preview();
+            } else if let Some(p) = target.filter(|_| t.searching()) {
+                let (generation, q) = (self.preview.generation, p.clone());
+                self.away(&p, "preview", move || fsx::stat(&q), move |app, entry| {
+                    if app.preview.generation == generation {
+                        app.preview.entry = entry;
+                        app.read_preview();
                     }
-                    let content = load_preview(&p2, &e);
-                    let _ = tx.send(Msg::Preview { generation, content });
-                    ctx2.request_repaint();
                 });
             }
         }
@@ -1129,11 +1132,11 @@ impl App {
                     let side = w.min(320.0);
                     let r = Rect::from_min_size(ui.cursor().min + vec2((w - side) / 2.0, 0.0), vec2(side, side * 0.78));
                     ui.painter().rect_filled(r, CornerRadius::same(8), pal().code_bg);
-                    self.draw_thumb(ui, r.shrink(12.0), &path, &e.ext, e.is_dir, e.attrs, e.mtime);
+                    self.draw_thumb(ui, r.shrink(12.0), &path, e.ext(), e.is_dir, e.attrs, e.mtime);
                     ui.add_space(side * 0.78 + 12.0);
                 }
                 ui.add(egui::Label::new(egui::RichText::new(&e.name).size(16.0).strong()).wrap());
-                ui.label(egui::RichText::new(self.type_name(&e.ext, e.is_dir)).color(DIM()));
+                ui.label(egui::RichText::new(self.type_name(e.ext(), e.is_dir)).color(DIM()));
                 ui.add_space(8.0);
                 match &self.preview.content {
                     PvContent::Text { text, truncated, lines } => {
