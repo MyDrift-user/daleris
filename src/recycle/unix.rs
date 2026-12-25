@@ -174,7 +174,6 @@ mod tests {
         // a second one of the same name doesn't replace the first, and is the one that comes back
         std::fs::write(&file, "3").unwrap();
         assert!(t.take(&file) && t.dir.join("files/100% ü.2.txt").exists());
-        std::fs::write(t.dir.join("info/100% ü.trashinfo"), "[Trash Info]\nPath=100%25%20%C3%BC.txt\nDeletionDate=2001-01-01T00:00:00\n").unwrap(); // i18n-ignore: the trash's file format
         crate::recycled::restore(&[folder.clone(), file.clone()]).unwrap();
         assert_eq!((std::fs::read_to_string(folder.join("deep/x")).unwrap().as_str(), std::fs::read_to_string(&file).unwrap().as_str()), ("1", "3"));
         assert!(!t.take(&t.dir) && !t.take(&d), "nor the Trash itself or what it's in");
