@@ -62,8 +62,10 @@ VALUES
   AccentColor               DWORD     7 Windows accent colour, 0 to 6 the colours in Settings, left to right
   Language                  SZ        system (the default: the language Windows is shown in, or English if Daleris
                                       hasn't got it), en, de or it
-  IconPack                  SZ        system (Windows icons, Windows only), flat (Daleris), phosphor, or the name of a
-                                      folder in %APPDATA%\Daleris\icon packs
+  IconPack                  SZ        system (Windows icons, Windows only), flat (Objects), sheets, phosphor, or the name
+                                      of a folder in %APPDATA%\Daleris\icon packs
+  FolderIcons               DWORD     1 on, 0 off: folders with a well-known name, such as AppData or .git, have an icon of
+                                      their own. Not with the Windows icons
   RowHeight                 DWORD     0 compact, 1 normal, 2 comfortable
   CustomTitleBar            DWORD     0 standard Windows title bar, 1 Daleris title bar
   TitleBarLogo              DWORD     0 off, 1 on

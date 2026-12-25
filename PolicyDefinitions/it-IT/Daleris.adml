@@ -112,9 +112,10 @@
       <string id="Accent4">Arancione</string>
       <string id="Accent5">Verde</string>
       <string id="Accent6">Rosso</string>
+      <string id="FolderIcons">Icone per le cartelle note</string>
       <string id="IconPack">Pacchetto di icone</string>
-      <string id="IconPackExplain_ExplainFixed">system (icone di Windows), flat (Daleris), phosphor o il nome della cartella di un pacchetto di icone. Questo valore è fisso: vale per tutti coloro a cui si applica e appare in grigio nell'app. Se non è configurato, ciascuno sceglie da sé.</string>
-      <string id="IconPackExplain_ExplainRecommended">system (icone di Windows), flat (Daleris), phosphor o il nome della cartella di un pacchetto di icone. Questo valore è predefinito: vale finché un utente non sceglie un proprio valore nell'app, e gli utenti possono sempre cambiarlo.</string>
+      <string id="IconPackExplain_ExplainFixed">system (icone di Windows), flat (Objects), sheets, phosphor o il nome della cartella di un pacchetto di icone. Questo valore è fisso: vale per tutti coloro a cui si applica e appare in grigio nell'app. Se non è configurato, ciascuno sceglie da sé.</string>
+      <string id="IconPackExplain_ExplainRecommended">system (icone di Windows), flat (Objects), sheets, phosphor o il nome della cartella di un pacchetto di icone. Questo valore è predefinito: vale finché un utente non sceglie un proprio valore nell'app, e gli utenti possono sempre cambiarlo.</string>
       <string id="NewTabOpens">Dove si apre una nuova scheda</string>
       <string id="NewTabOpensExplain_ExplainFixed">home, same (la cartella della scheda in primo piano), thispc (Questo PC) o il percorso di una cartella. Con Maiusc, una nuova scheda apre sempre la cartella della scheda in primo piano. Questo valore è fisso: vale per tutti coloro a cui si applica e appare in grigio nell'app. Se non è configurato, ciascuno sceglie da sé.</string>
       <string id="NewTabOpensExplain_ExplainRecommended">home, same (la cartella della scheda in primo piano), thispc (Questo PC) o il percorso di una cartella. Con Maiusc, una nuova scheda apre sempre la cartella della scheda in primo piano. Questo valore è predefinito: vale finché un utente non sceglie un proprio valore nell'app, e gli utenti possono sempre cambiarlo.</string>

@@ -112,9 +112,10 @@
       <string id="Accent4">Orange</string>
       <string id="Accent5">Green</string>
       <string id="Accent6">Red</string>
+      <string id="FolderIcons">Icons for well-known folders</string>
       <string id="IconPack">Icon pack</string>
-      <string id="IconPackExplain_ExplainFixed">system (Windows icons), flat (Daleris), phosphor, or the name of an icon pack folder. This value is fixed: it applies to everyone it reaches and is grayed out in the app. If it is not configured, people choose for themselves.</string>
-      <string id="IconPackExplain_ExplainRecommended">system (Windows icons), flat (Daleris), phosphor, or the name of an icon pack folder. This value is a default: it applies until a person picks their own value in the app, and people can always change it.</string>
+      <string id="IconPackExplain_ExplainFixed">system (Windows icons), flat (Objects), sheets, phosphor, or the name of an icon pack folder. This value is fixed: it applies to everyone it reaches and is grayed out in the app. If it is not configured, people choose for themselves.</string>
+      <string id="IconPackExplain_ExplainRecommended">system (Windows icons), flat (Objects), sheets, phosphor, or the name of an icon pack folder. This value is a default: it applies until a person picks their own value in the app, and people can always change it.</string>
       <string id="NewTabOpens">Where a new tab opens</string>
       <string id="NewTabOpensExplain_ExplainFixed">home, same (the folder of the tab in front), thispc (This PC), or the path of a folder. With Shift, a new tab always opens the folder of the tab in front. This value is fixed: it applies to everyone it reaches and is grayed out in the app. If it is not configured, people choose for themselves.</string>
       <string id="NewTabOpensExplain_ExplainRecommended">home, same (the folder of the tab in front), thispc (This PC), or the path of a folder. With Shift, a new tab always opens the folder of the tab in front. This value is a default: it applies until a person picks their own value in the app, and people can always change it.</string>

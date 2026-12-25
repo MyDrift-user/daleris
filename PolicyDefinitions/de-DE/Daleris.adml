@@ -112,9 +112,10 @@
       <string id="Accent4">Orange</string>
       <string id="Accent5">Grün</string>
       <string id="Accent6">Rot</string>
+      <string id="FolderIcons">Symbole für bekannte Ordner</string>
       <string id="IconPack">Symbolpaket</string>
-      <string id="IconPackExplain_ExplainFixed">system (Windows-Symbole), flat (Daleris), phosphor oder der Name eines Symbolpaket-Ordners. Dieser Wert ist fest: Er gilt für alle Betroffenen und ist in der App ausgegraut. Ist er nicht konfiguriert, entscheiden die Benutzer selbst.</string>
-      <string id="IconPackExplain_ExplainRecommended">system (Windows-Symbole), flat (Daleris), phosphor oder der Name eines Symbolpaket-Ordners. Dieser Wert ist ein Standard: Er gilt, bis ein Benutzer in der App einen eigenen Wert wählt, und kann jederzeit geändert werden.</string>
+      <string id="IconPackExplain_ExplainFixed">system (Windows-Symbole), flat (Objects), sheets, phosphor oder der Name eines Symbolpaket-Ordners. Dieser Wert ist fest: Er gilt für alle Betroffenen und ist in der App ausgegraut. Ist er nicht konfiguriert, entscheiden die Benutzer selbst.</string>
+      <string id="IconPackExplain_ExplainRecommended">system (Windows-Symbole), flat (Objects), sheets, phosphor oder der Name eines Symbolpaket-Ordners. Dieser Wert ist ein Standard: Er gilt, bis ein Benutzer in der App einen eigenen Wert wählt, und kann jederzeit geändert werden.</string>
       <string id="NewTabOpens">Wo eine neue Registerkarte geöffnet wird</string>
       <string id="NewTabOpensExplain_ExplainFixed">home, same (der Ordner der vorderen Registerkarte), thispc (Dieser PC) oder der Pfad eines Ordners. Mit Umschalt öffnet eine neue Registerkarte immer den Ordner der vorderen Registerkarte. Dieser Wert ist fest: Er gilt für alle Betroffenen und ist in der App ausgegraut. Ist er nicht konfiguriert, entscheiden die Benutzer selbst.</string>
       <string id="NewTabOpensExplain_ExplainRecommended">home, same (der Ordner der vorderen Registerkarte), thispc (Dieser PC) oder der Pfad eines Ordners. Mit Umschalt öffnet eine neue Registerkarte immer den Ordner der vorderen Registerkarte. Dieser Wert ist ein Standard: Er gilt, bis ein Benutzer in der App einen eigenen Wert wählt, und kann jederzeit geändert werden.</string>

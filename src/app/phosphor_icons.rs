@@ -209,7 +209,7 @@ pub(super) fn resolve(t: &IconFor) -> Art {
     } else if let Some(provider) = t.cloud {
         Some(by_cloud(provider))
     } else if t.kind == Kind::Folder {
-        Some(by_folder_name(t.name))
+        Some(by_folder_name(if t.named_folders { t.name } else { "" }))
     } else {
         by_file_name(t.name).or_else(|| by_extension(t.ext))
     };
