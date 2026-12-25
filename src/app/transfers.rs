@@ -58,6 +58,8 @@ enum Ask {
     /// `share`: tell other people's Daleris about it in the shared folders it touches
     Start { id: u64, kind: Kind, share: bool, dest: Option<PathBuf>, sources: Vec<PathBuf> },
     Undo { id: u64 },
+    /// the password of an archive
+    Password { file: PathBuf, word: String },
     /// bring the window with the progress to the front
     Show,
 }
@@ -78,6 +80,7 @@ fn letter(k: Kind) -> &'static str {
         Kind::Move => "m",
         Kind::Delete => "d",
         Kind::Undo => "u",
+        Kind::Pack => "p",
     }
 }
 
@@ -93,6 +96,7 @@ impl Ask {
                 s
             }
             Ask::Undo { id } => format!("undo\t{id}"),
+            Ask::Password { file, word } => format!("password\t{}\t{}", esc(file), esc(Path::new(word))),
             Ask::Show => "show".into(),
         }
     }
@@ -106,6 +110,7 @@ impl Ask {
                     "c" => Kind::Copy,
                     "m" => Kind::Move,
                     "d" => Kind::Delete,
+                    "p" => Kind::Pack,
                     _ => return None,
                 },
                 share: share == "1",
@@ -113,6 +118,7 @@ impl Ask {
                 sources: sources.iter().map(|s| unesc(s)).collect(),
             }),
             ["undo", id] => Some(Ask::Undo { id: id.parse().ok()? }),
+            ["password", file, word] => Some(Ask::Password { file: unesc(file), word: unesc(word).to_string_lossy().into_owned() }),
             ["show"] => Some(Ask::Show),
             _ => None,
         }
@@ -249,6 +255,11 @@ impl Transfers {
         self.say(&Ask::Start { id, kind, share, dest: dest.clone(), sources: sources.clone() }, tx, ctx)?;
         self.jobs.push(Moving::new(id, kind, sources, dest));
         Ok(id)
+    }
+
+    /// Tells the other process the password of an archive it's about to read.
+    pub fn password(&mut self, file: &Path, word: &str, tx: &Sender<Msg>, ctx: &egui::Context) {
+        let _ = self.say(&Ask::Password { file: file.to_path_buf(), word: word.to_string() }, tx, ctx);
     }
 
     /// Takes back what a job did. The other process knows what that was, so there's nothing to take back without it.
@@ -453,6 +464,7 @@ pub fn serve() -> eframe::Result<()> {
                         work(|w| w.jobs.iter_mut().filter(|e| e.id == Some(id)).for_each(|e| e.kept = false));
                     }
                 }
+                Some(Ask::Password { file, word }) => crate::archive::set_password(&file, &word),
                 Some(Ask::Show) => work(|w| {
                     (w.show, w.away) = (true, false);
                     if let Some(ctx) = &w.ctx {
@@ -683,6 +695,8 @@ fn job_title(j: &Job) -> String {
         (Kind::Copy, more) => trf!("Copying {count} items to {folder}", count = more.len(), folder = to),
         (Kind::Move, [one]) => trf!("Moving \"{name}\" to {folder}", name = file_name(one), folder = to),
         (Kind::Move, more) => trf!("Moving {count} items to {folder}", count = more.len(), folder = to),
+        (Kind::Pack, [one]) => trf!("Compressing \"{name}\" to {folder}", name = file_name(one), folder = to),
+        (Kind::Pack, more) => trf!("Compressing {count} items to {folder}", count = more.len(), folder = to),
         (Kind::Delete, [one]) => trf!("Deleting \"{name}\"", name = file_name(one)),
         (Kind::Delete, more) => trf!("Deleting {count} items", count = more.len()),
         (Kind::Undo, [one]) => trf!("Undoing \"{name}\"", name = file_name(one)),
@@ -753,6 +767,7 @@ fn card(ui: &mut Ui, j: &Job) {
         ui.add_space(6.0);
         let answer = match &q {
             Question::Conflict { dst, from, there, can_replace } => conflict(ui, j, p.files_total > 1, dst, from, there, *can_replace),
+            Question::Password { file, wrong } => password(ui, j, file, *wrong),
             Question::Errors { count, shown, needs_admin } => errors(ui, j.kind, *count, shown, *needs_admin),
         };
         if let Some(a) = answer {
@@ -864,6 +879,28 @@ fn conflict(ui: &mut Ui, j: &Job, many: bool, dst: &Path, from: &Side, there: &S
         }
     });
     answer.map(|c| Answer::Conflict(c, all))
+}
+
+/// An archive that's locked.
+fn password(ui: &mut Ui, j: &Job, file: &Path, wrong: bool) -> Option<Answer> {
+    let id = egui::Id::unique(("op_password", std::ptr::from_ref(j) as usize));
+    let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+    ui.add(egui::Label::new(egui::RichText::new(trf!("Password for {name}", name = file_name(file))).strong()).truncate()).on_hover_text(file.display().to_string());
+    ui.add_space(6.0);
+    archives::password_field(ui, &mut text, wrong, ui.available_width());
+    ui.add_space(8.0);
+    let enter = !text.is_empty() && ui.input(|i| i.key_pressed(Key::Enter));
+    let mut answer = None;
+    ui.horizontal(|ui| {
+        if button(ui, None, tr("Continue"), !text.is_empty()).clicked() || enter {
+            answer = Some(Answer::Password(text.clone()));
+        }
+        if button(ui, None, tr("Stop"), true).clicked() {
+            answer = Some(Answer::Cancel);
+        }
+    });
+    ui.data_mut(|d| if answer.is_some() { d.remove::<String>(id); } else { d.insert_temp(id, text); });
+    answer
 }
 
 fn tick_box(ui: &mut Ui, check: egui::Checkbox) -> egui::Response {

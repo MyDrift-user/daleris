@@ -13,6 +13,15 @@ members = [".", "crates/integration", "crates/open", "crates/dialogs", "crates/s
 update-test = []
 
 [dependencies]
+# archives, opened like folders and packed: each format by the library that's best kept for it, all of them Rust but zstd
+bzip2 = "0.6"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz", "optimization"] }
+rarchive = "=0.1.2"
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["aes256", "bzip2", "deflate", "ppmd"] }
+tar = { version = "0.4", default-features = false }
+zip = { version = "9.10", default-features = false, features = ["aes-crypto", "bzip2", "deflate-flate2-zlib-rs", "deflate64", "lzma", "xz", "zstd"] }
+zstd = { version = "0.14", default-features = false }
 ed25519-dalek = { version = "3", default-features = false }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "clipboard"] }
 egui-phosphor = { version = "0.14", default-features = false, features = ["regular", "fill"] }
@@ -23,6 +32,10 @@ resvg = { version = "0.49", default-features = false }
 sha2 = "0.11"
 daleris-integration = { path = "crates/integration" }
 
+
+[dev-dependencies]
+# the tests make their own 7z files
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["aes256", "compress"] }
 
 [target.'cfg(windows)'.dependencies]
 # the window's own handle, for asking Windows for Mica behind it

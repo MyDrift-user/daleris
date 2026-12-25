@@ -22,6 +22,8 @@ use windows::core::PCWSTR;
 use crate::fsx;
 use crate::i18n::tr;
 
+mod archives;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Copy,
@@ -29,6 +31,8 @@ pub enum Kind {
     Delete,
     /// takes back what a copy or move did
     Undo,
+    /// packs the items into the ZIP `dest`
+    Pack,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -77,6 +81,8 @@ pub enum Question {
     /// What failed, and why, all together: `count` of them, the first few in `shown`. `needs_admin` when the system
     /// could do some with administrator rights.
     Errors { count: usize, shown: Vec<(PathBuf, String)>, needs_admin: bool },
+    /// an archive is locked; `wrong` when the password there was isn't it
+    Password { file: PathBuf, wrong: bool },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -88,7 +94,7 @@ pub enum Choice {
     KeepBoth,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Answer {
     /// what to do with this name, and whether to do the same for every other one
     Conflict(Choice, bool),
@@ -96,6 +102,7 @@ pub enum Answer {
     Skip,
     /// let the system do those that need administrator rights, which can ask for them
     HandOff,
+    Password(String),
     Cancel,
 }
 
@@ -352,6 +359,12 @@ impl Job {
         if let Some((kind, made)) = &self.back {
             return self.take_back(*kind, made);
         }
+        if self.kind == Kind::Pack {
+            return self.pack();
+        }
+        if self.kind == Kind::Copy && self.sources.first().is_some_and(|s| crate::archive::is_inside(s)) {
+            return self.unpack(ask);
+        }
         let (tx, rx) = channel();
         let (workers, big) = self.lanes();
         let crew = Crew { job: self, pool: Pool::new(big), tx };
@@ -431,6 +444,15 @@ impl Job {
 
     fn take_back_one(&self, kind: Kind, m: &Made) -> Result<(), String> {
         let (src, dst) = (m.src(), m.dst());
+        if matches!(m.how, How::Unpacked | How::Packed) {
+            return match std::fs::symlink_metadata(&dst) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(reason(&dst, &e)),
+                Ok(md) if m.how == How::Packed && md.len() != m.len => Err(tr("It has been changed since, so it stays").into()),
+                Ok(md) if m.how == How::Unpacked && !archives::is_as_unpacked(&src, &md, m.len) => Err(tr("It has been changed since, so it stays").into()),
+                Ok(_) => remove_one(&dst).map_err(|e| reason(&dst, &e)),
+            };
+        }
         if kind == Kind::Copy {
             let look = |p: &Path| std::fs::symlink_metadata(p);
             let copy = match look(&dst) {
@@ -527,9 +549,38 @@ impl Job {
         crew.add(tasks);
     }
 
+    /// What to do about a name that's taken: `Then::Replace`, `Then::Number`, or None to leave it alone. None at all when
+    /// the person stopped the job. `rule` is what they said to do with every one.
+    fn settle(&self, rule: &mut Option<Choice>, dst: &Path, by: &Taken, ask: &dyn Fn(Question) -> Answer) -> Option<Option<Then>> {
+        let choice = match *rule {
+            Some(c) => c,
+            None => match ask(Question::Conflict { dst: dst.to_path_buf(), from: by.from.clone(), there: by.there.clone(), can_replace: by.can_replace() }) {
+                Answer::Conflict(c, all) => {
+                    if all {
+                        *rule = Some(c);
+                    }
+                    c
+                }
+                Answer::Cancel => {
+                    self.cancel();
+                    return None;
+                }
+                _ => Choice::Skip,
+            },
+        };
+        // two seconds, as FAT drives keep no better time
+        let newer = by.from.modified.zip(by.there.modified).is_some_and(|(a, b)| a > b + 20_000_000);
+        Some(match choice {
+            Choice::Replace if by.can_replace() => Some(Then::Replace),
+            Choice::ReplaceOlder if by.can_replace() && newer => Some(Then::Replace),
+            Choice::Replace | Choice::KeepBoth => Some(Then::Number),
+            Choice::Skip | Choice::ReplaceOlder => None,
+        })
+    }
+
     /// The job's own thread: asks about what the workers put aside, and says when everything is over with.
     fn lead(&self, crew: &Crew, rx: &Receiver<Told>, ask: &dyn Fn(Question) -> Answer) {
-        let mut rule = None;
+        let mut rule: Option<Choice> = None;
         let mut taken: VecDeque<(Task, Taken)> = VecDeque::new();
         let mut failed: Vec<(Task, std::io::Error)> = Vec::new();
         let mut stuck = false;
@@ -601,34 +652,14 @@ impl Job {
                 continue;
             }
             if let Some((mut t, by)) = taken.pop_front() {
-                let choice = match rule {
-                    Some(c) => c,
-                    None => match ask(Question::Conflict { dst: t.dst(), from: by.from.clone(), there: by.there.clone(), can_replace: by.can_replace() }) {
-                        Answer::Conflict(c, all) => {
-                            if all {
-                                rule = Some(c);
-                            }
-                            c
-                        }
-                        Answer::Cancel => {
-                            self.cancel();
-                            return;
-                        }
-                        _ => Choice::Skip,
-                    },
+                let dst = t.dst();
+                let Some(settled) = self.settle(&mut rule, &dst, &by, ask) else { return };
+                let Some(then) = settled else {
+                    self.outcome.lock().unwrap().skipped += 1;
+                    crew.leave(&t);
+                    continue;
                 };
-                // two seconds, as FAT drives keep no better time
-                let newer = by.from.modified.zip(by.there.modified).is_some_and(|(a, b)| a > b + 20_000_000);
-                t.then = match choice {
-                    Choice::Replace if by.can_replace() => Then::Replace,
-                    Choice::ReplaceOlder if by.can_replace() && newer => Then::Replace,
-                    Choice::Replace | Choice::KeepBoth => Then::Number,
-                    Choice::Skip | Choice::ReplaceOlder => {
-                        self.outcome.lock().unwrap().skipped += 1;
-                        crew.leave(&t);
-                        continue;
-                    }
-                };
+                t.then = then;
                 crew.add_again(vec![t]);
                 continue;
             }
@@ -741,6 +772,10 @@ struct Made {
 enum How {
     Copied,
     Renamed,
+    /// taken out of an archive
+    Unpacked,
+    /// a ZIP this job made
+    Packed,
     /// a folder this job made
     Folder,
     /// a folder that was there already and had things put into it
@@ -1547,7 +1582,7 @@ mod tests {
         job.run(&|q| {
             let mut a = asked.borrow_mut();
             a.push(q);
-            answers.get(a.len() - 1).copied().unwrap_or(Answer::Cancel)
+            answers.get(a.len() - 1).cloned().unwrap_or(Answer::Cancel)
         });
         (job.progress(), asked.into_inner())
     }

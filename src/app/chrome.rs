@@ -468,6 +468,11 @@ impl App {
             return;
         }
         let p = if text.len() == 2 && text.ends_with(':') { PathBuf::from(format!("{text}\\")) } else { PathBuf::from(text) };
+        // on into an archive, or something in one
+        if let Some((_, inside)) = crate::archive::of(&p).filter(|(_, i)| !i.is_empty() || self.settings.open_archives) {
+            self.acts.push(if inside.is_empty() || fsx::stat(&p).is_none_or(|e| e.is_dir) { Act::Navigate(Loc::Dir(p)) } else { Act::Open(p) });
+            return;
+        }
         // no answer yet may be a server that's down: going there says what's wrong, without stopping here to find out
         let kind = if fsx::is_server_root(&p).is_some() { target::PathKind::Dir } else { target::kind_within(&p, Duration::from_millis(200)) };
         match kind {
@@ -778,8 +783,11 @@ impl App {
 
     /// One item of the ribbon bar (see `RIBBON_ITEMS`).
     fn ribbon_item(&mut self, ui: &mut Ui, t: &mut Tab, id: &str) {
-        let in_dir = t.dir().is_some() && !t.searching();
+        // what's in an archive can be opened and copied out, not changed
+        let sealed = archives::in_archive(t);
+        let in_dir = t.dir().is_some() && !t.searching() && !sealed;
         let has_sel = !t.sel.is_empty();
+        let can_change = has_sel && !sealed;
         let colour = if self.settings.ribbon_colours { command_colour(id) } else { None };
         let command = |ui: &mut Ui, glyph: &'static str, tip: &str, enabled: bool| icon_button_in(ui, glyph, vec2(32.0, 30.0), tip, enabled, colour);
         match id {
@@ -818,7 +826,7 @@ impl App {
                 });
             }
             "cut" => {
-                if command(ui, I_CUT, tr("Cut (Ctrl+X)"), has_sel).clicked() {
+                if command(ui, I_CUT, tr("Cut (Ctrl+X)"), can_change).clicked() {
                     self.acts.push(Act::Cut);
                 }
             }
@@ -833,12 +841,12 @@ impl App {
                 }
             }
             "rename" => {
-                if command(ui, I_RENAME, tr("Rename (F2)"), has_sel).clicked() {
+                if command(ui, I_RENAME, tr("Rename (F2)"), can_change).clicked() {
                     self.acts.push(Act::StartRename);
                 }
             }
             "delete" => {
-                if command(ui, I_DELETE, tr("Delete (Del). Shift+Del deletes permanently"), has_sel).clicked() {
+                if command(ui, I_DELETE, tr("Delete (Del). Shift+Del deletes permanently"), can_change).clicked() {
                     self.acts.push(Act::Delete(ui.input(|i| i.modifiers.shift)));
                 }
             }

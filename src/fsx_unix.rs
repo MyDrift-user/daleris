@@ -103,6 +103,10 @@ pub fn check_folder(path: &Path) -> Result<(), FolderError> {
 }
 
 pub fn list_dir(path: &Path, cancel: &AtomicBool, mut emit: impl FnMut(Vec<Entry>)) -> Result<(), FolderError> {
+    if let Some((file, inside)) = crate::archive::of(path) {
+        emit(crate::archive::list(&file, &inside)?);
+        return Ok(());
+    }
     let rd = std::fs::read_dir(path).map_err(|e| classify(&e))?;
     let mut batch = Vec::with_capacity(256);
     let mut first = true;
@@ -125,6 +129,9 @@ pub fn list_dir(path: &Path, cancel: &AtomicBool, mut emit: impl FnMut(Vec<Entry
 
 /// Fast directory scan for the search crawler and size counter (does not follow links).
 pub fn for_each_raw(path: &Path, mut f: impl FnMut(RawEntry)) -> bool {
+    if let Some((file, inside)) = crate::archive::of(path) {
+        return crate::archive::each(&file, &inside, f);
+    }
     let Ok(rd) = std::fs::read_dir(path) else { return false };
     let dev = std::fs::metadata(path).map(|m| m.dev()).ok();
     for de in rd.flatten() {
@@ -151,6 +158,9 @@ pub fn for_each_raw(path: &Path, mut f: impl FnMut(RawEntry)) -> bool {
 }
 
 pub fn stat(path: &Path) -> Option<Entry> {
+    if let Some((file, inside)) = crate::archive::of(path).filter(|(_, i)| !i.is_empty()) {
+        return crate::archive::stat(&file, &inside);
+    }
     let lmd = std::fs::symlink_metadata(path).ok()?;
     let parent = path.parent().unwrap_or(Path::new("/"));
     let mut e = entry_of(parent, path.file_name().unwrap_or(path.as_os_str()), lmd);

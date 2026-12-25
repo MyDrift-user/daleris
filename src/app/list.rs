@@ -307,8 +307,10 @@ impl App {
                 },
                 tr("Unlock it with its password or recovery key, and it opens here.").to_string(),
             ),
+            FailKind::Password => (trf!("{name} is locked", name = ops::file_name(&p)), tr("Even the names of what's in it need its password.").to_string()),
             FailKind::Cancelled if network => (tr("Stopped connecting").to_string(), trf!("You stopped waiting for {place}.", place = place)),
             FailKind::Cancelled => (tr("Stopped opening this folder").to_string(), String::new()),
+            FailKind::Other if crate::archive::of(&p).is_some() => (tr("This archive can't be opened").to_string(), String::new()),
             FailKind::Other => (tr("This folder can't be opened").to_string(), String::new()),
         };
         let sign_in_trouble = matches!(e.kind, FailKind::SignIn | FailKind::PasswordExpired | FailKind::AccountLocked | FailKind::OtherUser);
@@ -332,6 +334,9 @@ impl App {
                 let reconnecting = t.reconnecting;
                 // each says what it does, as "reconnect" and "retry" alone don't
                 let mut buttons: Vec<(&str, Act, bool, String)> = Vec::new();
+                if e.kind == FailKind::Password {
+                    buttons.push((tr("Enter password"), Act::Unseal, true, String::new()));
+                }
                 if e.kind == FailKind::Locked {
                     let root = p.ancestors().last().unwrap_or(&p).to_path_buf();
                     buttons.push((tr("Unlock"), Act::Unlock(root), true, tr("Asks for the drive's BitLocker password or recovery key, as File Explorer does").into()));
@@ -947,6 +952,9 @@ impl App {
             Ok((op, _)) => op,
             Err(e) => return Some(Err(e)),
         };
+        if crate::archive::of(dest).is_some() {
+            return Some(Err(NoDrop::Cant(fsx::NoWrite::ReadOnly)));
+        }
         // what's known about its drive already, without asking a drive that may not answer
         if let Some(d) = self.drives.iter().find(|d| fsx::is_under(dest, &d.root)) {
             if self.drive_offline(d) {
@@ -1090,8 +1098,10 @@ impl App {
             if wanted.load(Ordering::Relaxed) != generation {
                 return;
             }
-            let content = load_preview(&p, &e);
-            let _ = tx.send(Msg::Preview { generation, content });
+            // out of an archive, unless that takes long or the password, which only opening it asks for
+            let copy = if !e.is_dir && crate::archive::is_inside(&p) { if e.size > 64 << 20 { None } else { crate::archive::to_temp(&p).ok() } } else { Some(p) };
+            let content = copy.as_ref().map_or(PvContent::Binary, |p| load_preview(p, &e));
+            let _ = tx.send(Msg::Preview { generation, content, copy });
             ctx.request_repaint();
         });
     }
@@ -1106,6 +1116,7 @@ impl App {
             let listed = |p: &PathBuf| p.file_name().and_then(|n| t.entries.iter().find(|e| *e.name == n.to_string_lossy())).cloned();
             self.preview.entry = target.as_ref().and_then(listed).filter(|_| !t.searching());
             self.preview.content = PvContent::Nothing;
+            self.preview.copy = None;
             self.preview_wanted.store(self.preview.generation, Ordering::Relaxed);
             if self.preview.entry.is_some() {
                 self.read_preview();
@@ -1132,7 +1143,8 @@ impl App {
                     let side = w.min(320.0);
                     let r = Rect::from_min_size(ui.cursor().min + vec2((w - side) / 2.0, 0.0), vec2(side, side * 0.78));
                     ui.painter().rect_filled(r, CornerRadius::same(8), pal().code_bg);
-                    self.draw_thumb(ui, r.shrink(12.0), &path, e.ext(), e.is_dir, e.attrs, e.mtime);
+                    let shown = self.preview.copy.clone().unwrap_or_else(|| path.clone());
+                    self.draw_thumb(ui, r.shrink(12.0), &shown, e.ext(), e.is_dir, e.attrs, e.mtime);
                     ui.add_space(side * 0.78 + 12.0);
                 }
                 ui.add(egui::Label::new(egui::RichText::new(&*e.name).size(16.0).strong()).wrap());
@@ -1166,8 +1178,8 @@ impl App {
                 } else if !e.is_dir {
                     rows.push((tr("Size"), trn!(e.size, "{size}  ({n} byte)", "{size}  ({n} bytes)", size = fmt_size(e.size))));
                 }
-                rows.push((tr("Modified"), fmt_filetime(e.mtime)));
-                rows.push((tr("Created"), fmt_filetime(e.ctime)));
+                // an archive doesn't say when something was made, nor always when it was changed
+                rows.extend([(tr("Modified"), e.mtime), (tr("Created"), e.ctime)].into_iter().filter(|(_, t)| *t > 0).map(|(l, t)| (l, fmt_filetime(t))));
                 let attrs: Vec<&str> = [(fsx::A_READONLY, tx("Read-only")), (fsx::A_HIDDEN, tx("Hidden")), (fsx::A_SYSTEM, tx("System")), (fsx::A_COMPRESSED, tx("Compressed")), (fsx::A_ENCRYPTED, tx("Encrypted")), (fsx::A_REPARSE, tx("Link"))]
                     .iter()
                     .filter(|(b, _)| e.attrs & b != 0)

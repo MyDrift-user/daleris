@@ -53,6 +53,10 @@ pub fn is_server_root(p: &Path) -> Option<String> {
 
 /// Stream a directory's entries in batches so the first rows paint immediately.
 pub fn list_dir(path: &Path, cancel: &AtomicBool, mut emit: impl FnMut(Vec<Entry>)) -> Result<(), FolderError> {
+    if let Some((file, inside)) = crate::archive::of(path) {
+        emit(crate::archive::list(&file, &inside)?);
+        return Ok(());
+    }
     // a phone or camera: only the shell can read it
     if is_shell(path) {
         return crate::shellns::list(path, cancel, emit);
@@ -248,6 +252,9 @@ fn name_of(buf: &[u16]) -> (String, Option<Box<std::ffi::OsStr>>) {
 
 /// Fast directory scan for the search crawler and size counter.
 pub fn for_each_raw(path: &Path, mut f: impl FnMut(RawEntry)) -> bool {
+    if let Some((file, inside)) = crate::archive::of(path) {
+        return crate::archive::each(&file, &inside, f);
+    }
     // a device is never crawled: it sends its lists too slowly, and search and folder sizes skip it
     if is_shell(path) {
         return false;
@@ -295,6 +302,9 @@ pub fn for_each_raw(path: &Path, mut f: impl FnMut(RawEntry)) -> bool {
 }
 
 pub fn stat(path: &Path) -> Option<Entry> {
+    if let Some((file, inside)) = crate::archive::of(path).filter(|(_, i)| !i.is_empty()) {
+        return crate::archive::stat(&file, &inside);
+    }
     if is_shell(path) {
         return crate::shellns::stat(path);
     }

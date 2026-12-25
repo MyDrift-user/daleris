@@ -4,6 +4,7 @@
 #[macro_use]
 mod i18n;
 mod app;
+mod archive;
 mod bg;
 mod dirsize;
 mod eject;

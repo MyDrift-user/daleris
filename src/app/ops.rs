@@ -48,13 +48,18 @@ impl App {
                 Kind::Copy => ShellOp::Copy,
                 Kind::Move => ShellOp::Move,
                 Kind::Delete => ShellOp::Delete,
-                Kind::Undo => return None,
+                Kind::Undo | Kind::Pack => return None,
             };
             let tx = self.tx.clone();
             crate::shellns::file_op(op, files, dest, move |r| {
                 let _ = tx.send(Msg::OpDone(r));
             });
             return None;
+        }
+        // the password people gave here already isn't asked for a second time
+        let archive = files.first().and_then(|f| crate::archive::of(f)).map(|(file, _)| file);
+        if let Some((file, word)) = archive.and_then(|f| Some((f.clone(), crate::archive::password(&f)?))) {
+            self.transfers.password(&file, &word, &self.tx, &self.ctx);
         }
         match self.transfers.start(kind, files, dest, self.settings.share_marks, &self.tx, &self.ctx) {
             Ok(id) => Some(id),
@@ -68,7 +73,7 @@ impl App {
 
     /// True while a check is up, so the list's shortcuts stay out of its way.
     pub(super) fn op_dialog_open(&self) -> bool {
-        self.confirm_delete.is_some() || self.rename_many.is_some()
+        self.confirm_delete.is_some() || self.rename_many.is_some() || self.password_asked.is_some()
     }
 
     pub(super) fn transfer_news(&mut self, news: Option<TransferNews>) {
@@ -102,6 +107,8 @@ impl App {
             (Kind::Copy, _) => trn!(n, "{n} item couldn't be copied: {first}", "{n} items couldn't be copied. The first: {first}", first = first),
             (Kind::Move, _) => trn!(n, "{n} item couldn't be moved: {first}", "{n} items couldn't be moved. The first: {first}", first = first),
             (Kind::Delete, _) => trn!(n, "{n} item couldn't be deleted: {first}", "{n} items couldn't be deleted. The first: {first}", first = first),
+            (Kind::Pack, 1) => trf!("Couldn't compress {name}", name = first),
+            (Kind::Pack, _) => trn!(n, "{n} item isn't in the ZIP: {first}", "{n} items aren't in the ZIP. The first: {first}", first = first),
             (Kind::Undo, _) => return,
         };
         self.toast(text, true);
@@ -198,10 +205,10 @@ impl App {
 pub(super) fn errors(ui: &mut Ui, kind: Kind, count: usize, shown: &[(PathBuf, String)], needs_admin: bool) -> Option<Answer> {
     let mut answer = None;
     let title = match (kind, shown) {
-        (Kind::Copy, [(one, _)]) => trf!("Couldn't copy \"{name}\"", name = file_name(one)),
+        (Kind::Copy | Kind::Pack, [(one, _)]) => trf!("Couldn't copy \"{name}\"", name = file_name(one)),
         (Kind::Move, [(one, _)]) => trf!("Couldn't move \"{name}\"", name = file_name(one)),
         (Kind::Delete | Kind::Undo, [(one, _)]) => trf!("Couldn't delete \"{name}\"", name = file_name(one)),
-        (Kind::Copy, _) => trn!(count, "{n} item couldn't be copied", "{n} items couldn't be copied"),
+        (Kind::Copy | Kind::Pack, _) => trn!(count, "{n} item couldn't be copied", "{n} items couldn't be copied"),
         (Kind::Move, _) => trn!(count, "{n} item couldn't be moved", "{n} items couldn't be moved"),
         (Kind::Delete | Kind::Undo, _) => trn!(count, "{n} item couldn't be deleted", "{n} items couldn't be deleted"),
     };
@@ -608,7 +615,7 @@ pub(super) fn note_job(job: &Job) {
     let file = marks::file_name(JOBS.fetch_add(1, Ordering::Relaxed));
     let who = marks::who();
     let kind = match job.kind {
-        Kind::Copy => 'c',
+        Kind::Copy | Kind::Pack => 'c',
         Kind::Move => 'm',
         Kind::Delete => 'd',
         Kind::Undo => return,
