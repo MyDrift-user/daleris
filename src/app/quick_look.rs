@@ -1,0 +1,278 @@
+//! Space shows the selected item large, over the window: a picture, a text, what's in a folder or an archive, or the
+//! system's own picture of a film or document. The arrow keys go on through the list underneath, Space or Esc closes it.
+
+use super::*;
+
+pub(super) struct QuickLook {
+    path: PathBuf,
+    name: String,
+    /// "PDF File, 2 MB, 2026-12-25 20:41"
+    about: String,
+    is_dir: bool,
+    ext: String,
+    attrs: u32,
+    generation: u64,
+    content: Look,
+}
+
+/// What there is to show. The one before stays until the next is there, so going through pictures doesn't flicker.
+pub(super) enum Look {
+    Nothing,
+    Picture(TextureHandle),
+    Text { lines: Vec<String>, more: bool },
+    /// in a folder or an archive: names, whether each is a folder, and sizes
+    List { items: Vec<(String, bool, u64)>, more: usize },
+    /// only its icon, and why if that's worth saying
+    Icon(Option<String>),
+}
+
+/// The same before it's in the graphics card's memory, made away from the window.
+enum Read {
+    Picture(egui::ColorImage),
+    Text { lines: Vec<String>, more: bool },
+    List { items: Vec<(String, bool, u64)>, more: usize },
+    Icon(Option<String>),
+}
+
+const MOST_TEXT: u64 = 2 << 20;
+const MOST_ITEMS: usize = 2000;
+
+/// Reads what's shown of an item, at most `side` pixels a side for a picture.
+fn read(p: &Path, e: &Entry, side: u32) -> Read {
+    if e.attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) != 0 {
+        return Read::Icon(Some(tr("Only online. Opening it downloads it").into()));
+    }
+    let in_archive = crate::archive::is_inside(p);
+    if e.is_dir || (crate::archive::is_name(&e.name) && !in_archive) {
+        let mut all: Vec<Entry> = Vec::new();
+        if let Err(why) = fsx::list_dir(p, &AtomicBool::new(false), |b| all.extend(b)) {
+            return Read::Icon(Some(why.detail));
+        }
+        all.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| natural_cmp(&a.lower, &b.lower)));
+        let more = all.len().saturating_sub(MOST_ITEMS);
+        return Read::List { items: all.into_iter().take(MOST_ITEMS).map(|e| (e.name.to_string(), e.is_dir, e.size)).collect(), more };
+    }
+    let copy = match in_archive {
+        true if e.size > 256 << 20 => return Read::Icon(Some(tr("Too large to show out of an archive").into())),
+        true => match crate::archive::to_temp(p) {
+            Ok(c) => Some(c),
+            Err(why) => return Read::Icon(Some(why.say())),
+        },
+        false => None,
+    };
+    let p = copy.as_deref().unwrap_or(p);
+    if is_text_ext(e.ext()) || (e.ext().is_empty() && e.size < MOST_TEXT) {
+        if let Some((lines, more)) = text(p) {
+            return Read::Text { lines, more };
+        }
+    }
+    match shell::picture(p, side) {
+        Some(i) if i.w > 0 && i.h > 0 => {
+            let size = [i.w, i.h];
+            Read::Picture(if i.premultiplied { egui::ColorImage::from_rgba_premultiplied(size, &i.rgba) } else { egui::ColorImage::from_rgba_unmultiplied(size, &i.rgba) })
+        }
+        _ => Read::Icon(None),
+    }
+}
+
+/// The lines of a text file, and whether there's more of it. None when it isn't text.
+fn text(p: &Path) -> Option<(Vec<String>, bool)> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    std::fs::File::open(p).ok()?.take(MOST_TEXT + 1).read_to_end(&mut buf).ok()?;
+    let more = buf.len() as u64 > MOST_TEXT;
+    buf.truncate(MOST_TEXT as usize);
+    let text = match buf.as_slice() {
+        [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()),
+        [0xFE, 0xFF, rest @ ..] => String::from_utf16_lossy(&rest.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect::<Vec<_>>()),
+        b if b.iter().take(8192).any(|&c| c == 0) => return None,
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        b => String::from_utf8_lossy(b).into_owned(),
+    };
+    // a line without an end, as in packed web files, would take the window long to lay out
+    let short = |l: &str| l.char_indices().nth(4000).map_or(l, |(i, _)| &l[..i]).replace('\t', "    ");
+    Some((text.lines().map(short).collect(), more))
+}
+
+impl App {
+    /// Space: shows what's selected, or puts it away again.
+    pub(super) fn toggle_quick_look(&mut self, t: &Tab) {
+        if self.quick_look.take().is_none() {
+            self.follow_quick_look(t, true);
+        }
+    }
+
+    /// Shows the item the cursor is on now, when that's another one.
+    fn follow_quick_look(&mut self, t: &Tab, open: bool) {
+        let row = t.cursor.and_then(|c| self.rows(t, c..c + 1).pop()).filter(|r| t.sel.contains(&r.key));
+        let Some(row) = row else {
+            self.quick_look = None;
+            return;
+        };
+        if self.quick_look.as_ref().map_or(!open, |q| q.path == row.path) {
+            return;
+        }
+        let mut about = vec![self.type_name(&row.ext, row.is_dir)];
+        if !row.is_dir {
+            about.push(fmt_size(row.size));
+        }
+        if row.mtime > 0 {
+            about.push(fmt_filetime(row.mtime));
+        }
+        let (generation, content) = self.quick_look.take().map_or((0, Look::Nothing), |q| (q.generation + 1, q.content));
+        self.quick_look_wanted.store(generation, Ordering::Relaxed);
+        self.quick_look = Some(QuickLook { path: row.path.clone(), name: row.name.clone(), about: about.join(", "), is_dir: row.is_dir, ext: row.ext.clone(), attrs: row.attrs, generation, content });
+        let entry = Entry { lower: fsx::lower_of(&row.name.as_str().into()), name: row.name.as_str().into(), is_dir: row.is_dir, size: row.size, mtime: row.mtime, ctime: row.ctime, atime: 0, attrs: row.attrs, raw: None };
+        let screen = self.ctx.content_rect().size() * self.ctx.pixels_per_point();
+        let side = (screen.x.max(screen.y).ceil() as u32).clamp(256, 2048);
+        let (p, wanted) = (row.path.clone(), self.quick_look_wanted.clone());
+        // passed over by the time it's its turn, as when an arrow key is held down
+        let job = move || (wanted.load(Ordering::Relaxed) == generation).then(|| read(&p, &entry, side));
+        self.away(&row.path, "quick-look", job, move |app, got| {
+            let Some(got) = got else { return };
+            let ctx = app.ctx.clone();
+            if let Some(q) = app.quick_look.as_mut().filter(|q| q.generation == generation) {
+                q.content = match got {
+                    Read::Picture(i) => Look::Picture(ctx.load_texture("quick-look", i, egui::TextureOptions::LINEAR)),
+                    Read::Text { lines, more } => Look::Text { lines, more },
+                    Read::List { items, more } => Look::List { items, more },
+                    Read::Icon(why) => Look::Icon(why),
+                };
+            }
+        });
+    }
+
+    pub(super) fn quick_look_ui(&mut self, ctx: &egui::Context, t: &Tab) {
+        if self.quick_look.is_none() {
+            return;
+        }
+        self.follow_quick_look(t, false);
+        let Some(q) = self.quick_look.take() else { return };
+        let mut keep = true;
+        let room = ctx.content_rect().size() - vec2(96.0, 72.0);
+        let size = vec2(room.x.clamp(320.0, 1500.0), room.y.clamp(240.0, 1100.0));
+        let frame = egui::Frame::window(&ctx.global_style()).fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(10).inner_margin(0);
+        let modal = egui::Modal::new(egui::Id::unique("quick_look")).frame(frame).show(ctx, |ui| {
+            ui.set_min_size(size);
+            ui.set_max_size(size);
+            let all = Rect::from_min_size(ui.min_rect().min, size);
+            let bar = Rect::from_min_size(all.min, vec2(size.x, 48.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(16.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if icon_button(ui, I_CLOSE, tr("Close (Space)"), true).clicked() {
+                    keep = false;
+                }
+                if icon_button(ui, I_FWD, tr("Open (Enter)"), true).clicked() {
+                    self.acts.push(if q.is_dir { Act::Navigate(Loc::Dir(q.path.clone())) } else { Act::Open(q.path.clone()) });
+                    keep = false;
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let about = ui.fonts_mut(|f| f.layout_no_wrap(q.about.clone(), FontId::proportional(12.5), DIM()));
+                    let name = truncated(ui, &q.name, FontId::proportional(15.0), TEXT(), ui.available_width() - about.size().x - 24.0);
+                    let y = bar.center().y;
+                    let x = ui.cursor().left();
+                    ui.painter().galley(pos2(x, y - name.size().y / 2.0), name.clone(), TEXT());
+                    ui.painter().galley(pos2(x + name.size().x + 12.0, y - about.size().y / 2.0), about, DIM());
+                });
+            });
+            ui.painter().hline(all.x_range(), bar.bottom(), Stroke::new(1.0_f32, LINE()));
+            let body = Rect::from_min_max(pos2(all.left(), bar.bottom() + 1.0), all.max);
+            let corners = CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 };
+            ui.painter().rect_filled(body.shrink2(vec2(1.0, 0.0)), corners, BG());
+            ui.scope_builder(egui::UiBuilder::new().max_rect(body.shrink(12.0)), |ui| self.quick_look_body(ui, &q));
+        });
+        if keep && !modal.backdrop_response.clicked() {
+            self.quick_look = Some(q);
+        }
+    }
+
+    fn quick_look_body(&mut self, ui: &mut Ui, q: &QuickLook) {
+        let area = ui.max_rect();
+        let more_below = |ui: &mut Ui, text: String| {
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(text).color(DIM()));
+        };
+        match &q.content {
+            Look::Nothing => {}
+            Look::Picture(tex) => {
+                let size = tex.size_vec2() / ui.ctx().pixels_per_point();
+                let r = fit_rect(area, size);
+                ui.painter().image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            Look::Text { lines, more } => {
+                let row = ui.text_style_height(&egui::TextStyle::Monospace) + 2.0;
+                ui.spacing_mut().item_spacing.y = 0.0;
+                egui::ScrollArea::both().id_salt(("ql-text", q.generation)).auto_shrink(false).show_rows(ui, row, lines.len() + usize::from(*more), |ui, rows| {
+                    for i in rows {
+                        match lines.get(i) {
+                            Some(l) => {
+                                let line = |ui: &mut Ui| ui.add(egui::Label::new(egui::RichText::new(l).monospace().size(13.0).color(TEXT())).extend());
+                                ui.allocate_ui_with_layout(vec2(ui.available_width(), row), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.set_height(row);
+                                    line(ui);
+                                });
+                            }
+                            None => {
+                                ui.label(egui::RichText::new(tr("Only the beginning is shown")).color(DIM()));
+                            }
+                        }
+                    }
+                });
+            }
+            Look::List { items, more } => {
+                if items.is_empty() {
+                    ui.painter().text(area.center(), Align2::CENTER_CENTER, tr("This folder is empty."), FontId::proportional(14.0), DIM());
+                    return;
+                }
+                ui.spacing_mut().item_spacing.y = 0.0;
+                egui::ScrollArea::vertical().id_salt(("ql-list", q.generation)).auto_shrink(false).show_rows(ui, 28.0, items.len() + usize::from(*more > 0), |ui, rows| {
+                    for i in rows {
+                        let Some((name, is_dir, size)) = items.get(i) else {
+                            more_below(ui, trn!(*more, "and {n} more", "and {n} more"));
+                            continue;
+                        };
+                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+                        let icon = Rect::from_center_size(r.left_center() + vec2(14.0, 0.0), vec2(18.0, 18.0));
+                        self.draw_icon(ui, icon, &q.path.join(name), &ext_of(name, *is_dir), *is_dir, 0);
+                        let g = truncated(ui, name, FontId::proportional(13.5), TEXT(), r.width() - 130.0);
+                        ui.painter().galley(pos2(r.left() + 32.0, r.center().y - g.size().y / 2.0), g, TEXT());
+                        if !is_dir {
+                            ui.painter().text(r.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, fmt_size(*size), FontId::proportional(12.5), DIM());
+                        }
+                    }
+                });
+            }
+            Look::Icon(why) => {
+                let side = area.height().min(area.width()).min(220.0);
+                let r = Rect::from_center_size(area.center() - vec2(0.0, if why.is_some() { 20.0 } else { 0.0 }), vec2(side, side));
+                self.draw_icon(ui, r, &q.path, &q.ext, q.is_dir, q.attrs);
+                if let Some(w) = why {
+                    ui.painter().text(pos2(area.center().x, r.bottom() + 24.0), Align2::CENTER_CENTER, w, FontId::proportional(13.5), DIM());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_text_in_what_editors_write() {
+        let p = std::env::temp_dir().join(format!("daleris-look-{}", std::process::id()));
+        let utf16 = |s: &str, le: bool| s.encode_utf16().flat_map(|c| if le { c.to_le_bytes() } else { c.to_be_bytes() }).collect::<Vec<u8>>();
+        let want = (vec!["ä".to_string(), "    b".to_string()], false);
+        for bytes in ["ä\r\n\tb".as_bytes().to_vec(), [b"\xEF\xBB\xBF", "ä\n\tb".as_bytes()].concat(), [b"\xFF\xFE".to_vec(), utf16("ä\r\n\tb", true)].concat(), [b"\xFE\xFF".to_vec(), utf16("ä\n\tb", false)].concat()] {
+            std::fs::write(&p, bytes).unwrap();
+            assert_eq!(text(&p), Some(want.clone()));
+        }
+        std::fs::write(&p, b"MZ\0\0").unwrap();
+        assert_eq!(text(&p), None);
+        std::fs::write(&p, "ü".repeat(9000)).unwrap();
+        assert_eq!(text(&p).unwrap().0[0].chars().count(), 4000);
+        std::fs::write(&p, "x\n".repeat(MOST_TEXT as usize)).unwrap();
+        assert!(text(&p).is_some_and(|(l, more)| more && l.len() == MOST_TEXT as usize / 2));
+        let _ = std::fs::remove_file(p);
+    }
+}

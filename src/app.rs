@@ -32,6 +32,7 @@ mod picker;
 mod openers;
 mod ops;
 mod props;
+mod quick_look;
 mod rename_many;
 mod settings_page;
 mod sidebar;
@@ -1756,6 +1757,9 @@ pub struct App {
     confirm_delete: Option<ops::Erase>,
     rename_many: Option<rename_many::RenameMany>,
     password_asked: Option<archives::PasswordAsked>,
+    quick_look: Option<quick_look::QuickLook>,
+    /// which one is still wanted, for those that wait to be read
+    quick_look_wanted: Arc<std::sync::atomic::AtomicU64>,
     /// deletes on a share whose server keeps the files, by their job's number
     kept_by_server: Vec<(u64, crate::recycle::Server, Vec<PathBuf>)>,
     /// the pictures other people's notes carry, by who
@@ -1953,6 +1957,8 @@ impl App {
             confirm_delete: None,
             rename_many: None,
             password_asked: None,
+            quick_look: None,
+            quick_look_wanted: Arc::default(),
             kept_by_server: Vec::new(),
             faces: HashMap::new(),
             hwnd: 0,
@@ -3558,6 +3564,7 @@ impl App {
         if self.picker.is_none() {
             self.resize_grips(ctx);
         }
+        self.quick_look_ui(ctx, &t);
         self.popup_ui(ctx);
         self.connect_dialog(ctx);
         self.props_window(ctx, &t);
@@ -4031,6 +4038,10 @@ impl App {
                     if at.elapsed() > Duration::from_millis(900) {
                         buf.clear();
                     }
+                    // no name starts with one: by itself it's the key for the preview
+                    if buf.is_empty() && s == " " {
+                        continue;
+                    }
                     buf.push_str(&s.to_lowercase());
                     *at = Instant::now();
                     let prefix = buf.clone();
@@ -4090,12 +4101,14 @@ impl App {
                         Key::PageUp if n > 0 => moved = Some(cur.map(|c| c.saturating_sub(page)).unwrap_or(0)),
                         Key::Home if n > 0 => moved = Some(0),
                         Key::End if n > 0 => moved = Some(n - 1),
+                        Key::Space if !m.any() && (t.typeahead.0.is_empty() || t.typeahead.1.elapsed() > Duration::from_millis(900)) => self.toggle_quick_look(t),
                         Key::Enter if m.alt => {
                             if let Some(p) = self.selected_paths(t).into_iter().next().or_else(|| t.dir().map(|d| d.to_path_buf())) {
                                 self.acts.push(Act::Properties(p));
                             }
                         }
                         Key::Enter => {
+                            self.quick_look = None;
                             for (p, is_dir) in self.selected_kinds(t) {
                                 if is_dir {
                                     self.acts.push(if m.command { Act::NavigateNewTab(Loc::Dir(p)) } else { Act::Navigate(Loc::Dir(p)) });
@@ -4115,6 +4128,7 @@ impl App {
                         Key::F10 if m.shift =>self.acts.push(Act::NativeMenu(!t.sel.is_empty())),
                         Key::A if m.command => self.acts.push(Act::SelectAll),
                         Key::Z if m.command && !m.shift => self.acts.push(Act::Undo),
+                        Key::Escape if self.quick_look.is_some() => self.quick_look = None,
                         Key::Escape => {
                             if t.searching() || !t.query.is_empty() {
                                 t.query.clear();
