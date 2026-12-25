@@ -420,7 +420,7 @@ fn trash(paths: &[PathBuf]) -> Result<(), String> {
 
 /// A path as the trash's info file has it: escaped as in a URL, as the freedesktop.org spec says. Written as it is, a
 /// name with a line break in it would add lines of its own, and one with `%` in it would come back as another name.
-fn trash_path(p: &Path) -> String {
+pub fn trash_path(p: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
     p.as_os_str().as_bytes().iter().map(|&b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
@@ -556,6 +556,14 @@ pub enum MenuOutcome {
     Invoked,
     #[allow(dead_code)]
     Rename,
+    #[allow(dead_code)]
+    Cut,
+    #[allow(dead_code)]
+    Copy,
+    #[allow(dead_code)]
+    Paste,
+    #[allow(dead_code)]
+    Delete(bool),
 }
 
 pub fn native_menu(_items: &[PathBuf], _dir: &Path) -> MenuOutcome {
@@ -574,6 +582,7 @@ pub struct ShellEntry {
 }
 
 pub struct ShellMenu {
+    pub items: Vec<PathBuf>,
     pub entries: Vec<ShellEntry>,
     pub built: std::time::Instant,
 }

@@ -1351,7 +1351,13 @@ unsafe fn helper_window() -> Option<HWND> { unsafe {
 pub enum MenuOutcome {
     Nothing,
     Invoked,
+    /// what Daleris does itself, its own way, rather than Windows
     Rename,
+    Cut,
+    Copy,
+    Paste,
+    /// for good, with Shift held
+    Delete(bool),
 }
 
 /// The Windows context menu handler for some items (or a folder's background),
@@ -1452,8 +1458,13 @@ unsafe fn invoke_id(cm: &IContextMenu, id: usize, dir: &Path) -> windows::core::
     let mut verb = [0u8; 64];
     if cm.GetCommandString(id, GCS_VERBA, None, PSTR(verb.as_mut_ptr()), verb.len() as u32).is_ok() {
         let end = verb.iter().position(|&c| c == 0).unwrap_or(verb.len());
-        if verb[..end].eq_ignore_ascii_case(b"rename") {
-            return Ok(MenuOutcome::Rename);
+        match verb[..end].to_ascii_lowercase().as_slice() {
+            b"rename" => return Ok(MenuOutcome::Rename),
+            b"cut" => return Ok(MenuOutcome::Cut),
+            b"copy" => return Ok(MenuOutcome::Copy),
+            b"paste" => return Ok(MenuOutcome::Paste),
+            b"delete" => return Ok(MenuOutcome::Delete(GetKeyState(VK_SHIFT.0 as i32) < 0)),
+            _ => {}
         }
     }
     let mut pt = POINT::default();
@@ -1521,6 +1532,8 @@ pub struct ShellMenu {
     scm: ShellCm,
     menu: HMENU,
     dir: PathBuf,
+    /// what the menu is for; none for the folder itself
+    pub items: Vec<PathBuf>,
     pub entries: Vec<ShellEntry>,
     pub built: std::time::Instant,
 }
@@ -1577,7 +1590,7 @@ impl ShellMenu {
             let cm3 = scm.cm.cast::<IContextMenu3>().ok();
             let cm2 = scm.cm.cast::<IContextMenu2>().ok();
             let entries = read_menu(&scm.cm, cm3.as_ref(), cm2.as_ref(), menu, 0);
-            Some(ShellMenu { scm, menu, dir: dir.to_path_buf(), entries, built: std::time::Instant::now() })
+            Some(ShellMenu { scm, menu, dir: dir.to_path_buf(), items: items.to_vec(), entries, built: std::time::Instant::now() })
         }
     }
 

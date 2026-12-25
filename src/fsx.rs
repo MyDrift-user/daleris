@@ -941,3 +941,28 @@ pub fn seek_penalty(p: &Path) -> Option<bool> {
     KNOWN.lock().unwrap().get_or_insert_with(HashMap::new).insert(letter, answer);
     answer
 }
+
+/// The security id of whoever Daleris runs as, as text.
+pub fn user_sid() -> Option<String> {
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
+        // aligned for the structure at its start
+        let mut buf = [0u64; 32];
+        let mut len = 0u32;
+        let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr() as *mut _), size_of_val(&buf) as u32, &mut len).is_ok();
+        let _ = CloseHandle(token);
+        if !got {
+            return None;
+        }
+        let user = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut text = PWSTR::null();
+        ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
+        let s = text.to_string().ok();
+        let _ = LocalFree(Some(HLOCAL(text.0 as _)));
+        s
+    }
+}

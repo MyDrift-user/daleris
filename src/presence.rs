@@ -145,27 +145,7 @@ fn square(rgba: &[u8], w: usize, h: usize, size: usize) -> Face {
 
 #[cfg(windows)]
 fn account_picture() -> Option<std::path::PathBuf> {
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
-    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-    use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    let sid = unsafe {
-        let mut token = HANDLE::default();
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
-        let mut buf = vec![0u8; 256];
-        let mut len = 0u32;
-        let got = GetTokenInformation(token, TokenUser, Some(buf.as_mut_ptr() as *mut _), buf.len() as u32, &mut len).is_ok();
-        let _ = CloseHandle(token);
-        if !got {
-            return None;
-        }
-        let user = &*(buf.as_ptr() as *const TOKEN_USER);
-        let mut text = windows::core::PWSTR::null();
-        ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
-        let s = text.to_string().ok();
-        let _ = LocalFree(Some(HLOCAL(text.0 as _)));
-        s?
-    };
+    let sid = crate::fsx::user_sid()?;
     let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{sid}");
     ["Image96", "Image64", "Image192", "Image240", "Image448"].iter().find_map(|v| { // i18n-ignore: registry value names
         let p = std::path::PathBuf::from(crate::fsx::reg_text(windows::Win32::System::Registry::HKEY_LOCAL_MACHINE, &key, v)?);
