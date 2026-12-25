@@ -203,12 +203,20 @@ fn main() -> eframe::Result<()> {
     log::debug!("opening the window {} ms after start", logging::since_start().as_millis());
     // On Windows the desktop compositor paces the window instead of OpenGL's swap interval, see `shell::pace_frame`
     let mut options = eframe::NativeOptions { viewport, ..Default::default() };
+    // said, as eframe takes the other one by itself once it's there
+    options.renderer = eframe::Renderer::Glow;
     options.glow_options.vsync = !cfg!(windows);
+    #[cfg(windows)]
+    shell::choose_renderer(&mut options);
     let result = eframe::run_native("Daleris", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, wanted, query, screenshot, picker))))); // i18n-ignore: the app's name, used as its id
     match &result {
         Ok(()) => log::info!("exited"),
         Err(e) => {
             log::error!("exited with an error: {e}");
+            #[cfg(windows)]
+            if let Some(code) = shell::start_with_direct3d() {
+                std::process::exit(code);
+            }
             #[cfg(windows)]
             shell::say_no_window(&e.to_string());
         }

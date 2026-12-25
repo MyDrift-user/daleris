@@ -1866,6 +1866,11 @@ impl App {
             let (renderer, version) = unsafe { (gl.get_parameter_string(glow::RENDERER), gl.get_parameter_string(glow::VERSION)) };
             log::info!("graphics: {renderer}, OpenGL {version}");
         }
+        #[cfg(windows)]
+        if let Some(r) = &cc.wgpu_render_state {
+            let i = r.adapter.get_info();
+            log::info!("graphics: {}, Direct3D 12, driver {}", i.name, i.driver_info);
+        }
         install(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         let (tx, rx) = channel();
