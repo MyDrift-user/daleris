@@ -27,6 +27,8 @@ overrides:
   deb:
     depends: [curl, libc6, libgcc-s1, libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrandr2, libwayland-client0, libwayland-cursor0, libwayland-egl1]
     recommends: [libglib2.0-bin, xdg-utils, zenity]
+    # plays films and music in the quick preview
+    suggests: [libmpv2]
   # Library names rather than package names, which differ between Fedora and openSUSE.
   rpm:
     depends:

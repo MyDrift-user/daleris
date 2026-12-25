@@ -19,9 +19,12 @@ mod integration;
 mod listing;
 mod logging;
 mod marks;
+mod media;
 mod newitems;
 mod pdf;
 mod policy;
+#[cfg(windows)]
+mod preview;
 mod presence;
 mod recycle;
 mod recycled;

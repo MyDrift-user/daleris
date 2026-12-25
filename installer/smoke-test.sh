@@ -57,6 +57,12 @@ for s in "${shots[@]}"; do
   [ -s "$out/$name.png" ] || fail "$name made no screenshot"
 done
 
+# A film in the quick preview, opened with the keyboard.
+mkdir "$HOME/film"
+cp src/testdata/clip.mp4 "$HOME/film/"
+DALERIS_TEST_CLICK="key:ArrowDown;key:Space" DALERIS_TEST_SHOT_FRAMES=900 run --screenshot "$out/film.png" --path "$HOME/film" || fail "film exited with $?"
+if grep -q "can't play it" "$log"; then fail "the film didn't play"; fi
+
 [ -s "$log" ] || fail "no log file at $log"
 grep -q 'graphics: ' "$log" || fail "the log doesn't name the graphics driver"
 grep -q ' exited$' "$log" || fail "the log has no clean exit"

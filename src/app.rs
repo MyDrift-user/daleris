@@ -30,6 +30,7 @@ mod list;
 mod menu;
 mod picker;
 mod openers;
+mod media_view;
 mod panes;
 mod pdf_view;
 mod ops;
@@ -1771,6 +1772,8 @@ pub struct App {
     rename_many: Option<rename_many::RenameMany>,
     password_asked: Option<archives::PasswordAsked>,
     quick_look: Option<quick_look::QuickLook>,
+    /// how loud films and music play there, from 0 to 1, and less than 0 while muted
+    volume: f64,
     panes: Option<panes::Panes>,
     /// which one is still wanted, for those that wait to be read
     quick_look_wanted: Arc<std::sync::atomic::AtomicU64>,
@@ -1972,6 +1975,7 @@ impl App {
             rename_many: None,
             password_asked: None,
             quick_look: None,
+            volume: 1.0,
             panes: None,
             quick_look_wanted: Arc::default(),
             kept_by_server: Vec::new(),

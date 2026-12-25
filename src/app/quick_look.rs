@@ -21,6 +21,10 @@ pub(super) enum Look {
     Picture(TextureHandle),
     Text { lines: Vec<String>, more: bool },
     Pdf(Box<pdf_view::PdfView>),
+    Media(Box<media_view::MediaView>),
+    /// drawn by a program made for it, as in Explorer's preview pane
+    #[cfg(windows)]
+    Handler(crate::preview::Preview),
     /// in a folder or an archive: names, whether each is a folder, and sizes
     List { items: Vec<(String, bool, u64)>, more: usize },
     /// only its icon, and why if that's worth saying
@@ -30,6 +34,10 @@ pub(super) enum Look {
 /// The same before it's in the graphics card's memory, made away from the window.
 enum Read {
     Pdf(PathBuf),
+    /// with the cover, for music
+    Media(PathBuf, Option<egui::ColorImage>),
+    #[cfg(windows)]
+    Handler(PathBuf, windows::core::GUID),
     Picture(egui::ColorImage),
     Text { lines: Vec<String>, more: bool },
     List { items: Vec<(String, bool, u64)>, more: usize },
@@ -71,16 +79,30 @@ fn read(p: &Path, e: &Entry, side: u32) -> Read {
     if e.ext() == "pdf" {
         return Read::Pdf(p.to_path_buf());
     }
+    if crate::media::is_playable(e.ext()) {
+        // of a film only where its player may be missing: it takes a moment, and the film's own first picture comes soon
+        let first = kind_of(e.ext(), false) == Kind::Audio || cfg!(all(unix, not(target_os = "macos")));
+        return Read::Media(p.to_path_buf(), first.then(|| picture(p, side)).flatten());
+    }
+    #[cfg(windows)]
+    if kind_of(e.ext(), false) != Kind::Image
+        && let Some(with) = crate::preview::handler(e.ext())
+    {
+        if !crate::preview::may_have(p, &with) {
+            return Read::Icon(Some(tr("From the internet, so other programs don't get to preview it. Its properties can unblock it").into()));
+        }
+        return Read::Handler(p.to_path_buf(), with);
+    }
+    picture(p, side).map_or(Read::Icon(None), Read::Picture)
+}
+
+fn picture(p: &Path, side: u32) -> Option<egui::ColorImage> {
     let shown = shell::picture(p, side);
     #[cfg(target_os = "macos")]
     let shown = shown.or_else(|| shell::document(p, side));
-    match shown {
-        Some(i) if i.w > 0 && i.h > 0 => {
-            let size = [i.w, i.h];
-            Read::Picture(if i.premultiplied { egui::ColorImage::from_rgba_premultiplied(size, &i.rgba) } else { egui::ColorImage::from_rgba_unmultiplied(size, &i.rgba) })
-        }
-        _ => Read::Icon(None),
-    }
+    let i = shown.filter(|i| i.w > 0 && i.h > 0)?;
+    let size = [i.w, i.h];
+    Some(if i.premultiplied { egui::ColorImage::from_rgba_premultiplied(size, &i.rgba) } else { egui::ColorImage::from_rgba_unmultiplied(size, &i.rgba) })
 }
 
 /// The lines of a text file, and whether there's more of it. None when it isn't text.
@@ -139,12 +161,18 @@ impl App {
         self.away(&row.path, "quick-look", job, move |app, got| {
             let Some(got) = got else { return };
             let ctx = app.ctx.clone();
+            let volume = app.volume.max(0.0);
+            #[cfg(windows)]
+            let window = app.hwnd;
             if let Some(q) = app.quick_look.as_mut().filter(|q| q.generation == generation) {
                 q.content = match got {
                     Read::Picture(i) => Look::Picture(ctx.load_texture("quick-look", i, egui::TextureOptions::LINEAR)),
                     Read::Text { lines, more } => Look::Text { lines, more },
                     Read::List { items, more } => Look::List { items, more },
                     Read::Pdf(p) => Look::Pdf(Box::new(pdf_view::PdfView::open(p, &ctx))),
+                    Read::Media(p, cover) => Look::Media(Box::new(media_view::MediaView::open(&p, cover.map(|i| ctx.load_texture("cover", i, egui::TextureOptions::LINEAR)), volume, &ctx))),
+                    #[cfg(windows)]
+                    Read::Handler(p, with) => Look::Handler(crate::preview::Preview::open(p, with, window, [BG(), TEXT()], ctx)),
                     Read::Icon(why) => Look::Icon(why),
                 };
             }
@@ -197,6 +225,10 @@ impl App {
             let corners = CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 };
             ui.painter().rect_filled(body.shrink2(vec2(1.0, 0.0)), corners, BG());
             ui.scope_builder(egui::UiBuilder::new().max_rect(body.shrink(12.0)), |ui| self.quick_look_body(ui, &mut q));
+            #[cfg(windows)]
+            if let Look::Handler(h) = &q.content {
+                keep &= !h.escaped();
+            }
         });
         if keep && !modal.backdrop_response.clicked() {
             self.quick_look = Some(q);
@@ -205,7 +237,11 @@ impl App {
 
     /// Keys the document in front has use for, instead of the list behind it.
     pub(super) fn quick_look_takes(&mut self, ev: &egui::Event, typing: bool) -> bool {
-        let Some(QuickLook { content: Look::Pdf(p), .. }) = &mut self.quick_look else { return false };
+        let p = match self.quick_look.as_mut().map(|q| &mut q.content) {
+            Some(Look::Pdf(p)) => p,
+            Some(Look::Media(m)) => return matches!(ev, egui::Event::Key { key, pressed: true, modifiers, .. } if !typing && m.key(*key, *modifiers)),
+            _ => return false,
+        };
         match ev {
             egui::Event::Copy if !typing => p.selected().is_some_and(|t| {
                 shell::clipboard_set_text(&t);
@@ -225,6 +261,20 @@ impl App {
         match &mut q.content {
             Look::Nothing => {}
             Look::Pdf(p) => p.ui(ui),
+            Look::Media(m) => {
+                let mut volume = self.volume;
+                m.ui(ui, &mut volume, |ui, r| self.draw_icon(ui, r, &q.path, &q.ext, false, q.attrs));
+                self.volume = volume;
+            }
+            #[cfg(windows)]
+            Look::Handler(h) => {
+                let px = ui.ctx().pixels_per_point();
+                let to = |v: f32| (v * px).round() as i32;
+                if h.place(to(area.left()), to(area.top()), to(area.right()), to(area.bottom())) != crate::preview::State::Shown {
+                    let side = area.height().min(area.width()).min(220.0);
+                    self.draw_icon(ui, Rect::from_center_size(area.center(), vec2(side, side)), &q.path, &q.ext, false, q.attrs);
+                }
+            }
             Look::Picture(tex) => {
                 let size = tex.size_vec2() / ui.ctx().pixels_per_point();
                 let r = fit_rect(area, size);
