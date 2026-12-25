@@ -97,7 +97,9 @@ English, German and Italian, following the language Windows is shown in, or chos
 - A filter panel for kind, extension, date, size and name, per tab, showing how much of the folder it leaves on screen
 - Folder sizes counted in the background
 - Two folders side by side, to drag, copy or move between them
-- Space shows the selected item large, over the window
+- Space shows the selected item large, over the window: pictures, text, folders and archives
+- PDFs with all their pages, zoom, search and text to copy, and films and music with a player. On Linux the player needs mpv's library (`libmpv2` on Debian and Ubuntu, `mpv-libs` on Fedora, `mpv` on Arch)
+- On Windows, the previews that Office and other programs install for Explorer work there too
 - Preview pane for pictures, text files and folder summaries, plus a details panel for files
 - ZIP, 7z, RAR and tar archives open like folders, locked ones too: look inside, preview, search and take out what you need. "Extract to" and "Compress to ZIP" are in the right-click menu
 - Rename many files at once (`F2` with several selected): numbers, dates, find and replace, upper and lower case, with every new name shown first

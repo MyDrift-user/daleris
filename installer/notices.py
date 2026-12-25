@@ -59,6 +59,10 @@ def texts(p):
     found = [f.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").strip() for f in files]
     if found:
         return found
+    # one that doesn't bring its licence along, but has it where it's developed
+    ours = ROOT / "installer" / "licences" / f"{p['name']}.txt"
+    if ours.is_file():
+        return [ours.read_text().strip()]
     if "MIT" in terms:
         who = ", ".join(re.sub(r"\s*<[^>]*>", "", a) for a in p["authors"]) or f"the authors of {p['name']}"
         return [f"MIT License\n\nCopyright (c) {who}\n\n{MIT}"]
