@@ -46,6 +46,11 @@ windows-core = "0.62"
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
+    # the pages of a PDF, for the quick preview
+    "Data_Pdf",
+    "Foundation",
+    "Storage",
+    "Storage_Streams",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Properties",
     "Win32_Foundation",
