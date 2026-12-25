@@ -301,12 +301,9 @@ impl App {
         if self.settings.theme != 0 && self.settings.accent < ACCENTS.len() && !self.settings.explorer_colours() {
             return;
         }
-        let now = ctx.input(|i| i.time);
-        if now - self.sys_check < 2.0 {
+        if !COLOURS_CHANGED.swap(false, Ordering::Relaxed) {
             return;
         }
-        self.sys_check = now;
-        ctx.request_repaint_after(Duration::from_secs(2));
         let p = self.settings.palette();
         let cur = pal();
         if p.accent != cur.accent || p.dark != cur.dark {
@@ -829,9 +826,8 @@ impl App {
                     self.move_section(&sec.id, 1);
                 }
                 if add_folder {
-                    if let Some(p) = shell::pick_folder() {
-                        self.pin_to(&sec.id, p);
-                    }
+                    let id = sec.id.clone();
+                    self.pick_folder(move |app, p| app.pin_to(&id, p));
                 }
                 let m = sec.items.len();
                 for (ii, item) in sec.items.iter().enumerate() {
@@ -1225,9 +1221,11 @@ impl App {
                 if let Some(k) = kinds.get(i) {
                     self.settings.new_tab = k.to_string();
                     ch = true;
-                } else if let Some(p) = shell::pick_folder() {
-                    self.settings.new_tab = p.to_string_lossy().into_owned();
-                    ch = true;
+                } else {
+                    self.pick_folder(|app, p| {
+                        app.settings.new_tab = p.to_string_lossy().into_owned();
+                        app.save_settings();
+                    });
                 }
             }
             let views = [(View::Details, tr("Details")), (View::Icons, tr("Large icons"))];
@@ -1370,7 +1368,7 @@ impl App {
 
     /// One list: what the administrator adds, with a lock, then the person's own, each removable, and a field to add one.
     #[allow(clippy::too_many_arguments)]
-    fn skip_list(&mut self, ui: &mut Ui, n: usize, key: &str, title: &str, sub: &str, example: &str, field_w: f32) -> bool {
+    fn skip_list(&mut self, ui: &mut Ui, n: usize, key: &'static str, title: &str, sub: &str, example: &str, field_w: f32) -> bool {
         let mut fixed = policy::current().fixed_items(key);
         if key == policy::SKIP_TYPES {
             // shown the way the person's own are written
@@ -1398,10 +1396,14 @@ impl App {
             field
         });
         if pick {
-            if let Some(p) = shell::pick_folder() {
-                self.skip_new[n] = p.display().to_string();
-                add = true;
-            }
+            self.pick_folder(move |app, p| {
+                let (own, p) = (own_list(&mut app.settings, key), p.display().to_string());
+                if !own.iter().any(|x| x.eq_ignore_ascii_case(&p)) {
+                    own.push(p);
+                    app.save_settings();
+                    app.refilter_tabs();
+                }
+            });
         }
         let own = own_list(&mut self.settings, key);
         if !fixed.is_empty() || !own.is_empty() {

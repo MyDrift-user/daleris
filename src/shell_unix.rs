@@ -588,14 +588,14 @@ pub struct ShellMenu {
 }
 
 impl ShellMenu {
-    pub fn build(_items: &[PathBuf], _dir: &Path, _extended: bool) -> Option<ShellMenu> {
-        None
+    pub fn build(_items: Vec<PathBuf>, _dir: PathBuf, _extended: bool, done: impl FnOnce(Option<ShellMenu>)) {
+        done(None);
     }
     pub fn late_icons(&self) -> Vec<(u32, RawImg)> {
         Vec::new()
     }
-    pub fn invoke(&self, _id: u32) -> MenuOutcome {
-        MenuOutcome::Nothing
+    pub fn invoke(&self, _id: u32, done: impl FnOnce(MenuOutcome)) {
+        done(MenuOutcome::Nothing);
     }
 }
 

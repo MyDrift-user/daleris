@@ -31,13 +31,20 @@ impl App {
         if paths.is_empty() {
             return;
         }
-        let generation = self.preview.generation.wrapping_add(self.props.as_ref().map(|p| p.generation + 1).unwrap_or(1)).wrapping_add(7);
-        let entry = if paths.len() == 1 {
-            let p = paths[0].clone();
-            bg::within(&paths[0], Duration::from_millis(400), move || fsx::stat(&p)).flatten()
-        } else {
-            None
+        if paths.len() != 1 {
+            return self.show_props(paths, None, None);
+        }
+        let p = paths[0].clone();
+        let look = move || {
+            let entry = fsx::stat(&p);
+            let opens_with = entry.as_ref().filter(|e| !e.is_dir).and_then(|e| shell::default_app(e.ext()));
+            (entry, opens_with)
         };
+        self.away(&paths[0].clone(), "props", look, move |app, (entry, opens_with)| app.show_props(paths, entry, opens_with));
+    }
+
+    fn show_props(&mut self, paths: Vec<PathBuf>, entry: Option<Entry>, opens_with: Option<String>) {
+        let generation = self.preview.generation.wrapping_add(self.props.as_ref().map(|p| p.generation + 1).unwrap_or(1)).wrapping_add(7);
         let cancel = Arc::new(AtomicBool::new(false));
         // measure everything in the background, reporting progress as it goes
         {
@@ -82,7 +89,6 @@ impl App {
                 ctx.request_repaint();
             });
         }
-        let opens_with = entry.as_ref().filter(|e| !e.is_dir).and_then(|e| shell::default_app(&e.ext));
         self.props = Some(PropsState {
             generation,
             name: entry.as_ref().map(|e| e.name.clone()).unwrap_or_default(),
@@ -160,9 +166,9 @@ impl App {
             }
         });
         match result {
-            PropsResult::Ok => self.apply_props(&mut p),
+            PropsResult::Ok => self.apply_props(&p),
             PropsResult::Apply => {
-                self.apply_props(&mut p);
+                self.apply_props(&p);
                 self.props = Some(p);
             }
             PropsResult::Cancel => {}
@@ -208,7 +214,7 @@ impl App {
             match &p.entry {
                 Some(e) => {
                     let path = p.paths[0].clone();
-                    self.draw_thumb(ui, r, &path, &e.ext, e.is_dir, e.attrs, e.mtime);
+                    self.draw_thumb(ui, r, &path, e.ext(), e.is_dir, e.attrs, e.mtime);
                 }
                 None => {
                     ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_COPY), icon_font(34.0), ACCENT());
@@ -225,7 +231,7 @@ impl App {
                     ui.label(egui::RichText::new(trn!(p.paths.len(), "{n} item", "{n} items")).size(16.0).strong());
                 }
                 let kind = match &p.entry {
-                    Some(e) => self.type_name(&e.ext, e.is_dir),
+                    Some(e) => self.type_name(e.ext(), e.is_dir),
                     None => tr("Multiple items").into(),
                 };
                 ui.add_space(2.0);
@@ -394,27 +400,41 @@ fn prop_row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
 
 impl App {
 
-    fn apply_props(&mut self, p: &mut PropsState) {
+    fn apply_props(&mut self, p: &PropsState) {
         let Some(e) = p.entry.clone() else { return };
-        let path = p.paths[0].clone();
-        let (ro, hid) = (e.attrs & fsx::A_READONLY != 0, e.attrs & fsx::A_HIDDEN != 0);
-        if ro != p.readonly || hid != p.hidden {
-            if let Err(err) = fsx::set_attrs(&path, (ro != p.readonly).then_some(p.readonly), (hid != p.hidden).then_some(p.hidden)) {
-                self.toast(trf!("Couldn't change attributes: {err}", err = err), true);
-            }
-        }
+        let (generation, path, readonly, hidden) = (p.generation, p.paths[0].clone(), p.readonly, p.hidden);
         let new = p.name.trim().to_string();
-        if !new.is_empty() && new != e.name {
-            if new.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
-                self.toast(tr("A file name can't contain any of these characters: \\ / : * ? \" < > |"), true);
-            } else {
-                let dest = path.with_file_name(&new);
-                match std::fs::rename(&path, &dest) {
-                    Ok(()) => p.paths[0] = dest,
-                    Err(err) => self.toast(trf!("Rename failed: {err}", err = err), true),
+        let rename = !new.is_empty() && new != e.name;
+        let bad = rename && new.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']);
+        if bad {
+            self.toast(tr("A file name can't contain any of these characters: \\ / : * ? \" < > |"), true);
+        }
+        let job = move || {
+            let mut path = path;
+            let mut wrong = Vec::new();
+            let (ro, hid) = (e.attrs & fsx::A_READONLY != 0, e.attrs & fsx::A_HIDDEN != 0);
+            if ro != readonly || hid != hidden {
+                if let Err(err) = fsx::set_attrs(&path, (ro != readonly).then_some(readonly), (hid != hidden).then_some(hidden)) {
+                    wrong.push(trf!("Couldn't change attributes: {err}", err = err));
                 }
             }
-        }
-        p.entry = fsx::stat(&p.paths[0]);
+            if rename && !bad {
+                let dest = path.with_file_name(&new);
+                match crate::fileops::rename_no_replace(&path, &dest) {
+                    Ok(()) => path = dest,
+                    Err(err) => wrong.push(trf!("Rename failed: {err}", err = err)),
+                }
+            }
+            (fsx::stat(&path), path, wrong)
+        };
+        self.away(&p.paths[0], "props", job, move |app, (entry, path, wrong)| {
+            for w in wrong {
+                app.toast(w, true);
+            }
+            if let Some(p) = app.props.as_mut().filter(|p| p.generation == generation) {
+                p.paths[0] = path;
+                p.entry = entry;
+            }
+        });
     }
 }

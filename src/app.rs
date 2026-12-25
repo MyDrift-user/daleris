@@ -122,7 +122,7 @@ struct Tab {
     open_here: HashMap<String, Vec<crate::presence::Opener>>,
     open_notes: HashMap<String, Vec<crate::marks::Mark>>,
     /// when this folder was last looked at for that
-    presence_at: Option<Instant>,
+    presence_known: bool,
     back: Vec<Loc>,
     fwd: Vec<Loc>,
     entries: Vec<Entry>,
@@ -271,7 +271,7 @@ impl Tab {
             growing: HashMap::new(),
             open_here: HashMap::new(),
             open_notes: HashMap::new(),
-            presence_at: None,
+            presence_known: false,
             select_after_load: None,
             in_cloud: false,
             typeahead: (String::new(), Instant::now()),
@@ -311,6 +311,27 @@ const PROBE_SLOW: Duration = Duration::from_secs(4);
 const DRIVE_SLOW: Duration = Duration::from_secs(4);
 /// How often drives are looked at when nothing else asks for it.
 const DRIVE_POLL: Duration = Duration::from_secs(15);
+
+/// The system's theme or accent isn't what it was, see `watch_colours`.
+static COLOURS_CHANGED: AtomicBool = AtomicBool::new(false);
+
+/// Looks for a change of the system's theme and accent without drawing for it.
+fn watch_colours(ctx: egui::Context) {
+    bg::spawn("colours", move || {
+        let look = || (system_dark(), system_accent());
+        let mut was = look();
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let is = look();
+            if is != was {
+                was = is;
+                COLOURS_CHANGED.store(true, Ordering::Relaxed);
+                ctx.request_repaint();
+            }
+        }
+    });
+}
+
 /// Folders with more entries than this are sorted away from the window.
 const BIG_FOLDER: usize = 30_000;
 
@@ -329,7 +350,10 @@ enum Msg {
     /// the contents of a file, read away from the window
     FileText(Result<String, String>),
     Batch { tab: u64, generation: u64, batch: Vec<Entry> },
-    Done { tab: u64, generation: u64, err: Option<FolderError> },
+    /// what the window does with something that was done elsewhere, see `App::away`
+    Then(Box<dyn FnOnce(&mut App) + Send>),
+    /// the folder is read. Its order comes along, if it could be sorted there and then
+    Done { tab: u64, generation: u64, err: Option<FolderError>, sorted: Option<(SortSpec, Vec<u32>)> },
     /// the notes in a tab's folder, read
     Marks { tab: u64, notes: crate::marks::Notes },
     /// who has what open in a tab's folder, from this PC and lock files
@@ -1652,6 +1676,8 @@ pub struct App {
     started: Instant,
     /// the Windows menu behind the right-click menu that's open now
     shell_menu: Option<shell::ShellMenu>,
+    /// a right-click menu that opens as soon as Windows has said what goes into it
+    popup_wanted: Option<menu::PopupWanted>,
     shell_tex: HashMap<u32, TextureHandle>,
     /// Windows/app menu items seen this session (key, label), for the customiser
     seen_shell: std::collections::BTreeMap<String, String>,
@@ -1670,7 +1696,8 @@ pub struct App {
     popup: Option<menu::Popup>,
     popup_serial: u64,
     /// last time Windows' theme/accent was checked (for 'follow Windows')
-    sys_check: f64,
+    /// the folder that's looked at for open files: its tab, whether that's shared, and where it is
+    looks_for: Option<(u64, bool, PathBuf)>,
     /// a look at the drive list is under way
     drives_busy: Arc<AtomicBool>,
     /// the logo the window has as its icon, by its place in `LOGOS`
@@ -1710,6 +1737,8 @@ pub struct App {
     picker: Option<Picker>,
     /// the Windows Explorer switches as last applied to the system
     explorer_applied: Option<(Vec<(crate::integration::Feature, bool)>, String)>,
+    /// the system is being brought in line with the switches
+    explorer_syncing: bool,
     explorer_status_at: Option<Instant>,
     explorer_live: Vec<(crate::integration::Feature, crate::integration::Live)>,
     /// folders new launches send to this window, while it takes them
@@ -1789,6 +1818,7 @@ impl App {
             settings.title_custom = false;
         }
         policy::watch(cc.egui_ctx.clone());
+        watch_colours(cc.egui_ctx.clone());
         if std::env::var("DALERIS_VIEW").as_deref() == Ok("icons") {
             settings.view = View::Icons;
         }
@@ -1859,6 +1889,7 @@ impl App {
             acts: Vec::new(),
             started: Instant::now(),
             shell_menu: None,
+            popup_wanted: None,
             shell_tex: HashMap::new(),
             seen_shell: Default::default(),
             customizer: menu::Customizer::default(),
@@ -1871,7 +1902,7 @@ impl App {
             size_resort: Instant::now(),
             popup: None,
             popup_serial: 0,
-            sys_check: 0.0,
+            looks_for: None,
             drives_busy: Arc::new(AtomicBool::new(false)),
             icon_shown: None,
             ejecting: Vec::new(),
@@ -1892,6 +1923,7 @@ impl App {
             connect: None,
             picker,
             explorer_applied: None,
+            explorer_syncing: false,
             explorer_status_at: None,
             explorer_live: Vec::new(),
             #[cfg(windows)]
@@ -2073,7 +2105,11 @@ impl App {
         t.load_start = Instant::now();
         t.load_time = None;
         if !refresh {
-            t.entries.clear();
+            // a hundred thousand names take a moment to let go of
+            let old = std::mem::take(&mut t.entries);
+            if old.len() > 5_000 {
+                bg::spawn("let-go", move || drop(old));
+            }
             t.view.clear();
             t.order.clear();
             t.order_for = None;
@@ -2110,16 +2146,36 @@ impl App {
                     t.watcher = None;
                     t.watched = None;
                 }
+                // a folder's total size is known in the window only, so such a list is sorted there
+                let spec = Some(t.spec()).filter(|s| s.key != SortKey::Size || !self.settings.folder_sizes);
                 bg::submit(&p, "list", move || {
                     // the person left while this was waiting its turn
                     if cancel.load(Ordering::Relaxed) {
                         return;
                     }
-                    let list = || {
-                        fsx::list_dir(&p2, &cancel, |batch| {
-                            let _ = tx.send(Msg::Batch { tab: id, generation, batch });
-                            ctx.request_repaint();
-                        })
+                    let begun = Instant::now();
+                    let mut rows: Vec<SortRow> = Vec::new();
+                    let mut list = || {
+                        rows.clear();
+                        // most folders are read within a frame and shown in one go; a long one shows what there is so
+                        // far, now and then
+                        let (mut held, mut next) = (Vec::new(), Duration::from_millis(15));
+                        let r = fsx::list_dir(&p2, &cancel, |mut batch| {
+                            if let Some(s) = spec {
+                                let n = rows.len();
+                                rows.extend(batch.iter().enumerate().map(|(i, e)| SortRow::of(n + i, e, s.key)));
+                            }
+                            held.append(&mut batch);
+                            if begun.elapsed() >= next {
+                                next = begun.elapsed() + Duration::from_millis(100);
+                                let _ = tx.send(Msg::Batch { tab: id, generation, batch: std::mem::take(&mut held) });
+                                ctx.request_repaint();
+                            }
+                        });
+                        if !held.is_empty() {
+                            let _ = tx.send(Msg::Batch { tab: id, generation, batch: held });
+                        }
+                        r
                     };
                     let mut r = list();
                     // Windows doesn't always connect a mapped drive by itself. No prompt here: nobody asked for one.
@@ -2140,7 +2196,10 @@ impl App {
                             e.kind = FailKind::Locked;
                         }
                     }
-                    let _ = tx.send(Msg::Done { tab: id, generation, err: r.err() });
+                    let (count, listed) = (rows.len(), begun.elapsed());
+                    let sorted = spec.map(|s| (s, listing::sorted_indexes(rows, s)));
+                    log::debug!("{count} items read in {} ms, sorted {} ms after that", listed.as_millis(), (begun.elapsed() - listed).as_millis());
+                    let _ = tx.send(Msg::Done { tab: id, generation, err: r.err(), sorted });
                     ctx.request_repaint();
                 });
             }
@@ -2278,6 +2337,46 @@ impl App {
         });
     }
 
+    /// The window's thread only draws and hears the person: whatever else takes time, a look at the disk included, is
+    /// done by `job` away from it, on the lane of `path`, and `then` takes what came of it once it's there.
+    fn away<T: Send + 'static>(&self, path: &Path, name: &str, job: impl FnOnce() -> T + Send + 'static, then: impl FnOnce(&mut App, T) + Send + 'static) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        bg::submit(path, name, move || {
+            shell::init_com();
+            let done = job();
+            let _ = tx.send(Msg::Then(Box::new(move |app| then(app, done))));
+            ctx.request_repaint();
+        });
+    }
+
+    /// For what shows a window of its own and takes as long as the person does: on no lane, so nothing waits for it.
+    fn aside<T: Send + 'static>(&self, name: &str, job: impl FnOnce() -> T + Send + 'static, then: impl FnOnce(&mut App, T) + Send + 'static) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        bg::spawn(name, move || {
+            shell::init_com();
+            let done = job();
+            let _ = tx.send(Msg::Then(Box::new(move |app| then(app, done))));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Asks for a folder.
+    fn pick_folder(&self, then: impl FnOnce(&mut App, PathBuf) + Send + 'static) {
+        self.aside("pick-folder", shell::pick_folder, move |app, p| {
+            if let Some(p) = p {
+                then(app, p);
+            }
+        });
+    }
+
+    /// Does something with a tab that may have been closed meanwhile.
+    fn with_tab(&mut self, id: u64, f: impl FnOnce(&mut App, &mut Tab)) {
+        let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let mut t = std::mem::replace(&mut self.tabs[i], Tab::new(0, Loc::ThisPc));
+        f(self, &mut t);
+        self.tabs[i] = t;
+    }
+
     fn refresh_drives(&mut self) {
         self.look_at_drives(true);
     }
@@ -2347,6 +2446,7 @@ impl App {
     fn pump(&mut self) {
         while let Ok(m) = self.rx.try_recv() {
             match m {
+                Msg::Then(then) => then(self),
                 Msg::Sorted { tab, token, order, made_for } => {
                     if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab && t.sort_token == token) {
                         t.sorting = false;
@@ -2428,7 +2528,7 @@ impl App {
                         t.open_notes = notes.open;
                     }
                 }
-                Msg::Done { tab, generation, err } => {
+                Msg::Done { tab, generation, err, sorted } => {
                     // a drive that couldn't be read when it came can be now: formatted, or a card put in
                     if err.is_none() && self.tabs.iter().find(|t| t.id == tab).and_then(Tab::dir).is_some_and(|p| self.drives.iter().any(|d| d.checked && !d.ready && d.kind != DriveKind::Network && fsx::is_under(p, &d.root))) {
                         self.look_at_drives(true);
@@ -2464,12 +2564,19 @@ impl App {
                         }
                         t.loading = false;
                         t.load_time = Some(t.load_start.elapsed());
+                        if let Some((spec, order)) = sorted.filter(|(s, o)| *s == t.spec() && o.len() == t.entries.len()) {
+                            t.order = order;
+                            t.order_for = Some((spec, t.entries.len(), t.stamp));
+                            // one still being sorted for what had come in till now isn't needed
+                            t.sort_token += 1;
+                            t.sorting = false;
+                        }
                         match &err {
                             None => {
                                 t.retry_wait = FIRST_RETRY;
                                 t.retry_at = None;
                                 // who has what open: look again now the listing is here
-                                t.presence_at = None;
+                                t.presence_known = false;
                                 // other people's notes, read off the window's thread as the folder may be on a slow server
                                 let notes: Vec<String> = t.entries.iter().filter(|e| crate::marks::is_mark(&e.name)).map(|e| e.name.clone()).collect();
                                 if notes.is_empty() {
@@ -2633,7 +2740,8 @@ impl App {
     /// Things nobody asked for that keep the network side honest: trying a failed folder again, noticing a server
     /// that has gone away, and drives coming and going. Only the tab on screen: the others catch up when they're shown.
     fn look_after_network(&mut self, now: Instant) {
-        if now.duration_since(self.drive_poll) >= DRIVE_POLL {
+        let on_network = self.drives.iter().any(|d| d.kind == DriveKind::Network);
+        if on_network && now.duration_since(self.drive_poll) >= DRIVE_POLL {
             self.drive_poll = now;
             self.look_at_drives(false);
         }
@@ -2698,6 +2806,7 @@ impl App {
     // ------------------------------------------------------------------ view building
 
     fn rebuild_view(&self, t: &mut Tab) {
+        let begun = Instant::now();
         let filter = ((t.scope == Scope::ThisFolder || t.net_shallow) && !t.query.trim().is_empty()).then(|| if self.settings.regex_search { Query::regex_whole(&t.query) } else { Query::new(&t.query) });
         self.ensure_order(t);
         let (show_hidden, hide_dots) = (self.settings.show_hidden, self.settings.hides_dotfiles());
@@ -2718,7 +2827,7 @@ impl App {
             if skip_all || skip.as_ref().is_some_and(|(s, d)| s.skips(d, &e.name, e.attrs)) {
                 continue;
             }
-            if filter.as_ref().is_none_or(|q| search::matches_entry(q, e)) && panel.as_ref().is_none_or(|f| f.matches(&e.lower, &e.ext, e.is_dir, e.size, e.mtime)) {
+            if filter.as_ref().is_none_or(|q| search::matches_entry(q, e)) && panel.as_ref().is_none_or(|f| f.matches(&e.lower, e.ext(), e.is_dir, e.size, e.mtime)) {
                 v.push(i);
             }
         }
@@ -2727,19 +2836,22 @@ impl App {
         let mut counts: HashMap<(&str, bool), usize> = HashMap::new();
         for &i in &t.view {
             let e = &t.entries[i as usize];
-            *counts.entry((e.ext.as_str(), e.is_dir)).or_default() += 1;
+            *counts.entry((e.ext(), e.is_dir)).or_default() += 1;
         }
         t.type_stats = counts.into_iter().map(|((ext, d), n)| (ext.to_string(), d, n)).collect();
         if t.filter_open {
             let mut all: HashMap<&str, usize> = HashMap::new();
             // what the list could show, so a hidden lock file's ".ods#" isn't offered
             let shown = |e: &&Entry| listing::is_visible(e.hidden(), e.is_dotfile(), show_hidden, hide_dots) && !crate::marks::is_mark(&e.name);
-            for e in t.entries.iter().filter(|e| !e.is_dir && !e.ext.is_empty()).filter(shown) {
-                *all.entry(e.ext.as_str()).or_default() += 1;
+            for e in t.entries.iter().filter(|e| !e.is_dir && !e.ext().is_empty()).filter(shown) {
+                *all.entry(e.ext()).or_default() += 1;
             }
             t.type_stats_all = all.into_iter().map(|(e, n)| (e.to_string(), n)).collect();
         }
         t.last_rebuild = Instant::now();
+        if begun.elapsed() > Duration::from_millis(4) {
+            log::debug!("the list of {} was put together in {} ms", t.view.len(), begun.elapsed().as_millis());
+        }
         if let Some(name) = t.select_after_load.take() {
             if let Some(pos) = t.view.iter().position(|&i| t.entries[i as usize].name.eq_ignore_ascii_case(&name)) {
                 log::debug!("selected {name} after loading");
@@ -2789,15 +2901,13 @@ impl App {
             .entries
             .iter()
             .enumerate()
-            .map(|(i, e)| SortRow {
-                index: i as u32,
-                is_dir: e.is_dir,
-                lower: e.lower.clone(),
-                ext: e.ext.clone(),
+            .map(|(i, e)| {
+                let mut r = SortRow::of(i, e, made_for.0.key);
                 // folders count with their total size, when known
-                size: if e.is_dir && by_size { self.sizer.known(&base.join(e.os_name())).unwrap_or(0) } else { e.size },
-                mtime: e.mtime,
-                ctime: e.ctime,
+                if e.is_dir && by_size {
+                    r.size = self.sizer.known(&base.join(e.os_name())).unwrap_or(0);
+                }
+                r
             })
             .collect();
         if !big {
@@ -2879,7 +2989,7 @@ impl App {
                         Row {
                             key: e.name.clone(),
                             name: e.name.clone(),
-                            ext: e.ext.clone(),
+                            ext: ext_of(&e.name, e.is_dir),
                             is_dir: e.is_dir,
                             size: e.size,
                             mtime: e.mtime,
@@ -3418,10 +3528,14 @@ impl App {
         }
 
         self.screenshot(ctx);
-        // Theme, accent and drive changes are looked for while drawing, so look now and then when nothing happens. The
-        // window kept ready for Win + E looks when it's shown, and draws nothing till then.
+        // A folder at rest is left alone: drawing it takes a slow PC longer than one would think. What changes by itself
+        // is looked for while drawing, though. The window kept ready for Win + E draws nothing till it's shown.
         if !waits_for_win_e() {
-            ctx.request_repaint_after(Duration::from_secs(2));
+            let t = &self.tabs[self.active];
+            let growing = t.growing.values().any(|g| g.last.elapsed() < Duration::from_secs(10));
+            let moves = !matches!(t.loc, Loc::Dir(_)) || t.loading || t.refreshing || t.error.is_some() || growing || !self.transfers.jobs.is_empty() || t.dir().is_some_and(fsx::is_network_path);
+            let network = self.drives.iter().any(|d| d.kind == DriveKind::Network);
+            ctx.request_repaint_after(Duration::from_secs(if moves { 2 } else if network { DRIVE_POLL.as_secs() } else { 60 }));
         } else {
             // only to notice it's no longer wanted, see `Ready::still_current`
             ctx.request_repaint_after(Duration::from_secs(60));
@@ -3685,7 +3799,14 @@ impl App {
                 return;
             }
         }
-        let disk = Settings::load();
+        self.aside("settings-read", Settings::load, move |app, disk| app.take_settings(disk, policy_changed));
+    }
+
+    /// Settings as they are on the disk, unless something was changed here since the last save.
+    fn take_settings(&mut self, disk: Settings, policy_changed: bool) {
+        if self.settings.body() != *self.saved_body.borrow() || UNSAVED.lock().is_ok_and(|u| u.is_some()) {
+            return;
+        }
         let body = disk.body();
         if body == *self.saved_body.borrow() && !policy_changed {
             return;

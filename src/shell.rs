@@ -18,7 +18,7 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::CF_HDROP;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetKeyState, VK_CONTROL, VK_DELETE, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetAsyncKeyState, GetKeyState, VK_CONTROL, VK_DELETE, VK_SHIFT};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -48,6 +48,7 @@ pub fn has_mica() -> bool {
 pub fn quiet_moves(hwnd: isize, ctx: &eframe::egui::Context) {
     if hwnd != 0 {
         let _ = WAKE.set(ctx.clone());
+        MAIN.store(hwnd, Ordering::Relaxed);
         let _ = unsafe { SetWindowSubclass(HWND(hwnd as *mut _), Some(quiet_moves_proc), 0x6d6f7665, 0) };
     }
 }
@@ -168,6 +169,13 @@ pub fn pace_frame(hwnd: isize) {
         }
     };
     let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The first one after a rest has nothing to keep in step with, and would only answer a click later. More than two
+    // frames of a 60 Hz screen, so that one that took long doesn't count as a rest.
+    let rested = std::time::Duration::from_millis(40);
+    if last.is_none_or(|t| t.elapsed() > rested) {
+        *last = Some(std::time::Instant::now());
+        return;
+    }
     if screen_output(hwnd).is_some_and(|out| unsafe { out.WaitForVBlank() }.is_ok()) {
         said(1, "the vertical blank of the screen the window is on"); // i18n-ignore: log text
         *last = Some(std::time::Instant::now());
@@ -296,8 +304,13 @@ pub fn set_backdrop(hwnd: isize, mica: bool, dark: bool) {
 }
 
 pub fn main_hwnd() -> HWND {
-    unsafe { GetActiveWindow() }
+    let active = unsafe { GetActiveWindow() };
+    // on any other thread there's none, but what's shown from there belongs to the window too
+    if active.is_invalid() { HWND(MAIN.load(Ordering::Relaxed) as *mut _) } else { active }
 }
+
+/// The program's window, for the threads that aren't its own.
+static MAIN: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 /// The menu every window has under its title bar (Restore, Move, Size, Minimize, Maximize, Close), at the pointer,
 /// in Windows's language. Daleris draws its own title bar, so it has to ask for it.
@@ -694,10 +707,18 @@ unsafe fn thumbnail(path: &Path, size: i32, icon_only: bool, preview_only: bool)
 
 /// Opens a web page in the default browser.
 pub fn open_url(url: &str) {
-    let u = wide(url);
-    unsafe {
-        ShellExecuteW(Some(main_hwnd()), PCWSTR::null(), PCWSTR(u.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
-    }
+    start(PCWSTR::null(), url, "", None);
+}
+
+/// Has Windows start or open something, which takes it a while, and with a question first as long as the person does.
+fn start(verb: PCWSTR, what: &str, args: &str, dir: Option<&Path>) {
+    let (w, a, d, verb, owner) = (wide(what), wide(args), dir.map(|d| wide(d.as_os_str())), verb.0 as usize, main_hwnd().0 as isize);
+    crate::bg::spawn("start", move || {
+        init_com();
+        unsafe {
+            ShellExecuteW(Some(HWND(owner as *mut _)), PCWSTR(verb as *const u16), PCWSTR(w.as_ptr()), PCWSTR(a.as_ptr()), d.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())), SW_SHOWNORMAL);
+        }
+    });
 }
 
 pub fn open(path: &Path) {
@@ -732,17 +753,11 @@ pub fn credential_manager() {
 
 /// Starts a program with these arguments in `dir`, as Explorer runs a New menu command.
 pub fn run_program(program: &str, args: &str, dir: &Path) {
-    let (p, a, d) = (wide(program), wide(args), wide(dir.as_os_str()));
-    unsafe {
-        ShellExecuteW(Some(main_hwnd()), PCWSTR::null(), PCWSTR(p.as_ptr()), PCWSTR(a.as_ptr()), PCWSTR(d.as_ptr()), SW_SHOWNORMAL);
-    }
+    start(PCWSTR::null(), program, args, Some(dir));
 }
 
 pub fn run_as_admin(path: &Path) {
-    let p = wide(path.as_os_str());
-    unsafe {
-        ShellExecuteW(Some(main_hwnd()), w!("runas"), PCWSTR(p.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
-    }
+    start(w!("runas"), &path.to_string_lossy(), "", None);
 }
 
 pub fn open_with(path: &Path) {
@@ -751,15 +766,18 @@ pub fn open_with(path: &Path) {
         open(path);
         return;
     }
-    let p = wide(path.as_os_str());
-    let info = OPENASINFO {
-        pcszFile: PCWSTR(p.as_ptr()),
-        pcszClass: PCWSTR::null(),
-        oaifInFlags: OPEN_AS_INFO_FLAGS(OAIF_EXEC.0 | OAIF_ALLOW_REGISTRATION.0 | OAIF_REGISTER_EXT.0),
-    };
-    unsafe {
-        let _ = SHOpenWithDialog(Some(main_hwnd()), &info);
-    }
+    let (p, owner) = (wide(path.as_os_str()), main_hwnd().0 as isize);
+    crate::bg::spawn("open-with", move || {
+        init_com();
+        let info = OPENASINFO {
+            pcszFile: PCWSTR(p.as_ptr()),
+            pcszClass: PCWSTR::null(),
+            oaifInFlags: OPEN_AS_INFO_FLAGS(OAIF_EXEC.0 | OAIF_ALLOW_REGISTRATION.0 | OAIF_REGISTER_EXT.0),
+        };
+        unsafe {
+            let _ = SHOpenWithDialog(Some(HWND(owner as *mut _)), &info);
+        }
+    });
 }
 
 pub fn properties(path: &Path) {
@@ -800,10 +818,12 @@ pub fn default_app(ext: &str) -> Option<String> {
 
 pub fn open_terminal(dir: &Path) {
     use std::process::Command;
-    let ok = Command::new("wt.exe").arg("-d").arg(dir).spawn().is_ok();
-    if !ok {
-        let _ = Command::new("powershell.exe").arg("-NoExit").current_dir(dir).spawn();
-    }
+    let dir = dir.to_path_buf();
+    crate::bg::spawn("terminal", move || {
+        if Command::new("wt.exe").arg("-d").arg(&dir).spawn().is_err() {
+            let _ = Command::new("powershell.exe").arg("-NoExit").current_dir(&dir).spawn();
+        }
+    });
 }
 
 pub fn map_network_drive() {
@@ -1343,7 +1363,7 @@ unsafe fn helper_window() -> Option<HWND> { unsafe {
         ..Default::default()
     };
     RegisterClassExW(&wc);
-    let h = CreateWindowExW(WINDOW_EX_STYLE(0), cls, w!(""), WS_POPUP, 0, 0, 0, 0, Some(main_hwnd()), None, Some(hinst.into()), None).ok()?;
+    let h = CreateWindowExW(WINDOW_EX_STYLE(0), cls, w!(""), WS_POPUP, 0, 0, 0, 0, Some(GetActiveWindow()), None, Some(hinst.into()), None).ok()?;
     HELPER.with(|x| *x.borrow_mut() = Some(h));
     Some(h)
 }}
@@ -1463,7 +1483,8 @@ unsafe fn invoke_id(cm: &IContextMenu, id: usize, dir: &Path) -> windows::core::
             b"cut" => return Ok(MenuOutcome::Cut),
             b"copy" => return Ok(MenuOutcome::Copy),
             b"paste" => return Ok(MenuOutcome::Paste),
-            b"delete" => return Ok(MenuOutcome::Delete(GetKeyState(VK_SHIFT.0 as i32) < 0)),
+            // the key as it is now: this thread hears of no key presses
+            b"delete" => return Ok(MenuOutcome::Delete(GetAsyncKeyState(VK_SHIFT.0 as i32) < 0)),
             _ => {}
         }
     }
@@ -1526,22 +1547,156 @@ pub struct ShellEntry {
     pub default: bool,
 }
 
-/// A live Windows context menu whose items are shown inside our menu. It stays
-/// alive while our menu is open so a click can invoke the original command.
+/// A Windows context menu whose items are shown inside our menu. The menu itself, and with it every program that adds
+/// something to it, lives on a thread of its own until this is dropped, so that a click can still invoke a command.
 pub struct ShellMenu {
-    scm: ShellCm,
-    menu: HMENU,
-    dir: PathBuf,
     /// what the menu is for; none for the folder itself
     pub items: Vec<PathBuf>,
     pub entries: Vec<ShellEntry>,
     pub built: std::time::Instant,
+    late: std::sync::mpsc::Receiver<(u32, RawImg)>,
+    ask: Option<std::sync::mpsc::Sender<Invoke>>,
+    thread: u32,
+}
+
+/// A command someone chose, and who hears what came of it.
+type Invoke = (u32, Box<dyn FnOnce(MenuOutcome) + Send>);
+
+impl ShellMenu {
+    /// `extended` = Shift was held: include the extended verbs, as Explorer does. `done` gets it, or None, on the thread
+    /// it lives on.
+    pub fn build(items: Vec<PathBuf>, dir: PathBuf, extended: bool, done: impl FnOnce(Option<ShellMenu>) + Send + 'static) {
+        crate::bg::spawn("menu", move || {
+            init_com();
+            // Windows would sit in it for as long as a dead server takes
+            if crate::fsx::is_network_path(&dir) {
+                let d = dir.clone();
+                if crate::bg::within(&dir, std::time::Duration::from_millis(400), move || crate::fsx::check_folder(&d)).is_none_or(|r| r.is_err()) {
+                    log::info!("no Windows menu: {} isn't answering", crate::logging::private(&dir));
+                    return done(None);
+                }
+            }
+            let Some((live, entries)) = LiveMenu::build(&items, &dir, extended) else { return done(None) };
+            let mut bare = Vec::new();
+            without_icon(&entries, &mut bare);
+            let (late_tx, late) = std::sync::mpsc::channel();
+            let (ask, asked) = std::sync::mpsc::channel();
+            let built = std::time::Instant::now();
+            let thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+            done(Some(ShellMenu { items, entries, built, late, ask: Some(ask), thread }));
+            live.serve(&dir, bare, &late_tx, &asked);
+        });
+    }
+
+    /// Icons Windows attached a moment after the menu was built, as (command id, image).
+    pub fn late_icons(&self) -> Vec<(u32, RawImg)> {
+        self.late.try_iter().collect()
+    }
+
+    pub fn invoke(&self, id: u32, done: impl FnOnce(MenuOutcome) + Send + 'static) {
+        if let Some(ask) = self.ask.as_ref().filter(|_| id != 0) {
+            let _ = ask.send((id, Box::new(done)));
+            self.wake();
+        }
+    }
+
+    fn wake(&self) {
+        let _ = unsafe { PostThreadMessageW(self.thread, WM_NULL, WPARAM(0), LPARAM(0)) };
+    }
 }
 
 impl Drop for ShellMenu {
     fn drop(&mut self) {
+        self.ask = None;
+        self.wake();
+    }
+}
+
+fn without_icon(es: &[ShellEntry], out: &mut Vec<u32>) {
+    for e in es {
+        if e.id > 0 && e.id < 0x4000_0000 && e.icon.is_none() {
+            out.push(e.id);
+        }
+        without_icon(&e.children, out);
+    }
+}
+
+/// The menu as Windows has it, for the thread it was made on.
+struct LiveMenu {
+    scm: ShellCm,
+    menu: HMENU,
+}
+
+impl Drop for LiveMenu {
+    fn drop(&mut self) {
         unsafe {
             let _ = DestroyMenu(self.menu);
+        }
+    }
+}
+
+impl LiveMenu {
+    fn build(items: &[PathBuf], dir: &Path, extended: bool) -> Option<(LiveMenu, Vec<ShellEntry>)> {
+        unsafe {
+            let owner = helper_window()?;
+            let scm = context_menu_for(items, dir, owner).ok()?;
+            let live = LiveMenu { scm, menu: CreatePopupMenu().ok()? };
+            let mut flags = CMF_NORMAL | CMF_EXPLORE;
+            if extended {
+                flags |= CMF_EXTENDEDVERBS;
+            }
+            live.scm.cm.QueryContextMenu(live.menu, 0, 1, 0x7FFF, flags).ok().ok()?;
+            let cm3 = live.scm.cm.cast::<IContextMenu3>().ok();
+            let cm2 = live.scm.cm.cast::<IContextMenu2>().ok();
+            let entries = read_menu(&live.scm.cm, cm3.as_ref(), cm2.as_ref(), live.menu, 0);
+            Some((live, entries))
+        }
+    }
+
+    /// Keeps the menu going until nobody has it any more: passes on the messages its programs send themselves, looks
+    /// for icons of the items in `bare` for two seconds, and invokes what's asked for.
+    fn serve(self, dir: &Path, mut bare: Vec<u32>, late: &std::sync::mpsc::Sender<(u32, RawImg)>, asked: &std::sync::mpsc::Receiver<Invoke>) {
+        use std::sync::mpsc::TryRecvError;
+        use std::time::{Duration, Instant};
+        let icons_until = Instant::now() + Duration::from_secs(2);
+        let mut invoked: Option<Instant> = None;
+        loop {
+            match asked.try_recv() {
+                Ok((id, done)) => {
+                    done(unsafe { invoke_id(&self.scm.cm, (id - 1) as usize, dir) }.unwrap_or(MenuOutcome::Nothing));
+                    invoked = Some(Instant::now());
+                }
+                // a command can go on after it said it's done, and then needs this thread a little longer
+                Err(TryRecvError::Disconnected) if invoked.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) => return,
+                _ => {}
+            }
+            let looks = !bare.is_empty() && Instant::now() < icons_until;
+            if looks {
+                let before = bare.len();
+                bare.retain(|&id| match self.icon(id) {
+                    Some(img) => late.send((id, img)).is_err(),
+                    None => true,
+                });
+                if let Some(ctx) = WAKE.get().filter(|_| bare.len() < before) {
+                    ctx.request_repaint();
+                }
+            }
+            unsafe {
+                MsgWaitForMultipleObjectsEx(None, if looks { 120 } else { 1000 }, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&m);
+                    DispatchMessageW(&m);
+                }
+            }
+        }
+    }
+
+    fn icon(&self, id: u32) -> Option<RawImg> {
+        unsafe {
+            let mut mii = MENUITEMINFOW { cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_BITMAP, ..Default::default() };
+            GetMenuItemInfoW(self.menu, id, false, &mut mii).ok()?;
+            menu_bitmap(mii.hbmpItem)
         }
     }
 }
@@ -1570,63 +1725,6 @@ pub fn clean_label(s: &str) -> String {
     }
     // Windows/app menu text is shown without dashes
     crate::fscommon::undash_text(out.trim())
-}
-
-impl ShellMenu {
-    /// `extended` = Shift was held: include the extended verbs, as Explorer does.
-    pub fn build(items: &[PathBuf], dir: &Path, extended: bool) -> Option<ShellMenu> {
-        unsafe {
-            let owner = helper_window()?;
-            let scm = context_menu_for(items, dir, owner).ok()?;
-            let menu = CreatePopupMenu().ok()?;
-            let mut flags = CMF_NORMAL | CMF_EXPLORE;
-            if extended {
-                flags |= CMF_EXTENDEDVERBS;
-            }
-            if scm.cm.QueryContextMenu(menu, 0, 1, 0x7FFF, flags).is_err() {
-                let _ = DestroyMenu(menu);
-                return None;
-            }
-            let cm3 = scm.cm.cast::<IContextMenu3>().ok();
-            let cm2 = scm.cm.cast::<IContextMenu2>().ok();
-            let entries = read_menu(&scm.cm, cm3.as_ref(), cm2.as_ref(), menu, 0);
-            Some(ShellMenu { scm, menu, dir: dir.to_path_buf(), items: items.to_vec(), entries, built: std::time::Instant::now() })
-        }
-    }
-
-    /// Windows attaches some item icons a moment after the menu is built; read
-    /// bitmaps for items that had none yet. Returns (command id, image) pairs.
-    pub fn late_icons(&self) -> Vec<(u32, RawImg)> {
-        fn ids(es: &[ShellEntry], out: &mut Vec<u32>) {
-            for e in es {
-                if e.id > 0 && e.id < 0x4000_0000 && e.icon.is_none() {
-                    out.push(e.id);
-                }
-                ids(&e.children, out);
-            }
-        }
-        let mut want = Vec::new();
-        ids(&self.entries, &mut want);
-        let mut out = Vec::new();
-        for id in want {
-            unsafe {
-                let mut mii = MENUITEMINFOW { cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_BITMAP, ..Default::default() };
-                if GetMenuItemInfoW(self.menu, id, false, &mut mii).is_ok() && !mii.hbmpItem.is_invalid() && (mii.hbmpItem.0 as isize) > 16 {
-                    if let Some(img) = menu_bitmap(mii.hbmpItem) {
-                        out.push((id, img));
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    pub fn invoke(&self, id: u32) -> MenuOutcome {
-        if id == 0 {
-            return MenuOutcome::Nothing;
-        }
-        unsafe { invoke_id(&self.scm.cm, (id - 1) as usize, &self.dir) }.unwrap_or(MenuOutcome::Nothing)
-    }
 }
 
 unsafe fn read_menu(cm: &IContextMenu, cm3: Option<&IContextMenu3>, cm2: Option<&IContextMenu2>, menu: HMENU, depth: u32) -> Vec<ShellEntry> { unsafe {
@@ -1685,7 +1783,7 @@ unsafe fn read_menu(cm: &IContextMenu, cm3: Option<&IContextMenu3>, cm2: Option<
             }
         }
         let bmp = mii.hbmpItem;
-        let icon = if !bmp.is_invalid() && (bmp.0 as isize) > 16 { menu_bitmap(bmp) } else { None };
+        let icon = menu_bitmap(bmp);
         out.push(ShellEntry {
             key: menu_key(&verb, &label),
             id,
@@ -1701,6 +1799,10 @@ unsafe fn read_menu(cm: &IContextMenu, cm3: Option<&IContextMenu3>, cm2: Option<
 }}
 
 unsafe fn menu_bitmap(bmp: HBITMAP) -> Option<RawImg> { unsafe {
+    // the first few numbers stand for pictures of Windows's own. Any other is a handle, and half of those are negative.
+    if bmp.is_invalid() || (0..=16).contains(&(bmp.0 as isize)) {
+        return None;
+    }
     bitmap_bgra(bmp).map(|(w, h, mut px)| {
         let has_alpha = px.chunks_exact(4).any(|p| p[3] != 0);
         for p in px.chunks_exact_mut(4) {

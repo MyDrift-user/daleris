@@ -1,7 +1,7 @@
 //! Who has a file open: apps on this PC, by asking Windows's Restart Manager, the lock files Office and LibreOffice put
 //! next to a document they have open, which name the person, and what other people's Daleris says in its notes.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use crate::i18n::{tr, tx};
@@ -70,8 +70,27 @@ pub fn lock_owner(lock: &str, bytes: &[u8]) -> Option<String> {
 // ---------------------------------------------------------------- this PC
 
 /// The programs on this PC that have the file open, by their name, leaving out services, Explorer and Daleris itself.
-#[cfg(windows)]
 pub fn local_apps(path: &Path) -> Vec<String> {
+    apps_using(&[path.to_path_buf()])
+}
+
+/// Which of `files` are open, and in what. Asks about all of them at once and only then about ever smaller parts, as
+/// each question takes the system about as long however many files it's about, and mostly the answer is none.
+fn open_among(files: &[PathBuf], ask: &impl Fn(&[PathBuf]) -> Vec<String>, out: &mut Vec<(PathBuf, Vec<String>)>) {
+    let apps = if files.is_empty() { Vec::new() } else { ask(files) };
+    match files {
+        _ if apps.is_empty() => {}
+        [one] => out.push((one.clone(), apps)),
+        _ => {
+            let (a, b) = files.split_at(files.len() / 2);
+            open_among(a, ask, out);
+            open_among(b, ask, out);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn apps_using(files: &[PathBuf]) -> Vec<String> {
     use windows::Win32::System::RestartManager::*;
     use windows::core::{PCWSTR, PWSTR};
     let mut session = 0u32;
@@ -80,9 +99,10 @@ pub fn local_apps(path: &Path) -> Vec<String> {
         if RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr())).0 != 0 {
             return Vec::new();
         }
-        let w = crate::util::wide(path.as_os_str());
+        let names: Vec<Vec<u16>> = files.iter().map(|f| crate::util::wide(f.as_os_str())).collect();
+        let names: Vec<PCWSTR> = names.iter().map(|n| PCWSTR(n.as_ptr())).collect();
         let mut out = Vec::new();
-        if RmRegisterResources(session, Some(&[PCWSTR(w.as_ptr())]), None, None).0 == 0 {
+        if RmRegisterResources(session, Some(&names), None, None).0 == 0 {
             let mut list = vec![RM_PROCESS_INFO::default(); 16];
             let (mut needed, mut count, mut reasons) = (0u32, list.len() as u32, 0u32);
             let mut rc = RmGetList(session, &mut needed, &mut count, Some(list.as_mut_ptr()), &mut reasons).0;
@@ -113,7 +133,7 @@ pub fn local_apps(path: &Path) -> Vec<String> {
 
 /// Not known here.
 #[cfg(not(windows))]
-pub fn local_apps(_path: &Path) -> Vec<String> {
+fn apps_using(_files: &[PathBuf]) -> Vec<String> {
     Vec::new()
 }
 
@@ -226,13 +246,10 @@ pub fn scan(dir: &Path, items: &[(String, bool)], share_note: Option<&str>) -> s
     let my_names: Vec<String> = [Some(me.split(" on ").next().unwrap_or(&me).to_string()), std::env::var("USERNAME").ok(), std::env::var("USER").ok()].into_iter().flatten().map(|n| n.to_lowercase()).collect();
     // this PC first: what's open here is open by you
     let mut mine: Vec<(String, Vec<String>)> = Vec::new();
-    for (name, is_dir) in items.iter().filter(|(n, d)| !d && !is_lock(n) && !crate::marks::is_mark(n)).take(400) {
-        let _ = is_dir;
-        let apps = local_apps(&dir.join(name));
-        if !apps.is_empty() {
-            mine.push((name.clone(), apps));
-        }
-    }
+    let files: Vec<PathBuf> = items.iter().filter(|(n, d)| !d && !is_lock(n) && !crate::marks::is_mark(n)).take(400).map(|(n, _)| dir.join(n)).collect();
+    let mut open = Vec::new();
+    open_among(&files, &apps_using, &mut open);
+    mine.extend(open.into_iter().filter_map(|(p, apps)| Some((p.file_name()?.to_string_lossy().into_owned(), apps))));
     let first_seen = remember_first_seen(dir, &mine);
     for (name, apps) in &mine {
         out.entry(name.to_lowercase()).or_default().push(Opener {
@@ -389,5 +406,21 @@ mod tests {
         assert_eq!(b64_encode(b"Ma"), "TWE=");
         assert_eq!(initials("Ana Müller on PC-7"), "AM");
         assert_eq!(initials("mydrift on DESKTOP"), "M");
+    }
+
+    #[test]
+    fn open_files_are_found_with_few_questions() {
+        let files: Vec<PathBuf> = (0..400).map(|i| PathBuf::from(format!("f{i}"))).collect();
+        for open in [vec![], vec![7usize], vec![0, 200, 399]] {
+            let asked = std::cell::Cell::new(0);
+            let ask = |part: &[PathBuf]| {
+                asked.set(asked.get() + 1);
+                if open.iter().any(|i| part.contains(&files[*i])) { vec!["Word".to_string()] } else { Vec::new() } // i18n-ignore: a program's name
+            };
+            let mut out = Vec::new();
+            open_among(&files, &ask, &mut out);
+            assert_eq!(out.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(), open.iter().map(|i| files[*i].clone()).collect::<Vec<_>>());
+            assert!(asked.get() <= 1 + open.len() * 20, "{} questions", asked.get());
+        }
     }
 }

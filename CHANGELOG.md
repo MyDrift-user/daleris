@@ -5,6 +5,10 @@ What changed for people using Daleris, compared with the version before. A relea
 ## Unreleased
 
 - A new logo: a folder in the yellow everyone knows, at full tempo. Settings > Appearance > App icon has a second one, a folder with two tabs, for the title bar, the taskbar and your own shortcuts. The AppIcon policy sets it too
+- The window only draws and listens: renaming, new items, properties, the right-click menu, big folders' sorting, settings and everything else that can take a moment happen beside it, so nothing holds it up any more
+- A window at rest uses next to no processor time, and a click is answered up to a frame sooner
+- Large folders open faster
+- Icons of the commands other programs add to the right-click menu no longer go missing at random
 - The Recycle Bin takes no time any more, also for folders with many thousands of files, on the PC's drives, USB disks and sticks that have one. Where there's none, Daleris asks in its own window and deletes with its own engine
 - On a share whose server keeps deleted files, as Synology (#recycle), QNAP (@Recycle) and Samba (.recycle) can, Daleris says so, and Ctrl+Z gets them back from there
 - Linux: each drive's own Trash is used, as freedesktop.org describes it, without copying anything to the home folder

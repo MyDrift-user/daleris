@@ -160,23 +160,52 @@ pub(super) struct MenuCtx {
     own_sort: bool,
 }
 
+/// The longest a menu waits for the part Windows adds, in seconds.
+const POPUP_WAITS: f64 = 1.5;
+
+/// A right-click menu that's still to open.
+pub(super) struct PopupWanted {
+    /// when it was asked for
+    at: f64,
+    pos: egui::Pos2,
+    ctx: MenuCtx,
+    background: bool,
+    target: (Vec<PathBuf>, PathBuf),
+}
+
 impl App {
-    /// Build the Windows menu for what was just right-clicked (on the UI thread,
-    /// which is where shell extensions expect to run).
-    pub(super) fn open_shell_menu(&mut self, items: &[PathBuf], dir: &Path, extended: bool) {
+    /// Opens the right-click menu at the pointer once Windows has said what goes into it: whole, so that nothing in it
+    /// moves afterwards. The window goes on meanwhile, and doesn't wait for a program that takes too long over it.
+    pub(super) fn ask_for_popup(&mut self, m: MenuCtx, background: bool, target: (Vec<PathBuf>, PathBuf), extended: bool) {
+        self.popup = None;
         self.shell_menu = None;
         self.shell_tex.clear();
-        // This has to run here, and Windows would sit in it for as long as a dead server takes. So a look first.
-        if fsx::is_network_path(dir) {
-            let d = dir.to_path_buf();
-            if bg::within(dir, Duration::from_millis(400), move || fsx::check_folder(&d)).is_none_or(|r| r.is_err()) {
-                log::info!("no Windows menu: {} isn't answering", crate::logging::private(dir));
-                return;
-            }
+        self.popup_serial += 1;
+        let serial = self.popup_serial;
+        let pos = self.ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default();
+        self.popup_wanted = Some(PopupWanted { at: self.ctx.input(|i| i.time), pos, ctx: m, background, target: target.clone() });
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        ShellMenu::build(target.0, target.1, extended, move |sm| {
+            let _ = tx.send(Msg::Then(Box::new(move |app| {
+                // for a menu that has been closed, or another that was asked for since
+                if app.popup_serial != serial {
+                    return;
+                }
+                if let Some(sm) = sm {
+                    app.shell_tex = app.shell_textures(&sm);
+                    app.shell_menu = Some(sm);
+                }
+                app.open_wanted_popup();
+            })));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Opens the menu that was asked for.
+    fn open_wanted_popup(&mut self) {
+        if let Some(w) = self.popup_wanted.take() {
+            self.open_popup(w);
         }
-        let Some(sm) = ShellMenu::build(items, dir, extended) else { return };
-        self.shell_tex = self.shell_textures(&sm);
-        self.shell_menu = Some(sm);
     }
 
     /// Pick up item icons Windows attached after the menu was built (first ~2 s).
@@ -190,7 +219,6 @@ impl App {
                     self.shell_tex.insert(id, t);
                 }
             }
-            self.ctx.request_repaint_after(Duration::from_millis(120));
         }
         if fresh(&self.customizer.shell) {
             let found = self.customizer.shell.as_ref().map(|s| s.late_icons()).unwrap_or_default();
@@ -200,7 +228,6 @@ impl App {
                     self.customizer.tex.insert(id, t);
                 }
             }
-            self.ctx.request_repaint_after(Duration::from_millis(120));
         }
     }
 
@@ -523,11 +550,10 @@ impl App {
 
     // ------------------------------------------------------------------ the real menu (our own popup)
 
-    /// Open the right-click menu at the pointer for an item (or the folder background).
-    /// `target` (items, folder) is remembered so "Customize this menu…" can edit exactly this menu.
-    pub(super) fn open_popup(&mut self, m: MenuCtx, background: bool, target: (Vec<PathBuf>, PathBuf)) {
-        let pos = self.ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default();
-        self.popup_serial += 1;
+    /// Open the right-click menu for an item (or the folder background).
+    /// Its target (items, folder) is remembered so "Customize this menu…" can edit exactly this menu.
+    fn open_popup(&mut self, w: PopupWanted) {
+        let PopupWanted { ctx: m, background, target, pos, .. } = w;
         self.customizer.target = Some((target.0, target.1, background));
         self.popup = Some(Popup {
             serial: self.popup_serial,
@@ -546,8 +572,19 @@ impl App {
     /// Draw the open right-click menu and its submenus. Submenus open to the right of
     /// their item, or to the left when there is no room, and move up near the screen bottom.
     pub(super) fn popup_ui(&mut self, ctx: &egui::Context) {
-        let Some(mut pp) = self.popup.take() else { return };
         let (pressed, ptr, now, esc) = ctx.input(|i| (i.pointer.any_pressed(), i.pointer.interact_pos(), i.time, i.key_pressed(Key::Escape)));
+        if let Some(waits) = self.popup_wanted.as_ref().map(|w| now - w.at) {
+            if esc || (pressed && waits > 0.08) {
+                self.popup_wanted = None;
+                self.popup_serial += 1;
+            } else if waits > POPUP_WAITS {
+                log::info!("the menu opens without what Windows adds, which takes too long");
+                self.open_wanted_popup();
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f64(POPUP_WAITS - waits + 0.01));
+            }
+        }
+        let Some(mut pp) = self.popup.take() else { return };
         if esc {
             return;
         }
@@ -718,7 +755,7 @@ impl App {
     fn sample_ctx(&self, items: &[PathBuf], dir: &Path, background: bool) -> MenuCtx {
         let row = items.first().filter(|_| !background).and_then(|p| { let q = p.clone(); bg::within(p, Duration::from_millis(300), move || fsx::stat(&q)).flatten().map(|e| (p, e)) }).map(|(p, e)| Row {
             key: e.name.clone(),
-            ext: e.ext.clone(),
+            ext: ext_of(&e.name, e.is_dir),
             is_dir: e.is_dir,
             size: e.size,
             mtime: e.mtime,
@@ -769,10 +806,18 @@ impl App {
         };
         if self.customizer.built_for != Some(sample) {
             self.customizer.built_for = Some(sample);
-            self.customizer.shell = ShellMenu::build(&items, &dir, false);
-            let sm = self.customizer.shell.take();
-            self.customizer.tex = sm.as_ref().map(|s| self.shell_textures(s)).unwrap_or_default();
-            self.customizer.shell = sm;
+            self.customizer.shell = None;
+            self.customizer.tex.clear();
+            let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+            ShellMenu::build(items.clone(), dir.clone(), false, move |sm| {
+                let _ = tx.send(Msg::Then(Box::new(move |app| {
+                    if app.customizer.built_for == Some(sample) {
+                        app.customizer.tex = sm.as_ref().map(|s| app.shell_textures(s)).unwrap_or_default();
+                        app.customizer.shell = sm;
+                    }
+                })));
+                ctx.request_repaint();
+            });
         }
         let m = self.sample_ctx(&items, &dir, background);
         let sm = self.customizer.shell.take();

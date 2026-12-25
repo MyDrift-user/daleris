@@ -2,29 +2,46 @@
 
 use super::*;
 use crate::presence::Opener;
+use std::sync::atomic::AtomicU64;
 
 /// How often the folder in front is looked at again for open files.
 const LOOK_EVERY: Duration = Duration::from_secs(6);
 
 impl App {
-    /// Looks at the folder in front for who has what open, now and then, off the window's thread.
+    /// Looks at the folder in front for who has what open, now and then, for as long as it's in front. On a thread of
+    /// its own, which has the window drawn only when that changed.
     pub(super) fn look_for_openers(&mut self) {
+        // the look that's wanted; an earlier one ends when it sees another
+        static LOOK: AtomicU64 = AtomicU64::new(0);
         let share = self.settings.share_marks.then(crate::marks::open_file_name);
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         let Some(t) = self.tabs.get_mut(self.active) else { return };
-        let Loc::Dir(dir) = &t.loc else { return };
-        if t.loading || t.entries.is_empty() || t.presence_at.is_some_and(|at| at.elapsed() < LOOK_EVERY) {
+        let wanted = match &t.loc {
+            Loc::Dir(dir) if !t.entries.is_empty() => Some((t.id, share.is_some(), dir.clone())),
+            _ => None,
+        };
+        if t.loading || (t.presence_known && self.looks_for == wanted) {
             return;
         }
-        t.presence_at = Some(Instant::now());
+        t.presence_known = true;
+        self.looks_for = wanted.clone();
+        let look = LOOK.fetch_add(1, Ordering::Relaxed) + 1;
+        let Some((id, _, dir)) = wanted else { return };
         let items: Vec<(String, bool)> = t.entries.iter().map(|e| (e.name.clone(), e.is_dir)).collect();
-        let (dir, id) = (dir.clone(), t.id);
-        bg::submit(&dir.clone(), "presence", move || {
-            let open = crate::presence::scan(&dir, &items, share.as_deref());
-            let _ = tx.send(Msg::Presence { tab: id, open });
-            ctx.request_repaint();
+        let mut shown = t.open_here.clone();
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        bg::spawn("presence", move || {
+            while LOOK.load(Ordering::Relaxed) == look {
+                let open = crate::presence::scan(&dir, &items, share.as_deref());
+                if open != shown {
+                    shown = open.clone();
+                    if tx.send(Msg::Presence { tab: id, open }).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+                std::thread::sleep(LOOK_EVERY);
+            }
         });
-        self.ctx.request_repaint_after(LOOK_EVERY);
     }
 
     /// Everyone with the item at `path` open: you first, then the others, each once.

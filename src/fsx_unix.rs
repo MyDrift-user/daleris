@@ -12,7 +12,6 @@ use std::sync::Arc;
 
 pub use crate::fscommon::*;
 use crate::i18n::{tr, tx};
-use crate::util::ext_of;
 
 #[cfg(target_os = "macos")]
 const UF_HIDDEN: u32 = 0x8000;
@@ -74,7 +73,6 @@ fn entry_of(parent: &Path, os: &std::ffi::OsStr, lmd: std::fs::Metadata) -> Entr
     let mtime = unix_secs_to_filetime(md.mtime(), md.mtime_nsec() as u32);
     Entry {
         lower: name.to_lowercase(),
-        ext: ext_of(&name, is_dir),
         attrs: attrs_for(parent, &name, &md, link, is_dir),
         is_dir,
         size: if is_dir { 0 } else { md.len() },

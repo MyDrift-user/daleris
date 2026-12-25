@@ -15,7 +15,7 @@ use windows::Win32::System::Threading::WaitForSingleObject;
 use windows::Win32::UI::Shell::*;
 
 use crate::i18n::{tr, tx};
-use crate::util::{ext_of, from_wide, wide};
+use crate::util::{from_wide, wide};
 
 pub use crate::fscommon::*;
 
@@ -211,16 +211,14 @@ pub fn check_folder(path: &Path) -> Result<(), FolderError> {
 }
 
 fn entry_from(d: &WIN32_FIND_DATAW) -> Option<Entry> {
-    let name = from_wide(&d.cFileName);
+    let (name, raw) = name_of(&d.cFileName);
     if name == "." || name == ".." {
         return None;
     }
-    let raw = raw_name(&d.cFileName);
     let attrs = d.dwFileAttributes;
     let is_dir = attrs & A_DIR != 0;
     Some(Entry {
         lower: name.to_lowercase(),
-        ext: ext_of(&name, is_dir),
         name,
         is_dir,
         size: ((d.nFileSizeHigh as u64) << 32) | d.nFileSizeLow as u64,
@@ -232,11 +230,19 @@ fn entry_from(d: &WIN32_FIND_DATAW) -> Option<Entry> {
     })
 }
 
-/// A name that isn't valid UTF-16, with half a surrogate pair in it, as it is: shown with a stand-in, found by this.
-fn raw_name(buf: &[u16]) -> Option<Box<std::ffi::OsStr>> {
+/// A name to show, and the name as it is when that can't say it: one that isn't valid UTF-16, with half a surrogate pair
+/// in it. It's shown with a stand-in and found by the other.
+fn name_of(buf: &[u16]) -> (String, Option<Box<std::ffi::OsStr>>) {
     use std::os::windows::ffi::OsStringExt;
     let w = &buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())];
-    String::from_utf16(w).is_err().then(|| std::ffi::OsString::from_wide(w).into_boxed_os_str())
+    // nearly every name is plain ASCII, which takes no decoding
+    if w.iter().all(|&c| c < 0x80) {
+        return (w.iter().map(|&c| c as u8 as char).collect(), None);
+    }
+    match String::from_utf16(w) {
+        Ok(name) => (name, None),
+        Err(_) => (String::from_utf16_lossy(w), Some(std::ffi::OsString::from_wide(w).into_boxed_os_str())),
+    }
 }
 
 /// Fast directory scan for the search crawler and size counter.
@@ -268,13 +274,13 @@ pub fn for_each_raw(path: &Path, mut f: impl FnMut(RawEntry)) -> bool {
         let n = &data.cFileName;
         let dot = n[0] == b'.' as u16 && (n[1] == 0 || (n[1] == b'.' as u16 && n[2] == 0));
         if !dot {
-            let end = n.iter().position(|&c| c == 0).unwrap_or(n.len());
+            let (name, raw) = name_of(n);
             f(RawEntry {
-                name: String::from_utf16_lossy(&n[..end]).into(),
+                name: name.into(),
                 attrs: data.dwFileAttributes,
                 size: ((data.nFileSizeHigh as u64) << 32) | data.nFileSizeLow as u64,
                 mtime: ft(data.ftLastWriteTime),
-                raw: raw_name(&n[..end]).map(Into::into),
+                raw: raw.map(Into::into),
             });
         }
         if unsafe { FindNextFileW(handle, &mut data) }.is_err() {
@@ -298,7 +304,6 @@ pub fn stat(path: &Path) -> Option<Entry> {
     let is_dir = data.dwFileAttributes & A_DIR != 0;
     Some(Entry {
         lower: name.to_lowercase(),
-        ext: ext_of(&name, is_dir),
         name,
         is_dir,
         size: ((data.nFileSizeHigh as u64) << 32) | data.nFileSizeLow as u64,
@@ -332,7 +337,6 @@ fn list_shares(server: &str) -> Result<Vec<Entry>, FolderError> {
             }
             out.push(Entry {
                 lower: name.to_lowercase(),
-                ext: String::new(),
                 name,
                 is_dir: true,
                 size: 0,

@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::fscommon::{Entry, FailKind, FolderError, Watcher, A_DIR, A_HIDDEN};
 use crate::i18n::tr;
 use crate::shellpath::{self, Device};
-use crate::util::{ext_of, wide};
+use crate::util::wide;
 
 // The storage property set: name, size and dates of an item, whatever kind of place it's in.
 const FMTID_STORAGE: GUID = GUID::from_u128(0xb725f130_47ef_101a_a5f1_02608c9eebac);
@@ -162,7 +162,6 @@ fn entry_of(it: &IShellItem2) -> Entry {
     }
     Entry {
         lower: name.to_lowercase(),
-        ext: ext_of(&name, is_dir),
         is_dir,
         size: if is_dir { 0 } else { unsafe { it.GetUInt64(&PKEY_SIZE) }.unwrap_or(0) },
         mtime: filetime(it, &PKEY_DATE_MODIFIED),
@@ -762,7 +761,7 @@ mod tests {
         let photo = pics.join("photo.txt");
         let e = stat(&photo).expect("seen in the listing");
         assert!(e.mtime > 0, "a date");
-        assert_eq!(e.ext, "txt");
+        assert_eq!(e.ext(), "txt");
         // found again from nothing but the root, as after a restart
         forget(&pics);
         forget(&photo);
