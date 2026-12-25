@@ -39,6 +39,7 @@
       <string id="ReopenTabs">Riapri le schede all'avvio</string>
       <string id="NoTabs">Niente schede: ogni cartella in una finestra propria</string>
       <string id="OpenArchives">Apri gli archivi come cartelle</string>
+      <string id="TwoPanes">Due riquadri: apri le finestre con due cartelle affiancate</string>
       <string id="WindowsPropertiesDialog">Usa la finestra Proprietà di Windows</string>
       <string id="FolderSizes">Mostra le dimensioni delle cartelle</string>
       <string id="FolderSizesNetwork">Mostra le dimensioni delle cartelle sulle unità di rete</string>

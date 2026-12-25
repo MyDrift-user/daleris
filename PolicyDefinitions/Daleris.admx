@@ -161,6 +161,12 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
+    <policy name="Fixed_TwoPanes" class="Both" displayName="$(string.TwoPanes)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="TwoPanes">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="Fixed_WindowsPropertiesDialog" class="Both" displayName="$(string.WindowsPropertiesDialog)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="WindowsPropertiesDialog">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -647,6 +653,12 @@
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
     <policy name="Rec_OpenArchives" class="Both" displayName="$(string.OpenArchives)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="OpenArchives">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_TwoPanes" class="Both" displayName="$(string.TwoPanes)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="TwoPanes">
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <enabledValue><decimal value="1" /></enabledValue>

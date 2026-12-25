@@ -30,6 +30,7 @@ mod list;
 mod menu;
 mod picker;
 mod openers;
+mod panes;
 mod ops;
 mod props;
 mod quick_look;
@@ -538,6 +539,11 @@ enum Act {
     Paste,
     CopyPath,
     StartRename,
+    /// a second folder beside the first, or not any more
+    TwoPanes,
+    NextPane,
+    /// what's selected into the other pane's folder; true to move it
+    Across(bool),
     /// an archive into a new folder beside it
     Extract(PathBuf),
     /// an archive, or things in one, into a folder that's asked for
@@ -742,6 +748,8 @@ pub struct Settings {
     restore_tabs: bool,
     /// every folder in a window of its own, and no tab strip
     no_tabs: bool,
+    /// a second folder beside the first
+    two_panes: bool,
     /// ZIP, 7z, RAR and tar open like folders
     open_archives: bool,
     auto_update: bool,
@@ -798,7 +806,7 @@ pub struct Settings {
 }
 
 /// Everything the ribbon bar can show: id, icon, name in Settings.
-const RIBBON_ITEMS: [(&str, &str, &str); 15] = [
+const RIBBON_ITEMS: [(&str, &str, &str); 16] = [
     ("new", I_ADD, tx("New")),
     ("sep1", I_GRIP, tx("Divider")),
     ("cut", I_CUT, tx("Cut")),
@@ -813,10 +821,11 @@ const RIBBON_ITEMS: [(&str, &str, &str); 15] = [
     ("more", I_MORE, tx("Three dots (Windows menu for this folder)")),
     ("terminal", I_TERMINAL, tx("Open in Terminal")),
     ("hidden", I_EYE, tx("Show hidden items")),
+    ("panes", I_PANES, tx("Two panes")),
     ("preview", I_PANE, tx("Preview pane")),
 ];
 const RIBBON_LEFT: [&str; 11] = ["new", "sep1", "cut", "copy", "paste", "rename", "delete", "sep2", "sort", "filter", "view"];
-const RIBBON_RIGHT: [&str; 4] = ["more", "terminal", "hidden", "preview"];
+const RIBBON_RIGHT: [&str; 5] = ["more", "terminal", "hidden", "panes", "preview"];
 
 /// Test hook: DALERIS_TEST_SETTINGS=1 makes a screenshot run read and write the settings file like a
 /// normal run (point APPDATA at a scratch folder first).
@@ -945,6 +954,7 @@ impl Settings {
             side_order: HashMap::new(),
             restore_tabs: false,
             no_tabs: false,
+            two_panes: false,
             open_archives: true,
             auto_update: true,
             native_props: false,
@@ -1229,6 +1239,7 @@ impl Settings {
             "new_tab" => self.new_tab = if v.trim().is_empty() { "thispc".into() } else { v.trim().to_string() },
             "restore_tabs2" => self.restore_tabs = on,
             "no_tabs" => self.no_tabs = on,
+            "two_panes" => self.two_panes = on,
             "open_archives" => self.open_archives = on,
             "auto_update" => self.auto_update = on,
             "exp_folders" => self.exp_folders = on,
@@ -1283,6 +1294,7 @@ impl Settings {
             ("new_tab", self.new_tab.clone()),
             ("restore_tabs2", b(self.restore_tabs)),
             ("no_tabs", b(self.no_tabs)),
+            ("two_panes", b(self.two_panes)),
             ("open_archives", b(self.open_archives)),
             ("auto_update", b(self.auto_update)),
             ("native_props", b(self.native_props)),
@@ -1758,6 +1770,7 @@ pub struct App {
     rename_many: Option<rename_many::RenameMany>,
     password_asked: Option<archives::PasswordAsked>,
     quick_look: Option<quick_look::QuickLook>,
+    panes: Option<panes::Panes>,
     /// which one is still wanted, for those that wait to be read
     quick_look_wanted: Arc<std::sync::atomic::AtomicU64>,
     /// deletes on a share whose server keeps the files, by their job's number
@@ -1958,6 +1971,7 @@ impl App {
             rename_many: None,
             password_asked: None,
             quick_look: None,
+            panes: None,
             quick_look_wanted: Arc::default(),
             kept_by_server: Vec::new(),
             faces: HashMap::new(),
@@ -2050,6 +2064,10 @@ impl App {
         }
         self.active = 0;
         self.tabs[0].select_after_load = wanted.select;
+        self.panes = None;
+        if self.settings.two_panes {
+            self.set_panes(true, None);
+        }
     }
 
     /// The window kept ready for Win + E: waits out of sight, takes the place it's asked for, draws it, and a frame
@@ -3477,6 +3495,25 @@ fn menu_item(ui: &mut Ui, glyph: &'static str, label: &str, shortcut: &str) -> b
 // ====================================================================== frame
 
 impl App {
+    /// Brings a tab that's drawn up to date: its order, and what its search found.
+    fn tend(&mut self, ctx: &egui::Context, t: &mut Tab) {
+        // a big folder still coming in isn't sorted again for every batch
+        if t.dirty && t.loading && t.entries.len() >= BIG_FOLDER && t.last_rebuild.elapsed() < Duration::from_millis(400) {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        } else if t.dirty {
+            t.dirty = false;
+            self.rebuild_view(t);
+        }
+        if let Some(s) = &mut t.search {
+            if s.pump() {
+                t.sel_info = (t.sel.len(), 0);
+            }
+            if s.busy() {
+                ctx.request_repaint_after(Duration::from_millis(60));
+            }
+        }
+    }
+
     fn frame(&mut self, root: &mut Ui) {
         let ctx = &root.ctx().clone();
         let frame_start = Instant::now();
@@ -3489,12 +3526,14 @@ impl App {
         self.explorer_tick(ctx);
         #[cfg(windows)]
         self.ready_window(ctx);
+        let other = self.other_pane(ctx);
         let mut t = std::mem::replace(&mut self.tabs[self.active], Tab::new(0, Loc::ThisPc));
         // Settings changes every other tab; this one is out of the list while it's drawn, so it catches up here
         self.follow_subfolder_setting(&mut t);
 
         // folder sizes came in: re-sort (when sorted by size, at most every half second) and update the selection total
-        if self.sizer.take_changed() {
+        let sizes = self.sizer.take_changed();
+        if sizes {
             if t.sort == SortKey::Size && self.size_resort.elapsed() > Duration::from_millis(500) {
                 self.size_resort = Instant::now();
                 t.order_for = None;
@@ -3505,20 +3544,16 @@ impl App {
             }
             self.update_sel_info(&mut t);
         }
-        // a big folder still coming in isn't sorted again for every batch
-        if t.dirty && t.loading && t.entries.len() >= BIG_FOLDER && t.last_rebuild.elapsed() < Duration::from_millis(400) {
-            ctx.request_repaint_after(Duration::from_millis(100));
-        } else if t.dirty {
-            t.dirty = false;
-            self.rebuild_view(&mut t);
-        }
-        if let Some(s) = &mut t.search {
-            if s.pump() {
-                t.sel_info = (t.sel.len(), 0);
-            }
-            if s.busy() {
-                ctx.request_repaint_after(Duration::from_millis(60));
-            }
+        self.tend(ctx, &mut t);
+        if let Some(id) = other {
+            self.with_tab(id, |app, o| {
+                app.follow_subfolder_setting(o);
+                if sizes && o.sort == SortKey::Size {
+                    o.order_for = None;
+                    o.dirty = true;
+                }
+                app.tend(ctx, o);
+            });
         }
 
         self.rename_on_slow_click(ctx, &mut t);
@@ -3544,20 +3579,19 @@ impl App {
                 self.query_changed(&mut t);
             }
             self.sidebar(root, &t);
-            if self.settings.show_preview && !in_settings {
+            // two lists and a preview beside them need the room
+            let room = other.is_none() || ctx.content_rect().width() >= 1000.0;
+            if self.settings.show_preview && !in_settings && room {
                 self.preview_panel(root, &t);
             }
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG())).show(root, |ui| {
             if in_settings {
                 self.settings_ui(ui);
-            } else if t.loc == Loc::ThisPc && !t.searching() {
-                self.this_pc(ui);
+            } else if let Some(id) = other {
+                self.with_tab(id, |app, o| app.panes_ui(ui, &mut t, o));
             } else {
-                match self.settings.view {
-                    View::Details => self.details(ui, &mut t),
-                    View::Icons => self.grid(ui, &mut t),
-                }
+                self.list_ui(ui, &mut t);
             }
         });
         self.filter_panel(ctx, &mut t);
@@ -4063,6 +4097,7 @@ impl App {
                         }
                         Key::F if m.command => self.focus_search = true,
                         Key::F3 => self.focus_search = true,
+                        Key::F6 if self.picker.is_none() => self.acts.push(Act::NextPane),
                         Key::L if m.command => self.start_address_edit(t),
                         Key::D if m.alt => self.start_address_edit(t),
                         Key::F5 => self.acts.push(Act::Refresh),

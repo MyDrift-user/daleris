@@ -193,4 +193,9 @@ pub const T: &[(&str, &str)] = &[
     ("in {app}, known from {source}", "in {app}, Quelle: {source}"),
     ("opened {ago}, known from {source}", "geöffnet {ago}, Quelle: {source}"),
     ("known from {source}", "Quelle: {source}"),
+    // panes.rs
+    ("Two panes", "Zwei Bereiche"),
+    ("Two panes (F6 goes to the other one)", "Zwei Bereiche (F6 wechselt zum anderen)"),
+    ("Copy to {folder}", "Nach {folder} kopieren"),
+    ("Move to {folder}", "Nach {folder} verschieben"),
 ];

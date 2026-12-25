@@ -33,6 +33,22 @@ impl App {
                 _ => app.run_op(Op::Copy, paths, Some(to)),
             }),
             Act::Pack(paths) => self.pack(paths),
+            Act::TwoPanes | Act::NextPane => {
+                self.tabs[ai] = t;
+                if matches!(a, Act::NextPane) {
+                    self.next_pane();
+                } else {
+                    self.set_panes(self.panes.is_none(), None);
+                    self.keep_panes_setting();
+                }
+                return;
+            }
+            Act::Across(moving) => {
+                let paths = self.selected_paths(&t);
+                if let (Some(to), false) = (self.across(), paths.is_empty()) {
+                    self.paste_files(paths, moving, to);
+                }
+            }
             Act::Unseal => {
                 if let Some((file, _)) = t.dir().and_then(crate::archive::of) {
                     let wrong = crate::archive::password(&file).is_some();

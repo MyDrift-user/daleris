@@ -402,6 +402,13 @@ impl App {
         if row.is_dir && single && !sealed {
             v.push(self.pin_entry(&row.path, m.pinned));
         }
+        if let Some(to) = self.across() {
+            let name = to.file_name().map_or_else(|| to.display().to_string(), |n| n.to_string_lossy().into_owned());
+            v.push(MEntry::act("app:copyacross", I_COPY, trf!("Copy to {folder}", folder = name), "", G_ORG, Act::Across(false)));
+            if !sealed && !is_root {
+                v.push(MEntry::act("app:moveacross", I_FWD, trf!("Move to {folder}", folder = name), "", G_ORG, Act::Across(true)));
+            }
+        }
         v.push(MEntry::act("app:copypath", I_COPY, if single { tr("Copy as path") } else { tr("Copy as paths") }, "", G_ORG, Act::CopyPath));
         if !sealed {
             v.extend(self.custom_entries(Some(row)));
