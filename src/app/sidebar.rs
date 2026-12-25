@@ -422,7 +422,7 @@ impl App {
         let locked = policy::current().sidebar_locked();
         resp.context_menu(|ui| {
             if let Some(l) = &loc {
-                if menu_item(ui, I_ADD, tr("Open in new tab"), "") {
+                if self.open_apart_item(ui) {
                     self.acts.push(Act::NavigateNewTab(l.clone()));
                 }
             }

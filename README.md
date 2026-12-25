@@ -77,7 +77,8 @@ The **filter panel** narrows the folder by kind, extension, date, size and name,
 - Daleris's look or Explorer's, dark, light or following Windows, with a choice of accent colours
 - Icon packs: Daleris, with its own drawings for hundreds of file types, Phosphor, the real Windows icons on Windows, or your own pack made from PNG files
 - A sidebar, ribbon bar and right-click menu you can rearrange, hide parts of and add your own commands to, using `{path}`, `{paths}`, `{name}` and `{dir}`
-- Where new tabs open, which switches the search box shows, whether the logo is the settings button, and a custom title bar or the standard one
+- No tabs at all, if you like a window for each folder better, or where new tabs open
+- Which switches the search box shows, whether the logo is the settings button, and a custom title bar or the standard one
 
 <p align="center"><img src="assets/screenshots/settings.png" width="820" alt="Settings, Appearance: language, look, theme and accent colour"></p>
 

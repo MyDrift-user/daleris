@@ -527,6 +527,8 @@ enum Act {
     Unlock(PathBuf),
     /// a tab to another place in the strip
     MoveTab(usize, usize),
+    /// "No tabs" was just turned on: every tab but the one in front moves to a window of its own
+    TabsToWindows,
     /// a tab dragged off the strip: to the Daleris window under the pointer, or to a window of its own
     TabOut(usize),
     ClearFilter,
@@ -674,6 +676,8 @@ pub struct Settings {
     side_hidden: HashSet<String>,
     side_order: HashMap<String, Vec<String>>,
     restore_tabs: bool,
+    /// every folder in a window of its own, and no tab strip
+    no_tabs: bool,
     auto_update: bool,
     /// use the Windows Properties dialog instead of ours
     native_props: bool,
@@ -865,6 +869,7 @@ impl Settings {
             side_hidden: HashSet::new(),
             side_order: HashMap::new(),
             restore_tabs: false,
+            no_tabs: false,
             auto_update: true,
             native_props: false,
             folder_sizes: true,
@@ -1145,6 +1150,7 @@ impl Settings {
             "title_brand_settings" => self.title_brand_settings = on,
             "new_tab" => self.new_tab = if v.trim().is_empty() { "thispc".into() } else { v.trim().to_string() },
             "restore_tabs2" => self.restore_tabs = on,
+            "no_tabs" => self.no_tabs = on,
             "auto_update" => self.auto_update = on,
             "exp_folders" => self.exp_folders = on,
             "exp_win_e" => self.exp_win_e = on,
@@ -1195,6 +1201,7 @@ impl Settings {
             ("title_brand_settings", b(self.title_brand_settings)),
             ("new_tab", self.new_tab.clone()),
             ("restore_tabs2", b(self.restore_tabs)),
+            ("no_tabs", b(self.no_tabs)),
             ("auto_update", b(self.auto_update)),
             ("native_props", b(self.native_props)),
             ("folder_sizes", b(self.folder_sizes)),
@@ -1928,6 +1935,9 @@ impl App {
         if locs.is_empty() {
             locs.push(Loc::Dir(home));
         }
+        if self.settings.no_tabs {
+            locs.truncate(1);
+        }
         for l in locs {
             self.open_tab(l, false);
         }
@@ -1991,7 +2001,20 @@ impl App {
 
     // ------------------------------------------------------------------ tabs & loading
 
+    /// Without tabs, only the first place a window shows opens here: Settings takes the place of the folder in front, with
+    /// Back leading to it again, and anything else gets a window of its own.
     fn open_tab(&mut self, loc: Loc, activate: bool) {
+        if self.settings.no_tabs && self.picker.is_none() && !self.tabs.is_empty() {
+            if loc == Loc::Settings {
+                let ai = self.active;
+                let mut t = std::mem::replace(&mut self.tabs[ai], Tab::new(0, Loc::ThisPc));
+                self.navigate(&mut t, loc);
+                self.tabs[ai] = t;
+            } else {
+                self.new_window_with(&loc, None);
+            }
+            return;
+        }
         let mut t = Tab::new(self.next_id, loc);
         self.next_id += 1;
         if !self.settings.nested_search {
@@ -4011,6 +4034,16 @@ mod tests {
         assert!(s.brand_opens_settings());
         s.title_custom = false;
         assert!(!s.brand_opens_settings() && s.shows_gear(), "the standard title bar has no logo");
+    }
+
+    #[test]
+    fn without_tabs_no_folder_is_sent_to_a_running_window() {
+        let shared = |s: &Settings| s.explorer_switches().iter().any(|(f, on)| *f == crate::integration::Feature::SingleWindow && *on);
+        let mut s = Settings::defaults();
+        assert!(!s.no_tabs, "tabs unless set otherwise");
+        assert!(s.set_value("exp_single", "1") && shared(&s));
+        assert!(s.set_value("no_tabs", "1") && !shared(&s));
+        assert!(s.body().contains("no_tabs=1") && s.body().contains("exp_single=1"), "that switch keeps its own setting");
     }
 
     #[test]

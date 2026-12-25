@@ -24,7 +24,7 @@ impl Settings {
             (Feature::WinE, self.exp_win_e),
             (Feature::WinEHook, self.exp_win_e_hook),
             (Feature::Select, self.exp_select),
-            (Feature::SingleWindow, self.exp_single),
+            (Feature::SingleWindow, self.exp_single && !self.no_tabs),
             (Feature::Dialogs, self.exp_dialogs),
             (Feature::DialogJump, self.exp_jump),
             (Feature::DialogLog, self.exp_dialog_log),
@@ -102,7 +102,7 @@ impl App {
     /// What of the switches runs inside this process.
     #[cfg(windows)]
     fn explorer_processes(&mut self, ctx: &egui::Context) {
-        if self.settings.exp_single {
+        if self.settings.exp_single && !self.settings.no_tabs {
             if self.requests.is_none() {
                 self.serving.store(true, Ordering::SeqCst);
                 self.requests = integration::serve_requests(ctx.clone(), self.serving.clone());
@@ -138,7 +138,10 @@ impl App {
                 }
                 Request::Select(p) => {
                     let p = PathBuf::from(p);
-                    if let Some(dir) = p.parent() {
+                    // on its way here just as tabs were turned off: the folder still opens, with nothing selected
+                    if let (Some(dir), true) = (p.parent(), self.settings.no_tabs) {
+                        self.open_tab(Loc::Dir(dir.to_path_buf()), true);
+                    } else if let Some(dir) = p.parent() {
                         self.open_tab(Loc::Dir(dir.to_path_buf()), true);
                         let tab = self.tabs.len() - 1;
                         self.tabs[tab].select_after_load = p.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -239,13 +242,18 @@ impl App {
             None => plain.to_string(),
         };
         // the ready window does nothing without a Win + E switch: shown off and disabled then, its own choice kept
-        let parent_off = f == Feature::ReadyWindow && !(self.settings.exp_win_e || self.settings.exp_win_e_hook);
+        // and there's no window to share without tabs
+        let parent_off = match f {
+            Feature::ReadyWindow => !(self.settings.exp_win_e || self.settings.exp_win_e_hook),
+            Feature::SingleWindow => self.settings.no_tabs,
+            _ => false,
+        };
         let mut on = *self.settings.switch_mut(f) && !parent_off;
         let problem = match &live {
             Live::Problem(text) => Some(text.as_str()),
             _ => None,
         };
-        // the policy's lock comes from switch_row; the ready window without Win + E is only greyed out
+        // the policy's lock comes from switch_row; these two are only greyed out
         let changed = ui.add_enabled_ui(!parent_off, |ui| switch_row(ui, indent, &mut on, key, title, &tip, problem)).inner;
         if changed {
             *self.settings.switch_mut(f) = on;

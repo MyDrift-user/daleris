@@ -1178,7 +1178,15 @@ impl App {
                 self.tabs.iter_mut().for_each(|t| t.dirty = true);
                 ch = true;
             }
-            ch |= switch_row(ui, 0.0, &mut self.settings.restore_tabs, "restore_tabs2", tr("Reopen my tabs when Daleris starts"), "", None);
+            if switch_row(ui, 0.0, &mut self.settings.no_tabs, "no_tabs", tr("No tabs"), tr("Every folder opens in a window of its own, and the title bar shows its name where the tabs were."), None) {
+                ch = true;
+                if self.settings.no_tabs {
+                    self.acts.push(Act::TabsToWindows);
+                }
+            }
+            let tabs = !self.settings.no_tabs;
+            let reopen = if tabs { tr("Reopen my tabs when Daleris starts") } else { tr("Reopen the last folder when Daleris starts") };
+            ch |= switch_row(ui, 0.0, &mut self.settings.restore_tabs, "restore_tabs2", reopen, "", None);
             // a chosen folder by its name, its whole path in the tooltip, so a long one still fits; choosing that
             // last item always asks for a folder
             let now = self.settings.new_tab.clone();
@@ -1192,7 +1200,8 @@ impl App {
             if folder {
                 tip = format!("{now}\n\n{tip}");
             }
-            if let Some(i) = dropdown_row(ui, 0.0, "new_tab", tr("New tabs open"), &tip, &items[at].0.clone(), &items, Some(at)) {
+            let picked = ui.add_enabled_ui(tabs, |ui| dropdown_row(ui, 0.0, "new_tab", tr("New tabs open"), &tip, &items[at].0.clone(), &items, Some(at))).inner;
+            if let Some(i) = picked {
                 if let Some(k) = kinds.get(i) {
                     self.settings.new_tab = k.to_string();
                     ch = true;
@@ -1213,8 +1222,16 @@ impl App {
             }
             // Windows opens a drive that was just connected as a folder, which comes here with "Open folders in Daleris"
             if cfg!(windows) {
-                ch |= switch_row(ui, 0.0, &mut self.settings.open_new_drives, "open_new_drives", tr("Open new drives in a tab"), tr("Open a tab for a drive when it's connected, such as a USB stick"), None);
-                ch |= switch_row(ui, 0.0, &mut self.settings.start_new_window, "start_new_window", tr("Open a new window on each start"), tr("Starting Daleris again opens a new window (off: a new tab in the open window)"), None);
+                let (drives, drives_tip) = if tabs {
+                    (tr("Open new drives in a tab"), tr("Open a tab for a drive when it's connected, such as a USB stick"))
+                } else {
+                    (tr("Open new drives in a window"), tr("Open a window for a drive when it's connected, such as a USB stick"))
+                };
+                ch |= switch_row(ui, 0.0, &mut self.settings.open_new_drives, "open_new_drives", drives, drives_tip, None);
+                // without tabs it always does
+                let mut always = true;
+                let start = if tabs { &mut self.settings.start_new_window } else { &mut always };
+                ch |= ui.add_enabled_ui(tabs, |ui| switch_row(ui, 0.0, start, "start_new_window", tr("Open a new window on each start"), tr("Starting Daleris again opens a new window (off: a new tab in the open window)"), None)).inner;
             }
             let share_tip = format!(
                 "{}\n\n{}",

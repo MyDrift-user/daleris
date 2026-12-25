@@ -10,6 +10,11 @@ impl App {
     pub(super) fn tab_bar(&mut self, root: &mut Ui, t: &mut Tab) {
         let ctx = &root.ctx().clone();
         let custom = self.settings.title_custom;
+        // without tabs, the bar says which folder this is. Tabs from before that was chosen stay until they're closed
+        let strip = !self.settings.no_tabs || self.tabs.len() > 1;
+        if !strip && !custom && !self.settings.shows_gear() {
+            return; // the system's title bar says it already
+        }
         let frame = egui::Frame::new().fill(CHROME()).inner_margin(egui::Margin { left: 8, right: if custom { 0 } else { 8 }, top: if custom { 0 } else { 6 }, bottom: 0 });
         egui::Panel::top("tabs").exact_size(if custom { 40.0 } else { 38.0 }).frame(frame).show_separator_line(false).show(root, |ui| {
             // anywhere but a tab or a button is title bar: drag to move, double-click to maximize, right-click for
@@ -35,7 +40,7 @@ impl App {
                     // as Settings's tab: shaped and lit like a tab, in front while Settings is
                     let tab_r = Rect::from_min_max(pos2(r.left() - 4.0, r.bottom() - TAB_H), pos2(r.right() - 2.0, r.bottom()));
                     let open = matches!(t.loc, Loc::Settings);
-                    if button {
+                    if button && strip {
                         brand_rect = Some(tab_r);
                         if open {
                             ui.painter().rect_filled(tab_r, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, TOP());
@@ -43,8 +48,10 @@ impl App {
                             let fill = if resp.is_pointer_button_down_on() { HOVER() } else { HOVER().gamma_multiply(0.6) };
                             ui.painter().rect_filled(tab_hover_box(tab_r), CornerRadius::same(6), fill);
                         }
+                    } else if button && (open || resp.hovered()) {
+                        ui.painter().rect_filled(tab_hover_box(tab_r).translate(vec2(0.0, r.center().y - tab_r.center().y)), CornerRadius::same(6), if open { SEL() } else { HOVER().gamma_multiply(0.6) });
                     }
-                    let cy = if button { tab_r.center().y } else { r.center().y };
+                    let cy = if button && strip { tab_r.center().y } else { r.center().y };
                     if self.settings.shows_logo() {
                         paint_logo(ui.painter(), Rect::from_center_size(pos2(r.left() + 11.0, cy), vec2(18.0, 18.0)), ACCENT());
                     }
@@ -56,7 +63,7 @@ impl App {
                             self.acts.push(Act::OpenSettings(None));
                         }
                         // closed like any tab
-                        if resp.middle_clicked() {
+                        if strip && resp.middle_clicked() {
                             let settings_at = (0..self.tabs.len()).find(|&i| (if i == self.active { &t.loc } else { &self.tabs[i].loc }) == &Loc::Settings);
                             if let Some(i) = settings_at {
                                 self.acts.push(Act::CloseTab(i));
@@ -84,7 +91,7 @@ impl App {
                 let mut tab_under_drag = None;
                 // where each tab sits, so a tab dragged along the strip knows where it would land
                 let mut slots: Vec<Rect> = Vec::with_capacity(count);
-                for i in 0..count {
+                for i in 0..if strip { count } else { 0 } {
                     // Settings's tab is the logo: here it takes no room, but keeps its place in the order for dragging
                     if hidden == Some(i) {
                         let at = ui.cursor().min;
@@ -107,20 +114,7 @@ impl App {
                         ui.painter().rect_filled(tab_hover_box(rect), CornerRadius::same(6), HOVER().gamma_multiply(0.6));
                     }
                     let icon_r = Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(16.0, 16.0));
-                    match &loc {
-                        Loc::ThisPc => {
-                            if !self.draw_this_pc(ui, icon_r) {
-                                ui.painter().text(icon_r.center(), Align2::CENTER_CENTER, ic(I_PC), icon_font(14.0), ACCENT());
-                            }
-                        }
-                        Loc::Settings => {
-                            ui.painter().text(icon_r.center(), Align2::CENTER_CENTER, ic(I_SETTINGS), icon_font(14.0), ACCENT());
-                        }
-                        Loc::Dir(path) => {
-                            let path = path.clone();
-                            self.draw_icon(ui, icon_r, &path, "", true, 0);
-                        }
-                    }
+                    self.place_icon(ui, icon_r, &loc);
                     let title = if active && t.searching() { trf!("Search: {query}", query = t.query) } else { loc_title(&loc) };
                     let gal = truncated(ui, &title, FontId::proportional(13.0), if active { TEXT() } else { DIM() }, w - 64.0);
                     ui.painter().galley(pos2(rect.left() + 32.0, rect.center().y - gal.size().y / 2.0), gal, TEXT());
@@ -176,19 +170,28 @@ impl App {
                     if let Some(r) = front {
                         tab_outline(ui, r, ctx.content_rect().x_range());
                     }
+                    if !strip {
+                        let y = ui.max_rect().top() + tab_y + TAB_H - 0.5;
+                        ui.ctx().layer_painter(ui.layer_id()).hline(ctx.content_rect().x_range(), y, Stroke::new(1.0_f32, LINE()));
+                    }
                 }
                 self.tab_dragging(ui, &slots);
                 ui.add_space(2.0);
-                ui.vertical(|ui| {
-                    // its hover the same height as an inactive tab's, clear of the line under the strip
-                    ui.add_space(tab_y + 1.0 + TAB_HOVER_INSET);
-                    if icon_button_sized(ui, I_ADD, vec2(32.0, TAB_H - 2.0 - 2.0 * TAB_HOVER_INSET), tr("New tab (Ctrl+T)\nWith Shift: the same folder again (Ctrl+Shift+T)"), true).clicked() {
-                        self.acts.push(Act::NewTab { same: ui.input(|i| i.modifiers.shift) });
-                    }
-                });
+                if !self.settings.no_tabs {
+                    ui.vertical(|ui| {
+                        // its hover the same height as an inactive tab's, clear of the line under the strip
+                        ui.add_space(tab_y + 1.0 + TAB_HOVER_INSET);
+                        if icon_button_sized(ui, I_ADD, vec2(32.0, TAB_H - 2.0 - 2.0 * TAB_HOVER_INSET), tr("New tab (Ctrl+T)\nWith Shift: the same folder again (Ctrl+Shift+T)"), true).clicked() {
+                            self.acts.push(Act::NewTab { same: ui.input(|i| i.modifiers.shift) });
+                        }
+                    });
+                }
                 // empty title-bar space: drag to move the window, double-click to maximise
                 let free = (ui.available_width() - right_w).max(0.0);
-                let (_, rest) = ui.allocate_exact_size(vec2(free, if custom { 40.0 } else { 32.0 }), Sense::click_and_drag());
+                let (free_r, rest) = ui.allocate_exact_size(vec2(free, if custom { 40.0 } else { 32.0 }), Sense::click_and_drag());
+                if !strip {
+                    self.place_name(ui, t, free_r);
+                }
                 if custom {
                     self.title_drag(ui, &rest);
                     window_menu |= rest.secondary_clicked();
@@ -230,6 +233,39 @@ impl App {
                 shell::window_menu();
             }
         });
+    }
+
+    fn place_icon(&mut self, ui: &mut Ui, r: Rect, loc: &Loc) {
+        match loc {
+            Loc::ThisPc => {
+                if !self.draw_this_pc(ui, r) {
+                    ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_PC), icon_font(14.0), ACCENT());
+                }
+            }
+            Loc::Settings => {
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_SETTINGS), icon_font(14.0), ACCENT());
+            }
+            Loc::Dir(path) => {
+                self.draw_icon(ui, r, path, "", true, 0);
+            }
+        }
+    }
+
+    /// The place this window shows, in its title bar where the tabs would be.
+    fn place_name(&mut self, ui: &mut Ui, t: &Tab, r: Rect) {
+        self.place_icon(ui, Rect::from_center_size(r.left_center() + vec2(14.0, 0.0), vec2(16.0, 16.0)), &t.loc);
+        let title = if t.searching() { trf!("Search: {query}", query = t.query) } else { loc_title(&t.loc) };
+        let gal = truncated(ui, &title, FontId::proportional(13.0), TEXT(), (r.width() - 36.0).max(0.0));
+        ui.painter().galley(pos2(r.left() + 28.0, r.center().y - gal.size().y / 2.0), gal, TEXT());
+    }
+
+    /// "Open in new tab" in a right-click menu, or in a new window for those who want no tabs. True when it's clicked.
+    pub(super) fn open_apart_item(&self, ui: &mut Ui) -> bool {
+        if self.settings.no_tabs {
+            menu_item(ui, I_PANE, tr("Open in new window"), "")
+        } else {
+            menu_item(ui, I_ADD, tr("Open in new tab"), "")
+        }
     }
 
     fn title_drag(&mut self, ui: &Ui, resp: &Response) {
@@ -1321,7 +1357,7 @@ impl App {
         }
         let root = d.root.clone();
         resp.context_menu(|ui| {
-            if menu_item(ui, I_ADD, tr("Open in new tab"), "") {
+            if self.open_apart_item(ui) {
                 self.acts.push(Act::NavigateNewTab(Loc::Dir(root.clone())));
             }
             if menu_item(ui, I_INFO, tr("Properties"), "") {
@@ -1370,7 +1406,7 @@ impl App {
         }
         let (letter, net, root) = (d.letter, d.kind == DriveKind::Network, d.root.clone());
         resp.context_menu(|ui| {
-            if menu_item(ui, I_ADD, tr("Open in new tab"), "") {
+            if self.open_apart_item(ui) {
                 self.acts.push(Act::NavigateNewTab(Loc::Dir(root.clone())));
             }
             if net && menu_item(ui, I_CLOSE, tr("Disconnect"), "") {

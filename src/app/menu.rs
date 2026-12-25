@@ -326,8 +326,11 @@ impl App {
         let open = if row.is_dir { Act::Navigate(Loc::Dir(row.path.clone())) } else { Act::OpenMany(m.paths.clone()) };
         v.push(MEntry::act("app:open", I_FWD, open_label, tr("Enter"), G_OPEN, open).bold());
         if row.is_dir {
-            v.push(MEntry::act("app:newtab", I_ADD, tr("Open in new tab"), tr("Ctrl+Enter"), G_OPEN, Act::NavigateNewTab(Loc::Dir(row.path.clone()))));
-            v.push(MEntry::act("app:newwindow", I_PANE, tr("Open in new window"), "", G_OPEN, Act::NewWindow(row.path.clone())));
+            let tabs = !self.settings.no_tabs;
+            if tabs {
+                v.push(MEntry::act("app:newtab", I_ADD, tr("Open in new tab"), tr("Ctrl+Enter"), G_OPEN, Act::NavigateNewTab(Loc::Dir(row.path.clone()))));
+            }
+            v.push(MEntry::act("app:newwindow", I_PANE, tr("Open in new window"), if tabs { "" } else { tr("Ctrl+Enter") }, G_OPEN, Act::NewWindow(row.path.clone())));
             if single {
                 v.push(MEntry::act("app:terminal", I_TERMINAL, tr("Open in Terminal"), "", G_OPEN, Act::TerminalAt(row.path.clone())));
             }

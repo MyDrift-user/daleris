@@ -149,6 +149,12 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
+    <policy name="Fixed_NoTabs" class="Both" displayName="$(string.NoTabs)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="NoTabs">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="Fixed_WindowsPropertiesDialog" class="Both" displayName="$(string.WindowsPropertiesDialog)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="WindowsPropertiesDialog">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -609,6 +615,12 @@
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
     <policy name="Rec_ReopenTabs" class="Both" displayName="$(string.ReopenTabs)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="ReopenTabs">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_NoTabs" class="Both" displayName="$(string.NoTabs)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="NoTabs">
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <enabledValue><decimal value="1" /></enabledValue>
