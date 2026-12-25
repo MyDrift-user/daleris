@@ -4,6 +4,11 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- A new logo: a folder in the yellow everyone knows, at full tempo. Settings > Appearance > App icon has a second one, a folder with two tabs, for the title bar, the taskbar and your own shortcuts. The AppIcon policy sets it too
+- An eject button at the right of USB sticks, memory cards, disc drives and USB disks, in the sidebar and on This PC, and in their right-click menus. It says so when something on the drive is still open
+- Windows: Shift+Delete deletes for good, after asking, as in Explorer. It cut the files instead
+- Windows: Ctrl+V always pastes. A quick press was sometimes missed when files were on the clipboard, mostly on a busy PC
+- A search started in a folder that's left out of search, such as C:\Windows, or in one below it, looks there. It found nothing before
 - Two new icon packs in place of the Daleris one. In Objects every type is the thing it stands for: a clapperboard, a record, a zipped pouch, a parcel. In Sheets every file is the same sheet of paper, with its colour in the folded corner and what's in it on the page. Both know over 700 file types and hundreds of files by their name, such as AGENTS.md, CLAUDE.md, vite.config.ts, docker-compose.yml or desktop.ini, and have simpler drawings for the small sizes in lists
 - Folders with a well-known name have an icon of their own: AppData with Roaming, Local and LocalLow, .git, .github, .claude, node_modules and many more for developers, and Games, Templates, Invoices, School and the like, in English, German and Italian. A switch in Settings > Appearance turns them off, and so does the FolderIcons policy
 - Icons are drawn at exactly the size they're shown, so they're no longer slightly blurred in lists

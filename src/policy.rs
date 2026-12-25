@@ -21,7 +21,7 @@ enum Kind {
 }
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 73] = [
+const VALUES: [(&str, &str, Kind); 74] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -43,6 +43,7 @@ const VALUES: [(&str, &str, Kind); 73] = [
     ("Language", "language", Kind::OneOf(&["system", "en", "de", "it"])), // i18n-ignore: registry value name
     ("IconPack", "iconpack", Kind::Text),
     ("FolderIcons", "folder_icons", Kind::Bool),
+    ("AppIcon", "app_icon", Kind::OneOf(&["tempo", "tabs"])),
     ("RowHeight", "density", Kind::Max(2)),
     ("CustomTitleBar", "title_custom", Kind::Bool),
     ("TitleBarLogo", "title_logo", Kind::Bool),

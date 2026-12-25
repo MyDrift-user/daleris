@@ -18,7 +18,7 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::CF_HDROP;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetKeyState, VK_CONTROL, VK_DELETE, VK_SHIFT};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -71,6 +71,23 @@ pub fn take_app_command() -> Option<AppNav> {
     }
 }
 
+/// Ctrl+V was pressed. With only files on the clipboard egui says nothing about it, and looking whether the key is down
+/// at each frame misses a quick press between two of them.
+static PASTE: AtomicBool = AtomicBool::new(false);
+
+/// Shift+Delete was pressed. egui takes it for Cut, which it was in old Windows programs' text fields.
+static SHIFT_DELETE: AtomicBool = AtomicBool::new(false);
+
+/// Shift+Delete since the last frame.
+pub fn take_shift_delete() -> bool {
+    SHIFT_DELETE.swap(false, Ordering::Relaxed)
+}
+
+/// Ctrl+V since the last frame.
+pub fn take_paste() -> bool {
+    PASTE.swap(false, Ordering::Relaxed)
+}
+
 /// The taskbar started again, as after Explorer restarts, and listed every window anew: the window kept ready for
 /// Win + E takes itself out of it again, see `ready.rs`.
 pub static TASKBAR_CREATED: AtomicBool = AtomicBool::new(false);
@@ -104,6 +121,14 @@ unsafe extern "system" fn quiet_moves_proc(hwnd: HWND, msg: u32, wparam: WPARAM,
                     return LRESULT(1);
                 }
             }
+            // bit 30: the key was down already, so this is it repeating
+            WM_KEYDOWN if wparam.0 == 0x56 && lparam.0 & (1 << 30) == 0 && GetKeyState(VK_CONTROL.0 as i32) < 0 => {
+                PASTE.store(true, Ordering::Relaxed);
+                if let Some(ctx) = WAKE.get() {
+                    ctx.request_repaint();
+                }
+            }
+            WM_KEYDOWN if wparam.0 == VK_DELETE.0 as usize => SHIFT_DELETE.store(GetKeyState(VK_SHIFT.0 as i32) < 0 && GetKeyState(VK_CONTROL.0 as i32) >= 0, Ordering::Relaxed),
             WM_ENTERSIZEMOVE => DRAGGING.store(true, Ordering::Relaxed),
             WM_EXITSIZEMOVE => {
                 DRAGGING.store(false, Ordering::Relaxed);
@@ -1674,6 +1699,67 @@ unsafe fn menu_bitmap(bmp: HBITMAP) -> Option<RawImg> { unsafe {
         RawImg { w, h, rgba: px, premultiplied: true }
     })
 }}
+
+/// The program's icons, as build.rs numbers them, in the order of `theme::LOGOS`.
+const ICON_IDS: [u16; 2] = [1, 2];
+
+/// Gives a window one of the program's own icons: each size as it was drawn, where a single picture would be scaled.
+pub fn set_window_icon(hwnd: isize, which: usize) {
+    use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    let (hwnd, name) = (HWND(hwnd as *mut _), PCWSTR(ICON_IDS[which] as usize as *const u16));
+    unsafe {
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        let Ok(module) = GetModuleHandleW(None) else { return };
+        for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+            let side = GetSystemMetricsForDpi(metric, dpi);
+            // shared: Windows keeps one of each and takes care of it
+            if let Ok(icon) = LoadImageW(Some(module.into()), name, IMAGE_ICON, side, side, LR_SHARED) {
+                SendMessageW(hwnd, WM_SETICON, Some(WPARAM(kind as usize)), Some(LPARAM(icon.0 as isize)));
+            }
+        }
+    }
+}
+
+/// The person's own shortcuts to this program get the icon chosen: on the taskbar, in Start and on the desktop. Those an
+/// installation put there for everyone are left as they are.
+pub fn set_shortcut_icons(which: usize) {
+    init_com();
+    let Ok(exe) = std::env::current_exe() else { return };
+    let env = |v: &str| std::env::var_os(v).map(PathBuf::from);
+    let mut links = Vec::new();
+    let pinned = env("APPDATA").map(|a| a.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"));
+    let start = env("APPDATA").map(|a| a.join(r"Microsoft\Windows\Start Menu\Programs"));
+    let desktop = crate::fsx::known_folders().into_iter().find(|p| p.name == "Desktop").map(|p| p.path); // i18n-ignore: a place name the code compares
+    for dir in [pinned, start.clone(), start.map(|s| s.join("Daleris")), desktop].into_iter().flatten() { // i18n-ignore: a folder name
+        links.extend(std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"))));
+    }
+    for lnk in links {
+        if shortcut_target(&lnk).is_some_and(|t| crate::fsx::same_path(&t, &exe)) {
+            if let Err(e) = set_shortcut_icon(&lnk, &exe, which) {
+                log::warn!("a shortcut kept its icon: {e}");
+            }
+        }
+    }
+}
+
+fn set_shortcut_icon(lnk: &Path, exe: &Path, which: usize) -> windows::core::Result<()> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let pf: IPersistFile = link.cast()?;
+        let (path, exe) = (wide(lnk.as_os_str()), wide(exe.as_os_str()));
+        pf.Load(PCWSTR(path.as_ptr()), STGM_READWRITE)?;
+        // a negative number is the icon's own, not its place in the file
+        let id = -(ICON_IDS[which] as i32);
+        let (mut now, mut at) = ([0u16; 1024], 0);
+        if link.GetIconLocation(&mut now, &mut at).is_ok() && at == id {
+            return Ok(());
+        }
+        link.SetIconLocation(PCWSTR(exe.as_ptr()), id)?;
+        pf.Save(PCWSTR(path.as_ptr()), true)?;
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(path.as_ptr() as *const _), None);
+    }
+    Ok(())
+}
 
 /// Where a .lnk shortcut points.
 pub fn shortcut_target(lnk: &Path) -> Option<PathBuf> {

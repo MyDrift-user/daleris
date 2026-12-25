@@ -409,6 +409,7 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_SEARCH => ph::MAGNIFYING_GLASS,
         I_ADD => ph::PLUS,
         I_CLOSE => ph::X,
+        I_EJECT => ph::EJECT,
         I_PAUSE => ph::PAUSE,
         I_PLAY => ph::PLAY,
         I_COPY => ph::COPY,
@@ -461,6 +462,7 @@ pub const I_REFRESH: &str = "\u{E72C}";
 pub const I_SEARCH: &str = "\u{E721}";
 pub const I_ADD: &str = "\u{E710}";
 pub const I_CLOSE: &str = "\u{E711}";
+pub const I_EJECT: &str = "\u{F847}";
 pub const I_PAUSE: &str = "\u{E769}";
 pub const I_PLAY: &str = "\u{E768}";
 pub const I_COPY: &str = "\u{E8C8}";
@@ -596,66 +598,85 @@ pub fn install(ctx: &egui::Context) {
 
 // ---------------------------------------------------------------- logo
 
-/// The logo's white shape. `assets/logos/build.ps1` makes it from the SVG in use.
-fn logo_mark() -> &'static (usize, Vec<u8>) {
-    static MARK: std::sync::OnceLock<(usize, Vec<u8>)> = std::sync::OnceLock::new();
-    MARK.get_or_init(|| {
-        let decode = || -> Option<(usize, Vec<u8>)> {
-            let mut dec = png::Decoder::new(std::io::Cursor::new(include_bytes!("../assets/logo-mark.png").as_slice()));
-            dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-            let mut reader = dec.read_info().ok()?;
-            let mut buf = vec![0; reader.output_buffer_size()?];
-            let info = reader.next_frame(&mut buf).ok()?;
-            let channels = info.color_type.samples();
-            Some((info.width as usize, buf[..info.buffer_size()].chunks_exact(channels).map(|px| px[channels - 1]).collect()))
-        };
-        decode().unwrap_or((1, vec![0]))
-    })
+/// The logos someone can choose from, as the settings file calls them, with their names. `assets/logos/build.sh` makes the
+/// files the installers and Windows use from the same drawings.
+pub const LOGOS: [(&str, &str); 2] = [("tempo", tx("Tempo")), ("tabs", tx("Two tabs"))];
+
+/// The place in `LOGOS` of the one in use.
+static LOGO: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn set_logo(id: &str) {
+    LOGO.store(LOGOS.iter().position(|(l, _)| *l == id).unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Paint the app logo (rounded accent square with the white mark) into `r`.
-pub fn paint_logo(p: &egui::Painter, r: egui::Rect, accent: Color32) {
-    p.rect_filled(r, egui::CornerRadius::same((r.width() * 0.23) as u8), accent);
-    let id = egui::Id::unique("logo-mark");
+pub fn logo() -> usize {
+    LOGO.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn logo_svg(which: usize, side: u32) -> &'static str {
+    // the simpler drawings for small sizes, as in the icon packs
+    match (which, side <= 24) {
+        (0, false) => include_str!("../assets/logos/tempo.svg"),
+        (0, true) => include_str!("../assets/logos/tempo-small.svg"),
+        (_, false) => include_str!("../assets/logos/tabs.svg"),
+        (_, true) => include_str!("../assets/logos/tabs-small.svg"),
+    }
+}
+
+/// An SVG drawn at `side` pixels square, as premultiplied RGBA.
+pub fn render_svg(svg: &str, side: u32) -> Option<egui::ColorImage> {
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).ok()?;
+    let mut pixmap = tiny_skia::Pixmap::new(side, side)?;
+    let size = tree.size();
+    let scale = side as f32 / size.width().max(size.height());
+    let offset = |length: f32| (side as f32 - length * scale) / 2.0;
+    let transform = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, offset(size.width()), offset(size.height()));
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    Some(egui::ColorImage::from_rgba_premultiplied([side as usize, side as usize], pixmap.data()))
+}
+
+/// The logo in use, at exactly the pixels it's shown at.
+pub fn paint_logo(p: &egui::Painter, r: egui::Rect) {
+    paint_one_logo(p, r, logo());
+}
+
+/// The logo at a place in `LOGOS`.
+pub fn paint_one_logo(p: &egui::Painter, r: egui::Rect, which: usize) {
     let ctx = p.ctx();
-    let tex = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
-        let (side, alpha) = logo_mark();
-        let rgba: Vec<u8> = alpha.iter().flat_map(|&a| [255, 255, 255, a]).collect();
-        let options = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
-        let tex = ctx.load_texture("logo-mark", egui::ColorImage::from_rgba_unmultiplied([*side, *side], &rgba), options);
+    let ppp = ctx.pixels_per_point();
+    let side = (r.width() * ppp).round().clamp(8.0, 512.0) as u32;
+    let id = egui::Id::unique(("logo", which, side));
+    let tex = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)).or_else(|| {
+        let tex = ctx.load_texture("logo", render_svg(logo_svg(which, side), side)?, egui::TextureOptions::LINEAR);
         ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
-        tex
+        Some(tex)
     });
+    let Some(tex) = tex else { return };
+    let at = egui::pos2((r.min.x * ppp).round() / ppp, (r.min.y * ppp).round() / ppp);
     let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    p.image(tex.id(), r, uv, Color32::WHITE);
+    p.image(tex.id(), egui::Rect::from_min_size(at, egui::Vec2::splat(side as f32 / ppp)), uv, Color32::WHITE);
 }
 
-/// The logo as RGBA pixels, for the window/taskbar icon.
-pub fn logo_rgba(size: u32, accent: Color32) -> Vec<u8> {
-    let s = size as f32;
-    let rad = s * 0.23;
-    let (side, alpha) = logo_mark();
-    let n = size as usize;
-    // how much of the mark covers one output pixel: the average of the source pixels under it
-    let cover = |x: usize, y: usize| {
-        let (x0, x1) = (x * side / n, ((x + 1) * side / n).max(x * side / n + 1).min(*side));
-        let (y0, y1) = (y * side / n, ((y + 1) * side / n).max(y * side / n + 1).min(*side));
-        let mut sum = 0u32;
-        for sy in y0..y1 {
-            sum += alpha[sy * side + x0..sy * side + x1].iter().map(|&a| a as u32).sum::<u32>();
-        }
-        sum as f32 / (((x1 - x0) * (y1 - y0)) as f32 * 255.0)
-    };
-    let mut out = Vec::with_capacity(n * n * 4);
-    for y in 0..n {
-        for x in 0..n {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let (cx, cy) = (fx.clamp(rad, s - rad), fy.clamp(rad, s - rad));
-            let d = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
-            let a = (rad - d + 0.5).clamp(0.0, 1.0);
-            let c = mix(accent, Color32::WHITE, cover(x, y));
-            out.extend_from_slice(&[c.r(), c.g(), c.b(), (a * 255.0) as u8]);
+/// The logo in use for a window's icon.
+pub fn logo_icon() -> egui::IconData {
+    const SIDE: u32 = 64;
+    let rgba = render_svg(logo_svg(logo(), SIDE), SIDE).map(|i| i.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect());
+    egui::IconData { rgba: rgba.unwrap_or_else(|| vec![0; (SIDE * SIDE * 4) as usize]), width: SIDE, height: SIDE }
+}
+
+#[cfg(test)]
+mod logo_tests {
+    use super::*;
+
+    #[test]
+    fn both_logos_draw_at_every_size() {
+        for which in 0..LOGOS.len() {
+            for side in [16, 18, 24, 32, 64, 256] {
+                let i = render_svg(logo_svg(which, side), side).expect("draws");
+                let drawn = i.pixels.iter().filter(|p| p.a() > 0).count() as u32;
+                assert!(drawn > side * side / 3, "{which} at {side}: {drawn} pixels");
+            }
         }
     }
-    out
 }

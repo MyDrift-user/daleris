@@ -404,6 +404,7 @@ pub fn drives_quick() -> Vec<Drive> {
             checked: false,
             disconnected,
             locked: false,
+            external: false,
         });
     }
     // Windows remembers mappings it couldn't connect at logon, and those have no drive letter until they do.
@@ -423,6 +424,7 @@ pub fn drives_quick() -> Vec<Drive> {
                 checked: true,
                 disconnected: true,
                 locked: false,
+                external: false,
             });
         }
     }
@@ -457,6 +459,7 @@ pub fn drive_details(d: &mut Drive) {
         d.ready = true;
     }
     // a drive Windows can't read may be one BitLocker keeps locked, which Explorer offers to unlock
+    d.external = d.kind == DriveKind::Fixed && crate::eject::is_external(d.letter);
     d.locked = !d.ready && d.kind != DriveKind::Network && bitlocker_locked(&d.root);
 }
 

@@ -14,6 +14,8 @@ pub(super) struct SideItem {
     pub visible: bool,
     pub pinned: bool,
     pub net: Option<char>,
+    /// a drive that can be taken out
+    pub eject: Option<char>,
     pub tip: Option<String>,
 }
 
@@ -75,7 +77,7 @@ impl App {
         for sec in &self.settings.sections {
             let mut items: Vec<SideItem> = Vec::new();
             let mut push = |key: String, label: String, loc: Option<Loc>, glyph, usage, pinned, net, tip| {
-                items.push(SideItem { visible: !self.settings.side_hidden.contains(&format!("{}|{key}", sec.id)), key, label, loc, glyph, usage, pinned, net, tip });
+                items.push(SideItem { visible: !self.settings.side_hidden.contains(&format!("{}|{key}", sec.id)), key, label, loc, glyph, usage, pinned, net, eject: None, tip });
             };
             match sec.id.as_str() {
                 "quick" => {
@@ -117,6 +119,13 @@ impl App {
                     continue;
                 }
                 push(side_key(p), name, Some(Loc::Dir(p.clone())), None, None, true, None, Some(p.display().to_string()));
+            }
+            if sec.id == "pc" {
+                for d in self.drives.iter().filter(|d| crate::eject::ejectable(d)) {
+                    if let Some(i) = items.iter_mut().find(|i| i.key == side_key(&d.root)) {
+                        i.eject = Some(d.letter);
+                    }
+                }
             }
             if let Some(order) = self.settings.side_order.get(&sec.id) {
                 apply_order(&mut items, order, |i| i.key.as_str());
@@ -379,7 +388,7 @@ impl App {
             ui.painter().circle_filled(at, 4.5, PANEL());
             ui.painter().circle_filled(at, 3.0, WARN());
         }
-        let gal = truncated(ui, &item.label, FontId::proportional(13.5), col, rect.width() - 44.0);
+        let gal = truncated(ui, &item.label, FontId::proportional(13.5), col, rect.width() - if item.eject.is_some() { 66.0 } else { 44.0 });
         ui.painter().galley(pos2(rect.left() + 36.0, ic_c.y - gal.size().y / 2.0), gal, col);
         if loading {
             chrome::shimmer(ui, Rect::from_min_size(pos2(rect.left() + 36.0, rect.top() + 27.0), vec2(rect.width() - 48.0, 4.0)));
@@ -389,6 +398,9 @@ impl App {
             ui.painter().rect_filled(bar, CornerRadius::same(2), LINE());
             let fill = Rect::from_min_size(bar.min, vec2(bar.width() * u.clamp(0.0, 1.0), 4.0));
             ui.painter().rect_filled(fill, CornerRadius::same(2), if u > 0.9 { WARN() } else { ACCENT() });
+        }
+        if let Some(letter) = item.eject {
+            self.eject_button(ui, Rect::from_center_size(pos2(rect.right() - 18.0, ic_c.y), vec2(24.0, 22.0)), letter);
         }
         if resp.clicked() {
             self.acts.push(match &item.loc {
@@ -417,7 +429,7 @@ impl App {
             Some(tip) => resp.on_hover_text(tip),
             None => resp,
         };
-        let (sid, key, loc, pinned, net) = (sec.id.clone(), item.key.clone(), item.loc.clone(), item.pinned, item.net);
+        let (sid, key, loc, pinned, net, eject) = (sec.id.clone(), item.key.clone(), item.loc.clone(), item.pinned, item.net, item.eject);
         let pin_sections: Vec<(String, String)> = self.settings.sections.iter().filter(|s| s.accepts_pins() && s.id != sid).map(|s| (s.id.clone(), s.title.clone())).collect();
         let locked = policy::current().sidebar_locked();
         resp.context_menu(|ui| {
@@ -459,6 +471,11 @@ impl App {
             if let Some(l) = net {
                 if menu_item(ui, I_CLOSE, tr("Disconnect"), "") {
                     self.acts.push(Act::Disconnect(l));
+                }
+            }
+            if let Some(l) = eject {
+                if menu_item(ui, I_EJECT, tr("Eject"), "") {
+                    self.acts.push(Act::Eject(l));
                 }
             }
             if let Some(Loc::Dir(p)) = &loc {

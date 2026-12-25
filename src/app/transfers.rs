@@ -550,7 +550,8 @@ const WIDTH: f32 = 460.0;
 fn window() -> eframe::Result<()> {
     let settings = Settings::load();
     crate::i18n::set(crate::i18n::Lang::from_setting(&settings.language));
-    let icon = egui::IconData { rgba: logo_rgba(64, settings.palette().accent), width: 64, height: 64 };
+    set_logo(&settings.app_icon);
+    let icon = logo_icon();
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(tr("File transfers"))

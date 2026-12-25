@@ -10,6 +10,7 @@ use eframe::egui::{self, vec2, Align2, Color32, FontId, Rect};
 
 use crate::fsx::DriveKind;
 use crate::theme::file_icon_font;
+pub(super) use crate::theme::render_svg;
 use crate::util::Kind;
 
 /// What's being drawn. `name` is the lowercase file name.
@@ -227,19 +228,6 @@ pub(super) fn paint_font_art(p: &egui::Painter, r: Rect, art: &Art, dim: bool) {
         }
         Art::Picture { .. } => {}
     }
-}
-
-/// An SVG drawn at `side` pixels square, as premultiplied RGBA.
-pub(super) fn render_svg(svg: &str, side: u32) -> Option<egui::ColorImage> {
-    use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).ok()?;
-    let mut pixmap = tiny_skia::Pixmap::new(side, side)?;
-    let size = tree.size();
-    let scale = side as f32 / size.width().max(size.height());
-    let offset = |length: f32| (side as f32 - length * scale) / 2.0;
-    let transform = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, offset(size.width()), offset(size.height()));
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
-    Some(egui::ColorImage::from_rgba_premultiplied([side as usize, side as usize], pixmap.data()))
 }
 
 #[cfg(test)]

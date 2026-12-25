@@ -313,6 +313,22 @@ impl App {
                 }
                 self.refresh_drives();
             }
+            Act::Eject(l) => {
+                if let Some(d) = self.drives.iter().find(|d| d.letter == l).cloned().filter(|_| !self.ejecting.contains(&l)) {
+                    self.ejecting.push(l);
+                    // watching a folder on it would keep it from going
+                    for o in self.tabs.iter_mut().chain([&mut t]).filter(|o| o.dir().is_some_and(|p| fsx::is_under(p, &d.root))) {
+                        o.watcher = None;
+                        o.watched = None;
+                    }
+                    let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                    bg::spawn("eject", move || {
+                        let result = crate::eject::eject(&d);
+                        let _ = tx.send(Msg::Ejected { drive: d, result });
+                        ctx.request_repaint();
+                    });
+                }
+            }
             Act::Undo => self.undo(),
             Act::SelectAll => {
                 let n = self.row_count(&t);
@@ -796,6 +812,30 @@ impl App {
         if outside && self.tabs.len() > 1 && !matches!(loc, Loc::Settings) && self.new_window_with(&loc, None) {
             self.apply(Act::CloseTab(i));
         }
+    }
+
+    /// Out of the folders of a drive that's gone; one that stayed is watched again.
+    pub(super) fn ejected(&mut self, drive: Drive, result: Result<(), crate::eject::Refused>) {
+        self.ejecting.retain(|l| *l != drive.letter);
+        for i in 0..self.tabs.len() {
+            if self.tabs[i].dir().is_some_and(|p| fsx::is_under(p, &drive.root)) {
+                let mut t = std::mem::replace(&mut self.tabs[i], Tab::new(0, Loc::ThisPc));
+                if result.is_ok() {
+                    self.navigate(&mut t, Loc::ThisPc);
+                } else {
+                    self.start_load(&mut t, true);
+                }
+                self.tabs[i] = t;
+            }
+        }
+        let name = drive.title();
+        match result {
+            Ok(()) if drive.kind == DriveKind::Optical => {}
+            Ok(()) => self.toast(trf!("{name} can be taken out now", name = name), false),
+            Err(crate::eject::Refused::InUse) => self.toast(trf!("{name} is still in use. Close what's open on it and try again", name = name), true),
+            Err(crate::eject::Refused::Other) => self.toast(trf!("{name} couldn't be ejected", name = name), true),
+        }
+        self.look_at_drives(true);
     }
 
     /// Moves every tab but the one in front to a window of its own. Settings has none: it stays here, on top of the

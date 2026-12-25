@@ -91,6 +91,9 @@
       <string id="Details">Details</string>
       <string id="LargeIcons">Große Symbole</string>
       <string id="Theme">Design</string>
+      <string id="AppIcon">App-Symbol</string>
+      <string id="AppIconTempo">Tempo</string>
+      <string id="AppIconTabs">Zwei Reiter</string>
       <string id="Language">Sprache</string>
       <string id="LanguageSystem">Wie Windows</string>
       <string id="LanguageEnglish">English</string>
@@ -195,6 +198,7 @@
       <presentation id="DefaultSort"><dropdownList refId="DefaultSort" noSort="true" /></presentation>
       <presentation id="DefaultView"><dropdownList refId="DefaultView" noSort="true" /></presentation>
       <presentation id="Theme"><dropdownList refId="Theme" noSort="true" /></presentation>
+      <presentation id="AppIcon"><dropdownList refId="AppIcon" noSort="true" /></presentation>
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>
       <presentation id="RowHeight"><dropdownList refId="RowHeight" noSort="true" /></presentation>

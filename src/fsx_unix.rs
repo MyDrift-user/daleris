@@ -265,6 +265,7 @@ fn gvfs_drives(out: &mut Vec<Drive>) {
             checked: false,
             disconnected: false,
             locked: false,
+            external: false,
         });
     }
 }
@@ -350,6 +351,7 @@ pub fn drives_quick() -> Vec<Drive> {
             checked: false,
             disconnected: false,
             locked: false,
+            external: false,
         });
     }
     gvfs_drives(&mut out);
@@ -389,6 +391,7 @@ pub fn drives_quick() -> Vec<Drive> {
             checked: true,
             disconnected: false,
             locked: false,
+            external: false,
         });
     }
     out

@@ -315,8 +315,6 @@ impl App {
             }
             apply(ctx, p);
             self.set_backdrop();
-            let icon = egui::IconData { rgba: logo_rgba(64, p.accent), width: 64, height: 64 };
-            ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
         }
     }
 
@@ -420,8 +418,6 @@ impl App {
         }
         apply(&self.ctx, p);
         self.set_backdrop();
-        let icon = egui::IconData { rgba: logo_rgba(64, p.accent), width: 64, height: 64 };
-        self.ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
         self.save_settings();
     }
 
@@ -631,6 +627,21 @@ impl App {
                 if switch_row(ui, 0.0, &mut self.settings.title_gear, "title_gear", tr("Show the settings button"), &gear_tip, None) {
                     self.save_settings();
                 }
+            });
+        });
+        ui.add_space(14.0);
+        group(ui, |ui| {
+            managed_heading(ui, tr("App icon"), tr("Daleris's icon in the title bar, on the taskbar and on your own shortcuts to it."), "app_icon");
+            ui.add_enabled_ui(!policy::is_fixed("app_icon"), |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    for (i, (id, name)) in LOGOS.iter().enumerate() {
+                        if logo_card(ui, i, tr(name), logo() == i) && logo() != i {
+                            self.settings.app_icon = id.to_string();
+                            self.save_settings();
+                        }
+                    }
+                });
             });
         });
         ui.add_space(14.0);
@@ -1029,7 +1040,7 @@ impl App {
         group(ui, |ui| {
             ui.horizontal_top(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
-                paint_logo(ui.painter(), r, ACCENT());
+                paint_logo(ui.painter(), r);
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
                     ui.label(egui::RichText::new("Daleris").size(20.0).strong()); // i18n-ignore: the app's name
@@ -1294,7 +1305,7 @@ impl App {
     /// What search never finds: ready-made groups, hidden and system items, and lists of the person's own.
     fn search_skip_card(&mut self, ui: &mut Ui) {
         group(ui, |ui| {
-            heading(ui, tr("Leave out of search"), tr("Search never finds what's switched on here, and doesn't look inside those folders, which also makes it faster."));
+            heading(ui, tr("Leave out of search"), tr("Search never finds what's switched on here, and doesn't look inside those folders, which also makes it faster. A search started in one of them does look there."));
             let mut ch = false;
             for (g, (key, name, _, _)) in search::SKIP_GROUPS.iter().enumerate() {
                 let fixed = policy::is_fixed(key);
@@ -1605,6 +1616,22 @@ fn skip_row(ui: &mut Ui, indent: f32, state: Option<bool>, fixed: bool, label: &
 
 /// A clickable miniature of the window in a given theme.
 /// A clickable miniature of the window in a given theme, `w` wide (178 at most), drawn to scale.
+/// One of the logos to choose from, large, on what's behind it.
+fn logo_card(ui: &mut Ui, which: usize, name: &str, selected: bool) -> bool {
+    let (r, resp) = ui.allocate_exact_size(vec2(132.0, 122.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, name));
+    let card = Rect::from_min_size(r.min, vec2(132.0, 92.0));
+    ui.painter().rect_filled(card, CornerRadius::same(8), if resp.hovered() { HOVER() } else { RAISED() });
+    ui.painter().rect_stroke(card, CornerRadius::same(8), Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, if selected { ACCENT() } else { LINE() }), StrokeKind::Outside);
+    if resp.has_focus() {
+        ui.painter().rect_stroke(card.expand(3.0), CornerRadius::same(10), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
+    }
+    paint_one_logo(ui.painter(), Rect::from_center_size(card.center(), vec2(60.0, 60.0)), which);
+    let gal = truncated(ui, name, FontId::proportional(13.5), if selected { TEXT() } else { DIM() }, 130.0);
+    ui.painter().galley(pos2(r.left() + 2.0, r.bottom() - 12.0 - gal.size().y / 2.0), gal, TEXT());
+    resp.clicked()
+}
+
 fn theme_card(ui: &mut Ui, w: f32, name: &str, p: Palette, selected: bool) -> bool {
     let s = w / 178.0;
     let (r, resp) = ui.allocate_exact_size(vec2(w, 96.0 * s + 32.0), Sense::click());
