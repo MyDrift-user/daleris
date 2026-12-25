@@ -96,6 +96,7 @@ English, German and Italian, following the language Windows is shown in, or chos
 - A Sort menu with name, dates, type, extension and size, and **Folders first** as its own switch. Each folder keeps the sort you choose for it, and Downloads opens newest first
 - A filter panel for kind, extension, date, size and name, per tab, showing how much of the folder it leaves on screen
 - Folder sizes counted in the background
+- Two folders side by side, to drag, copy or move between them
 - Space shows the selected item large, over the window
 - Preview pane for pictures, text files and folder summaries, plus a details panel for files
 - ZIP, 7z, RAR and tar archives open like folders, locked ones too: look inside, preview, search and take out what you need. "Extract to" and "Compress to ZIP" are in the right-click menu
@@ -157,6 +158,7 @@ You can manage every setting as a fixed value or a default, including the langua
 | `Ctrl+L` or `Alt+D` | Edit the address |
 | `Alt+Left` / `Alt+Right` / `Alt+Up` | Back / forward / up, also the mouse's side buttons for back and forward |
 | `F5` | Refresh |
+| `F6` | Two panes, and from one to the other |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
 | `Delete` | To the Recycle Bin (`Cmd+Backspace` on macOS) |
 | `Shift+Delete` | Delete for good, after asking (`Shift+Backspace` on a Mac without a Delete key) |

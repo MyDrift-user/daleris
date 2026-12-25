@@ -11,7 +11,7 @@ impl App {
         let ctx = &root.ctx().clone();
         let custom = self.settings.title_custom;
         // without tabs, the bar says which folder this is. Tabs from before that was chosen stay until they're closed
-        let strip = !self.settings.no_tabs || self.tabs.len() > 1;
+        let strip = !self.settings.no_tabs || self.tabs.len() > if self.panes.is_some() { 2 } else { 1 };
         if !strip && !custom && !self.settings.shows_gear() {
             return; // the system's title bar says it already
         }
@@ -235,7 +235,7 @@ impl App {
         });
     }
 
-    fn place_icon(&mut self, ui: &mut Ui, r: Rect, loc: &Loc) {
+    pub(super) fn place_icon(&mut self, ui: &mut Ui, r: Rect, loc: &Loc) {
         match loc {
             Loc::ThisPc => {
                 if !self.draw_this_pc(ui, r) {
@@ -903,6 +903,16 @@ impl App {
                     }
                 }
             }
+            "panes" => {
+                let there = self.panes.is_some();
+                let r = icon_button(ui, I_PANES, tr("Two panes (F6 goes to the other one)"), t.loc != Loc::Settings);
+                if there {
+                    ui.painter().rect_stroke(r.rect, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+                }
+                if r.clicked() {
+                    self.acts.push(Act::TwoPanes);
+                }
+            }
             "preview" => {
                 let fixed = policy::is_fixed("preview");
                 let pv = icon_button(ui, I_PANE, if fixed { tr(settings_page::MANAGED) } else { tr("Preview pane (Alt+P)") }, !fixed);
@@ -1455,7 +1465,7 @@ impl App {
 }
 
 /// A place's title as shown: "This PC" and "Settings" in the language shown, a folder by its own name.
-fn loc_title(loc: &Loc) -> String {
+pub(super) fn loc_title(loc: &Loc) -> String {
     match loc {
         Loc::Dir(_) => loc.title(),
         other => tr_dyn(&other.title()),
