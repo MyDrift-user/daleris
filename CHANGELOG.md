@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Settings > Files & folders: "No tabs", off by default. Every folder opens in a window of its own, and the title bar shows the folder's name. Turning it on moves the open tabs to windows; Settings opens in the window it's called from, and Back leaves it. The NoTabs policy sets it too
 - Copy, move and delete work on many files at once, as many as the drives can keep busy, and start right away instead of counting first. On a test PC with Windows's virus scanner on, 20,000 small files took 6 seconds instead of 21, and 40 with File Explorer. Hard disks, USB sticks and cards still get little at once
 - File transfers have a window and a program of their own: closing Daleris, or a crash in it, no longer stops a copy halfway. The window comes up when one takes longer than a moment, shows the speed over the whole way, and closes by itself; closing it only puts it away. The taskbar button shows the progress, and the status bar has it too
 - Pause and continue a transfer. One that was stopped offers to take back what it did

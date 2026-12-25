@@ -65,6 +65,7 @@ impl App {
                     self.start_load(&mut t, true);
                 }
             }
+            Act::NewTab { .. } if self.settings.no_tabs => {}
             Act::NewTab { same } => {
                 let loc = if same { t.loc.clone() } else { self.new_tab_loc(&t.loc) };
                 self.tabs[ai] = t;
@@ -101,6 +102,11 @@ impl App {
                         self.active
                     };
                 }
+                return;
+            }
+            Act::TabsToWindows => {
+                self.tabs[ai] = t;
+                self.tabs_to_windows();
                 return;
             }
             Act::TabOut(i) => {
@@ -359,10 +365,7 @@ impl App {
                 None => self.toast(tr("This shortcut doesn't point to a file or folder"), true),
             },
             Act::NewWindow(p) => {
-                if let Ok(exe) = std::env::current_exe() {
-                    // its own window, whichever way new folders from outside go
-                    let _ = std::process::Command::new(exe).arg("--new-window").arg("--path").arg(p).spawn();
-                }
+                self.new_window_with(&Loc::Dir(p), None);
             }
             Act::RunCustom(i) => {
                 if let (Some(c), Some(dir)) = (self.settings.commands().get(i).cloned(), t.dir().map(|d| d.to_path_buf())) {
@@ -795,8 +798,28 @@ impl App {
         }
     }
 
+    /// Moves every tab but the one in front to a window of its own. Settings has none: it stays here, on top of the
+    /// folder beside it, which Back leads to.
+    fn tabs_to_windows(&mut self) {
+        // the new windows read the settings file, and are to find "No tabs" in it
+        Settings::saved();
+        let mut front = self.tabs.remove(self.active);
+        if front.loc == Loc::Settings && !self.tabs.is_empty() {
+            let below = self.tabs.remove(self.active.saturating_sub(1));
+            let mut back = below.back;
+            back.push(below.loc);
+            back.append(&mut front.back);
+            front.back = back;
+        }
+        // one that couldn't get a window stays a tab
+        let rest = std::mem::take(&mut self.tabs);
+        self.tabs = rest.into_iter().filter(|t| !self.new_window_with(&t.loc, None)).collect();
+        self.tabs.insert(0, front);
+        self.active = 0;
+    }
+
     /// Starts another Daleris window showing `loc`, its top left near `at`, in points, when given.
-    fn new_window_with(&self, loc: &Loc, at: Option<egui::Pos2>) -> bool {
+    pub(super) fn new_window_with(&self, loc: &Loc, at: Option<egui::Pos2>) -> bool {
         let Ok(exe) = std::env::current_exe() else { return false };
         let mut c = std::process::Command::new(exe);
         c.arg("--new-window");
@@ -812,6 +835,9 @@ impl App {
         if let Some(p) = at {
             c.arg("--at").arg(format!("{},{}", p.x.round(), p.y.round()));
         }
-        c.spawn().is_ok()
+        let Ok(mut window) = c.spawn() else { return false };
+        // off Windows, one that was closed stays in the process list until someone asks how it ended
+        std::thread::spawn(move || window.wait());
+        true
     }
 }
