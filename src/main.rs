@@ -203,7 +203,11 @@ fn main() -> eframe::Result<()> {
     let result = eframe::run_native("Daleris", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, wanted, query, screenshot, picker))))); // i18n-ignore: the app's name, used as its id
     match &result {
         Ok(()) => log::info!("exited"),
-        Err(e) => log::error!("exited with an error: {e}"),
+        Err(e) => {
+            log::error!("exited with an error: {e}");
+            #[cfg(windows)]
+            shell::say_no_window(&e.to_string());
+        }
     }
     result
 }

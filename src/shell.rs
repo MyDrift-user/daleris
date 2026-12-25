@@ -34,6 +34,16 @@ pub fn init_com() {
     }
 }
 
+/// Without a graphics driver that knows OpenGL there's no window to say so in, as on a PC that only has the one Windows
+/// comes with. It would just not start.
+pub fn say_no_window(error: &str) {
+    let text = trf!("Daleris can't open its window, as this PC's graphics driver doesn't offer OpenGL 2.0. Installing the driver from the maker of the graphics card usually helps.\n\n{error}", error = error);
+    let (text, title) = (wide(&text), w!("Daleris")); // i18n-ignore: the app's name
+    unsafe {
+        MessageBoxW(None, PCWSTR(text.as_ptr()), title, MB_OK | MB_ICONERROR);
+    }
+}
+
 /// Whether this Windows has Mica for apps: Windows 11 from build 22621.
 pub fn has_mica() -> bool {
     use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;

@@ -313,7 +313,7 @@ installer/                setup.exe (Inno Setup) and MSI (WiX) definitions
 
 ## 📄 License
 
-Copyright (C) 2026 MyDrift. Daleris is free software, released under the [GNU General Public License v3.0](LICENSE). The optional Phosphor icon pack and the Linux and macOS toolbar use [Phosphor](https://phosphoricons.com), which is MIT licensed: see [the notices](THIRD-PARTY-NOTICES.txt).
+Copyright (C) 2026 MyDrift. Daleris is free software, released under the [GNU General Public License v3.0](LICENSE). The optional Phosphor icon pack and the Linux and macOS toolbar use [Phosphor](https://phosphoricons.com), which is MIT licensed. The licences of these icons and of every library Daleris is built with are in [the notices](THIRD-PARTY-NOTICES.txt).
 
 ---
 
