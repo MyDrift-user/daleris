@@ -195,6 +195,7 @@ impl App {
         let modal = egui::Modal::new(egui::Id::unique("rename_many")).frame(ops::dialog_frame(ctx)).show(ctx, |ui| {
             let width = (ctx.content_rect().width() - 100.0).clamp(480.0, 720.0);
             ui.set_width(width);
+            ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE());
             ui.label(egui::RichText::new(trf!("Rename {n} items", n = fmt_count(d.items.len()))).size(16.0).strong());
             ui.add_space(12.0);
             let label_w = [tr("New name"), tr("Find"), tr("Replace with"), tr("Upper and lower case"), tr("File endings too")].iter().map(|l| text_w(ui, l, 13.5)).fold(0.0, f32::max) + 16.0;
