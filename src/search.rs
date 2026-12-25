@@ -1062,7 +1062,7 @@ mod skip_tests {
         crate::fsx::list_dir(&dir, &AtomicBool::new(false), |b| listed.extend(b)).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].name, "caf\u{fffd}");
+        assert_eq!(&*listed[0].name, "caf\u{fffd}");
         assert_eq!(dir.join(listed[0].os_name()), odd);
     }
 

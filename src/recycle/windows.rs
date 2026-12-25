@@ -179,10 +179,11 @@ impl Bin {
         let places = fsx::known_folders();
         let mut held = self.holds();
         let now = crate::util::now_filetime();
-        for p in paths {
-            // Desktop, Documents and the like are more than folders to Windows, and what's in the bin stays there
-            let special = p.file_name().is_none() || fsx::is_under(p, &self.dir) || fsx::is_under(&self.dir, p) || places.iter().any(|k| fsx::is_under(&k.path, p));
-            let size = if special { None } else { size(p) };
+        // Desktop, Documents and the like are more than folders to Windows, and what's in the bin stays there
+        let special = |p: &Path| p.file_name().is_none() || fsx::is_under(p, &self.dir) || fsx::is_under(&self.dir, p) || places.iter().any(|k| fsx::is_under(&k.path, p));
+        let (left, paths): (Vec<&PathBuf>, Vec<&PathBuf>) = paths.iter().partition(|p| special(p));
+        out.rest.extend(left.into_iter().cloned());
+        for (p, size) in paths.iter().zip(sizes(&paths)) {
             match size {
                 Some(s) if s > self.most => out.no_bin.push(p.to_path_buf()),
                 // Windows makes room by throwing out what's been there longest
@@ -239,35 +240,65 @@ fn six() -> String {
     (0..6).map(|_| next()).collect()
 }
 
-/// The bytes in a file or folder. None when some of it is only in the cloud: moved out of there, it would be downloaded
-/// first, which Windows knows to avoid.
-fn size(p: &Path) -> Option<u64> {
+/// The bytes in each file or folder, counted by as many threads as there's work and room for. None when some of one is
+/// only in the cloud: moved out of there, it would be downloaded first, which Windows knows to avoid. Or when a folder
+/// in it can't be read.
+fn sizes(paths: &[&PathBuf]) -> Vec<Option<u64>> {
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     const CLOUD: u32 = fsx::A_OFFLINE | fsx::A_RECALL_ON_OPEN | fsx::A_RECALL_ON_DATA;
-    let md = std::fs::symlink_metadata(p).ok()?;
-    let attrs = std::os::windows::fs::MetadataExt::file_attributes(&md);
-    if attrs & CLOUD != 0 {
-        return None;
-    }
-    if attrs & fsx::A_DIR == 0 || attrs & fsx::A_REPARSE != 0 {
-        return Some(md.len());
-    }
-    let (mut total, mut cloud, mut dirs) = (0, false, vec![p.to_path_buf()]);
-    while let Some(d) = dirs.pop() {
-        fsx::for_each_raw(&d, |e| {
-            cloud |= e.attrs & CLOUD != 0;
-            total += e.size;
-            if e.attrs & fsx::A_DIR != 0 && e.attrs & fsx::A_REPARSE == 0 {
-                dirs.push(match &e.raw {
-                    Some(raw) => d.join(&**raw),
-                    None => d.join(&*e.name),
-                });
-            }
-        });
-        if cloud {
-            return None;
+    let found: Vec<(AtomicU64, AtomicBool)> = paths.iter().map(|_| Default::default()).collect();
+    let mut dirs: Vec<(usize, PathBuf)> = Vec::new();
+    for (i, p) in paths.iter().enumerate() {
+        match std::fs::symlink_metadata(p).map(|md| (std::os::windows::fs::MetadataExt::file_attributes(&md), md.len())) {
+            Ok((a, _)) if a & CLOUD == 0 && a & fsx::A_DIR != 0 && a & fsx::A_REPARSE == 0 => dirs.push((i, p.to_path_buf())),
+            Ok((a, len)) if a & CLOUD == 0 => found[i].0.store(len, Ordering::Relaxed),
+            _ => found[i].1.store(true, Ordering::Relaxed),
         }
     }
-    Some(total)
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8);
+    // folders not looked through yet, those someone is at included
+    let open = AtomicUsize::new(dirs.len());
+    let dirs = std::sync::Mutex::new(dirs);
+    let next = || dirs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pop();
+    let work = || {
+        while open.load(Ordering::Acquire) > 0 {
+            let Some((i, d)) = next() else {
+                std::thread::yield_now();
+                continue;
+            };
+            let (total, stop) = &found[i];
+            let mut below = Vec::new();
+            if !stop.load(Ordering::Relaxed) {
+                let mut sum = 0;
+                let read = fsx::for_each_raw(&d, |e| {
+                    if e.attrs & CLOUD != 0 {
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                    sum += e.size;
+                    if e.attrs & fsx::A_DIR != 0 && e.attrs & fsx::A_REPARSE == 0 {
+                        below.push((i, match &e.raw {
+                            Some(raw) => d.join(&**raw),
+                            None => d.join(&*e.name),
+                        }));
+                    }
+                });
+                if !read {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                total.fetch_add(sum, Ordering::Relaxed);
+            }
+            open.fetch_add(below.len(), Ordering::AcqRel);
+            dirs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).append(&mut below);
+            open.fetch_sub(1, Ordering::AcqRel);
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 1..threads.min(open.load(Ordering::Relaxed).max(1) * 4) {
+            s.spawn(work);
+        }
+        work();
+    });
+    found.into_iter().map(|(total, stop)| (!stop.into_inner()).then(|| total.into_inner())).collect()
 }
 
 fn owner(p: &Path) -> Option<String> {
@@ -338,7 +369,7 @@ mod tests {
         std::fs::create_dir_all(folder.join("deep")).unwrap();
         std::fs::write(folder.join("deep/x"), "12345").unwrap();
         std::fs::write(&file, "one").unwrap();
-        assert_eq!(size(&folder), Some(5));
+        assert_eq!(sizes(&[&folder, &folder.join("missing")]), [Some(5), None]);
         let sent = super::super::send(&[folder.clone(), file.clone()]);
         if sent.gone.len() == 2 {
             assert!(!folder.exists() && !file.exists());

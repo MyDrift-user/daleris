@@ -26,7 +26,7 @@ impl App {
         self.looks_for = wanted.clone();
         let look = LOOK.fetch_add(1, Ordering::Relaxed) + 1;
         let Some((id, _, dir)) = wanted else { return };
-        let items: Vec<(String, bool)> = t.entries.iter().map(|e| (e.name.clone(), e.is_dir)).collect();
+        let items: Vec<(String, bool)> = t.entries.iter().map(|e| (e.name.to_string(), e.is_dir)).collect();
         let mut shown = t.open_here.clone();
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         bg::spawn("presence", move || {

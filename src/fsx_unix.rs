@@ -64,7 +64,7 @@ fn is_virtual_tree(parent: &Path, name: &str) -> bool {
 }
 
 fn entry_of(parent: &Path, os: &std::ffi::OsStr, lmd: std::fs::Metadata) -> Entry {
-    let name = os.to_string_lossy().into_owned();
+    let name: Arc<str> = os.to_string_lossy().into();
     // a name that isn't valid UTF-8 is shown with stand-ins, and kept as it is to be found again
     let raw = (os.to_str().is_none()).then(|| os.into());
     let link = lmd.file_type().is_symlink();
@@ -72,7 +72,7 @@ fn entry_of(parent: &Path, os: &std::ffi::OsStr, lmd: std::fs::Metadata) -> Entr
     let is_dir = md.is_dir();
     let mtime = unix_secs_to_filetime(md.mtime(), md.mtime_nsec() as u32);
     Entry {
-        lower: name.to_lowercase(),
+        lower: lower_of(&name),
         attrs: attrs_for(parent, &name, &md, link, is_dir),
         is_dir,
         size: if is_dir { 0 } else { md.len() },

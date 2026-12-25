@@ -31,6 +31,7 @@ mod picker;
 mod openers;
 mod ops;
 mod props;
+mod rename_many;
 mod settings_page;
 mod sidebar;
 mod transfers;
@@ -287,6 +288,23 @@ impl Tab {
     fn dir(&self) -> Option<&Path> {
         self.loc.path()
     }
+    /// Items here have other names now. In the list right away, and so not taken for new files somebody is writing.
+    fn renamed(&mut self, steps: &[(PathBuf, PathBuf)]) {
+        let Some(dir) = self.dir().map(Path::to_path_buf) else { return };
+        let mut at: HashMap<String, usize> = self.entries.iter().enumerate().map(|(i, e)| (e.name.to_string(), i)).collect();
+        for (from, to) in steps.iter().filter(|(from, _)| from.parent().is_some_and(|p| fsx::same_path(p, &dir))) {
+            let (Some(old), Some(new)) = (from.file_name(), to.file_name()) else { continue };
+            let Some(i) = at.remove(old.to_string_lossy().as_ref()) else { continue };
+            let e = &mut self.entries[i];
+            e.name = new.to_string_lossy().into();
+            e.lower = fsx::lower_of(&e.name);
+            e.raw = new.to_str().is_none().then(|| new.into());
+            at.insert(e.name.to_string(), i);
+        }
+        self.order_for = None;
+        self.dirty = true;
+    }
+
     fn spec(&self) -> SortSpec {
         SortSpec { key: self.sort, asc: self.asc, dirs_first: self.dirs_first }
     }
@@ -1720,6 +1738,7 @@ pub struct App {
     did: Vec<ops::Did>,
     /// what's about to be deleted for good, once the person says so
     confirm_delete: Option<ops::Erase>,
+    rename_many: Option<rename_many::RenameMany>,
     /// deletes on a share whose server keeps the files, by their job's number
     kept_by_server: Vec<(u64, crate::recycle::Server, Vec<PathBuf>)>,
     /// the pictures other people's notes carry, by who
@@ -1914,6 +1933,7 @@ impl App {
             transfers: Default::default(),
             did: Vec::new(),
             confirm_delete: None,
+            rename_many: None,
             kept_by_server: Vec::new(),
             faces: HashMap::new(),
             hwnd: 0,
@@ -2537,13 +2557,13 @@ impl App {
                         if t.refreshing {
                             if err.is_none() {
                                 // anything that grew, shrank or turned up since the last look is being written by someone
-                                let before: HashMap<&str, u64> = t.entries.iter().map(|e| (e.lower.as_str(), e.size)).collect();
+                                let before: HashMap<&str, u64> = t.entries.iter().map(|e| (&*e.lower, e.size)).collect();
                                 let now = Instant::now();
                                 let changed: Vec<(String, u64, u64)> = t
                                     .incoming
                                     .iter()
-                                    .filter(|e| !e.is_dir && !crate::marks::is_mark(&e.name) && before.get(e.lower.as_str()) != Some(&e.size))
-                                    .map(|e| (e.lower.clone(), before.get(e.lower.as_str()).copied().unwrap_or(0), e.size))
+                                    .filter(|e| !e.is_dir && !crate::marks::is_mark(&e.name) && before.get(&*e.lower) != Some(&e.size))
+                                    .map(|e| (e.lower.to_string(), before.get(&*e.lower).copied().unwrap_or(0), e.size))
                                     .collect();
                                 drop(before);
                                 for (k, was, size) in changed {
@@ -2578,7 +2598,7 @@ impl App {
                                 // who has what open: look again now the listing is here
                                 t.presence_known = false;
                                 // other people's notes, read off the window's thread as the folder may be on a slow server
-                                let notes: Vec<String> = t.entries.iter().filter(|e| crate::marks::is_mark(&e.name)).map(|e| e.name.clone()).collect();
+                                let notes: Vec<String> = t.entries.iter().filter(|e| crate::marks::is_mark(&e.name)).map(|e| e.name.to_string()).collect();
                                 if notes.is_empty() {
                                     t.marks.clear();
                                     t.open_notes.clear();
@@ -2856,7 +2876,7 @@ impl App {
             if let Some(pos) = t.view.iter().position(|&i| t.entries[i as usize].name.eq_ignore_ascii_case(&name)) {
                 log::debug!("selected {name} after loading");
                 t.sel.clear();
-                t.sel.insert(t.entries[t.view[pos] as usize].name.clone());
+                t.sel.insert(t.entries[t.view[pos] as usize].name.to_string());
                 t.cursor = Some(pos);
                 t.anchor = Some(pos);
                 t.scroll_to = Some(pos);
@@ -2866,7 +2886,7 @@ impl App {
         }
         if !t.loading {
             if !t.sel.is_empty() {
-                let names: HashSet<&str> = t.entries.iter().map(|e| e.name.as_str()).collect();
+                let names: HashSet<&str> = t.entries.iter().map(|e| &*e.name).collect();
                 t.sel.retain(|k| names.contains(k.as_str()));
             }
             if let Some(c) = t.cursor {
@@ -2935,7 +2955,7 @@ impl App {
         let mut size = 0;
         if !t.sel.is_empty() {
             let base = t.dir().map(|d| d.to_path_buf()).unwrap_or_default();
-            for e in t.entries.iter().filter(|e| t.sel.contains(&e.name)) {
+            for e in t.entries.iter().filter(|e| t.sel.contains(&*e.name)) {
                 if !e.is_dir {
                     size += e.size;
                 } else if self.settings.folder_sizes {
@@ -2987,8 +3007,8 @@ impl App {
                     .map(|&ix| {
                         let e = &t.entries[ix as usize];
                         Row {
-                            key: e.name.clone(),
-                            name: e.name.clone(),
+                            key: e.name.to_string(),
+                            name: e.name.to_string(),
                             ext: ext_of(&e.name, e.is_dir),
                             is_dir: e.is_dir,
                             size: e.size,
@@ -3010,7 +3030,7 @@ impl App {
             v.sort();
             v
         } else if let Some(d) = t.dir() {
-            t.view.iter().map(|&i| &t.entries[i as usize]).filter(|e| t.sel.contains(&e.name)).map(|e| d.join(e.os_name())).collect()
+            t.view.iter().map(|&i| &t.entries[i as usize]).filter(|e| t.sel.contains(&*e.name)).map(|e| d.join(e.os_name())).collect()
         } else {
             Vec::new()
         }
@@ -3510,6 +3530,7 @@ impl App {
         self.toast_overlay(ctx);
         self.update_notice(ctx);
         self.delete_check(ctx);
+        self.rename_many_dialog(ctx);
 
         self.tabs[self.active] = t;
         for a in std::mem::take(&mut self.acts) {

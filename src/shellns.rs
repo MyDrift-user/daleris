@@ -152,7 +152,7 @@ fn filetime(it: &IShellItem2, key: &PROPERTYKEY) -> u64 {
 }
 
 fn entry_of(it: &IShellItem2) -> Entry {
-    let name = name_of(it);
+    let name: std::sync::Arc<str> = name_of(it).into();
     let a = unsafe { it.GetAttributes(SFGAO_FOLDER | SFGAO_STREAM | SFGAO_HIDDEN) }.unwrap_or(SFGAO_FLAGS(0));
     // a zip file on a phone is a folder to the shell, and a file to the person
     let is_dir = a.0 & SFGAO_FOLDER.0 != 0 && a.0 & SFGAO_STREAM.0 == 0;
@@ -161,7 +161,7 @@ fn entry_of(it: &IShellItem2) -> Entry {
         attrs |= A_HIDDEN;
     }
     Entry {
-        lower: name.to_lowercase(),
+        lower: crate::fscommon::lower_of(&name),
         is_dir,
         size: if is_dir { 0 } else { unsafe { it.GetUInt64(&PKEY_SIZE) }.unwrap_or(0) },
         mtime: filetime(it, &PKEY_DATE_MODIFIED),

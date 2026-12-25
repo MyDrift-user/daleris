@@ -29,8 +29,9 @@ pub const UNIX_EPOCH_AS_FILETIME_SECS: u64 = 11_644_473_600;
 
 #[derive(Clone, Debug)]
 pub struct Entry {
-    pub name: String,
-    pub lower: String,
+    pub name: Arc<str>,
+    /// in lower case, for sorting and searching; the same text as `name` where that has no capitals
+    pub lower: Arc<str>,
     pub is_dir: bool,
     pub size: u64,
     pub mtime: u64,
@@ -42,10 +43,16 @@ pub struct Entry {
     pub raw: Option<Box<std::ffi::OsStr>>,
 }
 
+/// A name in lower case, without a second copy when it is that already, as most of a long list's are.
+pub fn lower_of(name: &Arc<str>) -> Arc<str> {
+    let as_is = if name.is_ascii() { !name.bytes().any(|b| b.is_ascii_uppercase()) } else { name.chars().all(|c| c.to_lowercase().eq([c])) };
+    if as_is { name.clone() } else { name.to_lowercase().into() }
+}
+
 impl Entry {
     /// The name to build its path with.
     pub fn os_name(&self) -> &std::ffi::OsStr {
-        self.raw.as_deref().unwrap_or(std::ffi::OsStr::new(&self.name))
+        self.raw.as_deref().unwrap_or(std::ffi::OsStr::new(&*self.name))
     }
 
     /// What its name ends with after the last dot, in lower case; nothing for a folder. Not kept, as a long list would

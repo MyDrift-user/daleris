@@ -91,7 +91,7 @@ impl App {
         }
         self.props = Some(PropsState {
             generation,
-            name: entry.as_ref().map(|e| e.name.clone()).unwrap_or_default(),
+            name: entry.as_ref().map(|e| e.name.to_string()).unwrap_or_default(),
             readonly: entry.as_ref().is_some_and(|e| e.attrs & fsx::A_READONLY != 0),
             hidden: entry.as_ref().is_some_and(|e| e.attrs & fsx::A_HIDDEN != 0),
             entry,
@@ -404,7 +404,7 @@ impl App {
         let Some(e) = p.entry.clone() else { return };
         let (generation, path, readonly, hidden) = (p.generation, p.paths[0].clone(), p.readonly, p.hidden);
         let new = p.name.trim().to_string();
-        let rename = !new.is_empty() && new != e.name;
+        let rename = !new.is_empty() && new != *e.name;
         let bad = rename && new.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']);
         if bad {
             self.toast(tr("A file name can't contain any of these characters: \\ / : * ? \" < > |"), true);

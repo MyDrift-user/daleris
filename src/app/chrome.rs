@@ -833,7 +833,7 @@ impl App {
                 }
             }
             "rename" => {
-                if command(ui, I_RENAME, tr("Rename (F2)"), t.sel.len() == 1).clicked() {
+                if command(ui, I_RENAME, tr("Rename (F2)"), has_sel).clicked() {
                     self.acts.push(Act::StartRename);
                 }
             }
