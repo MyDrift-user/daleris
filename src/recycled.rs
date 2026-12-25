@@ -17,6 +17,8 @@ pub fn restore(paths: &[PathBuf]) -> Result<(), String> {
         })?;
         let _ = std::fs::remove_file(&b.note);
     }
+    #[cfg(windows)]
+    crate::recycle::bin_changed();
     Ok(())
 }
 
@@ -36,15 +38,18 @@ struct Binned {
 #[cfg(windows)]
 fn binned(paths: &[PathBuf]) -> Vec<Binned> {
     let mut roots: Vec<PathBuf> = paths.iter().filter_map(|p| p.ancestors().last().map(|r| r.join("$Recycle.Bin"))).collect(); // i18n-ignore: a folder's name
+    // one of the person's folders kept on a server has its own
+    roots.extend(paths.iter().filter(|p| crate::fsx::is_network_path(p)).flat_map(|p| p.ancestors().skip(1)).map(|a| a.join("$Recycle.Bin")).filter(|b| b.is_dir())); // i18n-ignore: a folder's name
     roots.sort();
     roots.dedup();
+    // right in the bin on a drive that knows no owners. Other people's can't be read, which leaves only one's own.
+    let folders: Vec<PathBuf> = roots.iter().filter_map(|r| std::fs::read_dir(r).ok()).flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("S-")).map(|e| e.path()).chain(roots.iter().cloned()).collect();
     let mut out = Vec::new();
-    // other people's can't be read, which leaves only one's own
-    for dir in roots.iter().filter_map(|r| std::fs::read_dir(r).ok()).flatten().flatten() {
-        for e in std::fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+    for dir in folders {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let Some(rest) = e.file_name().to_str().and_then(|n| n.strip_prefix("$I").map(str::to_string)) else { continue };
             let Some((from, when)) = std::fs::read(e.path()).ok().as_deref().and_then(note) else { continue };
-            out.push(Binned { item: dir.path().join(format!("$R{rest}")), note: e.path(), from, when });
+            out.push(Binned { item: dir.join(format!("$R{rest}")), note: e.path(), from, when });
         }
     }
     out
@@ -65,6 +70,24 @@ fn note(b: &[u8]) -> Option<(PathBuf, u64)> {
     #[cfg(not(windows))]
     let path = std::ffi::OsString::from(String::from_utf16_lossy(&wide));
     Some((PathBuf::from(path), long(16)?))
+}
+
+/// The note for something thrown away now, as Windows 10 and later write it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn write_note(from: &Path, size: u64, when: u64) -> Vec<u8> {
+    #[cfg(windows)]
+    let mut path: Vec<u16> = std::os::windows::ffi::OsStrExt::encode_wide(from.as_os_str()).collect();
+    #[cfg(not(windows))]
+    let mut path: Vec<u16> = from.to_string_lossy().encode_utf16().collect();
+    let long: Vec<u16> = r"\\?\".encode_utf16().collect();
+    if path.starts_with(&long) {
+        path.drain(..long.len());
+    }
+    path.push(0);
+    let mut out = [2u64, size, when].iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>();
+    out.extend((path.len() as u32).to_le_bytes());
+    out.extend(path.iter().flat_map(|c| c.to_le_bytes()));
+    out
 }
 
 /// The freedesktop.org Trash: the one in the home folder, and the one at the top of the drive the item was on.
@@ -136,6 +159,8 @@ mod tests {
         assert_eq!(note(&new), Some((PathBuf::from("C:\\Bücher\\a.txt"), 99)));
         assert_eq!(note(&old), Some((PathBuf::from("C:\\Bücher\\a.txt"), 99)));
         assert_eq!(note(&new[..20]), None);
+        assert_eq!(write_note(Path::new("C:\\Bücher\\a.txt"), 5, 99), new, "written as Windows does");
+        assert_eq!(write_note(Path::new(r"\\?\C:\Bücher\a.txt"), 5, 99), new);
         assert_eq!(note(&head(7)), None, "a version nobody knows yet is left alone");
     }
 

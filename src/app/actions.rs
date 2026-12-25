@@ -208,9 +208,9 @@ impl App {
                 if let Some(dir) = t.dir().map(|d| d.to_path_buf()) {
                     let paths = if items { self.selected_paths(&t) } else { Vec::new() };
                     let base = if items { paths.first().and_then(|p| p.parent()).map(|p| p.to_path_buf()).unwrap_or(dir) } else { dir };
-                    if let shell::MenuOutcome::Rename = shell::native_menu(&paths, &base) {
+                    if let Some(act) = own_act(shell::native_menu(&paths, &base), &paths) {
                         self.tabs[ai] = t;
-                        self.apply(Act::StartRename);
+                        self.apply(act);
                         return;
                     }
                 }
@@ -354,10 +354,9 @@ impl App {
                 }
             }
             Act::ShellInvoke(id) => {
-                let outcome = self.shell_menu.as_ref().map(|sm| sm.invoke(id));
-                if let Some(shell::MenuOutcome::Rename) = outcome {
+                if let Some(act) = self.shell_menu.as_ref().and_then(|sm| own_act(sm.invoke(id), &sm.items)) {
                     self.tabs[ai] = t;
-                    self.apply(Act::StartRename);
+                    self.apply(act);
                     return;
                 }
             }
@@ -500,16 +499,28 @@ impl App {
         self.run_op(if cut { Op::Move } else { Op::Copy }, files, Some(dest));
     }
 
-    /// Copies, moves and deletes run in Daleris's own window; only the Recycle Bin is left to the system.
+    /// Copies, moves and deletes run in Daleris's own window. The Recycle Bin takes no time that would need one.
     fn run_op(&mut self, op: Op, files: Vec<PathBuf>, dest: Option<PathBuf>) {
         let kind = match op {
             Op::Copy => crate::fileops::Kind::Copy,
             Op::Move => crate::fileops::Kind::Move,
             Op::Recycle => {
-                let tx = self.tx.clone();
-                self.did(super::ops::Did::Recycle(files.clone()));
-                shell::file_op(op, files, dest, move |r| {
-                    let _ = tx.send(Msg::OpDone(r));
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                bg::spawn("recycle", move || {
+                    // a phone or camera has no bin Daleris knows of: Windows asks and deletes
+                    let sent = if files.iter().any(|f| fsx::is_shell(f)) { crate::recycle::Sent { rest: files, ..Default::default() } } else { crate::recycle::send(&files) };
+                    let no_bin = super::ops::Erase::on_its_drive(sent.no_bin);
+                    if sent.rest.is_empty() {
+                        let _ = tx.send(Msg::Recycled { gone: sent.gone, no_bin, result: Ok(()) });
+                        ctx.request_repaint();
+                        return;
+                    }
+                    log::info!("{} left for the system to put in the bin", sent.rest.len());
+                    shell::file_op(Op::Recycle, sent.rest.clone(), None, move |result| {
+                        let gone = if result.is_ok() { [sent.gone, sent.rest].concat() } else { sent.gone };
+                        let _ = tx.send(Msg::Recycled { gone, no_bin, result });
+                        ctx.request_repaint();
+                    });
                 });
                 return;
             }
@@ -766,6 +777,23 @@ pub(super) fn save_png(path: &Path, img: &egui::ColorImage) -> std::io::Result<(
     let bytes: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
     w.write_image_data(&bytes).map_err(std::io::Error::other)?;
     Ok(())
+}
+
+/// What Daleris does itself when it's chosen in Windows's menu for `items`, which are what's selected; none for the
+/// folder's own menu.
+fn own_act(chosen: shell::MenuOutcome, items: &[PathBuf]) -> Option<Act> {
+    use shell::MenuOutcome as M;
+    Some(match chosen {
+        M::Rename => Act::StartRename,
+        M::Cut => Act::Cut,
+        M::Copy => Act::Copy,
+        M::Delete(for_good) => Act::Delete(for_good),
+        M::Paste => match items {
+            [] => Act::Paste,
+            [into, ..] => Act::PasteInto(into.clone()),
+        },
+        M::Nothing | M::Invoked => return None,
+    })
 }
 
 /// Daleris's own text document, there whatever the system offers.

@@ -322,6 +322,8 @@ enum Msg {
     Reconnected { tab: u64, result: Result<(), FolderError> },
     /// a drive came back while something was using it
     DrivesChanged,
+    /// what went to the Recycle Bin or Trash, and what can't go there
+    Recycled { gone: Vec<PathBuf>, no_bin: ops::Erase, result: Result<(), String> },
     /// a drive someone asked to eject
     Ejected { drive: Drive, result: Result<(), crate::eject::Refused> },
     /// the contents of a file, read away from the window
@@ -1690,7 +1692,9 @@ pub struct App {
     /// what Ctrl+Z takes back, the last one first
     did: Vec<ops::Did>,
     /// what's about to be deleted for good, once the person says so
-    confirm_delete: Option<Vec<PathBuf>>,
+    confirm_delete: Option<ops::Erase>,
+    /// deletes on a share whose server keeps the files, by their job's number
+    kept_by_server: Vec<(u64, crate::recycle::Server, Vec<PathBuf>)>,
     /// the pictures other people's notes carry, by who
     faces: HashMap<String, Arc<crate::presence::Face>>,
     /// the window's own handle, once known (Windows)
@@ -1879,6 +1883,7 @@ impl App {
             transfers: Default::default(),
             did: Vec::new(),
             confirm_delete: None,
+            kept_by_server: Vec::new(),
             faces: HashMap::new(),
             hwnd: 0,
             tab_drag: None,
@@ -2378,6 +2383,19 @@ impl App {
                         }
                     }
                     self.look_at_drives(false);
+                }
+                Msg::Recycled { gone, no_bin, result } => {
+                    self.sizer.clear();
+                    if !gone.is_empty() {
+                        self.did(ops::Did::Recycle(gone));
+                    }
+                    // deleting for good is another thing than what was asked for, so it's asked about
+                    if !no_bin.paths.is_empty() {
+                        self.confirm_delete = Some(no_bin);
+                    }
+                    if let Err(e) = result {
+                        self.toast(e, true);
+                    }
                 }
                 Msg::Ejected { drive, result } => self.ejected(drive, result),
                 Msg::DrivesChanged => self.look_at_drives(false),

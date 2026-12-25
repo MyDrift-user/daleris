@@ -14,11 +14,32 @@ pub(super) enum Did {
     Rename(PathBuf, PathBuf),
     /// to the Recycle Bin
     Recycle(Vec<PathBuf>),
+    /// deleted on a share whose server keeps it
+    Kept(crate::recycle::Server, Vec<PathBuf>),
+}
+
+/// What's asked about before it's deleted for good.
+#[derive(Default)]
+pub(super) struct Erase {
+    pub paths: Vec<PathBuf>,
+    /// the server has a bin of its own, and which of them can be found in there afterwards
+    pub server: Option<(crate::recycle::Server, Vec<PathBuf>)>,
+}
+
+impl Erase {
+    /// Looks whether the server has a bin. Not for the window's thread.
+    pub fn on_its_drive(paths: Vec<PathBuf>) -> Erase {
+        let server = paths.first().and_then(|p| crate::recycle::Server::of(p)).map(|s| {
+            let free = paths.iter().filter(|p| s.is_free(p)).cloned().collect();
+            (s, free)
+        });
+        Erase { paths, server }
+    }
 }
 
 impl App {
-    /// Starts a copy, move or delete in the process for those; a move to the Recycle Bin is left to the system.
-    pub(super) fn start_job(&mut self, kind: Kind, files: Vec<PathBuf>, dest: Option<PathBuf>) {
+    /// Starts a copy, move or delete in the process for those.
+    pub(super) fn start_job(&mut self, kind: Kind, files: Vec<PathBuf>, dest: Option<PathBuf>) -> Option<u64> {
         // Daleris's own copy can't reach a phone or camera: Windows does it, with its own progress
         #[cfg(windows)]
         if crate::shellpath::needs_shell_op(&files, dest.as_deref()) {
@@ -27,17 +48,21 @@ impl App {
                 Kind::Copy => ShellOp::Copy,
                 Kind::Move => ShellOp::Move,
                 Kind::Delete => ShellOp::Delete,
-                Kind::Undo => return,
+                Kind::Undo => return None,
             };
             let tx = self.tx.clone();
             crate::shellns::file_op(op, files, dest, move |r| {
                 let _ = tx.send(Msg::OpDone(r));
             });
-            return;
+            return None;
         }
-        if let Err(e) = self.transfers.start(kind, files, dest, self.settings.share_marks, &self.tx, &self.ctx) {
-            log::error!("the process for file transfers didn't start: {e}");
-            self.toast(trf!("Couldn't start it: {error}", error = e), true);
+        match self.transfers.start(kind, files, dest, self.settings.share_marks, &self.tx, &self.ctx) {
+            Ok(id) => Some(id),
+            Err(e) => {
+                log::error!("the process for file transfers didn't start: {e}");
+                self.toast(trf!("Couldn't start it: {error}", error = e), true);
+                None
+            }
         }
     }
 
@@ -59,6 +84,12 @@ impl App {
         self.sizer.clear();
         if f.can_undo {
             self.did(Did::Transfer(f.id));
+        }
+        if let Some(i) = self.kept_by_server.iter().position(|k| k.0 == f.id) {
+            let (_, server, paths) = self.kept_by_server.remove(i);
+            if f.failed == 0 {
+                self.did(Did::Kept(server, paths));
+            }
         }
         if f.failed == 0 {
             return;
@@ -103,30 +134,44 @@ impl App {
                     ctx.request_repaint();
                 });
             }
+            Some(Did::Kept(server, paths)) => {
+                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                bg::spawn("undo", move || {
+                    let _ = tx.send(Msg::OpDone(server.restore(&paths)));
+                    ctx.request_repaint();
+                });
+            }
         }
     }
 
     pub(super) fn ask_delete(&mut self, paths: Vec<PathBuf>) {
         if !paths.is_empty() {
-            self.confirm_delete = Some(paths);
+            self.confirm_delete = Some(Erase { paths, server: None });
         }
     }
 
     /// Deleting for good can't be undone, so it's asked first.
     pub(super) fn delete_check(&mut self, ctx: &egui::Context) {
-        let Some(paths) = self.confirm_delete.clone() else { return };
+        let Some(erase) = self.confirm_delete.take() else { return };
+        let paths = &erase.paths;
         let (mut go, mut cancel) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("delete_check")).frame(dialog_frame(ctx)).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.label(egui::RichText::new(tr("Delete for good?")).size(16.0).strong());
             ui.add_space(6.0);
             let text = match (paths.as_slice(), cfg!(windows)) {
+                ([one], _) if erase.server.is_some() => trf!("There's no Recycle Bin for this folder. Daleris deletes \"{name}\" on the server.", name = file_name(one)),
+                (more, _) if erase.server.is_some() => trf!("There's no Recycle Bin for this folder. Daleris deletes these {count} items on the server.", count = more.len()),
                 ([one], true) => trf!("Daleris deletes \"{name}\" without putting it in the Recycle Bin. This can't be undone.", name = file_name(one)),
                 ([one], false) => trf!("Daleris deletes \"{name}\" without putting it in the Trash. This can't be undone.", name = file_name(one)),
                 (more, true) => trf!("Daleris deletes these {count} items without putting them in the Recycle Bin. This can't be undone.", count = more.len()),
                 (more, false) => trf!("Daleris deletes these {count} items without putting them in the Trash. This can't be undone.", count = more.len()),
             };
             ui.label(text);
+            if let Some((server, _)) = &erase.server {
+                ui.add_space(4.0);
+                ui.label(trf!("The server has a bin of its own, the folder {bin} at the top of the share, and may keep them there for a while.", bin = server.bin));
+            }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 let delete = egui::Button::new(egui::RichText::new(tr("Delete")).color(Color32::WHITE)).fill(Color32::from_rgb(0xc4, 0x2b, 0x1c));
@@ -135,10 +180,14 @@ impl App {
             });
         });
         if go {
-            self.confirm_delete = None;
-            self.start_job(Kind::Delete, paths, None);
-        } else if cancel || modal.should_close() {
-            self.confirm_delete = None;
+            let id = self.start_job(Kind::Delete, erase.paths, None);
+            if let (Some(id), Some((server, free))) = (id, erase.server) {
+                if !free.is_empty() {
+                    self.kept_by_server.push((id, server, free));
+                }
+            }
+        } else if !cancel && !modal.should_close() {
+            self.confirm_delete = Some(erase);
         }
     }
 }

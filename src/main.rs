@@ -21,6 +21,7 @@ mod marks;
 mod newitems;
 mod policy;
 mod presence;
+mod recycle;
 mod recycled;
 #[cfg(windows)]
 mod ready;
