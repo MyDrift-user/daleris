@@ -78,6 +78,7 @@ The **filter panel** narrows the folder by kind, extension, date, size and name,
 - Icon packs: Objects and Sheets, drawn for Daleris with icons for over 700 file types, for files known by name such as AGENTS.md or vite.config.ts, and for 1,700 folder names from AppData to node_modules (a switch turns the folder ones off), Phosphor, the real Windows icons on Windows, or your own pack made from PNG files
 - A sidebar, ribbon bar and right-click menu you can rearrange, hide parts of and add your own commands to, using `{path}`, `{paths}`, `{name}` and `{dir}`
 - No tabs at all, if you like a window for each folder better, or where new tabs open
+- Two app icons to choose from, for the title bar, the taskbar and your shortcuts
 - Which switches the search box shows, whether the logo is the settings button, and a custom title bar or the standard one
 
 <p align="center"><img src="assets/screenshots/settings.png" width="820" alt="Settings, Appearance: language, look, theme and accent colour"></p>
@@ -113,6 +114,7 @@ This PC lists what a person would call a drive: the system, `/home`, USB sticks 
 - OneDrive, Google Drive, Dropbox and iCloud Drive folders appear in the sidebar
 - On Windows, **Always keep on this device** and **Free up space** work directly from the menu
 - Files that are only in the cloud aren't downloaded just to show a preview
+- Eject USB sticks, cards, discs and USB disks with the button next to them
 - Map network drives on Windows, or connect to SMB and SFTP servers on Linux and macOS
 - A server that's down never holds up the window: a folder says what it's waiting for, says in plain words what went wrong, keeps trying, and opens once the server answers. Unavailable drives look it in the sidebar and come back by themselves
 - A drive locked by BitLocker says so, and opens once you unlock it
@@ -152,6 +154,9 @@ You can manage every setting as a fixed value or a default, including the langua
 | `Ctrl+L` or `Alt+D` | Edit the address |
 | `Alt+Left` / `Alt+Right` / `Alt+Up` | Back / forward / up, also the mouse's side buttons for back and forward |
 | `F5` | Refresh |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
+| `Delete` | To the Recycle Bin (`Cmd+Backspace` on macOS) |
+| `Shift+Delete` | Delete for good, after asking (`Shift+Backspace` on a Mac without a Delete key) |
 | `Ctrl+Z` | Undo the last copy, move, rename or delete |
 | `Ctrl+Shift+N` | New folder |
 | `Alt+P` | Show or hide the preview pane |
@@ -297,7 +302,7 @@ crates/
   dialogs/                the file dialog DLL
   shell-test/             a test program that does what apps do with the shell
 PolicyDefinitions/        ADMX / ADML templates
-assets/logos/             the logo as SVG; build.ps1 makes the app and installer icons from one
+assets/logos/             the logos as SVG; build.sh makes the app and installer icons from them
 installer/                setup.exe (Inno Setup) and MSI (WiX) definitions
   windows/                packaging, installer tests and the update test
   linux/, macos/          AppImage, deb, rpm, Arch, dmg and pkg packaging and tests

@@ -369,15 +369,26 @@ impl Skip {
         s.folders.extend(folders.iter().map(|f| path_key(&crate::policy::expand(f))).filter(|f| !f.is_empty()));
         s.names.extend(names.iter().map(|n| n.trim().to_lowercase()));
         s.types.extend(types.iter().filter_map(|t| file_type(t)));
-        let mut valid = Vec::new();
-        for p in patterns {
-            if let Ok(r) = pattern(p) {
-                s.patterns.push(r);
-                valid.push(p);
-            }
-        }
-        s.key = format!("{:?} {:?} {:?} {valid:?} {} {}", s.folders, s.names, s.types, s.hidden, s.system);
+        s.patterns.extend(patterns.iter().filter_map(|p| pattern(p).ok()));
+        s.write_key();
         s
+    }
+
+    fn write_key(&mut self) {
+        let patterns: Vec<&str> = self.patterns.iter().map(|p| p.as_str()).collect();
+        self.key = format!("{:?} {:?} {:?} {patterns:?} {} {}", self.folders, self.names, self.types, self.hidden, self.system);
+    }
+
+    /// The same without the rules someone went past on purpose: a search started in a folder that's left out, or in one
+    /// below it, looks there. The other rules go on counting. A search over several drives starts nowhere in particular.
+    pub fn from(mut self, roots: &[PathBuf]) -> Skip {
+        let [start] = roots else { return self };
+        let key = path_key(&start.to_string_lossy());
+        self.folders.retain(|f| !is_in(&key, f));
+        self.names.retain(|n| !has_part(start, n));
+        self.patterns.retain(|p| !start.ancestors().any(|a| p.is_match(&folder_text(a))));
+        self.write_key();
+        self
     }
 
     /// Is this item, in folder `dir`, never found?
@@ -401,20 +412,35 @@ impl Skip {
     /// folders, names and patterns count: a search started inside a hidden folder still looks there.
     pub fn skips_start(&self, dir: &Path) -> bool {
         let key = path_key(&dir.to_string_lossy());
-        let inside = |f: &String| key == *f || key.strip_prefix(f.as_str()).is_some_and(|rest| rest.starts_with(std::path::MAIN_SEPARATOR));
-        self.folders.iter().any(inside)
-            || dir.components().any(|c| matches!(c, std::path::Component::Normal(n) if self.names.contains(&n.to_string_lossy().to_lowercase())))
+        self.folders.iter().any(|f| is_in(&key, f))
+            || self.names.iter().any(|n| has_part(dir, n))
             || self.pattern_matches(dir, true)
     }
 
     /// A folder's path ends in a separator here, so `\\Payroll\\` covers the Payroll folder as well as what's in it.
     fn pattern_matches(&self, path: &Path, is_dir: bool) -> bool {
-        let mut path = path.to_string_lossy().into_owned();
-        if is_dir && !path.ends_with(std::path::MAIN_SEPARATOR) {
-            path.push(std::path::MAIN_SEPARATOR);
-        }
+        let path = if is_dir { folder_text(path) } else { path.to_string_lossy().into_owned() };
         self.patterns.iter().any(|r| r.is_match(&path))
     }
+}
+
+/// A folder's path as the patterns see it, with a separator at its end.
+fn folder_text(path: &Path) -> String {
+    let mut path = path.to_string_lossy().into_owned();
+    if !path.ends_with(std::path::MAIN_SEPARATOR) {
+        path.push(std::path::MAIN_SEPARATOR);
+    }
+    path
+}
+
+/// Is `key` the folder `of` or one below it? Both as `path_key` writes them.
+fn is_in(key: &str, of: &str) -> bool {
+    key.strip_prefix(of).is_some_and(|rest| rest.is_empty() || rest.starts_with(std::path::MAIN_SEPARATOR))
+}
+
+/// Is `dir`, or a folder above it, called `name`, given in lower case?
+fn has_part(dir: &Path, name: &str) -> bool {
+    dir.components().any(|c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().to_lowercase() == name))
 }
 
 /// A folder as the folder rules compare it: lower case, without a separator at the end, and on Windows with `\` only.
@@ -1044,6 +1070,25 @@ mod skip_tests {
     fn nothing_to_crawl_is_done_at_once() {
         let idx = Index::build(Vec::new(), Vec::new(), Skip::default(), eframe::egui::Context::default());
         assert!(idx.is_done());
+    }
+
+    #[test]
+    fn a_search_started_in_a_folder_thats_left_out_looks_there() {
+        let folders = own(&[if cfg!(windows) { r"D:\Private" } else { "/home/me/Private" }]);
+        let root = Path::new(if cfg!(windows) { r"D:\" } else { "/home/me" });
+        let skip = |start: &Path| Skip::new(&dev(), false, false, &folders, &own(&["Payroll"]), &own(&["iso"]), &own(&[r"[\\/]Secret[\\/]"])).from(&[start.to_path_buf()]);
+        for inside in ["Private", "private/2026", "a/PAYROLL", "Payroll/2026/03", "node_modules/pkg", "x/Secret", "Secret/deep"] {
+            let start = root.join(inside);
+            assert!(!skip(&start).skips_start(&start), "{inside}");
+        }
+        // only the rule that was gone past is lifted
+        let s = skip(&root.join("Payroll"));
+        assert!(!s.skips(&root.join("Payroll"), "payroll", A_DIR) && s.skips(&root.join("Payroll"), "node_modules", A_DIR) && s.skips(&root.join("Payroll"), "a.iso", 0));
+        // started above, everything counts, and so it does for all drives at once, even when one of them is left out
+        assert!(skip(root).skips(root, "Private", A_DIR) && skip(root).skips(root, "Payroll", A_DIR));
+        let drives = [root.join("Private"), root.join("other")];
+        assert!(Skip::new(&dev(), false, false, &folders, &[], &[], &[]).from(&drives).skips_start(&drives[0]));
+        assert_ne!(skip(root).key, s.key, "an index made with other rules isn't taken");
     }
 
     #[test]

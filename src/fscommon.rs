@@ -214,6 +214,8 @@ pub struct Drive {
     pub disconnected: bool,
     /// locked by BitLocker until someone unlocks it (Windows)
     pub locked: bool,
+    /// a disk on a cable that Windows calls fixed, such as a USB SSD (Windows)
+    pub external: bool,
 }
 
 impl Drive {

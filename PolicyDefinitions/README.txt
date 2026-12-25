@@ -64,6 +64,7 @@ VALUES
                                       hasn't got it), en, de or it
   IconPack                  SZ        system (Windows icons, Windows only), flat (Objects), sheets, phosphor, or the name
                                       of a folder in %APPDATA%\Daleris\icon packs
+  AppIcon                   SZ        tempo (the default) or tabs: Daleris's own icon
   FolderIcons               DWORD     1 on, 0 off: folders with a well-known name, such as AppData or .git, have an icon of
                                       their own. Not with the Windows icons
   RowHeight                 DWORD     0 compact, 1 normal, 2 comfortable
@@ -178,7 +179,8 @@ MENU ITEMS
   until the person moves it.
 
 SEARCH
-  What search never finds isn't a result, and search doesn't look inside a folder it leaves out. Browsing still
+  What search never finds isn't a result, and search doesn't look inside a folder it leaves out. A search
+  started in such a folder, or in one below it, does look there. Browsing still
   shows everything. People tick the same groups and fill the same lists under Settings > Files & folders >
   Leave out of search.
   A fixed list is added to people's own rules: they can't remove its items, but they can still add their own.

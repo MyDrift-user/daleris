@@ -322,6 +322,8 @@ enum Msg {
     Reconnected { tab: u64, result: Result<(), FolderError> },
     /// a drive came back while something was using it
     DrivesChanged,
+    /// a drive someone asked to eject
+    Ejected { drive: Drive, result: Result<(), crate::eject::Refused> },
     /// the contents of a file, read away from the window
     FileText(Result<String, String>),
     Batch { tab: u64, generation: u64, batch: Vec<Entry> },
@@ -501,6 +503,8 @@ enum Act {
     Terminal,
     MapDrive,
     Disconnect(char),
+    /// a stick, a disc or a disk on a cable, so it can be taken out
+    Eject(char),
     SelectAll,
     Undo,
     /// `elevate`: the system does it, asking for administrator rights
@@ -662,6 +666,8 @@ pub struct Settings {
     accent: usize,
     /// "system", "flat" (Objects), "sheets", "phosphor", or the name of a folder in the icon packs folder
     icon_pack: String,
+    /// Daleris's own icon, by its id in `theme::LOGOS`
+    app_icon: String,
     /// folders with a well-known name, such as AppData, Games or .git, have an icon of their own. Not with Windows's icons
     named_folders: bool,
     /// 0 compact, 1 normal, 2 comfortable
@@ -800,6 +806,13 @@ pub fn starts_with_mica() -> bool {
     Settings::load().wants_mica() && shell::has_mica()
 }
 
+/// The logo of the settings file, before the first window has it as its icon.
+pub fn choose_logo(screenshot: bool) {
+    if !screenshot || test_real_settings() {
+        set_logo(&Settings::load().app_icon);
+    }
+}
+
 pub fn starts_with_custom_titlebar(screenshot: bool) -> bool {
     if std::env::var("DALERIS_TEST_NATIVE_TITLE").is_ok() {
         return false;
@@ -861,6 +874,7 @@ impl Settings {
             accent: ACCENTS.len(),
             icon_pack: if prefers_bundled_icons() { "flat" } else { "system" }.into(),
             named_folders: true,
+            app_icon: LOGOS[0].0.into(),
             density: if cfg!(windows) { 0 } else { 1 },
             title_custom: true,
             title_logo: true,
@@ -1145,6 +1159,7 @@ impl Settings {
             "rhide" => self.ribbon_hidden = list().collect(),
             "ribbon_colours" => self.ribbon_colours = on,
             "folder_icons" => self.named_folders = on,
+            "app_icon" => self.app_icon = if LOGOS.iter().any(|(l, _)| *l == v) { v.to_string() } else { LOGOS[0].0.into() },
             "iconpack" => self.icon_pack = if v == "system" && prefers_bundled_icons() { "flat".to_string() } else { v.to_string() },
             "density" => self.density = v.parse().unwrap_or(1),
             "title_custom" => self.title_custom = on,
@@ -1198,6 +1213,7 @@ impl Settings {
             ("accent2", self.accent.to_string()),
             ("iconpack", self.icon_pack.clone()),
             ("folder_icons", b(self.named_folders)),
+            ("app_icon", self.app_icon.clone()),
             ("density", self.density.to_string()),
             ("title_custom", b(self.title_custom)),
             ("title_logo", b(self.title_logo)),
@@ -1625,7 +1641,6 @@ pub struct App {
     /// The title the window has, as sending one also asks for another frame.
     window_title: String,
     #[cfg_attr(not(windows), allow(dead_code))]
-    ctrl_v_down: bool,
     /// waiting out of sight for Win + E, see `ready.rs`
     #[cfg(windows)]
     ready: Option<crate::ready::Ready>,
@@ -1656,6 +1671,10 @@ pub struct App {
     sys_check: f64,
     /// a look at the drive list is under way
     drives_busy: Arc<AtomicBool>,
+    /// the logo the window has as its icon, by its place in `LOGOS`
+    icon_shown: Option<usize>,
+    /// drives being ejected right now
+    ejecting: Vec<char>,
     /// a look asked for while one was under way, to run as soon as that one is done (`true`: all drives)
     drives_again: Option<bool>,
     /// network drives that haven't said how they are yet, since when
@@ -1830,7 +1849,6 @@ impl App {
             auto_update_on: auto_update_on.clone(),
             update_notice_closed: None,
             window_title: String::new(),
-            ctrl_v_down: false,
             #[cfg(windows)]
             ready: None,
             focused_since: None,
@@ -1851,6 +1869,8 @@ impl App {
             popup_serial: 0,
             sys_check: 0.0,
             drives_busy: Arc::new(AtomicBool::new(false)),
+            icon_shown: None,
+            ejecting: Vec::new(),
             drives_again: None,
             drive_wait: HashMap::new(),
             drop_checks: HashMap::new(),
@@ -2359,6 +2379,7 @@ impl App {
                     }
                     self.look_at_drives(false);
                 }
+                Msg::Ejected { drive, result } => self.ejected(drive, result),
                 Msg::DrivesChanged => self.look_at_drives(false),
                 Msg::FileText(r) => match r {
                     Ok(text) => {
@@ -2390,6 +2411,10 @@ impl App {
                     }
                 }
                 Msg::Done { tab, generation, err } => {
+                    // a drive that couldn't be read when it came can be now: formatted, or a card put in
+                    if err.is_none() && self.tabs.iter().find(|t| t.id == tab).and_then(Tab::dir).is_some_and(|p| self.drives.iter().any(|d| d.checked && !d.ready && d.kind != DriveKind::Network && fsx::is_under(p, &d.root))) {
+                        self.look_at_drives(true);
+                    }
                     if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab && t.generation == generation) {
                         if t.refreshing {
                             if err.is_none() {
@@ -3365,6 +3390,7 @@ impl App {
         if self.active >= self.tabs.len() {
             self.active = self.tabs.len() - 1;
         }
+        self.follow_logo(ctx);
         self.look_for_openers();
         self.auto_update_on.store(self.settings.auto_update, Ordering::Relaxed);
         let title = self.picker.as_ref().map_or_else(|| format!("{} - Daleris", self.tabs[self.active].loc.title()), Picker::window_title); // i18n-ignore: the place's name (translated) and the app's name, alike in every language
@@ -3409,6 +3435,7 @@ impl eframe::App for App {
                 self.hwnd = h.hwnd.get();
                 self.set_backdrop();
                 shell::quiet_moves(self.hwnd, ui.ctx());
+                self.icon_shown = None;
                 if self.picker.is_none() {
                     shell::take_virtual_drops(self.hwnd);
                 }
@@ -3599,6 +3626,29 @@ impl App {
         }
     }
 
+    /// The window's icon, and on Windows the person's shortcuts, follow the logo chosen, here or in another window.
+    fn follow_logo(&mut self, ctx: &egui::Context) {
+        set_logo(&self.settings.app_icon);
+        // eframe puts its own in place during the first frames
+        if self.picker.is_some() || self.icon_shown == Some(logo()) || ctx.cumulative_pass_nr() < 5 {
+            return;
+        }
+        let changed = self.icon_shown.replace(logo()).is_some();
+        #[cfg(windows)]
+        {
+            shell::set_window_icon(self.hwnd, logo());
+            // an update or a new pin brings back the usual one, so the other is seen to at each start as well
+            if self.writes_settings() && (changed || logo() != 0) {
+                let which = logo();
+                bg::spawn("shortcut-icons", move || shell::set_shortcut_icons(which));
+            }
+        }
+        #[cfg(not(windows))]
+        if changed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(logo_icon()))));
+        }
+    }
+
     fn sync_settings(&mut self, ctx: &egui::Context) {
         let policy_changed = policy::take_changed();
         let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
@@ -3737,14 +3787,10 @@ impl App {
         let n = self.row_count(t);
         let mut moved: Option<usize> = None;
 
-        // Ctrl+V with only files on the clipboard never reaches egui as an event; read the key directly.
+        // Ctrl+V with only files on the clipboard never reaches egui as an event
         #[cfg(windows)]
-        {
-            let v_down = focused && mods.command && (unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x56) } as u16 & 0x8000) != 0;
-            if v_down && !self.ctrl_v_down && !typing {
-                self.acts.push(Act::Paste);
-            }
-            self.ctrl_v_down = v_down;
+        if shell::take_paste() && focused && !typing {
+            self.acts.push(Act::Paste);
         }
         #[cfg(not(windows))]
         let _ = focused;
@@ -3770,7 +3816,13 @@ impl App {
                     shell::clipboard_offer_text(text);
                     self.acts.push(Act::Paste);
                 }
-                egui::Event::Cut if !typing => self.acts.push(Act::Cut),
+                egui::Event::Cut if !typing => {
+                    #[cfg(windows)]
+                    let delete = shell::take_shift_delete();
+                    #[cfg(not(windows))]
+                    let delete = false;
+                    self.acts.push(if delete { Act::Delete(true) } else { Act::Cut });
+                }
                 egui::Event::Text(s) if !typing && !mods.command && n > 0 && !t.searching() => {
                     // type-ahead: jump to the next name starting with what was typed
                     // (an Esc earlier in this frame can have ended a search with more rows than the folder)
@@ -3855,6 +3907,8 @@ impl App {
                         }
                         // on Linux and macOS a leading dot is what hides a name, so this shows hidden items, as in Finder
                         Key::Period if m.command && m.shift => self.acts.push(if cfg!(windows) { Act::ToggleDotfiles } else { Act::ToggleHidden }),
+                        // the key a Mac calls Delete: with Cmd to the Trash as in Finder, with Shift for good as with Shift+Delete
+                        Key::Backspace if cfg!(target_os = "macos") && (m.command || m.shift) => self.acts.push(Act::Delete(m.shift)),
                         Key::Backspace => self.acts.push(Act::Up),
                         Key::Delete => self.acts.push(Act::Delete(m.shift)),
                         Key::F2 => self.acts.push(Act::StartRename),

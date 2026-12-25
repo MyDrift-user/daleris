@@ -6,6 +6,7 @@ mod i18n;
 mod app;
 mod bg;
 mod dirsize;
+mod eject;
 mod fileops;
 mod fscommon;
 #[cfg(windows)]
@@ -143,13 +144,14 @@ fn main() -> eframe::Result<()> {
         app::end_pick_with_parent();
         wanted.dir = picker.as_ref().and_then(app::Picker::start_folder);
     }
+    app::choose_logo(screenshot.is_some());
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title(window_title)
         // matches the .desktop file, which is how Wayland desktops find the icon
         .with_app_id("daleris")
         .with_inner_size(test_size().unwrap_or(if is_picker { [920.0, 600.0] } else { [1280.0, 800.0] }))
         .with_min_inner_size(if is_picker { [560.0, 400.0] } else { [720.0, 420.0] })
-        .with_icon(std::sync::Arc::new(eframe::egui::IconData { rgba: theme::logo_rgba(64, theme::ACCENTS[0].1), width: 64, height: 64 }))
+        .with_icon(std::sync::Arc::new(theme::logo_icon()))
         // a dialog has the frame dialogs have
         .with_decorations(is_picker || !app::starts_with_custom_titlebar(screenshot.is_some()))
         .with_drag_and_drop(true);

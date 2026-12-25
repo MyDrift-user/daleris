@@ -111,7 +111,7 @@ impl App {
             let main = ctx.input(|i| i.viewport().outer_rect).unwrap_or(ctx.content_rect());
             p.pos = Some(main.center() - size / 2.0);
         }
-        let icon = egui::IconData { rgba: logo_rgba(64, ACCENT()), width: 64, height: 64 };
+        let icon = logo_icon();
         let builder = egui::ViewportBuilder::default()
             .with_title(title.clone())
             .with_inner_size(size)

@@ -53,7 +53,7 @@ impl App {
                     }
                     let cy = if button && strip { tab_r.center().y } else { r.center().y };
                     if self.settings.shows_logo() {
-                        paint_logo(ui.painter(), Rect::from_center_size(pos2(r.left() + 11.0, cy), vec2(18.0, 18.0)), ACCENT());
+                        paint_logo(ui.painter(), Rect::from_center_size(pos2(r.left() + 11.0, cy), vec2(18.0, 18.0)));
                     }
                     if self.settings.shows_name() {
                         ui.painter().text(pos2(r.left() + logo_w, cy), Align2::LEFT_CENTER, "Daleris", FontId::proportional(13.0), if button && (resp.hovered() || open) { TEXT() } else { DIM() }); // i18n-ignore: the app's name
@@ -257,6 +257,25 @@ impl App {
         let title = if t.searching() { trf!("Search: {query}", query = t.query) } else { loc_title(&t.loc) };
         let gal = truncated(ui, &title, FontId::proportional(13.0), TEXT(), (r.width() - 36.0).max(0.0));
         ui.painter().galley(pos2(r.left() + 28.0, r.center().y - gal.size().y / 2.0), gal, TEXT());
+    }
+
+    /// At the right of a drive that can be taken out. Fainter while that's under way.
+    pub(super) fn eject_button(&mut self, ui: &mut Ui, r: Rect, letter: char) {
+        let busy = self.ejecting.contains(&letter);
+        let resp = ui.interact(r, ui.scope_id().with(("eject", letter)), if busy { Sense::hover() } else { Sense::click() });
+        if resp.hovered() && !busy {
+            ui.painter().rect_filled(r, CornerRadius::same(4), if resp.is_pointer_button_down_on() { SEL() } else { HOVER() });
+        }
+        let col = if busy { FAINT() } else if resp.hovered() { TEXT() } else { DIM() };
+        // a triangle over a bar, drawn here as not every version of Windows's icon font has it
+        let c = r.center();
+        let stroke = Stroke::new(1.2_f32, col);
+        ui.painter().add(egui::Shape::closed_line(vec![c + vec2(0.0, -4.5), c + vec2(5.0, 1.0), c + vec2(-5.0, 1.0)], stroke));
+        ui.painter().line_segment([c + vec2(-5.0, 4.5), c + vec2(5.0, 4.5)], stroke);
+        if resp.clicked() {
+            self.acts.push(Act::Eject(letter));
+        }
+        resp.on_hover_text(tr("Eject"));
     }
 
     /// "Open in new tab" in a right-click menu, or in a new window for those who want no tabs. True when it's clicked.
@@ -710,7 +729,7 @@ impl App {
     }
 
     fn index_for(&mut self, roots: Vec<PathBuf>) -> Arc<Index> {
-        let skip = self.settings.search_skip(&policy::current());
+        let skip = self.settings.search_skip(&policy::current()).from(&roots);
         // an index built before what search never finds changed would still find it
         let fresh = |i: &Arc<Index>| search::roots_equal(&i.roots, &roots) && i.skip.key == skip.key && (!i.is_done() || i.started.elapsed() < Duration::from_secs(600));
         if let Some(i) = self.indexes.iter().find(|i| fresh(i)) {
@@ -1377,7 +1396,8 @@ impl App {
         }
         self.draw_icon(ui, Rect::from_center_size(rect.left_center() + vec2(30.0, 0.0), vec2(36.0, 36.0)), &d.root, "", true, 0);
         let x = rect.left() + 60.0;
-        let g = truncated(ui, &d.title(), FontId::proportional(14.0), TEXT(), rect.width() - 72.0);
+        let eject_w = if crate::eject::ejectable(d) { 26.0 } else { 0.0 };
+        let g = truncated(ui, &d.title(), FontId::proportional(14.0), TEXT(), rect.width() - 72.0 - eject_w);
         ui.painter().galley(pos2(x, rect.top() + 10.0), g, TEXT());
         let bar = Rect::from_min_size(pos2(x, rect.top() + 34.0), vec2(rect.width() - 76.0, 6.0));
         if self.drive_offline(d) {
@@ -1401,9 +1421,13 @@ impl App {
             let sub = if d.locked { tr("Locked by BitLocker. Open it to unlock").to_string() } else { d.remote.clone().unwrap_or_else(|| tr("Not ready").into()) };
             ui.painter().text(pos2(x, rect.top() + 36.0), Align2::LEFT_TOP, sub, FontId::proportional(12.0), DIM());
         }
+        if eject_w > 0.0 {
+            self.eject_button(ui, Rect::from_center_size(rect.right_top() + vec2(-22.0, 19.0), vec2(24.0, 24.0)), d.letter);
+        }
         if resp.clicked() {
             self.acts.push(Act::Navigate(Loc::Dir(d.root.clone())));
         }
+        let ejectable = crate::eject::ejectable(d);
         let (letter, net, root) = (d.letter, d.kind == DriveKind::Network, d.root.clone());
         resp.context_menu(|ui| {
             if self.open_apart_item(ui) {
@@ -1411,6 +1435,9 @@ impl App {
             }
             if net && menu_item(ui, I_CLOSE, tr("Disconnect"), "") {
                 self.acts.push(Act::Disconnect(letter));
+            }
+            if ejectable && menu_item(ui, I_EJECT, tr("Eject"), "") {
+                self.acts.push(Act::Eject(letter));
             }
             if menu_item(ui, I_INFO, tr("Properties"), "") {
                 self.acts.push(Act::Properties(root.clone()));

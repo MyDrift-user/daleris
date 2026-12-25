@@ -1,6 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/icon.ico");
+    println!("cargo:rerun-if-changed=assets/icon-tabs.ico");
     embed_icon();
     // The DLLs the program imports come from System32 only, never from its own folder, which for the portable program
     // can be Downloads, where anything can be put next to it. OpenGL is the exception: glutin loads it by name when the
@@ -31,7 +32,8 @@ fn main() {
 #[cfg(windows)]
 fn embed_icon() {
     let mut res = winresource::WindowsResource::new();
-    res.set_icon("assets/icon.ico").set("ProductName", "Daleris").set("FileDescription", "Daleris");
+    // 1 is the program's icon, 2 the other one people can choose: see shell.rs
+    res.set_icon_with_id("assets/icon.ico", "1").set_icon_with_id("assets/icon-tabs.ico", "2").set("ProductName", "Daleris").set("FileDescription", "Daleris");
     if let Err(e) = res.compile() {
         println!("cargo:warning=building without the embedded icon: {e}");
     }
