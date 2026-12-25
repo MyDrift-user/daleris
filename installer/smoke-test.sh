@@ -62,7 +62,10 @@ mkdir "$HOME/film"
 cp src/testdata/clip.mp4 "$HOME/film/"
 # a virtual screen draws over 200 frames a second, the Macs that run this about 20
 if [ "$(uname)" = Darwin ]; then frames=300; else frames=900; fi
-DALERIS_LOG=debug DALERIS_TEST_CLICK="key:ArrowDown;key:Space" DALERIS_TEST_SHOT_FRAMES=$frames run --screenshot "$out/film.png" --path "$HOME/film" || fail "film exited with $?"
+DALERIS_TEST_CLICK="key:ArrowDown;key:Space" DALERIS_TEST_SHOT_FRAMES=$frames run --screenshot "$out/film.png" --path "$HOME/film" || fail "film exited with $?"
+mkdir "$HOME/text"
+echo hello > "$HOME/text/notes.txt"
+DALERIS_TEST_CLICK="key:ArrowDown;key:Space" DALERIS_TEST_SHOT_FRAMES=$frames run --screenshot "$out/preview.png" --path "$HOME/text" || fail "preview exited with $?"
 if grep -q "can't play it" "$log"; then fail "the film didn't play"; fi
 
 [ -s "$log" ] || fail "no log file at $log"

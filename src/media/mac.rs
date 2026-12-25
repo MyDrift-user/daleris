@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -23,7 +24,11 @@ pub struct System {
     it: Option<(Retained<AVPlayer>, Retained<AVPlayerItem>)>,
     /// where the film's pictures come from, and their size
     pictures: Option<(Retained<AVPlayerItemVideoOutput>, (u32, u32))>,
+    /// until when to keep looking although nothing plays: what was asked for takes a moment to show
+    look: Instant,
 }
+
+const MOMENT: Duration = Duration::from_secs(1);
 
 fn key(k: &CFString) -> &NSString {
     // SAFETY: the two are the same thing by two names
@@ -35,18 +40,19 @@ impl System {
         let full = std::path::absolute(path).ok().and_then(|p| p.to_str().map(NSString::from_str));
         let (Some(here), Some(name)) = (MainThreadMarker::new(), full) else {
             shared.fail(tr("The file is damaged, or can't be read"));
-            return System { it: None, pictures: None };
+            return System { it: None, pictures: None, look: Instant::now() };
         };
         unsafe {
             let item = AVPlayerItem::playerItemWithURL(&NSURL::fileURLWithPath(&name), here);
             let player = AVPlayer::playerWithPlayerItem(Some(&item), here);
             player.setVolume(volume.clamp(0.0, 1.0) as f32);
             player.play();
-            System { it: Some((player, item)), pictures: None }
+            System { it: Some((player, item)), pictures: None, look: Instant::now() + MOMENT }
         }
     }
 
     pub fn tell(&mut self, t: Tell) {
+        self.look = Instant::now() + MOMENT;
         let Some((player, item)) = &self.it else { return };
         unsafe {
             // to the very place, not the nearest whole picture
@@ -75,7 +81,7 @@ impl System {
                     return;
                 }
                 AVPlayerItemStatus::ReadyToPlay => {}
-                _ => return shared.ctx.request_repaint_after(std::time::Duration::from_millis(30)),
+                _ => return shared.ctx.request_repaint_after(Duration::from_millis(30)),
             }
             let size = item.presentationSize();
             let film = (size.width >= 1.0 && size.height >= 1.0).then_some((size.width as u32, size.height as u32));
@@ -89,8 +95,12 @@ impl System {
             });
             // the next picture, or how far the music is
             let moving = player.rate() != 0.0;
-            shared.ctx.request_repaint_after(std::time::Duration::from_millis(if film.is_some() && moving { 8 } else { 100 }));
-            let Some(want) = film.map(|f| shared.fit(f)) else { return };
+            let Some(want) = film.map(|f| shared.fit(f)) else {
+                if moving {
+                    shared.ctx.request_repaint_after(Duration::from_millis(100));
+                }
+                return;
+            };
             if self.pictures.as_ref().is_none_or(|(_, s)| *s != want) {
                 if let Some((old, _)) = self.pictures.take() {
                     item.removeOutput(&old);
@@ -102,6 +112,10 @@ impl System {
                 let out = AVPlayerItemVideoOutput::initWithPixelBufferAttributes(AVPlayerItemVideoOutput::alloc(), Some(&how));
                 item.addOutput(&out);
                 self.pictures = Some((out, want));
+                self.look = Instant::now() + MOMENT;
+            }
+            if moving || Instant::now() < self.look {
+                shared.ctx.request_repaint_after(Duration::from_millis(8));
             }
             let Some((out, _)) = &self.pictures else { return };
             let now = item.currentTime();
