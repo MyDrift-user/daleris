@@ -26,6 +26,8 @@ pub(super) struct IconFor<'a> {
     pub dim: bool,
     /// folders with a well-known name get an icon of their own
     pub named_folders: bool,
+    /// a badge for what a file is about, by the words in its name
+    pub badge: bool,
 }
 
 /// How to draw an icon.
@@ -255,7 +257,7 @@ pub(super) fn resolve(t: &IconFor) -> Art {
         let known = TYPES.by_ending.get(t.ext).or_else(|| TYPES.by_ending.get(stand_in(t.ext)?)).copied();
         let id = known.unwrap_or(if t.ext.is_empty() { "blank" } else { "unknown" });
         let label = (id == "unknown").then(|| t.ext.chars().take(4).collect::<String>().to_uppercase());
-        return Art::Picture { id, label, badge: topic_of(t.name, id) };
+        return Art::Picture { id, label, badge: topic_of(t.name, id).filter(|_| t.badge) };
     };
     Art::Picture { id, label: None, badge: None }
 }
@@ -323,7 +325,7 @@ mod tests {
 
     fn file(name: &str) -> IconFor<'_> {
         let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
-        IconFor { kind: crate::util::kind_of(ext, false), ext, name, place: None, drive: None, is_root: false, is_system: false, cloud: None, dim: false, named_folders: true }
+        IconFor { kind: crate::util::kind_of(ext, false), ext, name, place: None, drive: None, is_root: false, is_system: false, cloud: None, dim: false, named_folders: true, badge: true }
     }
 
     fn folder(name: &str) -> IconFor<'_> {

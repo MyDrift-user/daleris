@@ -734,6 +734,8 @@ pub struct Settings {
     app_icon: String,
     /// folders with a well-known name, such as AppData, Games or .git, have an icon of their own. Not with Windows's icons
     named_folders: bool,
+    /// one of `policy::BADGES`
+    badges: String,
     /// 0 compact, 1 normal, 2 comfortable
     density: u8,
     title_custom: bool,
@@ -943,6 +945,7 @@ impl Settings {
             accent: ACCENTS.len(),
             icon_pack: if prefers_bundled_icons() { "flat" } else { "system" }.into(),
             named_folders: true,
+            badges: policy::BADGES[0].into(),
             app_icon: LOGOS[0].0.into(),
             density: if cfg!(windows) { 0 } else { 1 },
             title_custom: true,
@@ -1230,6 +1233,7 @@ impl Settings {
             "rhide" => self.ribbon_hidden = list().collect(),
             "ribbon_colours" => self.ribbon_colours = on,
             "folder_icons" => self.named_folders = on,
+            "badges" => self.badges = if policy::BADGES.contains(&v) { v.to_string() } else { policy::BADGES[0].into() },
             "app_icon" => self.app_icon = if LOGOS.iter().any(|(l, _)| *l == v) { v.to_string() } else { LOGOS[0].0.into() },
             "iconpack" => self.icon_pack = if v == "system" && prefers_bundled_icons() { "flat".to_string() } else { v.to_string() },
             "density" => self.density = v.parse().unwrap_or(1),
@@ -1286,6 +1290,7 @@ impl Settings {
             ("accent2", self.accent.to_string()),
             ("iconpack", self.icon_pack.clone()),
             ("folder_icons", b(self.named_folders)),
+            ("badges", self.badges.clone()),
             ("app_icon", self.app_icon.clone()),
             ("density", self.density.to_string()),
             ("title_custom", b(self.title_custom)),
@@ -1805,6 +1810,8 @@ pub struct App {
     serving: Arc<AtomicBool>,
     /// what the Ctrl + G watcher was last told this window shows
     jump_told: Option<Option<PathBuf>>,
+    /// the row being drawn is selected or pointed at
+    in_hand: bool,
     pace: Pace,
 }
 
@@ -2000,6 +2007,7 @@ impl App {
             #[cfg(windows)]
             serving: Arc::new(AtomicBool::new(false)),
             jump_told: None,
+            in_hand: false,
             pace: Pace::default(),
         };
         app.follow_language();
@@ -3274,7 +3282,7 @@ impl App {
             return;
         }
         let place = Some("This PC"); // i18n-ignore: place name compared as a key
-        self.draw_builtin(ui, rect, &IconFor { kind: Kind::Folder, ext: "", name: "", place, drive: None, is_root: false, is_system: false, cloud: None, dim: false, named_folders: false });
+        self.draw_builtin(ui, rect, &IconFor { kind: Kind::Folder, ext: "", name: "", place, drive: None, is_root: false, is_system: false, cloud: None, dim: false, named_folders: false, badge: false });
     }
 
     fn draw_icon(&mut self, ui: &Ui, rect: Rect, path: &Path, ext: &str, is_dir: bool, attrs: u32) {
@@ -3291,7 +3299,12 @@ impl App {
         let place_name = place.as_ref().map(|p| p.0.clone());
 
         let kind = kind_of(ext, is_dir);
-        let target = IconFor { kind, ext, name: &name, place: place_name.as_deref(), drive, is_root, is_system: is_dir && is_system_root(path), cloud: cloud.as_deref(), dim, named_folders: self.settings.named_folders && self.settings.pack() != "system" };
+        let badge = match self.settings.badges.as_str() {
+            "never" => false,
+            "rest" => !self.in_hand,
+            _ => true,
+        };
+        let target = IconFor { kind, ext, name: &name, place: place_name.as_deref(), drive, is_root, is_system: is_dir && is_system_root(path), cloud: cloud.as_deref(), dim, named_folders: self.settings.named_folders && self.settings.pack() != "system", badge };
 
         match self.settings.pack().to_string().as_str() {
             "system" => {}

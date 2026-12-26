@@ -15,7 +15,7 @@ What changed for people using Daleris, compared with the version before. A relea
 - "Extract to" and "Compress to ZIP" in the right-click menu, both on all processor cores for ZIP files
 - This PC has an icon of its own in Objects, Sheets and Phosphor, and `thispc.png` sets it in your own pack. TextPack files (.textpack, .textbundle) have one too
 - A file type nobody knows gets the icon of what its ending says: a .gamepack is shown as a package, a .shopbackup as a backup, a .mapproject as a project
-- Folders get their icon by a word in their name too: whatever-cache, my-app-logs, Projektdokumente. Files keep the icon of their type and get a small badge for what they're about, such as log-2026-10-12.txt, Stromrechnung.pdf or invoice 0042.docx. English, German and Italian words are known
+- Folders get their icon by a word in their name too: whatever-cache, my-app-logs, Projektdokumente. Files keep the icon of their type and get a small badge for what they're about, such as log-2026-10-12.txt, Stromrechnung.pdf or invoice 0042.docx. English, German and Italian words are known. Settings > Appearance > Icon pack hides the badges on the item that's selected or pointed at, or everywhere, as does the TopicBadges policy
 - Names in Chinese, Japanese, Korean, Hindi, Thai and other scripts are shown instead of boxes, with the system's own fonts
 - Windows: pasting many thousands of files no longer stops the window for seconds
 - Windows: runs on PCs whose graphics driver has no OpenGL too, such as many virtual machines and remote desktops. It draws with Direct3D there, and without any driver on the processor. It just didn't start before

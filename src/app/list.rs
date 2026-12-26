@@ -487,7 +487,9 @@ impl App {
                     match c.id {
                         "name" => {
                             let icon = Rect::from_center_size(pos2(x + 17.0, cy), vec2(18.0, 18.0));
+                            self.in_hand = selected || resp.hovered();
                             self.draw_icon(ui, icon, &row.path, &row.ext, row.is_dir, row.attrs);
+                            self.in_hand = false;
                             // on its way here, away or being copied: a ring and a badge on its icon; pointing at it says more
                             let transit = self.transit(t, &row.path);
                             if let Some(tr) = &transit {
@@ -649,7 +651,9 @@ impl App {
                             drop_mark(ui.painter(), inner, 6, ok);
                         }
                         let img = Rect::from_min_size(inner.min + vec2(10.0, 6.0), vec2(inner.width() - 20.0, 76.0));
+                        self.in_hand = t.sel.contains(&row.key) || resp.hovered();
                         self.draw_thumb(ui, img, &row.path, &row.ext, row.is_dir, row.attrs, row.mtime);
+                        self.in_hand = false;
                         let transit = self.transit(t, &row.path);
                         if let Some(tr) = &transit {
                             // a small ring and badge in the picture's corner
