@@ -1798,6 +1798,8 @@ pub struct App {
     language_shown: Option<crate::i18n::Lang>,
     type_names: HashMap<String, String>,
     thumb_order: VecDeque<String>,
+    /// of those, the ones that fill their rectangle, as a photo does and an icon doesn't
+    solid_thumbs: HashSet<String>,
     indexes: Vec<Arc<Index>>,
     /// the status bar's "Search them this time" was clicked
     net_deep_asked: bool,
@@ -2045,6 +2047,7 @@ impl App {
             language_shown: None,
             type_names: HashMap::new(),
             thumb_order: VecDeque::new(),
+            solid_thumbs: HashSet::new(),
             indexes: Vec::new(),
             net_deep_asked: false,
             drag_left_window: false,
@@ -2906,6 +2909,9 @@ impl App {
             self.nobody_knows.extend(r.nobody_knows);
             let slot = match r.img {
                 Some(img) => {
+                    if r.key.starts_with("t:") && fills_its_corners(img.w, img.h, &img.rgba) {
+                        self.solid_thumbs.insert(r.key.clone());
+                    }
                     let ci = if img.premultiplied {
                         egui::ColorImage::from_rgba_premultiplied([img.w, img.h], &img.rgba)
                     } else {
@@ -2932,6 +2938,7 @@ impl App {
                 while self.thumb_order.len() > 800 {
                     if let Some(k) = self.thumb_order.pop_front() {
                         self.icons.remove(&k);
+                        self.solid_thumbs.remove(&k);
                     }
                 }
             }
@@ -3557,6 +3564,9 @@ impl App {
                     _ => rect.size(),
                 };
                 let r = fit_rect(rect, size);
+                if matches!(kind, Kind::Image | Kind::Video | Kind::Document) && self.solid_thumbs.contains(&key) {
+                    preview_edge(ui.painter(), r);
+                }
                 ui.painter().image(id, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
             None => {
@@ -3567,6 +3577,21 @@ impl App {
             }
         }
     }
+}
+
+/// Whether a picture reaches into all four of its corners. Windows hands out previews and icons alike, and only a preview does.
+fn fills_its_corners(w: usize, h: usize, rgba: &[u8]) -> bool {
+    w > 0 && h > 0 && [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].iter().all(|(x, y)| rgba.get((y * w + x) * 4 + 3) == Some(&255))
+}
+
+/// Under a preview: a shadow as in File Explorer, so a white page on a white window is still seen to be there. A shadow
+/// doesn't show on a dark window, which has a light line around a black picture instead.
+fn preview_edge(p: &egui::Painter, r: Rect) {
+    let dark = pal().dark;
+    let (offset, blur, alpha) = if dark { ([0, 1], 4, 120) } else { ([1, 2], 5, 90) };
+    p.add(egui::epaint::Shadow { offset, blur, spread: 0, color: Color32::from_black_alpha(alpha) }.as_shape(r, CornerRadius::ZERO));
+    let line = if dark { Color32::from_white_alpha(38) } else { Color32::from_black_alpha(24) };
+    p.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0 / p.pixels_per_point(), line), StrokeKind::Outside);
 }
 
 /// Fit an image into `area`, keeping aspect ratio; small images are not blown up past 2x.
@@ -4510,6 +4535,15 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_picture_reaching_its_corners_gets_an_edge() {
+        let mut px = vec![255u8; 3 * 2 * 4];
+        assert!(fills_its_corners(3, 2, &px));
+        px[(3 + 2) * 4 + 3] = 0; // the last corner is see-through, as an icon's is
+        assert!(!fills_its_corners(3, 2, &px));
+        assert!(!fills_its_corners(0, 0, &[]) && !fills_its_corners(3, 3, &px));
+    }
 
     #[cfg(not(windows))]
     #[test]
