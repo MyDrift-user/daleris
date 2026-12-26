@@ -96,6 +96,10 @@
       <string id="AppIcon">App-Symbol</string>
       <string id="AppIconTempo">Tempo</string>
       <string id="AppIconTabs">Zwei Reiter</string>
+      <string id="TopicBadges">Zeichen für das Thema einer Datei</string>
+      <string id="TopicBadgesAlways">Immer</string>
+      <string id="TopicBadgesRest">Nicht beim ausgewählten Element und dem unter dem Mauszeiger</string>
+      <string id="TopicBadgesNever">Nie</string>
       <string id="Language">Sprache</string>
       <string id="LanguageSystem">Wie Windows</string>
       <string id="LanguageEnglish">English</string>
@@ -201,6 +205,7 @@
       <presentation id="DefaultView"><dropdownList refId="DefaultView" noSort="true" /></presentation>
       <presentation id="Theme"><dropdownList refId="Theme" noSort="true" /></presentation>
       <presentation id="AppIcon"><dropdownList refId="AppIcon" noSort="true" /></presentation>
+      <presentation id="TopicBadges"><dropdownList refId="TopicBadges" noSort="true" /></presentation>
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>
       <presentation id="RowHeight"><dropdownList refId="RowHeight" noSort="true" /></presentation>

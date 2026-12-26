@@ -20,8 +20,11 @@ enum Kind {
     OneOf(&'static [&'static str]),
 }
 
+/// When files show the badge for their topic: always, not on the item that's selected or pointed at, or never.
+pub const BADGES: &[&str] = &["always", "rest", "never"];
+
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 76] = [
+const VALUES: [(&str, &str, Kind); 77] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -43,6 +46,7 @@ const VALUES: [(&str, &str, Kind); 76] = [
     ("Language", "language", Kind::OneOf(&["system", "en", "de", "it"])), // i18n-ignore: registry value name
     ("IconPack", "iconpack", Kind::Text),
     ("FolderIcons", "folder_icons", Kind::Bool),
+    ("TopicBadges", "badges", Kind::OneOf(BADGES)),
     ("AppIcon", "app_icon", Kind::OneOf(&["tempo", "tabs"])),
     ("RowHeight", "density", Kind::Max(2)),
     ("CustomTitleBar", "title_custom", Kind::Bool),
@@ -536,6 +540,9 @@ mod tests {
                     assert!(text.contains(&format!(r#"{to}{used}""#)), "{language} has no {used}");
                 }
             }
+        }
+        for used in ADMX.split(r#"<parentCategory ref=""#).skip(1).map(|s| &s[..s.find('"').unwrap()]) {
+            assert!(ADMX.contains(&format!(r#"<category name="{used}""#)), "there's no category {used}");
         }
         // and nothing more: the three hold the same strings, none left over from a policy that's gone
         let ids = |text: &str| -> std::collections::BTreeSet<String> {

@@ -687,6 +687,16 @@ impl App {
             if ui.add_enabled_ui(own, |ui| switch_row(ui, 0.0, shown, "folder_icons", tr("Icons for well-known folders"), tip, None)).inner {
                 self.save_settings();
             }
+            // neither Windows's icons nor Phosphor's have them
+            let own = own && self.settings.pack() != "phosphor";
+            let items: Vec<(String, bool)> = [tr("Always"), tr("Not when pointed at or selected"), tr("Never")].iter().map(|l| (l.to_string(), true)).collect();
+            let at = policy::BADGES.iter().position(|b| *b == self.settings.badges).unwrap_or(0);
+            let tip = tr("A small badge on a file for what it's about, by the words in its name: a log, an invoice, a backup. Not with the Windows icons or Phosphor.");
+            let picked = ui.add_enabled_ui(own, |ui| dropdown_row(ui, 0.0, "badges", tr("Badges for what a file is about"), tip, &items[at].0.clone(), &items, Some(at))).inner;
+            if let Some(i) = picked {
+                self.settings.badges = policy::BADGES[i].into();
+                self.save_settings();
+            }
             ui.add_space(4.0);
             let how = tr(
                 "Add your own pack: make a folder in the icon packs folder and put PNG files in it named folder.png, file.png, drive.png, \
@@ -751,10 +761,11 @@ impl App {
         if let Some(d) = docs {
             samples.push((d, String::new(), true));
         }
-        samples.push((PathBuf::from(r"C:\_sample_folder"), String::new(), true));
+        // a name without a word in it, which has the plain folder
+        samples.push((PathBuf::from("/_sample/_"), String::new(), true));
         samples.push((PathBuf::from(if cfg!(windows) { r"C:\_sample\Games" } else { "/_sample/games" }), String::new(), true));
         for e in ["txt", "pdf", "jpg", "mp3", "mp4", "zip", "rs", "exe"] {
-            samples.push((PathBuf::from(format!("sample.{e}")), e.into(), false));
+            samples.push((PathBuf::from(format!("x.{e}")), e.into(), false));
         }
         for (p, ext, dir) in samples {
             // as many as there's room for
