@@ -22,6 +22,8 @@ const DEFAULT_HIDDEN: &[&str] = &[
     "l:ansicht", "l:sortieren nach", "l:gruppieren nach", "l:immer auf diesem gerät beibehalten", "l:speicherplatz freigeben", // i18n-ignore: keys of Windows's menu items
     "l:im terminal öffnen", "l:alles auswählen", // i18n-ignore: keys of Windows's menu items
     // Windows' "Run as administrator" duplicates ours
+    // in the row at the top
+    "v:windows.modernshare",
     "v:runas", "l:run as administrator", "l:als administrator ausführen", // i18n-ignore: keys of Windows's menu items
 ];
 
@@ -35,12 +37,38 @@ const DEFAULT_MORE: &[&str] = &[
     "l:wiedergabe auf gerät", "l:mit microsoft defender überprüfen", // i18n-ignore: keys of Windows's menu items
 ];
 
-/// Group numbers decide where separators go. 90+ is the bottom block.
+/// The icons of Windows items that come without one, by their keys, and whether they're something done with the file, which
+/// stands with Daleris's own, or one of the items apps add.
+const GLYPHS: &[(&[&str], &str, bool)] = &[
+    (&["l:open with", "v:openas", "l:öffnen mit", "l:apri con"], I_OPENWITH, true), // i18n-ignore: keys of Windows's menu items
+    (&["v:setdesktopwallpaper"], I_BACKGROUND, true),
+    (&["v:print"], I_PRINT, true),
+    (&["v:edit"], I_EDIT, true),
+    (&["v:rotate90"], I_REDO, true),
+    (&["v:rotate270"], I_UNDO, true),
+    (&["v:pintohomefile", "v:unpinfromhomefile"], I_STAR, true),
+    (&["l:send to", "l:senden an", "l:invia a"], I_SEND, true), // i18n-ignore: keys of Windows's menu items
+    (&["l:new", "l:neu", "l:nuovo"], I_ADD, true), // i18n-ignore: keys of Windows's menu items
+    (&["v:windows.modernshare", "l:share", "l:freigeben", "l:freigabe", "l:condividi"], I_SHARE, true), // i18n-ignore: keys of Windows's menu items
+    (&["l:give access to", "l:zugriff gewähren auf", "l:concedi accesso a"], I_PEOPLE, false), // i18n-ignore: keys of Windows's menu items
+    (&["v:previousversions", "l:restore previous versions", "l:vorgängerversionen wiederherstellen"], I_HISTORY, false), // i18n-ignore: keys of Windows's menu items
+    (&["l:include in library", "l:in bibliothek aufnehmen", "l:includi nella raccolta"], I_LIBRARY, false), // i18n-ignore: keys of Windows's menu items
+    (&["v:pintostartscreen", "v:unpinfromstartscreen", "v:pintohome", "v:taskbarpin", "v:taskbarunpin"], I_PIN, false),
+    (&["l:cast to device", "l:an gerät streamen", "l:wiedergabe auf gerät", "l:trasmetti a dispositivo"], I_CAST, false), // i18n-ignore: keys of Windows's menu items
+    (&["l:scan with microsoft defender", "l:mit microsoft defender überprüfen", "l:analizza con microsoft defender"], I_SHIELD, false), // i18n-ignore: keys of Windows's menu items
+    (&["v:link", "v:pastelink"], I_LINK, false),
+    (&["l:troubleshoot compatibility", "l:kompatibilitätsprobleme beheben", "l:risolvi problemi di compatibilità"], I_REPAIR, false), // i18n-ignore: keys of Windows's menu items
+    (&["l:customize this folder", "l:ordner anpassen", "l:personalizza cartella"], I_SETTINGS, false), // i18n-ignore: keys of Windows's menu items
+    (&["v:undo"], I_UNDO, true),
+];
+
+/// Group numbers decide where separators go: how to open it, what can be done with it, what apps add. 90+ is the bottom
+/// block.
 const G_QUICK: u32 = 0;
 const G_OPEN: u32 = 10;
 const G_EDIT: u32 = 15;
+pub(super) const G_ORG: u32 = G_EDIT;
 const G_SHELL: u32 = 20;
-pub(super) const G_ORG: u32 = 80;
 const G_TAIL: u32 = 90;
 
 #[derive(Clone)]
@@ -48,6 +76,8 @@ pub(super) struct QuickRow {
     cut: bool,
     paste_into: Option<PathBuf>,
     rename: bool,
+    /// Windows's own, by its number
+    share: Option<u32>,
     delete: bool,
 }
 
@@ -66,7 +96,6 @@ pub(super) struct MEntry {
     pub glyph: Option<&'static str>,
     pub tex: Option<egui::TextureId>,
     pub shortcut: &'static str,
-    pub bold: bool,
     pub enabled: bool,
     pub group: u32,
     pub kind: MKind,
@@ -76,14 +105,10 @@ pub(super) struct MEntry {
 
 impl MEntry {
     pub(super) fn act(key: &str, glyph: &'static str, label: impl Into<String>, shortcut: &'static str, group: u32, act: Act) -> MEntry {
-        MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, shortcut, bold: false, enabled: true, group, kind: MKind::Act(act), alt_key: None }
+        MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, shortcut, enabled: true, group, kind: MKind::Act(act), alt_key: None }
     }
     fn sub(key: &str, glyph: &'static str, label: impl Into<String>, group: u32, kids: Vec<MEntry>) -> MEntry {
-        MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, shortcut: "", bold: false, enabled: true, group, kind: MKind::Sub(kids), alt_key: None }
-    }
-    fn bold(mut self) -> MEntry {
-        self.bold = true;
-        self
+        MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, shortcut: "", enabled: true, group, kind: MKind::Sub(kids), alt_key: None }
     }
     /// Grayed out while a policy fixes this settings value.
     fn managed(mut self, key: &str) -> MEntry {
@@ -144,6 +169,8 @@ pub(super) struct Customizer {
 /// What was right-clicked.
 pub(super) struct MenuCtx {
     row: Option<Row>,
+    /// the icon of the app that opens it, once that's there
+    opener: Option<egui::TextureId>,
     paths: Vec<PathBuf>,
     dir: Option<PathBuf>,
     cloud: Cloud,
@@ -337,6 +364,7 @@ impl App {
             pinned: target.as_ref().is_some_and(|p| self.settings.is_pinned(p)),
             net_letter: row.and_then(|r| self.drives.iter().find(|d| d.kind == DriveKind::Network && fsx::same_path(&d.root, &r.path)).map(|d| d.letter)),
             row: row.cloned(),
+            opener: None,
             paths,
             dir: t.dir().map(|d| d.to_path_buf()),
             cloud,
@@ -361,16 +389,22 @@ impl App {
             }
             let kind = if e.children.is_empty() { MKind::Shell(e.id) } else { MKind::Sub(self.shell_entries(&e.children, tex, false)) };
             let lkey = crate::shell::menu_key("", &e.label);
+            let known = GLYPHS.iter().find(|(keys, ..)| keys.iter().any(|k| *k == e.key || *k == lkey));
+            let group = match known {
+                _ if !top => section,
+                Some((_, I_OPENWITH, _)) => G_OPEN,
+                Some((_, _, true)) => G_EDIT,
+                _ => G_SHELL,
+            };
             out.push(MEntry {
                 key: e.key.clone(),
                 alt_key: (lkey != e.key).then_some(lkey),
                 label: e.label.clone(),
-                glyph: None,
+                glyph: known.map(|k| k.1),
                 tex: tex.get(&e.id).map(|t| t.id()),
                 shortcut: "",
-                bold: e.default,
                 enabled: !e.disabled,
-                group: if top { G_SHELL + section.min(50) } else { section },
+                group,
                 kind,
             });
         }
@@ -410,6 +444,29 @@ impl App {
             .collect()
     }
 
+    /// Windows's own item for sharing, for the row at the top, unless it was taken out of the menu.
+    fn share_of(&self, sm: &ShellMenu) -> Option<u32> {
+        const KEY: &str = "v:windows.modernshare";
+        let e = sm.entries.iter().find(|e| e.key == KEY && !e.disabled)?;
+        let out = matches!(self.settings.menu_rules.get(KEY), Some((MenuMode::Hide, _))) || policy::current().menu_place(KEY, true).is_some_and(|p| p == "hide");
+        (!out).then_some(e.id)
+    }
+
+    /// The icon before "Open": of the app that opens the file, or the program's own.
+    fn opener_icon(&mut self, m: &MenuCtx) -> Option<egui::TextureId> {
+        let row = m.row.as_ref().filter(|r| !r.is_dir && !r.ext.is_empty() && !prefers_bundled_icons())?;
+        let px = (16.0 * self.ctx.pixels_per_point()).round() as u32;
+        let (key, req) = if PER_FILE_ICON.contains(&row.ext.as_str()) && !crate::archive::is_inside(&row.path) {
+            let path = row.path.to_string_lossy().into_owned();
+            let key = format!("own:{}|{px}", path.to_lowercase());
+            (key.clone(), ImgReq::Own { key, path, by_app: false, px })
+        } else {
+            let key = format!("opener:{}|{px}", row.ext);
+            (key.clone(), ImgReq::Opener { key, ext: row.ext.clone(), px })
+        };
+        self.tex(&key, || req)
+    }
+
     pub(super) fn item_entries(&self, m: &MenuCtx, shell: Option<(&ShellMenu, &HashMap<u32, TextureHandle>)>) -> Vec<MEntry> {
         let Some(row) = &m.row else { return Vec::new() };
         let mut v: Vec<MEntry> = Vec::new();
@@ -425,15 +482,17 @@ impl App {
             glyph: Some(I_CUT),
             tex: None,
             shortcut: "",
-            bold: false,
+           
             enabled: true,
             group: G_QUICK,
-            kind: MKind::Quick(QuickRow { cut: !is_root && !sealed, paste_into, rename: !is_root && !sealed, delete: !is_root && !sealed }),
+            kind: MKind::Quick(QuickRow { cut: !is_root && !sealed, paste_into, rename: !is_root && !sealed, share: shell.and_then(|(sm, _)| self.share_of(sm)), delete: !is_root && !sealed }),
             alt_key: None,
         });
         let open_label = if kind == Kind::App && row.ext != "lnk" { tr("Run") } else { tr("Open") };
         let open = if row.is_dir { Act::Navigate(Loc::Dir(row.path.clone())) } else { Act::OpenMany(m.paths.clone()) };
-        v.push(MEntry::act("app:open", I_FWD, open_label, tr("Enter"), G_OPEN, open).bold());
+        let mut e = MEntry::act("app:open", if row.is_dir { I_FOLDER } else { I_OPENFILE }, open_label, tr("Enter"), G_OPEN, open);
+        e.tex = m.opener;
+        v.push(e);
         if row.is_dir {
             let tabs = !self.settings.no_tabs;
             if tabs {
@@ -446,7 +505,7 @@ impl App {
         }
         if !row.is_dir && single {
             if !sealed && matches!(row.ext.as_str(), "exe" | "msi" | "bat" | "cmd" | "lnk") {
-                v.push(MEntry::act("app:runadmin", I_INFO, tr("Run as administrator"), "", G_OPEN, Act::RunAdmin(row.path.clone())));
+                v.push(MEntry::act("app:runadmin", I_SHIELDUP, tr("Run as administrator"), "", G_OPEN, Act::RunAdmin(row.path.clone())));
             }
             if row.ext == "lnk" {
                 v.push(MEntry::act("app:linktarget", I_NEWFOLDER, tr("Open target location"), "", G_OPEN, Act::OpenTarget(row.path.clone())));
@@ -463,7 +522,7 @@ impl App {
         }
         match shell {
             Some((sm, tex)) => v.extend(self.shell_entries(&sm.entries, tex, true)),
-            None if !row.is_dir && single => v.push(MEntry::act("app:openwith", I_MORE, tr("Open with…"), "", G_OPEN, Act::OpenWith(row.path.clone()))),
+            None if !row.is_dir && single => v.push(MEntry::act("app:openwith", I_OPENWITH, tr("Open with…"), "", G_OPEN, Act::OpenWith(row.path.clone()))),
             None => {}
         }
         if m.in_cloud {
@@ -496,6 +555,7 @@ impl App {
             v.push(MEntry::act("app:more", I_MORE, tr("Classic Windows menu"), tr("Shift+F10"), G_TAIL, Act::NativeMenu(true)));
         }
         v.push(MEntry::act("app:properties", I_INFO, tr("Properties"), tr("Alt+Enter"), G_TAIL + 1, Act::Properties(row.path.clone())));
+        v.sort_by_key(|e| e.group);
         v
     }
 
@@ -552,6 +612,7 @@ impl App {
             }
             v.push(MEntry::act("app:properties", I_INFO, tr("Properties"), "", G_TAIL + 1, Act::Properties(d.clone())));
         }
+        v.sort_by_key(|e| e.group);
         v
     }
 
@@ -693,6 +754,7 @@ impl App {
                 }
             }
         }
+        pp.ctx.opener = self.opener_icon(&pp.ctx);
         let sm = self.shell_menu.take();
         let tex = std::mem::take(&mut self.shell_tex);
         let entries = if pp.background { self.background_entries(&pp.ctx, sm.as_ref().map(|s| (s, &tex))) } else { self.item_entries(&pp.ctx, sm.as_ref().map(|s| (s, &tex))) };
@@ -734,7 +796,10 @@ impl App {
         let id = egui::Id::unique(("ctxpop", pp.serial, key.clone()));
         // as wide as its widest row, with its shortcut or the arrow of a submenu in the language shown
         let row = |e: &MEntry| match e.kind {
-            MKind::Quick(_) => 5.0 * 34.0,
+            MKind::Quick(ref q) => {
+                let cells = quick_cells(q);
+                cells.len() as f32 * (cells.iter().map(|c| text_width(ctx, c.2, QUICK_TEXT)).fold(34.0, f32::max) + 14.0)
+            }
             MKind::Sub(_) => 44.0 + text_width(ctx, &e.label, 13.5) + 28.0,
             _ => 44.0 + text_width(ctx, &e.label, 13.5) + shortcut_room(ctx, e.shortcut).max(10.0) + 4.0,
         };
@@ -773,33 +838,31 @@ impl App {
     fn popup_entry(&mut self, ctx: &egui::Context, ui: &mut Ui, pp: &mut Popup, e: &MEntry, depth: usize) {
         match &e.kind {
             MKind::Quick(q) => {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    let mut clicked: Option<Act> = None;
-                    let colours = self.settings.ribbon_colours;
-                    let command = |ui: &mut Ui, id: &str, glyph: &'static str, tip: &str, enabled: bool| icon_button_in(ui, glyph, vec2(32.0, 30.0), tip, enabled, command_colour(id).filter(|_| colours));
-                    if command(ui, "cut", I_CUT, tr("Cut (Ctrl+X)"), q.cut).clicked() {
-                        clicked = Some(Act::Cut);
+                let cells = quick_cells(q);
+                let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), QUICK_H), Sense::hover());
+                let w = row.width() / cells.len() as f32;
+                for (n, (id, glyph, name, tip, act)) in cells.into_iter().enumerate() {
+                    let r = Rect::from_min_size(row.min + vec2(w * n as f32, 0.0), vec2(w, row.height()));
+                    let resp = ui.interact(r, ui.scope_id().with(("quick", id)), if act.is_some() { Sense::click() } else { Sense::hover() });
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, act.is_some(), name));
+                    if act.is_some() && resp.hovered() {
+                        ui.painter().rect_filled(r.shrink2(vec2(1.0, 0.0)), CornerRadius::same(5), HOVER());
                     }
-                    if command(ui, "copy", I_COPY, tr("Copy (Ctrl+C)"), true).clicked() {
-                        clicked = Some(Act::Copy);
+                    if n > 0 {
+                        ui.painter().vline(r.left().round(), r.shrink2(vec2(0.0, 8.0)).y_range(), Stroke::new(1.0_f32, LINE()));
                     }
-                    if let Some(dest) = &q.paste_into {
-                        if command(ui, "paste", I_PASTE, tr("Paste into this folder"), true).clicked() {
-                            clicked = Some(Act::PasteInto(dest.clone()));
-                        }
-                    }
-                    if command(ui, "rename", I_RENAME, tr("Rename (F2)"), q.rename).clicked() {
-                        clicked = Some(Act::StartRename);
-                    }
-                    if command(ui, "delete", I_DELETE, tr("Delete (Del)"), q.delete).clicked() {
-                        clicked = Some(Act::Delete(false));
-                    }
-                    if let Some(a) = clicked {
-                        self.acts.push(a);
+                    let (sign, text) = match act {
+                        Some(_) => (command_colour(id).filter(|_| self.settings.ribbon_colours).unwrap_or(TEXT()), TEXT()),
+                        None => (FAINT(), FAINT()),
+                    };
+                    ui.painter().text(r.center() - vec2(0.0, 9.0), Align2::CENTER_CENTER, ic(glyph), icon_font(15.0), sign);
+                    ui.painter().text(r.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, name, FontId::proportional(QUICK_TEXT), text);
+                    let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
+                    if resp.clicked() && ctx.input(|i| i.time) >= pp.settles {
+                        self.acts.extend(act);
                         pp.close = true;
                     }
-                });
+                }
             }
             MKind::Sub(kids) => {
                 let kids: Vec<MEntry> = kids.iter().filter(|k| self.entry_mode(k) != MenuMode::Hide).cloned().collect();
@@ -872,6 +935,7 @@ impl App {
             folder: None,
         });
         MenuCtx {
+            opener: None,
             paths: if background { Vec::new() } else { items.to_vec() },
             dir: Some(dir.to_path_buf()),
             cloud: Cloud::None,
@@ -908,7 +972,8 @@ impl App {
                 ctx.request_repaint();
             });
         }
-        let m = self.sample_ctx(&items, &dir, background);
+        let mut m = self.sample_ctx(&items, &dir, background);
+        m.opener = self.opener_icon(&m);
         let sm = self.customizer.shell.take();
         let tex = std::mem::take(&mut self.customizer.tex);
         let entries = if background { self.background_entries(&m, sm.as_ref().map(|s| (s, &tex))) } else { self.item_entries(&m, sm.as_ref().map(|s| (s, &tex))) };
@@ -1075,7 +1140,9 @@ impl App {
             if zone == MenuMode::Hide {
                 blocks.extend(self.hidden_children(list).into_iter().map(|(e, parent)| (vec![Line { e, indent: 0.0, parent: Some(parent) }], 0.0)));
             }
-            let slots: Vec<arrange::Slot> = blocks.iter().map(|(l, lead)| arrange::Slot { key: &l[0].e.key, lead: *lead, size: EDIT_ROW * l.len() as f32 }).collect();
+            // the row at the top is as high as in the menu, with the names of its commands
+            let high = |e: &MEntry| if zone == MenuMode::Show && matches!(e.kind, MKind::Quick(_)) { QUICK_H } else { EDIT_ROW };
+            let slots: Vec<arrange::Slot> = blocks.iter().map(|(l, lead)| arrange::Slot { key: &l[0].e.key, lead: *lead, size: high(&l[0].e) + EDIT_ROW * (l.len() - 1) as f32 }).collect();
             let len = drag.length(name, arrange::Run::Down, &slots);
             let end = zone == MenuMode::Show && more_at.is_none();
             if len == 0.0 && zone != MenuMode::Show {
@@ -1110,7 +1177,7 @@ impl App {
                         }
                         continue;
                     }
-                    let full = Rect::from_min_size(pos2(area.left(), top + EDIT_ROW * i as f32), vec2(area.width(), EDIT_ROW));
+                    let full = Rect::from_min_size(pos2(area.left(), top + EDIT_ROW * i as f32), vec2(area.width(), high(&line.e)));
                     self.editor_row(ui, drag, &line.e, full, zone, line.indent, line.parent.as_deref(), child, todo, moved);
                 }
             }
@@ -1300,7 +1367,7 @@ impl App {
         let modes = [(MenuMode::Show, tr("In menu")), (MenuMode::More, tr("In \"Show more options\"")), (MenuMode::Hide, tr("Not shown"))];
         let items: Vec<(String, bool)> = modes.iter().map(|(_, w)| (w.to_string(), true)).collect();
         for (key, label) in self.all_shell_items() {
-            let probe = MEntry { key: key.clone(), alt_key: None, label: label.clone(), glyph: None, tex: None, shortcut: "", bold: false, enabled: true, group: 0, kind: MKind::Shell(0) };
+            let probe = MEntry { key: key.clone(), alt_key: None, label: label.clone(), glyph: None, tex: None, shortcut: "", enabled: true, group: 0, kind: MKind::Shell(0) };
             let at = modes.iter().position(|(m, _)| *m == self.entry_mode(&probe)).unwrap_or(0);
             // two items can have the same name: each keeps its own dropdown
             let picked = ui.push_id(&key, |ui| settings_page::dropdown_row(ui, settings_page::SUB, "", &label, "", modes[at].1, &items, Some(at))).inner;
@@ -1331,10 +1398,17 @@ fn find_entry(list: &[(MEntry, MenuMode)], key: &str) -> Option<MEntry> {
 /// An entry as the menu draws it, `keep` free at its right end, `fade` for one that isn't shown.
 fn entry_look(ui: &mut Ui, rect: Rect, e: &MEntry, label: Option<&str>, keep: f32, fade: f32, colours: bool) {
     let mid = rect.center().y;
-    if let (MKind::Quick(_), None) = (&e.kind, label) {
-        for (n, (id, g)) in [("cut", I_CUT), ("copy", I_COPY), ("paste", I_PASTE), ("rename", I_RENAME), ("delete", I_DELETE)].into_iter().enumerate() {
+    if let (MKind::Quick(q), None) = (&e.kind, label) {
+        let cells = quick_cells(q);
+        let named = rect.height() > EDIT_ROW;
+        let w = if named { ((rect.width() - keep) / cells.len() as f32).min(74.0) } else { 34.0 };
+        for (n, (id, g, name, ..)) in cells.into_iter().enumerate() {
             let col = command_colour(id).filter(|_| colours).unwrap_or(TEXT());
-            ui.painter().text(pos2(rect.left() + 18.0 + 34.0 * n as f32, mid), Align2::CENTER_CENTER, ic(g), icon_font(15.0), col.gamma_multiply(fade));
+            let c = pos2(rect.left() + if named { w / 2.0 } else { 18.0 } + w * n as f32, mid);
+            ui.painter().text(c - vec2(0.0, if named { 9.0 } else { 0.0 }), Align2::CENTER_CENTER, ic(g), icon_font(15.0), col.gamma_multiply(fade));
+            if named {
+                ui.painter().text(c + vec2(0.0, 12.0), Align2::CENTER_CENTER, name, FontId::proportional(QUICK_TEXT), TEXT().gamma_multiply(fade));
+            }
         }
         return;
     }
@@ -1342,16 +1416,13 @@ fn entry_look(ui: &mut Ui, rect: Rect, e: &MEntry, label: Option<&str>, keep: f3
     if let Some(t) = e.tex {
         ui.painter().image(t, Rect::from_center_size(at, vec2(16.0, 16.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(fade));
     } else if let Some(gl) = e.glyph {
-        ui.painter().text(at, Align2::CENTER_CENTER, ic(gl), icon_font(13.0), (if e.bold { ACCENT() } else { DIM() }).gamma_multiply(fade));
+        ui.painter().text(at, Align2::CENTER_CENTER, ic(gl), icon_font(13.0), DIM().gamma_multiply(fade));
     }
     let col = TEXT().gamma_multiply(fade);
     let sub = matches!(e.kind, MKind::Sub(_));
     let gal = truncated(ui, label.unwrap_or(&e.label), FontId::proportional(13.5), col, rect.width() - 42.0 - keep - if sub { 22.0 } else { shortcut_room(ui.ctx(), e.shortcut) });
     let pos = pos2(rect.left() + 36.0, mid - gal.size().y / 2.0);
-    ui.painter().galley(pos, gal.clone(), col);
-    if e.bold {
-        ui.painter().galley(pos + vec2(0.6, 0.0), gal, col);
-    }
+    ui.painter().galley(pos, gal, col);
     if !e.shortcut.is_empty() && !sub {
         ui.painter().text(rect.right_center() - vec2(10.0 + keep, 0.0), Align2::RIGHT_CENTER, e.shortcut, FontId::proportional(12.0), FAINT().gamma_multiply(fade));
     }
@@ -1386,6 +1457,23 @@ fn shortcut_room(ctx: &egui::Context, shortcut: &str) -> f32 {
     if shortcut.is_empty() { 0.0 } else { text_width(ctx, shortcut, 12.0) + 22.0 }
 }
 
+const QUICK_H: f32 = 50.0;
+const QUICK_TEXT: f32 = 11.5;
+
+/// The commands of the row at the top: id, icon, name, tooltip, and what it does, if it can now.
+fn quick_cells(q: &QuickRow) -> Vec<(&'static str, &'static str, &'static str, &'static str, Option<Act>)> {
+    let mut v = vec![("cut", I_CUT, tr("Cut"), tr("Cut (Ctrl+X)"), q.cut.then_some(Act::Cut)), ("copy", I_COPY, tr("Copy"), tr("Copy (Ctrl+C)"), Some(Act::Copy))];
+    if let Some(dest) = &q.paste_into {
+        v.push(("paste", I_PASTE, tr("Paste"), tr("Paste into this folder"), Some(Act::PasteInto(dest.clone()))));
+    }
+    v.push(("rename", I_RENAME, tr("Rename"), tr("Rename (F2)"), q.rename.then_some(Act::StartRename)));
+    if let Some(id) = q.share {
+        v.push(("share", I_SHARE, tr("Share"), "", Some(Act::ShellInvoke(id))));
+    }
+    v.push(("delete", I_DELETE, tr("Delete"), tr("Delete (Del)"), q.delete.then_some(Act::Delete(false))));
+    v
+}
+
 fn pop_row(ui: &mut Ui, e: &MEntry, chevron: bool, open: bool) -> Response {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), if e.enabled { Sense::click() } else { Sense::hover() });
@@ -1399,15 +1487,12 @@ fn pop_row(ui: &mut Ui, e: &MEntry, chevron: bool, open: bool) -> Response {
     if let Some(t) = e.tex {
         ui.painter().image(t, Rect::from_center_size(c, vec2(16.0, 16.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     } else if let Some(g) = e.glyph {
-        ui.painter().text(c, Align2::CENTER_CENTER, ic(g), icon_font(14.0), if e.bold { ACCENT() } else { DIM() });
+        ui.painter().text(c, Align2::CENTER_CENTER, ic(g), icon_font(14.0), if e.enabled { DIM() } else { FAINT() });
     }
     let col = if e.enabled { TEXT() } else { FAINT() };
     let g = truncated(ui, &e.label, FontId::proportional(13.5), col, w - 44.0 - shortcut_room(ui.ctx(), e.shortcut));
     let pos = rect.left_center() + vec2(32.0, -g.size().y / 2.0);
-    ui.painter().galley(pos, g.clone(), col);
-    if e.bold {
-        ui.painter().galley(pos + vec2(0.6, 0.0), g, col); // faux bold
-    }
+    ui.painter().galley(pos, g, col);
     if !e.shortcut.is_empty() && !chevron {
         ui.painter().text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, e.shortcut, FontId::proportional(12.0), FAINT());
     }

@@ -53,12 +53,14 @@ pub enum ImgReq {
     KnownFolder { key: String, id: KfId, px: u32 },
     #[allow(dead_code)]
     Own { key: String, path: String, by_app: bool, px: u32 },
+    #[allow(dead_code)]
+    Opener { key: String, ext: String, px: u32 },
 }
 
 impl ImgReq {
     fn key(&self) -> &str {
         match self {
-            ImgReq::Icon { key, .. } | ImgReq::Thumb { key, .. } | ImgReq::KnownFolder { key, .. } | ImgReq::Own { key, .. } => key,
+            ImgReq::Icon { key, .. } | ImgReq::Thumb { key, .. } | ImgReq::KnownFolder { key, .. } | ImgReq::Own { key, .. } | ImgReq::Opener { key, .. } => key,
         }
     }
 }
