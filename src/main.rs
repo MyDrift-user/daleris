@@ -7,7 +7,9 @@ mod app;
 mod archive;
 mod bg;
 mod dirsize;
+mod download;
 mod eject;
+mod fetch;
 mod fileops;
 mod fscommon;
 #[cfg(windows)]
