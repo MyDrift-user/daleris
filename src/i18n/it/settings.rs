@@ -291,4 +291,6 @@ pub const T: &[(&str, &str)] = &[
     ("Default view", "Visualizzazione predefinita"),
     ("Search results", "Risultati della ricerca"),
     ("No setting has that in its name or description.", "Nessuna impostazione lo contiene nel nome o nella descrizione."),
+    ("Basics", "Di base"),
+    ("Layout", "Disposizione"),
 ];

@@ -16,18 +16,17 @@ pub enum Page {
     About,
 }
 
-/// The pages in the order they're listed, with a little room between the groups: Daleris itself, files, the parts to
-/// arrange, and the PC.
-const PAGES: [&[(Page, &str, &str)]; 4] = [
-    &[(Page::General, I_SETTINGS, tx("General")), (Page::Appearance, I_PALETTE, tx("Appearance")), (Page::Icons, I_PICTURE, tx("Icons"))],
-    &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search"))],
-    &[(Page::Sidebar, I_NAVPANE, tx("Sidebar")), (Page::Ribbon, I_GRID, tx("Ribbon bar")), (Page::ContextMenu, I_MORE, tx("Right-click menu"))],
-    &[(Page::Explorer, I_EXPLORER, tx("Windows Explorer")), (Page::About, I_INFO, tx("About & updates"))],
+/// The pages in the order they're listed, in groups with a title each.
+const PAGES: [(&str, &[(Page, &str, &str)]); 4] = [
+    (tx("Basics"), &[(Page::General, I_SETTINGS, tx("General")), (Page::Appearance, I_PALETTE, tx("Appearance")), (Page::Icons, I_PICTURE, tx("Icons"))]),
+    (tx("Files"), &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search")), (Page::Explorer, I_EXPLORER, tx("Windows Explorer"))]),
+    (tx("Layout"), &[(Page::Sidebar, I_NAVPANE, tx("Sidebar")), (Page::Ribbon, I_GRID, tx("Ribbon bar")), (Page::ContextMenu, I_MORE, tx("Right-click menu"))]),
+    ("Daleris", &[(Page::About, I_INFO, tx("About & updates"))]), // i18n-ignore: the app's name
 ];
 
-/// Every page there is here: standing in for File Explorer only means something on Windows.
+/// Every page there is here, with its group: standing in for File Explorer only means something on Windows.
 pub(super) fn pages() -> impl Iterator<Item = (usize, Page, &'static str, &'static str)> {
-    PAGES.iter().enumerate().flat_map(|(n, g)| g.iter().map(move |(p, glyph, name)| (n, *p, *glyph, *name))).filter(|(_, p, ..)| *p != Page::Explorer || cfg!(windows))
+    PAGES.iter().enumerate().flat_map(|(n, (_, g))| g.iter().map(move |(p, glyph, name)| (n, *p, *glyph, *name))).filter(|(_, p, ..)| *p != Page::Explorer || cfg!(windows))
 }
 
 /// `icon packs` in the settings folder: each sub-folder is an icon pack of PNGs.
@@ -559,42 +558,49 @@ impl App {
         egui::Panel::left("settings_nav")
             .resizable(false)
             .exact_size(if icons_only { 60.0 } else { full })
-            .frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin { left: if icons_only { 8 } else { 16 }, right: 8, top: 18, bottom: 12 }))
+            .frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin { left: if icons_only { 8 } else { 16 }, right: 8, top: 14, bottom: 12 }))
             .show_separator_line(false)
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                let mut group = 0;
-                for (n, p, g, label) in pages() {
-                    if n != group {
-                        ui.add_space(14.0);
-                        group = n;
+                egui::ScrollArea::vertical().id_salt("settings-pages").show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let mut group = None;
+                    for (n, p, g, label) in pages() {
+                        if group.replace(n) != Some(n) {
+                            // with only the icons there's no room for the title: a line parts the groups
+                            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), if icons_only { 13.0 } else if n > 0 { 34.0 } else { 22.0 }), Sense::hover());
+                            if !icons_only {
+                                ui.painter().text(r.left_bottom() + vec2(12.0, -5.0), Align2::LEFT_BOTTOM, tr(PAGES[n].0), FontId::proportional(12.0), DIM());
+                            } else if n > 0 {
+                                ui.painter().hline(r.shrink2(vec2(8.0, 0.0)).x_range(), r.center().y, Stroke::new(1.0_f32, LINE()));
+                            }
+                        }
+                        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+                        let active = self.settings_page == p && t.query.trim().is_empty();
+                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, tr(label)));
+                        if active {
+                            ui.painter().rect_filled(r, CornerRadius::same(6), HOVER());
+                            ui.painter().rect_filled(Rect::from_min_size(r.left_top() + vec2(0.0, 9.0), vec2(3.0, 16.0)), CornerRadius::same(2), ACCENT());
+                        } else if resp.hovered() {
+                            ui.painter().rect_filled(r, CornerRadius::same(6), HOVER().gamma_multiply(0.6));
+                        }
+                        if resp.has_focus() {
+                            ui.painter().rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+                        }
+                        let col = if active { TEXT() } else { DIM() };
+                        let resp = if icons_only {
+                            ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(g), icon_font(15.0), col);
+                            resp.on_hover_text(tr(label))
+                        } else {
+                            ui.painter().text(r.left_center() + vec2(20.0, 0.0), Align2::CENTER_CENTER, ic(g), icon_font(14.5), col);
+                            ui.painter().text(r.left_center() + vec2(40.0, 0.0), Align2::LEFT_CENTER, tr(label), FontId::proportional(14.0), TEXT());
+                            resp
+                        };
+                        if resp.clicked() {
+                            self.settings_page = p;
+                            t.query.clear();
+                        }
                     }
-                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-                    let active = self.settings_page == p && t.query.trim().is_empty();
-                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, tr(label)));
-                    if active {
-                        ui.painter().rect_filled(r, CornerRadius::same(6), HOVER());
-                        ui.painter().rect_filled(Rect::from_min_size(r.left_top() + vec2(0.0, 9.0), vec2(3.0, 16.0)), CornerRadius::same(2), ACCENT());
-                    } else if resp.hovered() {
-                        ui.painter().rect_filled(r, CornerRadius::same(6), HOVER().gamma_multiply(0.6));
-                    }
-                    if resp.has_focus() {
-                        ui.painter().rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
-                    }
-                    let col = if active { TEXT() } else { DIM() };
-                    let resp = if icons_only {
-                        ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(g), icon_font(15.0), col);
-                        resp.on_hover_text(tr(label))
-                    } else {
-                        ui.painter().text(r.left_center() + vec2(20.0, 0.0), Align2::CENTER_CENTER, ic(g), icon_font(14.5), col);
-                        ui.painter().text(r.left_center() + vec2(40.0, 0.0), Align2::LEFT_CENTER, tr(label), FontId::proportional(14.0), TEXT());
-                        resp
-                    };
-                    if resp.clicked() {
-                        self.settings_page = p;
-                        t.query.clear();
-                    }
-                }
+                });
             });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin { left: 24, right: 12, top: 14, bottom: 0 })).show(ui, |ui| {
             // each page scrolls on its own, and opens where it was left
