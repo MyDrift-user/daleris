@@ -4,6 +4,8 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Settings: the sidebar, the ribbon bar and the right-click menu are shown as they are, and dragged into shape. What's picked up follows the pointer, the rest makes room for it, and what goes to "Not shown" is hidden until it's dragged back. Pinned folders go from one section of the sidebar to another that way too. It all works from the keyboard as well: Ctrl with the arrow keys moves an item, Delete hides it
+- Linux and macOS: Settings > Right-click menu shows the menu. It said that no sample file was found
 - A new logo: a folder in the yellow everyone knows, at full tempo. Settings > Appearance > App icon has a second one, a folder with two tabs, for the title bar, the taskbar and your own shortcuts. The AppIcon policy sets it too
 - The window only draws and listens: renaming, new items, properties, the right-click menu, big folders' sorting, settings and everything else that can take a moment happen beside it, so nothing holds it up any more
 - Two panes: two folders side by side, with the button in the ribbon bar or F6, which then goes from one to the other. Drag files across, or use "Copy to" and "Move to" in the right-click menu. Windows open that way again next time. The TwoPanes policy sets it

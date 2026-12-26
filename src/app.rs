@@ -22,7 +22,9 @@ use crate::util::*;
 
 mod actions;
 mod archives;
+mod arrange;
 mod chrome;
+mod editors;
 mod file_icons;
 mod phosphor_icons;
 mod integration_page;
@@ -1746,6 +1748,8 @@ pub struct App {
     /// Windows/app menu items seen this session (key, label), for the customiser
     seen_shell: std::collections::BTreeMap<String, String>,
     customizer: menu::Customizer,
+    /// what's being dragged in the editors in Settings
+    arrange: arrange::Dragging,
     settings_page: settings_page::Page,
     /// sidebar section being renamed inline: (section id, text)
     renaming_section: Option<(String, String)>,
@@ -1975,6 +1979,7 @@ impl App {
             shell_tex: HashMap::new(),
             seen_shell: Default::default(),
             customizer: menu::Customizer::default(),
+            arrange: Default::default(),
             settings_page: settings_page::Page::Appearance,
             renaming_section: None,
             skip_new: Default::default(),
