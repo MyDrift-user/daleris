@@ -123,6 +123,10 @@ fn want_of(fields: Vec<(String, Value)>) -> Result<Want, &'static str> {
     if !w.referrer.is_empty() && !download::is_web(&w.referrer) {
         w.referrer.clear();
     }
+    // Chromium's word for a name it can't make out or can't write here; the server or the address may know better
+    if w.name == "download" {
+        w.name.clear();
+    }
     // a name, never a way to another folder; the browser has already taken out what its system doesn't allow
     if w.name.contains(['/', '\\']) || cfg!(windows) && w.name.contains([':', '*', '?', '"', '<', '>', '|']) || w.name == "." || w.name == ".." {
         return Err("name");
@@ -508,6 +512,7 @@ mod tests {
         let w = told(&framed(r#" { "url" : "https://example.org/a?b=1", "referrer":"https://example.org/","cookies":"a=b; c=\"d\"","agent":"X\/1","name":"\u00dcber \ud83d\ude00 ä.zip","private":true,"size":-1.5e3,"more":null } "#)).unwrap();
         assert_eq!((w.url.as_str(), w.referrer.as_str(), w.cookies.as_str(), w.agent.as_str(), w.name.as_str(), w.private), ("https://example.org/a?b=1", "https://example.org/", "a=b; c=\"d\"", "X/1", "Über \u{1F600} ä.zip", true));
         assert!(!w.id.is_empty() && w.go == Go::Run);
+        assert_eq!(told(&framed(r#"{"url":"https://a/b.zip","name":"download"}"#)).unwrap().name, "");
         let gone = told(&framed(r#"{"url":"https://a/b","drop":"12-3-0"}"#)).unwrap();
         assert_eq!((gone.id.as_str(), gone.go), ("12-3-0", Go::Remove));
     }
