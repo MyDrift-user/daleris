@@ -2,15 +2,17 @@
 //! as they come out of the switches below them. Drawn with the app's own colours and icons, so they're never out of date.
 
 use super::*;
+use crate::theme::{WindowButton, WindowButtons};
 
 /// What a small window shows.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Mini {
     pub palette: Palette,
     /// tabs in one window, or a second window behind it
     pub tabs: bool,
     /// the system's own buttons on macOS, see `mac_buttons`
     pub dots: bool,
+    pub buttons: WindowButtons,
 }
 
 /// Whether the window has macOS's three dots: with the system's title bar there. Daleris's own has its buttons on the
@@ -20,7 +22,7 @@ pub(super) fn mac_buttons(title_custom: bool) -> bool {
 }
 
 /// A window's buttons: three dots on the left, or three marks on the right.
-fn window_buttons(p: &egui::Painter, bar: Rect, s: f32, col: Color32, dots: bool) {
+fn window_buttons(p: &egui::Painter, bar: Rect, s: f32, col: Color32, dots: bool, buttons: &WindowButtons) {
     if dots {
         for (n, c) in [0xff5f57_u32, 0xfebc2e, 0x28c840].into_iter().enumerate() {
             p.circle_filled(bar.left_center() + vec2((8.0 + 8.0 * n as f32) * s, 0.0), 2.6 * s, Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8));
@@ -28,12 +30,23 @@ fn window_buttons(p: &egui::Painter, bar: Rect, s: f32, col: Color32, dots: bool
         return;
     }
     let st = Stroke::new((1.1 * s).max(0.8), col);
-    let (r, y) = (bar.right(), bar.center().y);
+    let y = bar.center().y;
     let d = 2.2 * s;
-    p.line_segment([pos2(r - 31.0 * s, y), pos2(r - 26.6 * s, y)], st);
-    p.rect_stroke(Rect::from_center_size(pos2(r - 19.0 * s, y), vec2(2.0 * d, 2.0 * d)), CornerRadius::ZERO, st, StrokeKind::Middle);
-    p.line_segment([pos2(r - 9.0 * s - d, y - d), pos2(r - 9.0 * s + d, y + d)], st);
-    p.line_segment([pos2(r - 9.0 * s - d, y + d), pos2(r - 9.0 * s + d, y - d)], st);
+    let draw = |b: &WindowButton, x: f32| match b {
+        WindowButton::Minimize => {
+            p.line_segment([pos2(x - d, y), pos2(x + d, y)], st);
+        }
+        WindowButton::Maximize => {
+            p.rect_stroke(Rect::from_center_size(pos2(x, y), vec2(2.0 * d, 2.0 * d)), CornerRadius::ZERO, st, StrokeKind::Middle);
+        }
+        WindowButton::Close => {
+            p.line_segment([pos2(x - d, y - d), pos2(x + d, y + d)], st);
+            p.line_segment([pos2(x - d, y + d), pos2(x + d, y - d)], st);
+        }
+    };
+    let step = 10.0 * s;
+    buttons.0.iter().enumerate().for_each(|(n, b)| draw(b, bar.left() + 9.0 * s + step * n as f32));
+    buttons.1.iter().rev().enumerate().for_each(|(n, b)| draw(b, bar.right() - 9.0 * s - step * n as f32));
 }
 
 /// A window drawn small in `r`: its bar with tabs, the sidebar and a list with one row chosen.
@@ -46,7 +59,7 @@ pub(super) fn window(p: &egui::Painter, r: Rect, m: Mini) {
     let bar = Rect::from_min_size(r.min, vec2(r.width(), bar_h));
     let top = round(6.0).nw;
     p.rect_filled(bar, CornerRadius { nw: top, ne: top, sw: 0, se: 0 }, c.chrome);
-    let first = r.left() + if m.dots { 34.0 } else { 6.0 } * s;
+    let first = r.left() + if m.dots { 34.0 } else if m.buttons.0.is_empty() { 6.0 } else { 6.0 + 10.0 * m.buttons.0.len() as f32 } * s;
     if m.tabs {
         for n in 0..3 {
             let t = Rect::from_min_size(pos2(first + 36.0 * s * n as f32, r.top() + 5.0 * s), vec2(33.0 * s, 13.0 * s));
@@ -58,7 +71,7 @@ pub(super) fn window(p: &egui::Painter, r: Rect, m: Mini) {
     } else {
         p.rect_filled(Rect::from_min_size(pos2(first, bar.center().y - 2.0 * s), vec2(40.0 * s, 4.0 * s)), round(2.0), c.dim);
     }
-    window_buttons(p, bar, s, c.dim, m.dots);
+    window_buttons(p, bar, s, c.dim, m.dots, &m.buttons);
     let side = Rect::from_min_max(pos2(r.left(), bar.bottom()), pos2(r.left() + 46.0 * s, r.bottom()));
     p.rect_filled(side, CornerRadius { nw: 0, ne: 0, sw: top, se: 0 }, c.side);
     if c.explorer {
@@ -95,15 +108,16 @@ impl App {
         let (chrome, front_col) = (s.colours().chrome, s.colours().top.to_opaque());
         p.rect_filled(r, CornerRadius::same(8), chrome);
         let mut strip = Rect::from_min_size(r.min, vec2(r.width(), 40.0));
+        let buttons = crate::theme::window_buttons(&s.window_buttons);
         if !s.title_custom {
             // the system's own bar, with the tabs in a row under it
             let bar = Rect::from_min_size(r.min, vec2(r.width(), 28.0));
-            window_buttons(&p, bar, 1.7, DIM(), mac_buttons(false));
+            window_buttons(&p, bar, 1.7, DIM(), mac_buttons(false), &buttons);
             let at = if cfg!(target_os = "windows") { (bar.left() + 12.0, Align2::LEFT_CENTER) } else { (bar.center().x, Align2::CENTER_CENTER) };
             p.text(pos2(at.0, bar.center().y), at.1, "Daleris", FontId::proportional(12.0), DIM()); // i18n-ignore: the app's name
             strip = strip.translate(vec2(0.0, 24.0));
         }
-        let mut x = strip.left() + 10.0;
+        let mut x = strip.left() + 10.0 + if s.title_custom { 17.0 * buttons.0.len() as f32 } else { 0.0 };
         if s.title_custom && s.title_logo {
             paint_logo(&p, Rect::from_center_size(pos2(x + 11.0, strip.center().y), vec2(18.0, 18.0)));
             x += 28.0;
@@ -127,8 +141,8 @@ impl App {
         }
         let mut right = strip.right() - 8.0;
         if s.title_custom {
-            window_buttons(&p, strip, 1.7, DIM(), false);
-            right -= 62.0;
+            window_buttons(&p, strip, 1.7, DIM(), false, &buttons);
+            right -= 11.0 + 17.0 * buttons.1.len() as f32;
         }
         if s.shows_gear() {
             p.text(pos2(right - 14.0, strip.center().y), Align2::CENTER_CENTER, ic(I_SETTINGS), icon_font(14.0), DIM());

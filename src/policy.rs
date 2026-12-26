@@ -23,11 +23,14 @@ enum Kind {
 /// With the Windows icons: whose icon a file gets that Windows has only a blank page for. Nobody's, or one of Daleris's packs.
 pub const GAPS: &[&str] = &["off", "flat", "sheets", "phosphor"];
 
+/// The buttons of Daleris's own title bar on Linux: the ones the desktop's windows have, all three, only Close, or none.
+pub const BUTTONS: &[&str] = &["auto", "all", "close", "none"];
+
 /// When files show the badge for their topic: always, not on the item that's selected or pointed at, or never.
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 80] = [
+const VALUES: [(&str, &str, Kind); 81] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -53,6 +56,7 @@ const VALUES: [(&str, &str, Kind); 80] = [
     ("TopicBadges", "badges", Kind::OneOf(BADGES)),
     ("AppIcon", "app_icon", Kind::OneOf(&["tempo", "tabs"])),
     ("RowHeight", "density", Kind::Max(2)),
+    ("WindowButtons", "window_buttons", Kind::OneOf(BUTTONS)),
     ("ZoomDetails", "zoom_details", Kind::Max(300)),
     ("ZoomLargeIcons", "zoom_icons", Kind::Max(300)),
     ("CustomTitleBar", "title_custom", Kind::Bool),

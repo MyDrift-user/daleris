@@ -299,4 +299,10 @@ pub const T: &[(&str, &str)] = &[
     ("Smaller", "Più piccolo"),
     ("Back to 100 %", "Torna al 100 %"),
     ("How large files are drawn. Each view has its own. Over the files, Ctrl with the mouse wheel does the same.", "Quanto grandi vengono mostrati i file. Ogni visualizzazione ha il suo zoom. Sopra i file, Ctrl con la rotellina del mouse fa lo stesso."),
+    ("Window buttons", "Pulsanti della finestra"),
+    ("As the desktop has them", "Come nel desktop"),
+    ("All", "Tutti"),
+    ("Only Close", "Solo Chiudi"),
+    ("None", "Nessuno"),
+    ("Minimize, maximize and close. By itself Daleris has the ones, and on the side, that the desktop gives its other windows. A tiling desktop often needs only Close.", "Riduci a icona, ingrandisci e chiudi. Di suo Daleris ha i pulsanti che il desktop dà alle altre finestre, e dallo stesso lato. A un desktop a riquadri spesso basta Chiudi."),
 ];

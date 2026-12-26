@@ -116,6 +116,11 @@
       <string id="AccentColor">Akzentfarbe</string>
       <string id="AccentWindows">Windows-Akzentfarbe</string>
       <string id="RowHeight">Zeilenhöhe</string>
+      <string id="WindowButtons">Fensterschaltflächen (Linux)</string>
+      <string id="ButtonsAuto">Wie auf dem Desktop</string>
+      <string id="ButtonsAll">Alle</string>
+      <string id="ButtonsClose">Nur Schließen</string>
+      <string id="ButtonsNone">Keine</string>
       <string id="ZoomDetails">Zoom der Detailansicht</string>
       <string id="ZoomLargeIcons">Zoom der großen Symbole</string>
       <string id="Compact">Kompakt</string>
@@ -217,6 +222,7 @@
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>
       <presentation id="RowHeight"><dropdownList refId="RowHeight" noSort="true" /></presentation>
+      <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Prozent, von 60 bis 300</decimalTextBox></presentation>
       <presentation id="ZoomLargeIcons"><decimalTextBox refId="ZoomLargeIcons" defaultValue="100" spinStep="10">Prozent, von 60 bis 300</decimalTextBox></presentation>
       <presentation id="IconPack"><textBox refId="IconPack"><label>Symbolpaket</label></textBox></presentation>

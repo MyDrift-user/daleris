@@ -748,6 +748,8 @@ pub struct Settings {
     density: u8,
     title_custom: bool,
     title_logo: bool,
+    /// the buttons at its end on Linux, one of `policy::BUTTONS`
+    window_buttons: String,
     title_name: bool,
     title_gear: bool,
     /// the logo and name in the title bar open Settings, in place of the settings button
@@ -968,6 +970,7 @@ impl Settings {
             app_icon: LOGOS[0].0.into(),
             density: if cfg!(windows) { 0 } else { 1 },
             title_custom: true,
+            window_buttons: policy::BUTTONS[0].into(),
             title_logo: true,
             title_name: false,
             title_gear: true,
@@ -1293,6 +1296,7 @@ impl Settings {
             "zoom_icons" => self.zoom_icons = zoom_from(v),
             "density" => self.density = v.parse().unwrap_or(1),
             "title_custom" => self.title_custom = on,
+            "window_buttons" => self.window_buttons = if policy::BUTTONS.contains(&v) { v.to_string() } else { policy::BUTTONS[0].into() },
             "title_logo" => self.title_logo = on,
             "title_name2" => self.title_name = on,
             "title_gear" => self.title_gear = on,
@@ -1352,6 +1356,7 @@ impl Settings {
             ("zoom_details", self.zoom_details.to_string()),
             ("zoom_icons", self.zoom_icons.to_string()),
             ("title_custom", b(self.title_custom)),
+            ("window_buttons", self.window_buttons.clone()),
             ("title_logo", b(self.title_logo)),
             ("title_name2", b(self.title_name)),
             ("title_gear", b(self.title_gear)),
