@@ -1989,6 +1989,17 @@ impl Pace {
 
 const PER_FILE_ICON: [&str; 11] = ["exe", "lnk", "ico", "url", "cur", "ani", "scr", "msc", "cpl", "appref-ms", "website"];
 
+/// `daleris --downloads`: the person's settings for it, looked at again as it goes.
+pub fn serve_downloads() {
+    let theirs = fsx::known_folders().into_iter().find(|p| p.name == "Downloads").map(|p| p.path); // i18n-ignore: a place name the code compares
+    crate::fetch::serve(move || {
+        let s = Settings::load();
+        crate::i18n::set(crate::i18n::Lang::from_setting(&s.language));
+        crate::history::keep(s.history);
+        crate::fetch::Rules { folder: theirs.clone().unwrap_or_else(std::env::temp_dir), by_type: false, at_once: 3, connections: 6, limit: 0 }
+    });
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext, wanted: Wanted, query: Option<String>, screenshot: Option<PathBuf>, picker: Option<Picker>) -> App {
         log::debug!("window and graphics ready {} ms after start", crate::logging::since_start().as_millis());

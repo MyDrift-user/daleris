@@ -61,6 +61,11 @@ fn main() -> eframe::Result<()> {
         }
         return app::serve_transfers();
     }
+    // Downloading for all of them, see src/fetch.rs
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--downloads") {
+        app::serve_downloads();
+        return Ok(());
+    }
     // A picker is part of another app's dialog, and does nothing but that.
     let picker = if std::env::args_os().nth(1).is_some_and(|a| a == "--pick") {
         let Some(request) = app::read_pick_request() else { std::process::exit(2) };

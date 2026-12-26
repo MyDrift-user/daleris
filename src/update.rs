@@ -204,7 +204,7 @@ fn asset_suffix(install: &Install) -> Option<String> {
 
 // ---------------------------------------------------------------- downloading
 
-fn hidden(tool: impl AsRef<std::ffi::OsStr>) -> Command {
+pub fn hidden(tool: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut c = Command::new(tool);
     #[cfg(windows)]
@@ -217,13 +217,13 @@ fn hidden(tool: impl AsRef<std::ffi::OsStr>) -> Command {
 
 /// The tools come from the system folder by full path, as this also runs as SYSTEM.
 #[cfg(windows)]
-fn system_tool(name: &str) -> String {
+pub fn system_tool(name: &str) -> String {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     format!(r"{root}\System32\{name}.exe")
 }
 
 #[cfg(not(windows))]
-fn system_tool(name: &str) -> String {
+pub fn system_tool(name: &str) -> String {
     name.to_string()
 }
 
