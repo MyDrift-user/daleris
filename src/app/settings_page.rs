@@ -84,6 +84,8 @@ const BETWEEN: f32 = 22.0;
 
 /// A section's title, what it's about in its tooltip, and the lock when a policy fixes all of it.
 pub(super) fn section_title(ui: &mut Ui, title: &str, tip: &str, fixed: bool) {
+    ui.data_mut(|d| d.insert_temp(section_id(), title.to_string()));
+    found_here(ui, Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 24.0)), title, tip);
     ui.horizontal(|ui| {
         let r = ui.label(egui::RichText::new(title).size(15.0).strong());
         if !tip.is_empty() {
@@ -146,6 +148,66 @@ pub(super) fn page_title(ui: &mut Ui, title: &str, sub: &str, locked: bool) {
     ui.add_space(12.0);
 }
 
+/// A setting the search box can find: its page, its section and name, and all it says, in lower case.
+pub(super) struct Hit {
+    page: Page,
+    section: String,
+    name: String,
+    text: String,
+}
+
+/// What's being gathered for the search box, while the pages are drawn out of sight for it.
+#[derive(Clone, Default)]
+struct Gather {
+    found: Vec<(String, String, String)>,
+}
+
+/// The setting to show: its section and name, and since when, so it's scrolled to and lit up for a moment.
+#[derive(Clone)]
+struct Target {
+    section: String,
+    name: String,
+    since: Option<f64>,
+}
+
+fn gather_id() -> egui::Id {
+    egui::Id::unique("settings-gather")
+}
+fn section_id() -> egui::Id {
+    egui::Id::unique("settings-section")
+}
+fn target_id() -> egui::Id {
+    egui::Id::unique("settings-target")
+}
+
+/// Every setting drawn says its name and explanation here, for the search box, and where it is, for a jump to it.
+fn found_here(ui: &Ui, r: Rect, name: &str, tip: &str) {
+    let section = ui.data(|d| d.get_temp::<String>(section_id())).unwrap_or_default();
+    let gathering = ui.data_mut(|d| {
+        let mut g = d.get_temp::<Gather>(gather_id())?;
+        g.found.push((section.clone(), name.to_string(), tip.to_string()));
+        d.insert_temp(gather_id(), g);
+        Some(())
+    });
+    if gathering.is_some() {
+        return;
+    }
+    let Some(mut t) = ui.data(|d| d.get_temp::<Target>(target_id())).filter(|t| t.name == name && t.section == section) else { return };
+    let now = ui.input(|i| i.time);
+    let since = *t.since.get_or_insert_with(|| {
+        ui.scroll_to_rect(r, Some(egui::Align::Center));
+        now
+    });
+    let left = 1.0 - ((now - since) as f32 / 1.6);
+    if left <= 0.0 {
+        ui.data_mut(|d| d.remove::<Target>(target_id()));
+        return;
+    }
+    ui.painter().rect_stroke(r.expand2(vec2(8.0, 0.0)), CornerRadius::same(6), Stroke::new(2.0_f32, ACCENT().gamma_multiply((left * 2.0).min(1.0))), StrokeKind::Inside);
+    ui.data_mut(|d| d.insert_temp(target_id(), t));
+    ui.ctx().request_repaint();
+}
+
 /// How tall a settings row is, and how far in a sub-option's name starts.
 const ROW_H: f32 = 40.0;
 pub(super) const SUB: f32 = 24.0;
@@ -158,6 +220,7 @@ pub(super) fn row(ui: &mut Ui, indent: f32, label: &str, secondary: Option<egui:
     let w = ui.available_width();
     let at = ui.cursor().min;
     // the first row of a card needs no line above it
+    found_here(ui, Rect::from_min_size(at, vec2(w, ROW_H)), label, tip);
     if something_above(ui, true) {
         ui.painter().hline(at.x + indent..=at.x + w, at.y, Stroke::new(1.0_f32, LINE()));
     }
@@ -487,7 +550,7 @@ impl App {
         self.save_settings();
     }
 
-    pub(super) fn settings_ui(&mut self, ui: &mut Ui) {
+    pub(super) fn settings_ui(&mut self, ui: &mut Ui, t: &mut Tab) {
         // as wide as the longest page name in the language shown, and no narrower than it was
         let longest = pages().map(|(_, _, _, l)| ui.fonts_mut(|f| f.layout_no_wrap(tr(l).to_string(), FontId::proportional(14.0), TEXT()).size().x)).fold(0.0, f32::max);
         let full = (longest + 38.0 + 16.0 + 8.0 + 14.0).max(224.0);
@@ -507,7 +570,7 @@ impl App {
                         group = n;
                     }
                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-                    let active = self.settings_page == p;
+                    let active = self.settings_page == p && t.query.trim().is_empty();
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, tr(label)));
                     if active {
                         ui.painter().rect_filled(r, CornerRadius::same(6), HOVER());
@@ -529,12 +592,19 @@ impl App {
                     };
                     if resp.clicked() {
                         self.settings_page = p;
+                        t.query.clear();
                     }
                 }
             });
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin { left: 24, right: 12, top: 14, bottom: 0 })).show(ui, |ui| {
             // each page scrolls on its own, and opens where it was left
-            egui::ScrollArea::vertical().id_salt(self.settings_page as u8).auto_shrink([false, false]).show(ui, |ui| {
+            let query = t.query.trim().to_lowercase();
+            if query.is_empty() {
+                self.settings_index.clear();
+            } else if self.settings_index.is_empty() {
+                self.gather_settings(ui);
+            }
+            egui::ScrollArea::vertical().id_salt(if query.is_empty() { self.settings_page as u8 } else { u8::MAX }).auto_shrink([false, false]).show(ui, |ui| {
                 // cap the width on very wide windows; never wider than what's visible, with room kept for the scroll
                 // bar, which floats over the right edge
                 let w = (ui.available_width() - 14.0).min(860.0);
@@ -546,13 +616,97 @@ impl App {
                 v.extreme_bg_color = RAISED();
                 v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, FAINT());
                 v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, DIM());
-                self.settings_page_ui(ui, self.settings_page);
+                if query.is_empty() {
+                    self.settings_page_ui(ui, self.settings_page);
+                } else {
+                    self.settings_found(ui, t, &query);
+                }
                 ui.add_space(20.0);
             });
         });
     }
 
+    /// Draws the pages out of sight once, so that the search box knows every setting there is here, in the language
+    /// shown. The editors only by their names: what's in them is the person's.
+    fn gather_settings(&mut self, ui: &mut Ui) {
+        let mut out = Vec::new();
+        for (_, page, _, name) in pages() {
+            let name = tr(name).to_string();
+            out.push(Hit { page, section: String::new(), text: name.to_lowercase(), name });
+            if matches!(page, Page::Sidebar | Page::Ribbon | Page::ContextMenu) {
+                continue;
+            }
+            ui.data_mut(|d| {
+                d.insert_temp(section_id(), String::new());
+                d.insert_temp(gather_id(), Gather { found: Vec::new() });
+            });
+            let mut hidden = ui.new_child(egui::UiBuilder::new().id_salt(("gather", page as u8)).max_rect(Rect::from_min_size(ui.max_rect().min, vec2(700.0, 4000.0))).invisible());
+            self.settings_page_ui(&mut hidden, page);
+            let found = ui.data_mut(|d| d.remove_temp::<Gather>(gather_id())).map_or(Vec::new(), |g| g.found);
+            out.extend(found.into_iter().map(|(section, name, tip)| Hit { page, text: format!("{name} {section} {tip}").to_lowercase(), section, name }));
+        }
+        for (page, section, name) in [(Page::Ribbon, "", tr("Commands in colour")), (Page::ContextMenu, "", tr("Your own commands"))] {
+            out.push(Hit { page, section: section.into(), text: name.to_lowercase(), name: name.into() });
+        }
+        self.settings_index = out;
+    }
+
+    /// What the search box finds in Settings, those with it in their name first. Each goes to where the setting is.
+    fn settings_found(&mut self, ui: &mut Ui, t: &mut Tab, query: &str) {
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let mut hits: Vec<&Hit> = self.settings_index.iter().filter(|h| words.iter().all(|w| h.text.contains(w))).collect();
+        hits.sort_by_key(|h| {
+            let name = h.name.to_lowercase();
+            if name.starts_with(query) { 0 } else if words.iter().all(|w| name.contains(w)) { 1 } else { 2 }
+        });
+        let mut seen: HashSet<(u8, &str, &str)> = HashSet::new();
+        hits.retain(|h| seen.insert((h.page as u8, &h.section, &h.name)));
+        page_title(ui, tr("Search results"), "", false);
+        if hits.is_empty() {
+            ui.label(egui::RichText::new(tr("No setting has that in its name or description.")).color(DIM()));
+            return;
+        }
+        let enter = ui.input(|i| i.key_pressed(Key::Enter));
+        let mut go = None;
+        group(ui, |ui| {
+            for (n, h) in hits.iter().take(40).enumerate() {
+                let (_, _, glyph, page) = pages().find(|(_, p, ..)| *p == h.page).unwrap_or((0, h.page, I_SETTINGS, ""));
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &h.name));
+                if n > 0 {
+                    ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0_f32, LINE()));
+                }
+                let lit = r.expand2(vec2(10.0, -2.0));
+                if resp.hovered() {
+                    ui.painter().rect_filled(lit, CornerRadius::same(5), HOVER());
+                }
+                if resp.has_focus() {
+                    ui.painter().rect_stroke(lit, CornerRadius::same(5), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+                }
+                ui.painter().text(pos2(r.left() + 10.0, r.center().y), Align2::CENTER_CENTER, ic(glyph), icon_font(15.0), DIM());
+                let place = if h.section.is_empty() || h.section == h.name { tr(page).to_string() } else { format!("{} > {}", tr(page), h.section) };
+                let own_page = h.name == tr(page);
+                let name = truncated(ui, &h.name, FontId::proportional(14.0), TEXT(), r.width() - 60.0);
+                let y = if own_page { r.center().y } else { r.top() + 16.0 };
+                ui.painter().galley(pos2(r.left() + 34.0, y - name.size().y / 2.0), name, TEXT());
+                if !own_page {
+                    let under = truncated(ui, &place, FontId::proportional(12.0), DIM(), r.width() - 60.0);
+                    ui.painter().galley(pos2(r.left() + 34.0, r.top() + 33.0 - under.size().y / 2.0), under, DIM());
+                }
+                if resp.clicked() || (enter && n == 0 && !ui.ctx().memory(|m| m.focused().is_some())) {
+                    go = Some((h.page, Target { section: h.section.clone(), name: h.name.clone(), since: None }));
+                }
+            }
+        });
+        if let Some((page, target)) = go {
+            self.settings_page = page;
+            t.query.clear();
+            ui.data_mut(|d| d.insert_temp(target_id(), target));
+        }
+    }
+
     fn settings_page_ui(&mut self, ui: &mut Ui, page: Page) {
+        ui.data_mut(|d| d.insert_temp(section_id(), String::new()));
         let title = pages().find(|(_, p, ..)| *p == page).map_or("", |(_, _, _, l)| tr(l));
         // what a policy fixes has its lock beside it, which says so when pointed at
         match page {
@@ -1440,6 +1594,7 @@ fn skip_row(ui: &mut Ui, indent: f32, state: Option<bool>, fixed: bool, label: &
 /// points. The one chosen has the accent colour around it.
 pub(super) fn choice_tile(ui: &mut Ui, size: egui::Vec2, name: &str, selected: bool) -> (Rect, Response) {
     let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    found_here(ui, r, name, "");
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, name));
     let p = ui.painter();
     p.rect_filled(r, CornerRadius::same(8), if resp.hovered() && !selected { HOVER() } else { PANEL() });

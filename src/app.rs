@@ -1758,6 +1758,8 @@ pub struct App {
     /// what's being dragged in the editors in Settings
     arrange: arrange::Dragging,
     settings_page: settings_page::Page,
+    /// every setting there is, while the search box looks for one
+    settings_index: Vec<settings_page::Hit>,
     /// sidebar section being renamed inline: (section id, text)
     renaming_section: Option<(String, String)>,
     /// what's being typed into the four "Never found in search" lists
@@ -1988,6 +1990,7 @@ impl App {
             customizer: menu::Customizer::default(),
             arrange: Default::default(),
             settings_page: settings_page::Page::General,
+            settings_index: Vec::new(),
             renaming_section: None,
             skip_new: Default::default(),
             maximized: false,
@@ -3673,7 +3676,7 @@ impl App {
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG())).show(root, |ui| {
             if in_settings {
-                self.settings_ui(ui);
+                self.settings_ui(ui, &mut t);
             } else if let Some(id) = other {
                 self.with_tab(id, |app, o| app.panes_ui(ui, &mut t, o));
             } else {

@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- The search box finds settings while Settings is open, by their name and what they say about themselves, and goes to the one chosen. It did nothing there before
 - Settings has a new order, and pictures of what each choice does: General, Appearance, Icons, Files & folders, Search, and a page each for the sidebar, the ribbon bar and the right-click menu. The title bar, a few files and the search box are shown as the switches under them have it, small windows stand for the themes and looks, and each icon pack shows its icons. The page has the window to itself, without the sidebar
 - Settings: the sidebar, the ribbon bar and the right-click menu are shown as they are, and dragged into shape. What's picked up follows the pointer, the rest makes room for it, and what goes to "Not shown" is hidden until it's dragged back. Pinned folders go from one section of the sidebar to another that way too. It all works from the keyboard as well: Ctrl with the arrow keys moves an item, Delete hides it
 - Linux and macOS: Settings > Right-click menu shows the menu. It said that no sample file was found

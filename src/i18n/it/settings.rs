@@ -289,4 +289,6 @@ pub const T: &[(&str, &str)] = &[
     ("Sets the colours, lines, Mica, row height, icons and the search box's buttons the way Windows Explorer has them, or the way Daleris looks on its own. Each stays yours to change afterwards.", "Imposta colori, linee, Mica, altezza delle righe, icone e pulsanti della casella di ricerca come in Esplora file di Windows, o come Daleris appare di suo. Puoi sempre cambiare tutto in seguito."),
     ("Opening files", "Apertura dei file"),
     ("Default view", "Visualizzazione predefinita"),
+    ("Search results", "Risultati della ricerca"),
+    ("No setting has that in its name or description.", "Nessuna impostazione lo contiene nel nome o nella descrizione."),
 ];
