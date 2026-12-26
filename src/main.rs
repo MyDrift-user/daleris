@@ -143,6 +143,12 @@ fn main() -> eframe::Result<()> {
     if picker.is_none() && screenshot.is_none() && wanted.dir.as_deref().is_some_and(app::unwanted_new_drive) {
         std::process::exit(0);
     }
+    // The window kept ready for Win + E is there for every other start too: from Start, the taskbar, another program
+    // or Ctrl + N. Not for one that has to be somewhere or look for something, and not when the launcher just asked it.
+    #[cfg(windows)]
+    if picker.is_none() && screenshot.is_none() && query.is_none() && at.is_none() && !waits_ready && !ready::FRONT_ON_START.load(std::sync::atomic::Ordering::SeqCst) && ready::took(&request_for(&wanted)) {
+        std::process::exit(0);
+    }
     let _ = new_window;
     let is_picker = picker.is_some();
     let window_title = picker.as_ref().map_or("Daleris".to_string(), app::Picker::window_title); // i18n-ignore: the app's name as window title
@@ -272,17 +278,23 @@ fn read_named(named: &[OsString], wanted: &mut app::Wanted) -> Option<i32> {
 /// With "Open tabs in the running window" on, a window that's already there takes this.
 #[cfg(windows)]
 fn single_window_took(wanted: &app::Wanted) -> bool {
-    use daleris_integration::pipe::{self, Request};
+    use daleris_integration::pipe;
     use daleris_integration::reg::{policy_fixed, Hive};
     use daleris_integration::Feature;
     if policy_fixed(Feature::SingleWindow) == Some(false) || !Hive::real().flag(Feature::SingleWindow) {
         return false;
     }
-    let request = match (&wanted.dir, &wanted.select) {
+    pipe::send(&request_for(wanted))
+}
+
+/// What a start wants shown, as another window is told it.
+#[cfg(windows)]
+fn request_for(wanted: &app::Wanted) -> daleris_integration::pipe::Request {
+    use daleris_integration::pipe::Request;
+    match (&wanted.dir, &wanted.select) {
         (Some(dir), Some(name)) => Request::Select(dir.join(name).into_os_string()),
         (Some(dir), None) => Request::Open(dir.clone().into_os_string()),
         _ if wanted.this_pc => Request::ThisPc,
         _ => Request::Show,
-    };
-    pipe::send(&request)
+    }
 }
