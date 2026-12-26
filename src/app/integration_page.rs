@@ -222,7 +222,7 @@ impl App {
         let path = file.display().to_string();
         let there = file.is_file();
         let (mut open, mut clear) = (false, false);
-        settings_page::row(ui, SUB * 2.0, tr("Log"), None, &path, |ui| {
+        settings_page::row(ui, SUB, tr("Log"), None, &path, |ui| {
             clear = settings_page::button(ui, None, tr("Clear it"), there).clicked();
             let b = settings_page::button(ui, None, tr("Open the log"), there).on_disabled_hover_text(tr("Nothing logged yet"));
             open = b.clicked();
@@ -288,7 +288,7 @@ impl App {
         );
         let label = tr("Apps that keep the Windows dialog");
         let tip = format!("{}\n\n{always}", tr("Program names or folders, separated by | such as notepad++.exe | C:\\Tools\\."));
-        settings_page::row(ui, SUB * 2.0, label, None, &tip, |ui| {
+        settings_page::row(ui, SUB, label, None, &tip, |ui| {
             if fixed {
                 managed_note(ui);
             }

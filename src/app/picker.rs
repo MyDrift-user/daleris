@@ -778,11 +778,15 @@ pub(super) fn field_dropdown(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt:
         }
         // It opens and closes with a click on the field, which a click-to-close popup must not take for a click outside.
         egui::Popup::from_toggle_button_response(&resp).id(popup).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
-            ui.set_min_width(width - 12.0);
+            // as wide as the field, or as the longest choice
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            let longest = items.iter().map(|(l, _)| ui.fonts_mut(|f| f.layout_no_wrap(l.clone(), font.clone(), TEXT()).size().x)).fold(0.0, f32::max);
+            ui.set_width((width - 12.0).max(longest + 2.0 * ui.spacing().button_padding.x + 2.0));
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 for (i, (label, on)) in items.iter().enumerate() {
-                    let row = ui.add_enabled(*on, egui::Button::selectable(at == Some(i), label));
+                    // as wide as the list, so all of the row lights up and takes the click
+                    let row = ui.add_enabled(*on, egui::Button::selectable(at == Some(i), (label.as_str(), egui::Atom::grow())).min_size(vec2(ui.available_width(), 26.0)));
                     if row.clicked() {
                         picked = Some(i);
                     }

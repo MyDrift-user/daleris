@@ -91,8 +91,9 @@ impl App {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), Sense::hover());
         let p = ui.painter_at(r);
         let s = &self.settings;
-        let chrome = CHROME().to_opaque();
-        p.rect_filled(r, CornerRadius::same(8), if chrome == Color32::BLACK { PANEL() } else { chrome });
+        // with Mica the bar itself is see-through: here the colour it's laid over
+        let (chrome, front_col) = (s.colours().chrome, s.colours().top.to_opaque());
+        p.rect_filled(r, CornerRadius::same(8), chrome);
         let mut strip = Rect::from_min_size(r.min, vec2(r.width(), 40.0));
         if !s.title_custom {
             // the system's own bar, with the tabs in a row under it
@@ -113,12 +114,12 @@ impl App {
         }
         let name = |p: &egui::Painter, r: Rect, text: &str, front: bool| {
             if front {
-                p.rect_filled(r, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, PANEL());
+                p.rect_filled(r, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, front_col);
             }
             p.text(r.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, text, FontId::proportional(12.5), if front { TEXT() } else { DIM() });
         };
         let body = Rect::from_min_max(pos2(r.left(), strip.bottom()), r.max);
-        p.rect_filled(body, CornerRadius { nw: 0, ne: 0, sw: 8, se: 8 }, PANEL());
+        p.rect_filled(body, CornerRadius { nw: 0, ne: 0, sw: 8, se: 8 }, front_col);
         let first = Rect::from_min_size(pos2(x, strip.top() + 9.0), vec2(118.0, 31.0));
         name(&p, first, tr("Documents"), !s.no_tabs);
         if !s.no_tabs {

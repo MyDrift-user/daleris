@@ -911,7 +911,8 @@ impl App {
                         ui.painter().text(pic.center(), Align2::CENTER_CENTER, ic(I_MORE), icon_font(20.0), DIM());
                     }
                     _ => {
-                        let p = self.sample_path(i);
+                        // the text file that's there on Windows is an .ini, which has an icon of its own
+                        let p = if i == 1 { PathBuf::from("x.txt") } else { self.sample_path(i) };
                         self.draw_icon(ui, pic, &p, &ext_of(&p.to_string_lossy(), i == 0), i == 0, if i == 0 { fsx::A_READONLY } else { 0 });
                     }
                 }
