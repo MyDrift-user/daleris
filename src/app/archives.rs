@@ -148,7 +148,7 @@ impl App {
             v.push(MEntry::act("app:extract", I_NEWFOLDER, trf!("Extract to \"{folder}\"", folder = archive::stem(&row.name)), "", G_ORG, Act::Extract(row.path.clone())));
             v.push(MEntry::act("app:extractto", I_FOLDER, tr("Extract to…"), "", G_ORG, Act::ExtractTo(paths.to_vec())));
         } else if row.path.parent().is_some() && !fsx::is_shell(&row.path) {
-            v.push(MEntry::act("app:zip", I_NEWFOLDER, tr("Compress to ZIP"), "", G_ORG, Act::Pack(paths.to_vec())));
+            v.push(MEntry::act("app:zip", I_ZIP, tr("Compress to ZIP"), "", G_ORG, Act::Pack(paths.to_vec())));
         }
         v
     }

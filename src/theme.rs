@@ -218,7 +218,7 @@ pub fn command_colour(id: &str) -> Option<Color32> {
     };
     Some(match id {
         "new" => ACCENT(),
-        "cut" | "copy" => rgb(0x60cdff, 0x0067c0),
+        "cut" | "copy" | "share" => rgb(0x60cdff, 0x0067c0),
         "paste" => rgb(0xf2c55c, 0xa86d00),
         "rename" => rgb(0x6ccb5f, 0x0f7b0f),
         "delete" => rgb(0xff99a4, 0xc42b1c),
@@ -542,6 +542,22 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_NAVPANE => ph::SIDEBAR,
         I_EXPLORER => ph::APP_WINDOW,
         I_FOLDER => ph::FOLDER,
+        I_SHARE => ph::SHARE_FAT,
+        I_PRINT => ph::PRINTER,
+        I_STAR => ph::STAR,
+        I_REDO => ph::ARROW_ARC_RIGHT,
+        I_SEND => ph::PAPER_PLANE_RIGHT,
+        I_CAST => ph::SCREENCAST,
+        I_SHIELD => ph::SHIELD,
+        I_PEOPLE => ph::USERS,
+        I_LIBRARY => ph::BOOKS,
+        I_LINK => ph::LINK,
+        I_REPAIR => ph::WRENCH,
+        I_OPENWITH => ph::APP_WINDOW,
+        I_OPENFILE => ph::ARROW_SQUARE_OUT,
+        I_BACKGROUND => ph::DESKTOP,
+        I_ZIP => ph::FILE_ZIP,
+        I_SHIELDUP => ph::SHIELD_CHECK,
         other => other,
     }
 }
@@ -607,6 +623,23 @@ pub const I_NAVPANE: &str = "\u{E700}";
 /// File Explorer's own window, for the page that stands in for it
 pub const I_EXPLORER: &str = "\u{EC50}";
 pub const I_FOLDER: &str = "\u{E8B7}";
+// for what Windows and its apps add to the right-click menu without an icon
+pub const I_SHARE: &str = "\u{E72D}";
+pub const I_PRINT: &str = "\u{E749}";
+pub const I_STAR: &str = "\u{E734}";
+pub const I_REDO: &str = "\u{E7A6}";
+pub const I_SEND: &str = "\u{E724}";
+pub const I_CAST: &str = "\u{EC15}";
+pub const I_SHIELD: &str = "\u{EA18}";
+pub const I_PEOPLE: &str = "\u{E716}";
+pub const I_LIBRARY: &str = "\u{E8F1}";
+pub const I_LINK: &str = "\u{E71B}";
+pub const I_REPAIR: &str = "\u{E90F}";
+pub const I_OPENFILE: &str = "\u{E8E5}";
+pub const I_OPENWITH: &str = "\u{E7AC}";
+pub const I_BACKGROUND: &str = "\u{E771}";
+pub const I_ZIP: &str = "\u{F012}";
+pub const I_SHIELDUP: &str = "\u{E7EF}";
 
 /// How far down a font's letters go, as a part of their size, so that capitals are in the middle of their line, and with
 /// `icon`, one that's as high as it's wide, so that icons are. A line leaves room for accents above and tails below,

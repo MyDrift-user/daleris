@@ -441,4 +441,10 @@ pub const T: &[(&str, &str)] = &[
     ("Opens the page that says how to add it to your browser.", "Öffnet die Seite, auf der steht, wie sie in den Browser kommt."),
     ("Get it", "Holen"),
     ("Windows doesn't offer this here any more", "Windows bietet das hier nicht mehr an"),
+    ("Share", "Teilen"),
+    ("Rename", "Umbenennen"),
+    ("Delete", "Löschen"),
+    ("Copy", "Kopieren"),
+    ("Cut", "Ausschneiden"),
+    ("Paste", "Einfügen"),
 ];

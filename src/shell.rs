@@ -385,12 +385,14 @@ pub enum ImgReq {
     /// The icon a file brings itself, or with `by_app` the one an installed app has for files of its type. None where
     /// it would only be Windows's standard one.
     Own { key: String, path: String, by_app: bool, px: u32 },
+    /// The icon of the app that opens files with this ending.
+    Opener { key: String, ext: String, px: u32 },
 }
 
 impl ImgReq {
     fn key(&self) -> &str {
         match self {
-            ImgReq::Icon { key, .. } | ImgReq::Thumb { key, .. } | ImgReq::KnownFolder { key, .. } | ImgReq::Own { key, .. } => key,
+            ImgReq::Icon { key, .. } | ImgReq::Thumb { key, .. } | ImgReq::KnownFolder { key, .. } | ImgReq::Own { key, .. } | ImgReq::Opener { key, .. } => key,
         }
     }
 }
@@ -447,7 +449,7 @@ impl Loader {
             ImgReq::Icon { path, by_attrs: false, .. } if crate::fsx::is_network_path(Path::new(path)) || crate::shellpath::is_shell(Path::new(path)) => &self.net.q,
             ImgReq::Thumb { path, .. } if crate::fsx::is_network_path(path) || crate::shellpath::is_shell(path) => &self.net.q,
             ImgReq::Own { path, by_app: false, .. } if crate::fsx::is_network_path(Path::new(path)) || crate::shellpath::is_shell(Path::new(path)) => &self.net.q,
-            ImgReq::Icon { .. } | ImgReq::KnownFolder { .. } | ImgReq::Own { .. } => &self.icons.q,
+            ImgReq::Icon { .. } | ImgReq::KnownFolder { .. } | ImgReq::Own { .. } | ImgReq::Opener { .. } => &self.icons.q,
             ImgReq::Thumb { .. } => &self.thumbs.q,
         };
         let mut v = q.0.lock().unwrap();
@@ -514,6 +516,7 @@ impl Loader {
                             let img = if *by_app { app_gives_icon(path) } else { brings_icon(path) }.then(|| unsafe { file_icon(path, *by_app, false, *px) }.0).flatten();
                             ImgResult { key: key.clone(), img, type_name: None, nobody_knows: None }
                         }
+                        ImgReq::Opener { key, ext, px } => ImgResult { key: key.clone(), img: opener_icon(ext, *px), type_name: None, nobody_knows: None },
                         ImgReq::KnownFolder { key, id, px } => {
                             let img = unsafe { known_folder_icon(id, *px) };
                             ImgResult { key: key.clone(), img, type_name: None, nobody_knows: None }
@@ -541,15 +544,32 @@ fn brings_icon(path: &str) -> bool {
     icon(path, SHGFI_FLAGS(0)).is_some_and(|own| icon(&format!("x.{ext}"), SHGFI_USEFILEATTRIBUTES) != Some(own))
 }
 
+/// What Windows has noted about an ending.
+fn noted(ext: &str, what: ASSOCSTR) -> Option<String> {
+    let ext = wide(format!(".{ext}"));
+    let mut buf = [0u16; 1024];
+    let mut n = buf.len() as u32;
+    let hr = unsafe { AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, what, PCWSTR(ext.as_ptr()), PCWSTR::null(), Some(windows::core::PWSTR(buf.as_mut_ptr())), &mut n) };
+    hr.is_ok().then(|| from_wide(&buf)).filter(|s| !s.is_empty())
+}
+
+fn opener_icon(ext: &str, px: u32) -> Option<RawImg> {
+    // an app from the store is no file one could ask for its icon, but has a place in the folder of all apps
+    if let Some(app) = noted(ext, ASSOCSTR_APPID).filter(|a| a.contains('!')) {
+        let item = wide(format!(r"shell:AppsFolder\{app}"));
+        let img = unsafe { SHCreateItemFromParsingName(PCWSTR(item.as_ptr()), None).ok().and_then(|f: IShellItemImageFactory| image_of(&f, px as i32, SIIGBF(SIIGBF_RESIZETOFIT.0 | SIIGBF_ICONONLY.0))) };
+        if img.is_some() {
+            return img;
+        }
+    }
+    let exe = noted(ext, ASSOCSTR_EXECUTABLE)?;
+    unsafe { file_icon(&exe, false, false, px) }.0
+}
+
 /// Whether the icon of a file's type is an installed app's, not one that comes with Windows.
 fn app_gives_icon(name: &str) -> bool {
-    let ext = wide(format!(".{}", crate::util::ext_of(name, false)));
-    let ask = |what| {
-        let mut buf = [0u16; 1024];
-        let mut n = buf.len() as u32;
-        let hr = unsafe { AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, what, PCWSTR(ext.as_ptr()), PCWSTR::null(), Some(windows::core::PWSTR(buf.as_mut_ptr())), &mut n) };
-        hr.is_ok().then(|| from_wide(&buf)).filter(|s| !s.is_empty())
-    };
+    let ext = crate::util::ext_of(name, false);
+    let ask = |what| noted(&ext, what);
     // an app picked with "Open with" may name no icon, and then its own is taken
     ask(ASSOCSTR_DEFAULTICON).or_else(|| ask(ASSOCSTR_EXECUTABLE)).is_some_and(|i| is_an_apps(&i, &std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())))
 }
@@ -764,6 +784,10 @@ unsafe fn thumbnail(path: &Path, size: i32, icon_only: bool, preview_only: bool)
     } else {
         SIIGBF_RESIZETOFIT
     };
+    image_of(&f, size, flags)
+}}
+
+unsafe fn image_of(f: &IShellItemImageFactory, size: i32, flags: SIIGBF) -> Option<RawImg> { unsafe {
     let hbm = f.GetImage(SIZE { cx: size, cy: size }, flags).ok()?;
     let r = bitmap_bgra(hbm);
     let _ = DeleteObject(hbm.into());
@@ -1869,7 +1893,8 @@ pub fn menu_key(verb: &str, label: &str) -> String {
     if !verb.is_empty() {
         return format!("v:{}", verb.to_lowercase());
     }
-    format!("l:{}", clean_label(label).to_lowercase().trim_end_matches("...").trim_end_matches('…').trim())
+    // German Windows has a space that doesn't break in some, which nobody sees or would write in a policy
+    format!("l:{}", clean_label(label).replace('\u{a0}', " ").to_lowercase().trim_end_matches("...").trim_end_matches('…').trim())
 }
 
 /// "Open &with" becomes "Open with", "A && B" becomes "A & B", drop "\tCtrl+X" accelerators.
