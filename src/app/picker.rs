@@ -154,6 +154,10 @@ impl Picker {
     fn answer(&mut self, reply: PickReply) {
         self.answered = true;
         tell(&reply);
+        if let (Kind::Save, PickReply::Picked { paths, .. }) = (self.request.kind, &reply) {
+            let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+            crate::history::note(crate::history::Deed::Save, &paths, &[], &self.request.host);
+        }
         // the app has what it asked for, and this process has nothing else to do
         std::process::exit(0);
     }

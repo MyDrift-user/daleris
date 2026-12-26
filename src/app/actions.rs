@@ -14,6 +14,14 @@ impl App {
         }
         match a {
             Act::Navigate(loc) => self.navigate(&mut t, loc),
+            Act::OpenAt(dir, name) => {
+                self.tabs[ai] = t;
+                self.open_tab(Loc::Dir(dir), true);
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.select_after_load = name;
+                }
+                return;
+            }
             Act::NavigateNewTab(loc) => {
                 self.tabs[ai] = t;
                 self.open_tab(loc, true);
@@ -595,6 +603,7 @@ impl App {
                 app.with_tab(id, |app, t| {
                     if let super::ops::Did::Rename(steps) = &done {
                         t.renamed(steps);
+                        ops::note_renames(steps);
                     }
                     app.did(done);
                     if !t.searching() && t.dir().is_some_and(|d| r.path.parent().is_some_and(|p| fsx::same_path(p, d))) {
@@ -699,6 +708,7 @@ impl App {
                 Ok(entry) => entry,
                 Err(e) => return app.toast(trf!("Couldn't create it: {error}", error = e), true),
             };
+            crate::history::note_aside(crate::history::Deed::New, vec![p.clone()], Vec::new());
             // Windows's wizard asks what it points to and names it
             if shortcut {
                 let (prog, args) = crate::newitems::command_line("rundll32.exe appwiz.cpl,NewLinkHere %1", &p); // i18n-ignore: a command line

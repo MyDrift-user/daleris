@@ -12,45 +12,10 @@ use std::sync::Mutex;
 use super::ops::{errors, file_name, readout};
 use super::settings_page::{button, small_btn};
 use super::*;
+use crate::util::{esc, unesc};
 use crate::fileops::{Answer, Choice, Hand, Job, Kind, Progress, Question, Side};
 
 // ---------------------------------------------------------------- what's said between the two
-
-/// One line for each thing said: words with a tab between them. Paths are escaped byte by byte, so any name gets
-/// through, also one that isn't valid Unicode.
-fn esc(p: &Path) -> String {
-    use std::fmt::Write;
-    let mut out = String::new();
-    for &b in p.as_os_str().as_encoded_bytes() {
-        if (0x20..0x7f).contains(&b) && b != b'%' {
-            out.push(b as char);
-        } else {
-            let _ = write!(out, "%{b:02X}");
-        }
-    }
-    out
-}
-
-fn unesc(s: &str) -> PathBuf {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = |k: usize| b.get(k).and_then(|c| (*c as char).to_digit(16)).map(|d| d as u8);
-        match (b[i], hex(i + 1), hex(i + 2)) {
-            (b'%', Some(h), Some(l)) => {
-                out.push(h << 4 | l);
-                i += 3;
-            }
-            (c, ..) => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    // SAFETY: `esc` made it from the bytes of a path, in this same program at the other end of a pipe nobody else holds
-    PathBuf::from(unsafe { std::ffi::OsString::from_encoded_bytes_unchecked(out) })
-}
 
 /// What a window asks for.
 #[derive(Clone, PartialEq, Debug)]
@@ -553,7 +518,9 @@ fn tell(t: &Told) {
 
 fn begin(id: Option<u64>, job: Job, share: bool) {
     let job = Arc::new(job);
-    let place = Settings::load().transfer_window;
+    let settings = Settings::load();
+    crate::history::keep(settings.history);
+    let place = settings.transfer_window;
     work(|w| {
         w.away = false;
         w.place = place;
@@ -588,6 +555,7 @@ fn end(id: Option<u64>, job: &Arc<Job>) {
             first = e;
         }
     }
+    note(job, &p);
     if p.cancelled {
         // the person did that
         (failed, first) = (0, String::new());
@@ -608,6 +576,31 @@ fn end(id: Option<u64>, job: &Arc<Job>) {
     }
     if let Some(ctx) = ctx {
         ctx.request_repaint();
+    }
+}
+
+/// Into the history, unless nothing came of it.
+fn note(job: &Job, p: &Progress) {
+    use crate::history::Deed;
+    if p.cancelled || p.failed.len() >= job.sources.len() && !p.failed.is_empty() {
+        return;
+    }
+    // what's dropped or pasted from a program that has no file for it comes by way of a temporary one
+    let temp = std::env::temp_dir();
+    let deed = match job.kind {
+        Kind::Copy if job.sources.iter().all(|s| s.starts_with(&temp)) && !job.dest.as_ref().is_some_and(|d| d.starts_with(&temp)) => Deed::Save,
+        Kind::Copy => Deed::Copy,
+        Kind::Move => Deed::Move,
+        Kind::Delete => Deed::Erase,
+        Kind::Undo => Deed::Undo,
+        Kind::Pack => Deed::Pack,
+    };
+    let to: Vec<PathBuf> = job.dest.iter().cloned().collect();
+    if deed == Deed::Save {
+        let there: Vec<PathBuf> = job.sources.iter().filter_map(|s| Some(job.dest.as_ref()?.join(s.file_name()?))).collect();
+        crate::history::note(deed, &there, &[], "");
+    } else {
+        crate::history::note(deed, &job.sources, &to, "");
     }
 }
 

@@ -15,6 +15,7 @@ mod fsx;
 #[cfg(not(windows))]
 #[path = "fsx_unix.rs"]
 mod fsx;
+mod history;
 mod integration;
 mod listing;
 mod logging;

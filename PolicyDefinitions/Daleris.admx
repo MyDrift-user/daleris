@@ -71,6 +71,17 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
+    <policy name="Fixed_KeepHistory" class="Both" displayName="$(string.KeepHistory)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="KeepHistory">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Fixed_HistoryDays" class="Both" displayName="$(string.HistoryDays)" explainText="$(string.ExplainFixed)" presentation="$(presentation.HistoryDays)" key="Software\Policies\Daleris">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><decimal id="HistoryDays" valueName="HistoryDays" minValue="0" maxValue="3650" /></elements>
+    </policy>
     <policy name="Fixed_TransferWindow" class="Both" displayName="$(string.TransferWindow)" explainText="$(string.ExplainFixed)" presentation="$(presentation.TransferWindow)" key="Software\Policies\Daleris">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -634,6 +645,17 @@
       <supportedOn ref="SUPPORTED_ANY" />
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_KeepHistory" class="Both" displayName="$(string.KeepHistory)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="KeepHistory">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_HistoryDays" class="Both" displayName="$(string.HistoryDays)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.HistoryDays)" key="Software\Policies\Daleris\Recommended">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><decimal id="HistoryDays" valueName="HistoryDays" minValue="0" maxValue="3650" /></elements>
     </policy>
     <policy name="Rec_TransferWindow" class="Both" displayName="$(string.TransferWindow)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.TransferWindow)" key="Software\Policies\Daleris\Recommended">
       <parentCategory ref="Recommended" />

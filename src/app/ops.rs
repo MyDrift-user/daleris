@@ -6,6 +6,12 @@ use super::settings_page::button;
 use super::transfers::TransferNews;
 use crate::fileops::{Answer, Hand, Job, Kind, Progress, Stage};
 
+/// Renames, as `(from, to)`, into the history.
+pub(super) fn note_renames(steps: &[(PathBuf, PathBuf)]) {
+    let (from, to) = steps.iter().cloned().unzip();
+    crate::history::note_aside(crate::history::Deed::Rename, from, to);
+}
+
 /// Something the person did that Ctrl+Z takes back.
 pub(super) enum Did {
     /// a copy or move, by its number
@@ -132,6 +138,9 @@ impl App {
                 bg::submit(&lane, "undo", move || {
                     // the last first, as a name can have been free only by then
                     let done = steps.iter().rev().try_for_each(|(from, to)| crate::fileops::rename_no_replace(to, from)).map_err(|e| trf!("Rename failed: {error}", error = e));
+                    if done.is_ok() {
+                        crate::history::note(crate::history::Deed::Undo, &steps.iter().map(|s| s.0.clone()).collect::<Vec<_>>(), &[], "");
+                    }
                     let _ = tx.send(Msg::OpDone(done));
                     ctx.request_repaint();
                 });
@@ -139,7 +148,11 @@ impl App {
             Some(Did::Recycle(paths)) => {
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
                 bg::spawn("undo", move || {
-                    let _ = tx.send(Msg::OpDone(crate::recycled::restore(&paths)));
+                    let done = crate::recycled::restore(&paths);
+                    if done.is_ok() {
+                        crate::history::note(crate::history::Deed::Restore, &paths, &[], "");
+                    }
+                    let _ = tx.send(Msg::OpDone(done));
                     ctx.request_repaint();
                 });
             }

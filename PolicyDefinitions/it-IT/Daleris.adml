@@ -19,6 +19,8 @@
       <string id="OpenNewDrives">Apri una scheda per un'unità quando viene collegata (Windows)</string>
       <string id="StartNewWindow">Avviare di nuovo Daleris apre una nuova finestra (Windows)</string>
       <string id="ShareTransferNotes">Mostra agli altri sulle condivisioni di rete cosa copi, sposti, elimini e hai aperto</string>
+      <string id="KeepHistory">Conserva una cronologia delle azioni sui file</string>
+      <string id="HistoryDays">Per quanto tempo conservare la cronologia</string>
       <string id="TransferWindow">Finestra dei trasferimenti di file</string>
       <string id="TransferStatusBar">Trasferimenti di file nella barra inferiore</string>
       <string id="PlaceFloat">Mobile</string>
@@ -236,6 +238,7 @@
       <presentation id="TransferWindow"><dropdownList refId="TransferWindow" noSort="true" /></presentation>
       <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Percentuale, da 60 a 300</decimalTextBox></presentation>
+      <presentation id="HistoryDays"><decimalTextBox refId="HistoryDays" defaultValue="90" spinStep="30">Giorni, 0 per sempre</decimalTextBox></presentation>
       <presentation id="ZoomLargeIcons"><decimalTextBox refId="ZoomLargeIcons" defaultValue="100" spinStep="10">Percentuale, da 60 a 300</decimalTextBox></presentation>
       <presentation id="IconPack"><textBox refId="IconPack"><label>Pacchetto di icone</label></textBox></presentation>
       <presentation id="NewTabOpens"><textBox refId="NewTabOpens"><label>Dove si apre una nuova scheda</label></textBox></presentation>
