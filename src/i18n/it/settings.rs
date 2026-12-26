@@ -435,4 +435,9 @@ pub const T: &[(&str, &str)] = &[
     ("Which downloads to show", "Quali download mostrare"),
     ("{n} download", "{n} download"),
     ("{n} downloads", "{n} download"),
+    ("Lets the extension in {browsers} hand downloads over to Daleris, with your sign-in to the site. The browser goes on itself whenever Daleris doesn't take one.", "Permette all'estensione in {browsers} di passare i download a Daleris, con il tuo accesso al sito. Se Daleris non ne accetta uno, lo scarica il browser."),
+    ("Take over downloads from the browser", "Prendi i download dal browser"),
+    ("Extension for the browser", "Estensione per il browser"),
+    ("Opens the page that says how to add it to your browser.", "Apre la pagina che spiega come aggiungerla al browser."),
+    ("Get it", "Scarica"),
 ];
