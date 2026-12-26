@@ -1334,6 +1334,37 @@ pub fn set_drop_folder(dir: Option<&Path>) {
     }
 }
 
+/// Whether what the window shows takes addresses, and the text that was dropped on it.
+static LINKS: Mutex<(bool, Option<String>)> = Mutex::new((false, None));
+
+pub fn want_links(on: bool) {
+    LINKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0 = on;
+}
+
+pub fn take_link() -> Option<String> {
+    LINKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1.take()
+}
+
+const TEXT_FORMAT: FORMATETC = FORMATETC { cfFormat: 13 /* CF_UNICODETEXT */, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+
+/// The text in `data`, which is what browsers give for a link being dragged.
+fn dropped_text(data: &IDataObject) -> Option<String> {
+    use windows::Win32::System::Ole::ReleaseStgMedium;
+    unsafe {
+        let mut m = data.GetData(&TEXT_FORMAT).ok()?;
+        let p = GlobalLock(m.u.hGlobal) as *const u16;
+        let text = (!p.is_null()).then(|| {
+            // SAFETY: locked until below, and as large as Windows says, whether it ends with a zero or not
+            let all = std::slice::from_raw_parts(p, GlobalSize(m.u.hGlobal) / 2);
+            let text = String::from_utf16_lossy(&all[..all.iter().position(|c| *c == 0).unwrap_or(all.len())]);
+            let _ = GlobalUnlock(m.u.hGlobal);
+            text
+        });
+        ReleaseStgMedium(&mut m);
+        text
+    }
+}
+
 /// Files dragged in from another app that aren't on a disk, such as from TeamViewer, a mail or the inside of a zip,
 /// are taken here and handed to the folder in front as Explorer would. Everything else goes on to the window's own
 /// drop handling, which only knows files with a path.
@@ -1366,7 +1397,8 @@ impl windows::Win32::System::Ole::IDropTarget_Impl for VirtualDrop_Impl {
             !hdrop && (data_has(d, w!("FileGroupDescriptorW")) || data_has(d, w!("FileGroupDescriptor")) || data_has(d, w!("Shell IDList Array"))) // i18n-ignore: Windows's clipboard format names
         });
         let folder = DROP_FOLDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some();
-        self.ours.set(virtual_files && folder);
+        let link = LINKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0 && data.as_ref().is_some_and(|d| unsafe { d.QueryGetData(&TEXT_FORMAT) } == S_OK);
+        self.ours.set(virtual_files && folder || link);
         if !self.ours.get() {
             return unsafe { self.inner.DragEnter(data.as_ref(), keys, *pt, effect) };
         }
@@ -1400,6 +1432,11 @@ impl windows::Win32::System::Ole::IDropTarget_Impl for VirtualDrop_Impl {
             return unsafe { self.inner.Drop(data.as_ref(), keys, *pt, effect) };
         }
         let folder = DROP_FOLDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        if let (Some(d), None) = (data.as_ref(), &folder) {
+            LINKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).1 = dropped_text(d);
+            // the window doesn't hear of it otherwise
+            let _ = unsafe { InvalidateRect(Some(HWND(self.hwnd as *mut _)), None, false) };
+        }
         let (Some(d), Some(folder)) = (data.as_ref(), folder) else { return Ok(()) };
         // while the drag is still on: the app it came from may only hand over its files until then
         let r = hand_to_folder(&folder, self.hwnd, d, DROPEFFECT_COPY);

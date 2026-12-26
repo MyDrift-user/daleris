@@ -79,7 +79,7 @@ impl App {
 
     /// True while a check is up, so the list's shortcuts stay out of its way.
     pub(super) fn op_dialog_open(&self) -> bool {
-        self.confirm_delete.is_some() || self.rename_many.is_some() || self.password_asked.is_some()
+        self.confirm_delete.is_some() || self.rename_many.is_some() || self.password_asked.is_some() || self.downloads.dialog_open()
     }
 
     pub(super) fn transfer_news(&mut self, news: Option<TransferNews>) {
@@ -313,7 +313,7 @@ fn secs_left(p: &Progress, (bytes, files): (f64, f64)) -> Option<f64> {
     Some(a.max(b)).filter(|s| *s < 100.0 * 3600.0)
 }
 
-fn time_left(secs: f64) -> String {
+pub(super) fn time_left(secs: f64) -> String {
     match secs as u64 {
         0..=4 => tr("almost done").into(),
         s @ 5..=59 => trf!("about {s} s left", s = s),

@@ -42,7 +42,7 @@ impl App {
     /// Opens the second pane with `loc`, the folder in front if there's none, or puts it away.
     pub(super) fn set_panes(&mut self, on: bool, loc: Option<Loc>) {
         let Some(p) = self.panes.take() else {
-            if on && self.picker.is_none() && self.tabs[self.active].loc != Loc::Settings {
+            if on && self.picker.is_none() && !self.tabs[self.active].loc.is_page() {
                 let left = self.tabs[self.active].id;
                 let loc = loc.unwrap_or_else(|| self.tabs[self.active].loc.clone());
                 let mut t = Tab::new(self.next_id, loc);
@@ -100,7 +100,7 @@ impl App {
     /// The tab of the other pane, at the start of a frame. A press in it has brought it to the
     /// front by then, so that whatever the press does happens there.
     pub(super) fn other_pane(&mut self, ctx: &egui::Context) -> Option<u64> {
-        if self.panes.is_none() || self.tabs[self.active].loc == Loc::Settings {
+        if self.panes.is_none() || self.tabs[self.active].loc.is_page() {
             return None;
         }
         let taken = self.popup.is_some() || self.op_dialog_open() || self.quick_look.is_some();

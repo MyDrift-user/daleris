@@ -108,7 +108,7 @@ impl App {
             }
             Act::NewTab { .. } if self.settings.no_tabs => {}
             Act::NewTab { same } => {
-                let loc = if same { t.loc.clone() } else { self.new_tab_loc(&t.loc) };
+                let loc = if same && !t.loc.is_page() { t.loc.clone() } else { self.new_tab_loc(&t.loc) };
                 self.tabs[ai] = t;
                 self.open_tab(loc, true);
                 return;
@@ -292,12 +292,14 @@ impl App {
                 }
                 if t.loc != Loc::Settings {
                     self.tabs[ai] = t;
-                    match self.tabs.iter().position(|x| x.loc == Loc::Settings) {
-                        Some(i) => self.active = i,
-                        None => self.open_tab(Loc::Settings, true),
-                    }
+                    self.show_page(Loc::Settings);
                     return;
                 }
+            }
+            Act::Downloads => {
+                self.tabs[ai] = t;
+                self.show_page(Loc::Downloads);
+                return;
             }
             Act::KeepLocal(keep) => {
                 let fails = self.selected_paths(&t).iter().filter(|p| fsx::set_pin(p, keep).is_err()).count();
@@ -513,6 +515,14 @@ impl App {
         }
     }
 
+    /// To the tab with one of Daleris's own pages, a new one if there's none yet.
+    fn show_page(&mut self, page: Loc) {
+        match self.tabs.iter().position(|x| x.loc == page) {
+            Some(i) => self.active = i,
+            None => self.open_tab(page, true),
+        }
+    }
+
     /// What's on the clipboard, into `dest`: files on a disk or a device by Daleris itself, anything else another app
     /// copied by Windows, as Explorer pastes it.
     fn paste(&mut self, dest: PathBuf) {
@@ -544,7 +554,7 @@ impl App {
     }
 
     /// Copies, moves and deletes run in Daleris's own window. The Recycle Bin takes no time that would need one.
-    fn run_op(&mut self, op: Op, files: Vec<PathBuf>, dest: Option<PathBuf>) {
+    pub(super) fn run_op(&mut self, op: Op, files: Vec<PathBuf>, dest: Option<PathBuf>) {
         let kind = match op {
             Op::Copy => crate::fileops::Kind::Copy,
             Op::Move => crate::fileops::Kind::Move,
@@ -858,7 +868,7 @@ impl App {
         let request = match &loc {
             Loc::Dir(p) => Request::Open(p.clone().into_os_string()),
             Loc::ThisPc => Request::ThisPc,
-            Loc::Settings => return,
+            Loc::Settings | Loc::Downloads => return,
         };
         match crate::integration::tab_landing() {
             TabLanding::Here => {}
@@ -883,7 +893,7 @@ impl App {
     #[cfg(not(windows))]
     fn tab_out(&mut self, i: usize, loc: Loc) {
         let outside = self.ctx.input(|inp| inp.pointer.latest_pos()).is_none_or(|p| !self.ctx.content_rect().contains(p));
-        if outside && self.tabs.len() > 1 && !matches!(loc, Loc::Settings) && self.new_window_with(&loc, None) {
+        if outside && self.tabs.len() > 1 && !loc.is_page() && self.new_window_with(&loc, None) {
             self.apply(Act::CloseTab(i));
         }
     }
@@ -912,13 +922,13 @@ impl App {
         self.look_at_drives(true);
     }
 
-    /// Moves every tab but the one in front to a window of its own. Settings has none: it stays here, on top of the
-    /// folder beside it, which Back leads to.
+    /// Moves every tab but the one in front to a window of its own. Settings and Downloads have none: the one in front stays
+    /// here, on top of the folder beside it, which Back leads to.
     fn tabs_to_windows(&mut self) {
         // the new windows read the settings file, and are to find "No tabs" in it
         Settings::saved();
         let mut front = self.tabs.remove(self.active);
-        if front.loc == Loc::Settings && !self.tabs.is_empty() {
+        if front.loc.is_page() && !self.tabs.is_empty() {
             let below = self.tabs.remove(self.active.saturating_sub(1));
             let mut back = below.back;
             back.push(below.loc);
@@ -944,7 +954,7 @@ impl App {
             Loc::ThisPc => {
                 c.arg("--this-pc");
             }
-            Loc::Settings => return false,
+            Loc::Settings | Loc::Downloads => return false,
         }
         if let Some(p) = at {
             c.arg("--at").arg(format!("{},{}", p.x.round(), p.y.round()));

@@ -347,6 +347,9 @@ impl App {
             Loc::Settings => {
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_SETTINGS), icon_font(14.0), ACCENT());
             }
+            Loc::Downloads => {
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_DOWNLOAD), icon_font(14.0), ACCENT());
+            }
             Loc::Dir(path) => {
                 self.draw_icon(ui, r, path, "", true, 0);
             }
@@ -492,7 +495,7 @@ impl App {
             return;
         }
         // breadcrumbs
-        let mut crumbs: Vec<(String, Loc)> = if t.loc == Loc::Settings { vec![(tr("Settings").into(), Loc::Settings)] } else { vec![(tr("This PC").into(), Loc::ThisPc)] };
+        let mut crumbs: Vec<(String, Loc)> = if t.loc.is_page() { vec![(loc_title(&t.loc), t.loc.clone())] } else { vec![(tr("This PC").into(), Loc::ThisPc)] };
         if let Some(p) = t.dir().filter(|p| fsx::is_shell(p)).map(Path::to_path_buf) {
             // a phone or camera: its name, then its folders, as Explorer shows them
             let device = crate::shellpath::title(&crate::shellpath::root_of(&p).unwrap_or_default(), tr("Portable device"));
@@ -600,8 +603,8 @@ impl App {
                 r
             })
         };
-        // none of them has a say in what's found in Settings
-        let files = t.loc != Loc::Settings;
+        // none of them has a say in what's found in Settings or among the downloads
+        let files = !t.loc.is_page();
         let help_r = slot(files && !self.settings.search_hide_help, 12.0);
         let regex_r = slot(files && !self.settings.search_hide_regex, if help_r.is_some() { 13.0 } else { 12.0 });
         let chip_r = slot(files && !self.settings.search_hide_sub, if help_r.is_some() || regex_r.is_some() { 14.0 } else { 12.0 });
@@ -773,7 +776,7 @@ impl App {
 
     pub(super) fn query_changed(&mut self, t: &mut Tab) {
         let q = t.query.trim().to_string();
-        t.query_error = if q.is_empty() || t.loc == Loc::Settings {
+        t.query_error = if q.is_empty() || t.loc.is_page() {
             None
         } else if self.settings.regex_search {
             Query::regex_whole(&q).error
@@ -785,7 +788,7 @@ impl App {
         t.cursor = None;
         t.anchor = None;
         t.scroll_to = Some(0);
-        if t.loc == Loc::Settings {
+        if t.loc.is_page() {
             t.search = None;
             return;
         }
@@ -873,6 +876,10 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     for id in right.iter().rev() {
+                        // in a narrow window, the ones next to the left side give way to it
+                        if ui.available_width() < 34.0 {
+                            break;
+                        }
                         self.ribbon_item(ui, t, id);
                     }
                 });
@@ -1004,7 +1011,7 @@ impl App {
             }
             "panes" => {
                 let there = self.panes.is_some();
-                let r = icon_button(ui, I_PANES, tr("Two panes (F6 goes to the other one)"), t.loc != Loc::Settings);
+                let r = icon_button(ui, I_PANES, tr("Two panes (F6 goes to the other one)"), !t.loc.is_page());
                 if there {
                     ui.painter().rect_stroke(r.rect, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
                 }
@@ -1020,6 +1027,11 @@ impl App {
                 }
                 if pv.clicked() {
                     self.settings.show_preview = !self.settings.show_preview;
+                }
+            }
+            "downloads" => {
+                if icon_button(ui, I_DOWNLOAD, tr("Downloads (Ctrl+J)"), true).clicked() {
+                    self.acts.push(Act::Downloads);
                 }
             }
             _ => {
@@ -1303,8 +1315,8 @@ impl App {
         const STAYS: Duration = Duration::from_secs(4);
         let now = (self.settings.zoom() * 100.0).round() as u16;
         let left = self.zoomed_at.map_or(Duration::ZERO, |at| STAYS.saturating_sub(at.elapsed()));
-        // This PC and Settings have no files to zoom
-        if (t.loc == Loc::ThisPc && !t.searching()) || (now == 100 && left.is_zero()) {
+        // This PC, Settings and the downloads have no files to zoom
+        if t.loc.is_page() || (t.loc == Loc::ThisPc && !t.searching()) || (now == 100 && left.is_zero()) {
             return;
         }
         if now == 100 {
@@ -1359,6 +1371,34 @@ impl App {
         }
     }
 
+    /// How far something is, in the bottom bar: its icon, a bar and the percent, and its speed for those that have one
+    /// there. A bar with light moving along it while nobody knows how far. True when it's clicked.
+    pub(super) fn bar_progress(ui: &mut Ui, glyph: &'static str, frac: Option<f32>, speed: Option<&str>, name: &str, about: &str) -> bool {
+        // as wide with a slow one as with a fast one, so nothing beside it moves
+        let (r, resp) = ui.allocate_exact_size(vec2(if speed.is_some() { 206.0 } else { 138.0 }, 18.0), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        let y = r.center().y;
+        let p = ui.painter();
+        let col = if resp.hovered() { TEXT() } else { ACCENT() };
+        p.text(pos2(r.left() + 7.0, y), Align2::CENTER_CENTER, ic(glyph), icon_font(12.0), ACCENT());
+        let bar = Rect::from_min_size(pos2(r.left() + 20.0, y - 2.0), vec2(78.0, 4.0));
+        p.rect_filled(bar, CornerRadius::same(2), LINE());
+        match frac {
+            // nothing to go by yet
+            None => chrome::shimmer(ui, bar),
+            Some(done) => {
+                p.rect_filled(bar.with_max_x(bar.left() + bar.width() * done.clamp(0.0, 1.0)), CornerRadius::same(2), ACCENT());
+                p.text(pos2(bar.right() + 8.0, y), Align2::LEFT_CENTER, format!("{:.0} %", done * 100.0), FontId::proportional(12.0), col);
+            }
+        }
+        if let Some(s) = speed {
+            p.text(pos2(bar.right() + if frac.is_some() { 48.0 } else { 8.0 }, y), Align2::LEFT_CENTER, s, FontId::proportional(12.0), col);
+        }
+        let clicked = resp.on_hover_text(format!("{about}\n\n{name}")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+        ui.add_space(14.0);
+        clicked
+    }
+
     /// Every copy, move and delete that's going on, whichever window started it, and also when that one is gone.
     fn transfer_status(&mut self, ui: &mut Ui) {
         if !self.settings.transfer_bar {
@@ -1370,20 +1410,6 @@ impl App {
         }
         let known: Vec<f32> = all.iter().filter_map(|r| r.frac).collect();
         let done = known.iter().sum::<f32>() / all.len() as f32;
-        let (r, resp) = ui.allocate_exact_size(vec2(138.0, 18.0), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Show the file transfers")));
-        let y = r.center().y;
-        let p = ui.painter();
-        p.text(pos2(r.left() + 7.0, y), Align2::CENTER_CENTER, ic(I_COPY), icon_font(12.0), ACCENT());
-        let bar = Rect::from_min_size(pos2(r.left() + 20.0, y - 2.0), vec2(78.0, 4.0));
-        p.rect_filled(bar, CornerRadius::same(2), LINE());
-        if known.is_empty() {
-            // nothing to go by yet
-            chrome::shimmer(ui, bar);
-        } else {
-            p.rect_filled(bar.with_max_x(bar.left() + bar.width() * done.clamp(0.0, 1.0)), CornerRadius::same(2), ACCENT());
-            ui.painter().text(pos2(bar.right() + 8.0, y), Align2::LEFT_CENTER, format!("{:.0} %", done * 100.0), FontId::proportional(12.0), if resp.hovered() { TEXT() } else { ACCENT() });
-        }
         // each on its own, as the bar is all of them together
         let line = |r: &transfers::Running| {
             let mut s = r.title.clone();
@@ -1395,13 +1421,12 @@ impl App {
             }
             s
         };
-        let tip = format!("{}\n\n{}", all.iter().map(line).collect::<Vec<_>>().join("\n"), tr("Show the file transfers"));
-        if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        let about = all.iter().map(line).collect::<Vec<_>>().join("\n");
+        if App::bar_progress(ui, I_COPY, (!known.is_empty()).then_some(done), None, tr("Show the file transfers"), &about) {
             let mut pids: Vec<u32> = all.iter().map(|r| r.pid).collect();
             pids.dedup();
             self.transfers.show_all(pids.into_iter());
         }
-        ui.add_space(14.0);
     }
 
     pub(super) fn status_bar(&mut self, root: &mut Ui, t: &Tab) {
@@ -1409,6 +1434,7 @@ impl App {
         egui::Panel::bottom("status").exact_size(26.0).frame(frame).show_separator_line(false).show(root, |ui| {
             ui.horizontal_centered(|ui| {
                 self.transfer_status(ui);
+                self.download_status(ui);
                 let small = |s: String| egui::RichText::new(s).size(12.0).color(DIM());
                 if let Some(s) = &t.search {
                     let idx = &s.index;
@@ -1431,6 +1457,8 @@ impl App {
                             secs = secs
                         )));
                     }
+                } else if t.loc == Loc::Downloads {
+                    ui.label(small(trn!(self.downloads.count(), "{n} download", "{n} downloads")));
                 } else if t.loc == Loc::ThisPc {
                     ui.label(small(trn!(self.drives.len(), "{n} drive", "{n} drives")));
                 } else {

@@ -21,6 +21,11 @@
       <string id="ShareTransferNotes">Mostra agli altri sulle condivisioni di rete cosa copi, sposti, elimini e hai aperto</string>
       <string id="KeepHistory">Conserva una cronologia delle azioni sui file</string>
       <string id="HistoryDays">Per quanto tempo conservare la cronologia</string>
+      <string id="DownloadsFolder">Cartella dei download</string>
+      <string id="DownloadsByType">Ordina i download in cartelle per tipo</string>
+      <string id="DownloadsAtOnce">Download contemporanei</string>
+      <string id="DownloadsConnections">Connessioni per download</string>
+      <string id="DownloadsLimit">Limite di velocità dei download</string>
       <string id="TransferWindow">Finestra dei trasferimenti di file</string>
       <string id="TransferStatusBar">Trasferimenti di file nella barra inferiore</string>
       <string id="PlaceFloat">Mobile</string>
@@ -245,6 +250,10 @@
       <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Percentuale, da 60 a 300</decimalTextBox></presentation>
       <presentation id="HistoryDays"><decimalTextBox refId="HistoryDays" defaultValue="90" spinStep="30">Giorni, 0 per sempre</decimalTextBox></presentation>
+      <presentation id="DownloadsFolder"><textBox refId="DownloadsFolder"><label>Cartella dei download</label></textBox></presentation>
+      <presentation id="DownloadsAtOnce"><decimalTextBox refId="DownloadsAtOnce" defaultValue="3" spinStep="1">Da 1 a 10</decimalTextBox></presentation>
+      <presentation id="DownloadsConnections"><decimalTextBox refId="DownloadsConnections" defaultValue="6" spinStep="1">Da 1 a 16</decimalTextBox></presentation>
+      <presentation id="DownloadsLimit"><decimalTextBox refId="DownloadsLimit" defaultValue="0" spinStep="1024">KB al secondo, 0 per nessuno</decimalTextBox></presentation>
       <presentation id="ZoomLargeIcons"><decimalTextBox refId="ZoomLargeIcons" defaultValue="100" spinStep="10">Percentuale, da 60 a 300</decimalTextBox></presentation>
       <presentation id="IconPack"><textBox refId="IconPack"><label>Pacchetto di icone</label></textBox></presentation>
       <presentation id="NewTabOpens"><textBox refId="NewTabOpens"><label>Dove si apre una nuova scheda</label></textBox></presentation>
