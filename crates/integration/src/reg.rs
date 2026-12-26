@@ -209,7 +209,7 @@ impl Hive {
     }
 
     /// Deletes a key if nothing is in it.
-    fn delete_if_empty(&self, key: &str) -> bool {
+    pub fn delete_if_empty(&self, key: &str) -> bool {
         let Some(h) = self.open(key, KEY_READ) else { return false };
         let (mut subkeys, mut values) = (0, 0);
         let got = unsafe { RegQueryInfoKeyW(h, Some(windows::core::PWSTR::null()), None, None, Some(&mut subkeys), None, None, Some(&mut values), None, None, None, None) };
@@ -222,7 +222,7 @@ impl Hive {
     }
 
     /// Deletes a whole key of our own.
-    fn delete_tree(&self, key: &str) {
+    pub fn delete_tree(&self, key: &str) {
         let k = self.path(key);
         let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr())) };
         let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr())) };

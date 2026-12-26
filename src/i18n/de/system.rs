@@ -38,5 +38,7 @@ pub const T: &[(&str, &str)] = &[
     ("Couldn't disconnect {name}", "{name} konnte nicht getrennt werden"),
     ("bad path", "Ungültiger Pfad"),
     ("no destination", "Kein Ziel"),
+    ("Couldn't write {file}: {error}", "{file} konnte nicht geschrieben werden: {error}"),
+    ("None of the browsers this works with is here: Chrome, Edge, Brave, Chromium, Vivaldi and Firefox", "Keiner der Browser, mit denen das geht, ist vorhanden: Chrome, Edge, Brave, Chromium, Vivaldi und Firefox"),
     ("Daleris can't open its window, as this PC's graphics driver offers neither OpenGL 2.0 nor Direct3D 12. Installing the driver from the maker of the graphics card usually helps.\n\n{error}", "Daleris kann sein Fenster nicht öffnen, weil der Grafiktreiber dieses PCs weder OpenGL 2.0 noch Direct3D 12 bietet. Meist hilft es, den Treiber vom Hersteller der Grafikkarte zu installieren.\n\n{error}"),
 ];

@@ -1,0 +1,29 @@
+{
+  "name": {
+    "message": "Download con Daleris"
+  },
+  "description": {
+    "message": "I download avviati nel browser li fa Daleris, il gestore di file, con l'accesso al sito già effettuato."
+  },
+  "menu": {
+    "message": "Scarica con Daleris"
+  },
+  "on": {
+    "message": "Scarica con Daleris"
+  },
+  "notHere": {
+    "message": "Non su questo sito"
+  },
+  "smallest": {
+    "message": "Dimensione minima"
+  },
+  "away": {
+    "message": "Daleris non risponde"
+  },
+  "awayTip": {
+    "message": "Non è installato o non è collegato a questo browser. Fino ad allora scarica il browser."
+  },
+  "access": {
+    "message": "Consenti su tutti i siti"
+  }
+}
