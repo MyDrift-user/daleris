@@ -581,7 +581,13 @@ unsafe fn idl_icon(pidl: *mut ITEMIDLIST, px: u32) -> Option<RawImg> { unsafe {
 }}
 
 unsafe fn known_folder_icon(id: &windows::core::GUID, px: u32) -> Option<RawImg> { unsafe {
-    let pidl = SHGetKnownFolderIDList(id, 0, None).ok()?;
+    // the person's own folder has the plain folder's icon in Windows, and the house belongs to File Explorer's Home, a
+    // page with no folder behind it. Windows 10 hasn't got it, and keeps the folder
+    let home = (*id == FOLDERID_Profile).then(|| parse_idl(Path::new("shell:::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}"))).flatten();
+    let pidl = match home {
+        Some(p) => p,
+        None => SHGetKnownFolderIDList(id, 0, None).ok()?,
+    };
     // the shell image service returns the same modern icon Explorer's navigation pane shows
     let via_factory = (|| -> Option<RawImg> {
         let f: IShellItemImageFactory = SHCreateItemFromIDList(pidl).ok()?;
