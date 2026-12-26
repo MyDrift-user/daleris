@@ -1198,6 +1198,15 @@ impl Settings {
         *z != before
     }
 
+    /// Sets the zoom of the view in use, in percent. Whether that changed it.
+    fn zoom_to(&mut self, percent: u16) -> bool {
+        if policy::is_fixed(self.zoom_key()) {
+            return false;
+        }
+        let z = if self.view == View::Icons { &mut self.zoom_icons } else { &mut self.zoom_details };
+        std::mem::replace(z, percent.clamp(ZOOM.0, ZOOM.1)) != *z
+    }
+
     fn palette(&self) -> Palette {
         let mut p = self.colours();
         p.explorer = cfg!(windows) && self.explorer_lines;
@@ -1814,6 +1823,8 @@ pub struct App {
     settings_page: settings_page::Page,
     /// the file transfers of every window, see `transfers::follow_board`
     board: Arc<std::sync::Mutex<Vec<transfers::Running>>>,
+    /// when the files were last zoomed, for the slider that comes up then
+    zoomed_at: Option<Instant>,
     /// how far Ctrl and the wheel have come towards the next zoom step
     zoom_way: f32,
     /// someone asked for a check for updates: 1 until it's under way, 2 until there's an answer
@@ -2052,6 +2063,7 @@ impl App {
             settings_page: settings_page::Page::General,
             board: Default::default(),
             zoom_way: 0.0,
+            zoomed_at: None,
             settings_index: Vec::new(),
             update_asked: 0,
             renaming_section: None,

@@ -622,21 +622,36 @@ impl App {
     /// Ctrl with the wheel over the files, or two fingers on a touchpad, makes them larger or smaller. Where the pointer
     /// is when that changed them.
     pub(super) fn zoomed(&mut self, ui: &Ui, over: Rect) -> Option<egui::Pos2> {
-        let (by, at) = ui.input(|i| (i.zoom_delta(), i.pointer.hover_pos()));
-        if by == 1.0 {
-            // at rest: the next notch starts afresh
+        /// what one step is: a notch of the wheel, or this far on a touchpad, or this much of a pinch
+        const POINTS: f32 = 40.0;
+        const PINCH: f32 = 0.1;
+        // the events themselves: smoothed as egui hands it on, a notch now and then came out short of a step
+        let (by, at) = ui.input(|i| {
+            let one = |e: &egui::Event| match e {
+                egui::Event::MouseWheel { unit, delta, modifiers, .. } if modifiers.command || modifiers.ctrl => match unit {
+                    egui::MouseWheelUnit::Point => delta.y / POINTS,
+                    egui::MouseWheelUnit::Line => delta.y,
+                    egui::MouseWheelUnit::Page => delta.y.signum(),
+                },
+                egui::Event::Zoom(f) => f.ln() / PINCH,
+                _ => 0.0,
+            };
+            (i.events.iter().map(one).sum::<f32>(), i.pointer.hover_pos())
+        });
+        let at = at.filter(|p| by != 0.0 && over.contains(*p) && ui.rect_contains_pointer(over))?;
+        // the other way starts afresh
+        if self.zoom_way * by < 0.0 {
             self.zoom_way = 0.0;
-            return None;
         }
-        let at = at.filter(|p| over.contains(*p) && ui.rect_contains_pointer(over))?;
-        self.zoom_way += by.ln();
-        // a notch of the wheel is one step: it comes smoothed over a few frames, 0.2 in all but for a little at the end
-        const NOTCH: f32 = 0.17;
-        let steps = (self.zoom_way / NOTCH) as i32;
+        self.zoom_way += by;
+        let steps = self.zoom_way as i32;
         if steps == 0 {
             return None;
         }
-        self.zoom_way -= steps as f32 * NOTCH;
+        self.zoom_way -= steps as f32;
+        // also at the largest and the smallest, where it says that this is it
+        self.zoomed_at = Some(Instant::now());
+        ui.ctx().request_repaint();
         if !self.settings.zoom_by(steps) {
             return None;
         }
