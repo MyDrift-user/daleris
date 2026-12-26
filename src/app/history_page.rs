@@ -27,6 +27,8 @@ enum Line {
 #[derive(Default)]
 pub(super) struct HistoryView {
     entries: Vec<Entry>,
+    /// some of them are written down, so there's something to clear
+    written: bool,
     /// what the entries were read from, and when that was looked at
     of: Option<std::time::SystemTime>,
     looked: Option<Instant>,
@@ -128,16 +130,19 @@ impl App {
                     return (of, None);
                 }
                 let mut all = history::read(days);
+                let written = !all.is_empty();
                 let since = if days == 0 { 0 } else { history::now().saturating_sub(u64::from(days) * 86_400_000) };
-                all.extend(folder.map(|f| history::downloads(&f)).unwrap_or_default().into_iter().filter(|e| e.at >= since));
+                // those Daleris fetched itself are written down, and in the folder as well
+                let noted: HashSet<PathBuf> = all.iter().filter(|e| e.deed == Deed::Download).flat_map(|e| e.from.clone()).collect();
+                all.extend(folder.map(|f| history::downloads(&f)).unwrap_or_default().into_iter().filter(|e| e.at >= since && !e.from.iter().any(|p| noted.contains(p))));
                 all.sort_by_key(|e| std::cmp::Reverse(e.at));
-                (of, Some(all))
+                (of, Some((all, written)))
             },
             |app, (of, all)| {
                 let v = &mut app.history;
                 (v.loading, v.of) = (false, of);
-                if let Some(all) = all {
-                    (v.entries, v.made_for) = (all, None);
+                if let Some((all, written)) = all {
+                    (v.entries, v.written, v.made_for) = (all, written, None);
                 }
             },
         );
@@ -161,7 +166,7 @@ impl App {
             let mut clear = false;
             let asked = self.history.clearing;
             settings_page::row(ui, 0.0, tr("Clear the history"), None, tr("Forgets all of it. The files stay as they are."), |ui| {
-                let b = button(ui, None, if asked { tr("Really clear it?") } else { tr("Clear it") }, !self.history.entries.iter().all(|e| e.deed == Deed::Download));
+                let b = button(ui, None, if asked { tr("Really clear it?") } else { tr("Clear it") }, self.history.written);
                 clear = b.clicked();
                 if asked && !b.contains_pointer() && ui.input(|i| i.pointer.any_pressed()) {
                     self.history.clearing = false;

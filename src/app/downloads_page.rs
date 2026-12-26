@@ -126,7 +126,8 @@ fn detail(w: &Want, n: &Now) -> String {
     let got = if n.size > 0 { trf!("{done} of {total}", done = fmt_size(n.got), total = fmt_size(n.size)) } else { fmt_size(n.got) };
     let parts = match state(w, n) {
         State::Running => {
-            let mut v = vec![got];
+            // nothing to say until the server answers
+            let mut v = if n.size > 0 || n.got > 0 { vec![got] } else { Vec::new() };
             if n.speed > 0 {
                 v.push(format!("{}/s", fmt_size(n.speed)));
                 let secs = n.size.saturating_sub(n.got) as f64 / n.speed as f64;
@@ -668,7 +669,7 @@ impl App {
             let one = a.urls.split_whitespace().nth(1).is_none();
             let mut in_urls = false;
             line(ui, tr("Address"), tr("One address a line"), &mut |ui| {
-                egui::ScrollArea::vertical().id_salt("add-urls").max_height(96.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("add-urls").min_scrolled_height(96.0).max_height(96.0).show(ui, |ui| {
                     let bad = !a.urls.trim().is_empty() && urls.is_empty();
                     let mut edit = egui::TextEdit::multiline(&mut a.urls).desired_rows(4).desired_width(ui.available_width()).margin(egui::Margin::symmetric(4, 6));
                     if bad {
