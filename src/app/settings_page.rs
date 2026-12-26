@@ -1288,8 +1288,12 @@ impl App {
                 self.settings.view = views[i];
                 ch = true;
             }
+            ch |= self.zoom_row(ui);
             let at = self.settings.density().min(2) as usize;
-            if let Some(i) = choice_row(ui, "density", tr("Row height"), tr("How tall each row in the file list is."), &[tr("Compact"), tr("Normal"), tr("Comfortable")], at) {
+            // large icons have no rows
+            let icons = self.settings.view == View::Icons;
+            let why = because(&[(tr("Default view"), tr("Large icons"))]);
+            if let Some(i) = decided(ui, icons.then_some(why.as_str()), tr("How tall each row in the file list is."), |ui, tip| choice_row(ui, "density", tr("Row height"), tip, &[tr("Compact"), tr("Normal"), tr("Comfortable")], at)) {
                 self.settings.density = i as u8;
                 ch = true;
             }
@@ -1320,6 +1324,43 @@ impl App {
             self.save_settings();
         }
         self.sort_card(ui);
+    }
+
+    /// How large files are drawn in the view chosen above it: smaller, back to as it comes, larger.
+    fn zoom_row(&mut self, ui: &mut Ui) -> bool {
+        let fixed = policy::is_fixed(self.settings.zoom_key());
+        let now = (self.settings.zoom() * 100.0).round() as u16;
+        let mut steps = None;
+        row(ui, 0.0, tr("Zoom"), None, tr("How large files are drawn. Each view has its own. Over the files, Ctrl with the mouse wheel does the same."), |ui| {
+            let resp = ui
+                .add_enabled_ui(!fixed, |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    // from right to left, as every row's controls are laid out
+                    if icon_button(ui, I_ADD, tr("Larger"), !fixed && now < ZOOM.1).clicked() {
+                        steps = Some(1);
+                    }
+                    let (r, resp) = ui.allocate_exact_size(vec2(58.0, 30.0), Sense::click());
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !fixed, format!("{now} %")));
+                    if resp.hovered() || resp.has_focus() {
+                        ui.painter().rect_filled(r, CornerRadius::same(5), HOVER());
+                    }
+                    ui.painter().text(r.center(), Align2::CENTER_CENTER, format!("{now} %"), FontId::proportional(13.5), TEXT());
+                    if resp.clicked() {
+                        steps = Some(0);
+                    }
+                    let resp = resp.on_hover_text(tr("Back to 100 %"));
+                    if icon_button(ui, I_MINUS, tr("Smaller"), !fixed && now > ZOOM.0).clicked() {
+                        steps = Some(-1);
+                    }
+                    resp
+                })
+                .inner;
+            if fixed {
+                managed_note(ui);
+            }
+            resp
+        });
+        steps.is_some_and(|s| self.settings.zoom_by(s))
     }
 
     // ------------------------------------------------------------------ search

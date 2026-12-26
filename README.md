@@ -92,7 +92,7 @@ English, German and Italian, following the language Windows is shown in, or chos
 
 ### 🗂️ Everyday file management
 - Tabs that open This PC, Home or a folder of your choice, with back, forward and up, an editable address bar, and tabs you can drag into a window of their own
-- List and large icon views, with resizable columns
+- List and large icon views, with resizable columns, and Ctrl with the mouse wheel to make just the files larger or smaller
 - A Sort menu with name, dates, type, extension and size, and **Folders first** as its own switch. Each folder keeps the sort you choose for it, and Downloads opens newest first
 - A filter panel for kind, extension, date, size and name, per tab, showing how much of the folder it leaves on screen
 - Folder sizes counted in the background

@@ -116,6 +116,8 @@
       <string id="AccentColor">Colore principale</string>
       <string id="AccentWindows">Colore principale di Windows</string>
       <string id="RowHeight">Altezza righe</string>
+      <string id="ZoomDetails">Zoom della visualizzazione Dettagli</string>
+      <string id="ZoomLargeIcons">Zoom delle icone grandi</string>
       <string id="Compact">Compatta</string>
       <string id="Normal">Normale</string>
       <string id="Comfortable">Ampia</string>
@@ -215,6 +217,8 @@
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>
       <presentation id="RowHeight"><dropdownList refId="RowHeight" noSort="true" /></presentation>
+      <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Percentuale, da 60 a 300</decimalTextBox></presentation>
+      <presentation id="ZoomLargeIcons"><decimalTextBox refId="ZoomLargeIcons" defaultValue="100" spinStep="10">Percentuale, da 60 a 300</decimalTextBox></presentation>
       <presentation id="IconPack"><textBox refId="IconPack"><label>Pacchetto di icone</label></textBox></presentation>
       <presentation id="NewTabOpens"><textBox refId="NewTabOpens"><label>Dove si apre una nuova scheda</label></textBox></presentation>
       <presentation id="RibbonLeft"><textBox refId="RibbonLeft"><label>Barra dei comandi: lato sinistro</label></textBox></presentation>

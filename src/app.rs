@@ -707,6 +707,9 @@ pub struct Settings {
     start_new_window: bool,
     /// on network shares, leave a note while copying or moving, so other people's Daleris shows it
     share_marks: bool,
+    /// how large the list and the large icons are drawn, in percent
+    zoom_details: u16,
+    zoom_icons: u16,
     /// the sort a folder gets until someone chooses one for it
     sort_key: SortKey,
     sort_asc: bool,
@@ -836,6 +839,14 @@ const RIBBON_ITEMS: [(&str, &str, &str); 16] = [
 const RIBBON_LEFT: [&str; 11] = ["new", "sep1", "cut", "copy", "paste", "rename", "delete", "sep2", "sort", "filter", "view"];
 const RIBBON_RIGHT: [&str; 5] = ["more", "terminal", "hidden", "panes", "preview"];
 
+/// The smallest and the largest the files can be drawn, in percent.
+const ZOOM: (u16, u16) = (60, 300);
+
+/// A zoom from its text, within what there is; as it comes when it isn't a number.
+fn zoom_from(v: &str) -> u16 {
+    v.trim().parse::<u32>().map_or(100, |z| z.clamp(ZOOM.0.into(), ZOOM.1.into()) as u16)
+}
+
 /// Test hook: DALERIS_TEST_SETTINGS=1 makes a screenshot run read and write the settings file like a
 /// normal run (point APPDATA at a scratch folder first).
 /// A number from a test hook's environment variable.
@@ -932,6 +943,8 @@ impl Settings {
             open_new_drives: true,
             start_new_window: true,
             share_marks: false,
+            zoom_details: 100,
+            zoom_icons: 100,
             sort_key: SortKey::Name,
             sort_asc: true,
             dirs_first: true,
@@ -1151,7 +1164,29 @@ impl Settings {
     }
 
     fn row_h(&self) -> f32 {
-        [24.0, 28.0, 34.0][self.density().min(2) as usize]
+        ([24.0, 28.0, 34.0][self.density().min(2) as usize] * self.zoom()).round()
+    }
+
+    /// How large the files are drawn in the view in use: 1 is as they come.
+    fn zoom(&self) -> f32 {
+        f32::from(if self.view == View::Icons { self.zoom_icons } else { self.zoom_details }) / 100.0
+    }
+
+    /// The settings file key of the zoom of the view in use.
+    fn zoom_key(&self) -> &'static str {
+        if self.view == View::Icons { "zoom_icons" } else { "zoom_details" }
+    }
+
+    /// Zooms the view in use by `steps` of ten percent, or back to as it comes with none. Whether anything changed.
+    fn zoom_by(&mut self, steps: i32) -> bool {
+        if policy::is_fixed(self.zoom_key()) {
+            return false;
+        }
+        let z = if self.view == View::Icons { &mut self.zoom_icons } else { &mut self.zoom_details };
+        let before = *z;
+        // onto whole steps, also from what a settings file or a policy says
+        *z = if steps == 0 { 100 } else { ((i32::from(*z) + steps * 10) / 10 * 10).clamp(i32::from(ZOOM.0), i32::from(ZOOM.1)) as u16 };
+        *z != before
     }
 
     fn palette(&self) -> Palette {
@@ -1254,6 +1289,8 @@ impl Settings {
             "badges" => self.badges = if policy::BADGES.contains(&v) { v.to_string() } else { policy::BADGES[0].into() },
             "app_icon" => self.app_icon = if LOGOS.iter().any(|(l, _)| *l == v) { v.to_string() } else { LOGOS[0].0.into() },
             "iconpack" => self.icon_pack = if v == "system" && prefers_bundled_icons() { "flat".to_string() } else { v.to_string() },
+            "zoom_details" => self.zoom_details = zoom_from(v),
+            "zoom_icons" => self.zoom_icons = zoom_from(v),
             "density" => self.density = v.parse().unwrap_or(1),
             "title_custom" => self.title_custom = on,
             "title_logo" => self.title_logo = on,
@@ -1312,6 +1349,8 @@ impl Settings {
             ("icon_gaps", self.icon_gaps.clone()),
             ("app_icon", self.app_icon.clone()),
             ("density", self.density.to_string()),
+            ("zoom_details", self.zoom_details.to_string()),
+            ("zoom_icons", self.zoom_icons.to_string()),
             ("title_custom", b(self.title_custom)),
             ("title_logo", b(self.title_logo)),
             ("title_name2", b(self.title_name)),
@@ -1758,6 +1797,8 @@ pub struct App {
     /// what's being dragged in the editors in Settings
     arrange: arrange::Dragging,
     settings_page: settings_page::Page,
+    /// how far Ctrl and the wheel have come towards the next zoom step
+    zoom_way: f32,
     /// every setting there is, while the search box looks for one
     settings_index: Vec<settings_page::Hit>,
     /// sidebar section being renamed inline: (section id, text)
@@ -1990,6 +2031,7 @@ impl App {
             customizer: menu::Customizer::default(),
             arrange: Default::default(),
             settings_page: settings_page::Page::General,
+            zoom_way: 0.0,
             settings_index: Vec::new(),
             renaming_section: None,
             skip_new: Default::default(),
@@ -3415,6 +3457,8 @@ impl App {
 
     fn draw_thumb(&mut self, ui: &Ui, rect: Rect, path: &Path, row_ext: &str, is_dir: bool, attrs: u32, mtime: u64) {
         let px = (rect.width().max(rect.height()) * ui.ctx().pixels_per_point()).round().clamp(32.0, 512.0) as i32;
+        // zoomed, only in a few sizes, so not every step makes every picture again
+        let px = if self.settings.zoom() == 1.0 { px } else { [64, 96, 128, 192, 256, 384].into_iter().find(|s| *s >= px).unwrap_or(512) };
         let online_only = attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) != 0;
         let kind = kind_of(row_ext, is_dir);
         // the system knows nothing of what's in an archive, only of a kind of file
@@ -3506,7 +3550,7 @@ fn truncated(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> A
 }
 
 /// Name with matched search terms highlighted.
-fn highlighted(ui: &Ui, text: &str, terms: &[String], width: f32) -> Arc<egui::Galley> {
+fn highlighted(ui: &Ui, text: &str, terms: &[String], width: f32, size: f32) -> Arc<egui::Galley> {
     let lower = text.to_lowercase();
     let mut marks = vec![false; text.len()];
     if lower.len() == text.len() {
@@ -3519,8 +3563,8 @@ fn highlighted(ui: &Ui, text: &str, terms: &[String], width: f32) -> Arc<egui::G
             }
         }
     }
-    let normal = egui::TextFormat { font_id: FontId::proportional(13.5), color: TEXT(), ..Default::default() };
-    let hi = egui::TextFormat { font_id: FontId::proportional(13.5), color: if pal().dark { Color32::from_rgb(0xff, 0xd3, 0x6b) } else { Color32::from_rgb(0xb3, 0x6b, 0x00) }, ..Default::default() };
+    let normal = egui::TextFormat { font_id: FontId::proportional(size), color: TEXT(), ..Default::default() };
+    let hi = egui::TextFormat { font_id: FontId::proportional(size), color: if pal().dark { Color32::from_rgb(0xff, 0xd3, 0x6b) } else { Color32::from_rgb(0xb3, 0x6b, 0x00) }, ..Default::default() };
     let mut job = egui::text::LayoutJob::default();
     let mut start = 0;
     let mut cur = marks.first().copied().unwrap_or(false);
@@ -3777,7 +3821,7 @@ impl eframe::App for App {
         }
     }
 
-    /// Test hook for screenshot runs: DALERIS_TEST_CLICK="right:x,y;move:x,y;click:x,y;double:x,y;wheel:x,y;back:x,y;forward:x,y" (logical
+    /// Test hook for screenshot runs: DALERIS_TEST_CLICK="right:x,y;move:x,y;click:x,y;double:x,y;wheel:x,y;zoom:x,y,1;back:x,y;forward:x,y" (logical
     /// points). Each step is sent through egui 20 frames after the previous one (first at frame 60), so a
     /// screenshot shows what real clicks do.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -3864,6 +3908,10 @@ impl eframe::App for App {
                 raw.events.push(egui::Event::Key { key: Key::Comma, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND });
             } else if f == at && kind == "wheel" {
                 raw.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -10_000_000.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() });
+            } else if f == at && kind == "zoom" {
+                // "zoom:x,y,notches": Ctrl with the wheel
+                let delta = vec2(0.0, nums.get(2).copied().unwrap_or(1.0));
+                raw.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::COMMAND });
             } else if f == at && kind != "move" {
                 let (button, times) = match kind {
                     "right" => (egui::PointerButton::Secondary, 1),

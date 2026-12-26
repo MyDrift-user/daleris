@@ -27,7 +27,7 @@ pub const GAPS: &[&str] = &["off", "flat", "sheets", "phosphor"];
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 78] = [
+const VALUES: [(&str, &str, Kind); 80] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -53,6 +53,8 @@ const VALUES: [(&str, &str, Kind); 78] = [
     ("TopicBadges", "badges", Kind::OneOf(BADGES)),
     ("AppIcon", "app_icon", Kind::OneOf(&["tempo", "tabs"])),
     ("RowHeight", "density", Kind::Max(2)),
+    ("ZoomDetails", "zoom_details", Kind::Max(300)),
+    ("ZoomLargeIcons", "zoom_icons", Kind::Max(300)),
     ("CustomTitleBar", "title_custom", Kind::Bool),
     ("TitleBarLogo", "title_logo", Kind::Bool),
     ("TitleBarName", "title_name2", Kind::Bool),

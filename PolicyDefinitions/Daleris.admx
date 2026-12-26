@@ -372,6 +372,16 @@
         <item displayName="$(string.Comfortable)"><value><decimal value="2" /></value></item>
       </enum></elements>
     </policy>
+    <policy name="Fixed_ZoomDetails" class="Both" displayName="$(string.ZoomDetails)" explainText="$(string.ExplainFixed)" presentation="$(presentation.ZoomDetails)" key="Software\Policies\Daleris">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><decimal id="ZoomDetails" valueName="ZoomDetails" minValue="60" maxValue="300" /></elements>
+    </policy>
+    <policy name="Fixed_ZoomLargeIcons" class="Both" displayName="$(string.ZoomLargeIcons)" explainText="$(string.ExplainFixed)" presentation="$(presentation.ZoomLargeIcons)" key="Software\Policies\Daleris">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><decimal id="ZoomLargeIcons" valueName="ZoomLargeIcons" minValue="60" maxValue="300" /></elements>
+    </policy>
     <policy name="Fixed_IconPack" class="Both" displayName="$(string.IconPack)" explainText="$(string.IconPackExplain_ExplainFixed)" presentation="$(presentation.IconPack)" key="Software\Policies\Daleris">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -887,6 +897,16 @@
         <item displayName="$(string.Normal)"><value><decimal value="1" /></value></item>
         <item displayName="$(string.Comfortable)"><value><decimal value="2" /></value></item>
       </enum></elements>
+    </policy>
+    <policy name="Rec_ZoomDetails" class="Both" displayName="$(string.ZoomDetails)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.ZoomDetails)" key="Software\Policies\Daleris\Recommended">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><decimal id="ZoomDetails" valueName="ZoomDetails" minValue="60" maxValue="300" /></elements>
+    </policy>
+    <policy name="Rec_ZoomLargeIcons" class="Both" displayName="$(string.ZoomLargeIcons)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.ZoomLargeIcons)" key="Software\Policies\Daleris\Recommended">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><decimal id="ZoomLargeIcons" valueName="ZoomLargeIcons" minValue="60" maxValue="300" /></elements>
     </policy>
     <policy name="Rec_IconPack" class="Both" displayName="$(string.IconPack)" explainText="$(string.IconPackExplain_ExplainRecommended)" presentation="$(presentation.IconPack)" key="Software\Policies\Daleris\Recommended">
       <parentCategory ref="Recommended" />
