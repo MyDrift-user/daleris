@@ -35,6 +35,8 @@ const LEAST: u64 = 1 << 20;
 const SAVED: Duration = Duration::from_secs(3);
 /// How often a connection that breaks off is tried again without a byte in between.
 const TRIES: u32 = 6;
+/// The same for a server that says it's busy or was asked too often: it only wants some time.
+const PATIENT: u32 = 14;
 
 // ---------------------------------------------------------------- the process
 
@@ -223,6 +225,8 @@ enum Fault {
     Stopped,
     /// worth another try
     Again(String),
+    /// the server has too much to do, or was asked too often; with the seconds it wants left alone
+    Busy(String, u64),
     Never(String),
     /// it's another file now, or the server can't go on in the middle
     Afresh,
@@ -248,6 +252,8 @@ struct Head {
     /// where it led to
     url: String,
     page: bool,
+    /// seconds to leave it alone
+    wait: u64,
 }
 
 /// A piece: the next byte to fetch, and the one after its last.
@@ -319,12 +325,17 @@ fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<L
                 Err(Fault::Stopped) => return Err(End::Stopped),
                 Err(Fault::Never(m)) => return Err(End::Failed(m)),
                 Err(Fault::Afresh) => return Err(End::Afresh),
-                Err(Fault::Again(m)) => {
+                Err(f @ (Fault::Again(_) | Fault::Busy(..))) => {
                     n += 1;
-                    if n >= TRIES {
+                    let (m, tries, wait) = match f {
+                        Fault::Busy(m, wait) => (m, PATIENT, wait),
+                        Fault::Again(m) => (m, TRIES, 0),
+                        _ => unreachable!(),
+                    };
+                    if n >= tries {
                         return Err(End::Failed(m));
                     }
-                    rest_a_while(n, hold)?;
+                    rest_a_while(pause(n).max(Duration::from_secs(wait)), hold)?;
                 }
             }
         };
@@ -376,7 +387,7 @@ fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<L
             let i = match next {
                 Some(i) => i,
                 None if now.resumes => {
-                    let Some(p) = halve(&pieces) else { break };
+                    let Some(p) = halve(&pieces, now.speed) else { break };
                     pieces.push(p);
                     busy.push(false);
                     fails.push((0, Instant::now()));
@@ -406,18 +417,29 @@ fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<L
                     Ok(()) | Err(Fault::Stopped) => {}
                     Err(_) if hold.stop.load(Relaxed) => {}
                     // without pieces there's no going on in the middle
-                    Err(Fault::Again(m)) if !now.resumes => {
+                    Err(Fault::Again(m) | Fault::Busy(m, _)) if !now.resumes => {
                         fails[i].0 += 1;
                         if fails[i].0 >= 2 {
                             return Err(End::Failed(m));
                         }
-                        rest_a_while(2, hold)?;
+                        rest_a_while(pause(2), hold)?;
                         return Err(End::Afresh);
                     }
                     Err(Fault::Again(m) | Fault::Never(m)) if active > 0 => {
                         log::info!("a download goes on with {active} connections: {m}");
                         most = most.min(active);
                         fails[i].1 = Instant::now() + Duration::from_secs(2);
+                    }
+                    // it goes on with those it has, or with one once the server had its rest
+                    Err(Fault::Busy(m, wait)) => {
+                        log::info!("a download goes on with {active} connections: {m}");
+                        most = most.min(active.max(1));
+                        fails[i].0 = if a > from || active > 0 { 1 } else { fails[i].0 + 1 };
+                        if fails[i].0 >= PATIENT {
+                            save(now, &pieces, at);
+                            return Err(End::Failed(m));
+                        }
+                        fails[i].1 = Instant::now() + pause(fails[i].0).max(Duration::from_secs(wait));
                     }
                     Err(Fault::Again(m)) => {
                         fails[i].0 = if a > from { 1 } else { fails[i].0 + 1 };
@@ -482,11 +504,12 @@ fn save(now: &mut Now, pieces: &[Piece], at: &Path) {
 }
 
 /// Takes half of what's left of the largest piece for a piece of its own.
-fn halve(pieces: &[Piece]) -> Option<Piece> {
+/// Not of one that's through in a few seconds anyway: some servers count how often they're asked.
+fn halve(pieces: &[Piece], speed: u64) -> Option<Piece> {
     let p = pieces.iter().max_by_key(|p| { let (a, b) = peek(p); b.saturating_sub(a) })?;
     let mut p = p.lock().unwrap_or_else(PoisonError::into_inner);
     let (a, b) = *p;
-    if b.saturating_sub(a) < 2 * LEAST {
+    if b.saturating_sub(a) < (2 * LEAST).max(speed.saturating_mul(3)) {
         return None;
     }
     let mid = a + (b - a) / 2;
@@ -498,8 +521,8 @@ fn pause(n: u32) -> Duration {
     if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(1 << n.min(5)) }
 }
 
-fn rest_a_while(n: u32, hold: &Hold) -> Result<(), End> {
-    let until = Instant::now() + pause(n);
+fn rest_a_while(d: Duration, hold: &Hold) -> Result<(), End> {
+    let until = Instant::now() + d;
     while Instant::now() < until {
         if hold.stop.load(Relaxed) {
             return Err(End::Stopped);
@@ -616,7 +639,8 @@ fn connect(w: &Want, piece: Option<(u64, Option<u64>)>, hold: &Hold) -> Result<(
         416 => Fault::Afresh,
         401 | 403 | 407 => Fault::Never(trf!("The site refused it ({status}). It may want a login first", status = head.status)),
         404 | 410 => Fault::Never(trf!("The file isn't there any more ({status})", status = head.status)),
-        s @ (408 | 425 | 429 | 500..=599) => Fault::Again(trf!("The server can't send it now ({status})", status = s)),
+        s @ (429 | 503) => Fault::Busy(trf!("The server can't send it now ({status})", status = s), head.wait.min(300)),
+        s @ (408 | 425 | 500..=599) => Fault::Again(trf!("The server can't send it now ({status})", status = s)),
         s => Fault::Never(trf!("The server didn't send it ({status})", status = s)),
     };
     kill(&kid);
@@ -676,6 +700,7 @@ fn read_head(body: &mut impl BufRead) -> Option<Head> {
                 "content-disposition" => h.name = name_said(v),
                 "content-type" => h.page = v.to_ascii_lowercase().starts_with("text/html"),
                 "location" => moved = v.into(),
+                "retry-after" => h.wait = v.parse().unwrap_or(0),
                 _ => {}
             }
         }
@@ -959,6 +984,8 @@ mod tests {
         extra: &'static str,
         /// another file from the second question on
         changes: bool,
+        /// the questions, counted from one, it says 429 to
+        busy: std::ops::Range<usize>,
     }
 
     struct Server {
@@ -1001,6 +1028,9 @@ mod tests {
         }
         if site.login && !q.contains("Cookie: who=\"me\"; b=c\r\n") {
             return write!(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\n\r\nno");
+        }
+        if site.busy.contains(&count) {
+            return write!(c, "HTTP/1.1 429 Too Many\r\nContent-Length: 0\r\n\r\n");
         }
         if site.most.is_some_and(|m| here > m) {
             return write!(c, "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n");
@@ -1098,6 +1128,14 @@ mod tests {
         let data = bytes(12 << 20);
         let s = serve_it(data.clone(), Site { most: Some(2), slow: Some(8 << 20), ..Default::default() });
         new("fewer", &s.url).all_there(&data, "a file.bin");
+    }
+
+    #[test]
+    fn a_busy_server_gets_the_time_it_wants() {
+        let data = bytes(6 << 20);
+        // breaks off, and then says for a while that it was asked too often
+        let s = serve_it(data.clone(), Site { breaks: Some(3 << 20), busy: 2..12, ..Default::default() });
+        new("busy", &s.url).all_there(&data, "a file.bin");
     }
 
     #[test]
