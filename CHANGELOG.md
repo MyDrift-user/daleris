@@ -56,6 +56,7 @@ What changed for people using Daleris, compared with the version before. A relea
 - A name that's taken or a file that can't be copied no longer holds up the rest. Taken names are asked about while the others go on, with "Only if newer" as a new answer, and everything that failed is asked about once, at the end, with the program that has the file open
 - Moving something that can't be deleted where it is, because it's open or needs other rights, says so before anything is copied
 - The time left counts files as well as bytes, so it's right for many small files too
+- Windows: the window for file transfers always goes when they're done. An empty one could stay behind
 - The PC doesn't go to sleep while files are on their way
 - The window no longer stands still for seconds while the disk is busy: settings are saved in the background
 - Search reads hard disks one folder at a time, as it was meant to. It took every disk for an SSD

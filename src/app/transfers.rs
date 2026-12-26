@@ -592,6 +592,9 @@ fn window() -> eframe::Result<()> {
             Ok(Box::new(Window { height: 0.0, grown: 0, title: String::new() }))
         }),
     );
+    // its own end is a message to this thread, which nobody may be reading any more
+    #[cfg(windows)]
+    shell::see_off(work(|w| w.hwnd));
     work(|w| {
         (w.ctx, w.hwnd, w.show) = (None, 0, false);
     });
@@ -623,6 +626,11 @@ impl eframe::App for Window {
         if ctx.input(|i| i.viewport().close_requested()) {
             self.closing(&ctx, &cards);
         } else if cards.is_empty() {
+            // off the screen at once: it takes a moment to go, with nothing in it
+            #[cfg(windows)]
+            if !work(|w| std::mem::replace(&mut w.unseen, true)) {
+                crate::ready::cloak(work(|w| w.hwnd), true);
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         #[cfg(windows)]
