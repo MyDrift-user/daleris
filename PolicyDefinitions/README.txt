@@ -50,7 +50,7 @@ VALUES
   ShareTransferNotes        DWORD     1 on, 0 off: while copying, moving or deleting on a network share, or with files open
                                       there, Daleris leaves a small hidden note in the folder (.daleris-transit-*), with the
                                       person's name and Windows account picture, so Daleris on other PCs shows it, and removes it
-                                      when done
+                                      when done. Off by default
   DefaultSort               SZ        name, modified, created, type, extension or size: how a folder is sorted until someone chooses
   DefaultSortAscending      DWORD     1 from A, the oldest or the smallest, 0 the other way round
   FoldersFirst              DWORD     1 keeps folders above files by default, 0 mixes them in
@@ -97,7 +97,7 @@ VALUES
                                       decides. On by default on Windows
   SearchHideRegex           DWORD     1 on, 0 off: the search box has no .* switch. SearchRegex, or else the person's
                                       own choice in Settings, still decides whether searches are regular expressions.
-                                      On by default on Windows
+                                      On by default
   SearchHideHelp            DWORD     1 on, 0 off: the search box has no ? button, with the search syntax, Search all
                                       drives and Rescan the index. On by default on Windows
   SearchSkipAppData         DWORD     1: search never finds folders named AppData
