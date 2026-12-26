@@ -690,7 +690,7 @@ impl App {
             ui.add_space(4.0);
             let how = tr(
                 "Add your own pack: make a folder in the icon packs folder and put PNG files in it named folder.png, file.png, drive.png, \
-                 desktop.png, documents.png, downloads.png…, or by file type (pdf.png, jpg.png) or kind (image.png, video.png, audio.png, code.png, archive.png). \
+                 thispc.png, desktop.png, documents.png, downloads.png…, or by file type (pdf.png, jpg.png) or kind (image.png, video.png, audio.png, code.png, archive.png). \
                  Anything missing falls back to the standard icon.",
             );
             let (mut open, mut reload) = (false, false);
@@ -836,16 +836,7 @@ impl App {
                     let act = list_row(ui, item.visible, &label, item.pinned.then(|| (I_CLOSE, tr("Unpin"))), (ii > 0).then(|| tr("Move up")), (ii + 1 < m).then(|| tr("Move down")), |_| {}, |ui| {
                         ui.add_space(SUB);
                         let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-                        match (&item.loc, item.glyph) {
-                            (_, Some(g)) => {
-                                ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(g), icon_font(14.0), ACCENT());
-                            }
-                            (Some(Loc::Dir(p)), None) => {
-                                let p = p.clone();
-                                self.draw_icon(ui, r, &p, "", true, fsx::A_READONLY);
-                            }
-                            _ => {}
-                        }
+                        self.side_icon(ui, r, item);
                         // a pinned folder's name can be long: it's cut short before "pinned"
                         let pinned = item.pinned.then(|| egui::RichText::new(tr("pinned")).small().color(FAINT()));
                         let keep = if item.pinned { button_w(ui, tr("pinned"), FontId::proportional(11.0)) + 8.0 } else { 0.0 };

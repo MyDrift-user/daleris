@@ -3200,17 +3200,25 @@ impl App {
     /// An icon of the built-in pack. Pictures are drawn once per size and kept, so they stay sharp and cheap.
     fn draw_builtin(&mut self, ui: &Ui, rect: Rect, target: &IconFor) {
         let art = if self.settings.pack() == "phosphor" { phosphor_icons::resolve(target) } else { file_icons::resolve(target) };
-        let Art::Picture { id, label } = &art else {
+        let Art::Picture { id, label, badge } = &art else {
             file_icons::paint_font_art(ui.painter(), rect, &art, target.dim);
             return;
         };
         // at exactly the size it's shown, so it's never resampled
         let side = (rect.height() * ui.ctx().pixels_per_point()).round().clamp(8.0, 256.0) as u32;
         let pack = if self.settings.pack() == file_icons::SHEETS_PACK { file_icons::SHEETS_PACK } else { "objects" };
-        let key = format!("own:{pack}:{id}:{side}");
+        // in a list there's no room for both the badge and the letters code files are told apart by
+        let badge = badge.filter(|_| side > file_icons::SMALL || !id.starts_with("code-"));
+        let key = format!("own:{pack}:{id}{}:{side}", badge.unwrap_or(""));
         if !self.icons.contains_key(&key) {
             let slot = match file_icons::picture(pack, id, side).and_then(|svg| file_icons::render_svg(svg, side)) {
-                Some(img) => Slot::Ready(self.ctx.load_texture(&key, img, egui::TextureOptions::LINEAR)),
+                Some(mut img) => Slot::Ready({
+                    let corner = (side as f32 * if side <= file_icons::SMALL { 0.56 } else { 0.46 }).round() as u32;
+                    if let Some(b) = badge.and_then(|b| file_icons::picture(pack, b, corner)).and_then(|svg| file_icons::render_svg(svg, corner)) {
+                        file_icons::add_badge(&mut img, &b);
+                    }
+                    self.ctx.load_texture(&key, img, egui::TextureOptions::LINEAR)
+                }),
                 None => {
                     log::warn!("couldn't draw the icon {id}");
                     Slot::Failed
@@ -3224,6 +3232,8 @@ impl App {
             let at = if side < 256 { self.on_pixels(ui, rect, &key) } else { rect };
             ui.painter().image(tex.id(), at, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
             if let Some(label) = label {
+                // above the badge
+                let rect = if badge.is_some() { rect.translate(vec2(0.0, -0.18 * rect.height())) } else { rect };
                 file_icons::paint_label(ui.painter(), rect, label, Color32::from_rgb(0x5f, 0x6d, 0x82), target.dim);
             }
         } else {
@@ -3243,21 +3253,26 @@ impl App {
         }
     }
 
-    /// Windows's own This PC icon, when Windows icons are in use and it's loaded; false otherwise, for the caller to draw
-    /// its own.
-    fn draw_this_pc(&mut self, ui: &Ui, rect: Rect) -> bool {
+    /// This PC, which has no path: Windows's own icon when Windows icons are in use, or the chosen pack's.
+    fn draw_this_pc(&mut self, ui: &Ui, rect: Rect) {
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         #[cfg(windows)]
         if self.settings.pack() == "system" && !prefers_bundled_icons() {
             let px = icon_px(ui, rect);
             let key = format!("kf:This PC|{px}"); // i18n-ignore: icon cache key
             let id = windows::Win32::UI::Shell::FOLDERID_ComputerFolder;
             if let Some(tex) = self.tex(&key, || ImgReq::KnownFolder { key: key.clone(), id, px }) {
-                ui.painter().image(tex, self.on_pixels(ui, rect, &key), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                return true;
+                ui.painter().image(tex, self.on_pixels(ui, rect, &key), uv, Color32::WHITE);
+                return;
             }
         }
-        let _ = (ui, rect);
-        false
+        let pack = self.settings.pack().to_string();
+        if let Some(tex) = self.pack_tex(&pack, "thispc") {
+            ui.painter().image(tex, rect, uv, Color32::WHITE);
+            return;
+        }
+        let place = Some("This PC"); // i18n-ignore: place name compared as a key
+        self.draw_builtin(ui, rect, &IconFor { kind: Kind::Folder, ext: "", name: "", place, drive: None, is_root: false, is_system: false, cloud: None, dim: false, named_folders: false });
     }
 
     fn draw_icon(&mut self, ui: &Ui, rect: Rect, path: &Path, ext: &str, is_dir: bool, attrs: u32) {
@@ -3295,6 +3310,7 @@ impl App {
                 } else {
                     if !ext.is_empty() {
                         names.push(ext.to_string());
+                        names.extend(file_icons::stand_in(ext).map(String::from));
                     }
                     names.push(format!("{kind:?}").to_lowercase());
                     names.push("file".into());

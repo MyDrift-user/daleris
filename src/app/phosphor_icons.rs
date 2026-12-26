@@ -6,7 +6,7 @@ use egui_phosphor::fill as g;
 use crate::fsx::DriveKind;
 use crate::util::Kind;
 
-use super::file_icons::{Art, IconFor};
+use super::file_icons::{by_word, stand_in, Art, IconFor};
 
 const BLUE: Color32 = Color32::from_rgb(0x4a, 0x90, 0xe2);
 const RED: Color32 = Color32::from_rgb(0xe0, 0x56, 0x4f);
@@ -40,6 +40,7 @@ fn by_place(place: &str) -> Option<Icon> {
         "Pictures" => (g::IMAGE, LIME), // i18n-ignore: place name compared as a key
         "Music" => (g::MUSIC_NOTES, ORANGE), // i18n-ignore: place name compared as a key
         "Videos" => (g::FILM_STRIP, PURPLE), // i18n-ignore: place name compared as a key
+        "This PC" => (g::DESKTOP_TOWER, BLUE), // i18n-ignore: place name compared as a key
         _ => return None,
     })
 }
@@ -57,8 +58,8 @@ fn by_cloud(provider: &str) -> Icon {
     }
 }
 
-fn by_folder_name(name: &str) -> Icon {
-    match name {
+fn by_folder_name(name: &str) -> Option<Icon> {
+    Some(match name {
         ".git" => (g::GIT_BRANCH, ORANGE),
         ".github" => (g::GITHUB_LOGO, GRAY),
         ".gitlab" => (g::GITLAB_LOGO, ORANGE),
@@ -71,8 +72,8 @@ fn by_folder_name(name: &str) -> Icon {
         "assets" | "images" | "img" | "icons" | "media" | "public" | "static" => (g::FOLDER, PURPLE),
         "config" | "configs" | "settings" | ".config" | ".vscode" | ".idea" => (g::FOLDER, GRAY),
         "backup" | "backups" | "archive" | "archives" => (g::FOLDER, GOLD),
-        _ => (g::FOLDER, AMBER),
-    }
+        _ => return None,
+    })
 }
 
 /// Files recognised by their whole name, before their extension counts.
@@ -168,11 +169,15 @@ fn by_extension(ext: &str) -> Option<Icon> {
         "apk" | "aab" | "xapk" => (g::ANDROID_LOGO, LIME),
         "dmg" | "pkg" | "app" | "ipa" => (g::APPLE_LOGO, GRAY),
         "deb" | "rpm" | "appimage" | "snap" | "flatpak" | "flatpakref" => (g::LINUX_LOGO, GOLD),
-        "jar" | "war" | "ear" | "crate" | "whl" | "gem" | "nupkg" | "vsix" | "xpi" | "crx" => (g::PACKAGE, GOLD),
+        "jar" | "war" | "ear" | "crate" | "whl" | "gem" | "nupkg" | "vsix" | "xpi" | "crx" | "pack" | "mrpack" => (g::PACKAGE, GOLD),
+        "textpack" | "textbundle" => (g::PACKAGE, BLUE),
         "dll" | "so" | "dylib" | "sys" | "lib" | "a" | "o" | "ocx" | "drv" | "ko" => (g::CIRCUITRY, GRAY),
         "wasm" | "bin" | "dat" | "hex" | "elf" | "pyc" | "class" => (g::BINARY, GRAY),
         "torrent" => (g::FILE_ARROW_DOWN, TEAL),
         "crdownload" | "part" | "partial" | "download" => (g::FILE_ARROW_DOWN, GRAY),
+        "csproj" | "sln" | "slnx" | "vbproj" | "fsproj" | "vcxproj" | "xcodeproj" | "code-workspace" | "sublime-workspace" => (g::TREE_STRUCTURE, PURPLE),
+        "template" | "tmpl" | "tpl" => (g::LAYOUT, TEAL),
+        "theme" | "themepack" | "deskthemepack" => (g::PAINT_BRUSH, PINK),
         // keys and certificates
         "key" | "pem" | "pub" | "ppk" | "kdbx" => (g::KEY, GOLD),
         "crt" | "cer" | "der" | "p12" | "pfx" | "csr" => (g::CERTIFICATE, GOLD),
@@ -192,6 +197,11 @@ fn by_extension(ext: &str) -> Option<Icon> {
     })
 }
 
+#[cfg(test)]
+pub(super) fn knows(ext: &str) -> bool {
+    by_extension(ext).is_some()
+}
+
 /// A colour of its own for an unknown type, the same every time.
 fn colour_of(ext: &str) -> Color32 {
     const PALETTE: [Color32; 8] = [BLUE, RED, LIME, ORANGE, PURPLE, TEAL, GOLD, PINK];
@@ -209,9 +219,9 @@ pub(super) fn resolve(t: &IconFor) -> Art {
     } else if let Some(provider) = t.cloud {
         Some(by_cloud(provider))
     } else if t.kind == Kind::Folder {
-        Some(by_folder_name(if t.named_folders { t.name } else { "" }))
+        Some(t.name).filter(|_| t.named_folders).and_then(|n| by_folder_name(n).or_else(|| by_word(n, by_folder_name))).or(Some((g::FOLDER, AMBER)))
     } else {
-        by_file_name(t.name).or_else(|| by_extension(t.ext))
+        by_file_name(t.name).or_else(|| by_extension(t.ext)).or_else(|| by_extension(stand_in(t.ext)?))
     };
     if let Some((glyph, color)) = known {
         return Art::Glyph(glyph, color);

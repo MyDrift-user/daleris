@@ -436,7 +436,6 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_MORE => ph::DOTS_THREE,
         I_CHEV_R => ph::CARET_RIGHT,
         I_CHEV_D => ph::CARET_DOWN,
-        I_PC => ph::DESKTOP,
         I_TERMINAL => ph::TERMINAL_WINDOW,
         I_INFO => ph::INFO,
         I_FILTER => ph::FUNNEL,
@@ -494,7 +493,6 @@ pub const I_PIN: &str = "\u{E718}";
 pub const I_MORE: &str = "\u{E712}";
 pub const I_CHEV_R: &str = "\u{E76C}";
 pub const I_CHEV_D: &str = "\u{E70D}";
-pub const I_PC: &str = "\u{E7F8}";
 pub const I_TERMINAL: &str = "\u{E756}";
 pub const I_INFO: &str = "\u{E946}";
 pub const I_FILTER: &str = "\u{E71C}";

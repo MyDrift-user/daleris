@@ -1,0 +1,51 @@
+# Topics that show as a small badge on a file whose name has one of their words in it, such as log-2026-10-12.txt or
+# Stromrechnung.pdf. Each is a folder in folders.txt, which has its words, its colour and its picture. The second column
+# is the icons that say the same already and get no badge.
+logs | log
+temp | temporary
+templates | template
+backup | backup
+archive | zip 7z rar tar gz bz xz zst lz cab
+database | database access sql
+finance |
+invoices |
+contracts |
+legal | certificate
+insurance |
+health |
+travel |
+car |
+home-things |
+realestate |
+family |
+private | key passwords encrypted
+recipes |
+shopping |
+notes | onenote notebook
+ideas |
+presentations | powerpoint
+reports |
+screenshots |
+scans |
+recordings |
+mail | mail mailbox
+contacts | contact
+calendar | calendar
+meetings | calendar
+applications |
+school |
+exams |
+research |
+tests | test
+examples | template
+security | security
+ssh | key passwords
+certs | certificate
+bugs | issue crash
+patches | patch update
+maps | map
+gifts |
+pets |
+marketing |
+proposals |
+games | gamedata

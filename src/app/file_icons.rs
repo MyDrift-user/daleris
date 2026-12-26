@@ -30,8 +30,9 @@ pub(super) struct IconFor<'a> {
 
 /// How to draw an icon.
 pub(super) enum Art {
-    /// A picture of one of Daleris's own packs by its id, with text on it when there's room.
-    Picture { id: &'static str, label: Option<String> },
+    /// A picture of one of Daleris's own packs by its id, with text on it when there's room, and in its corner the badge
+    /// of what the file is about.
+    Picture { id: &'static str, label: Option<String>, badge: Option<&'static str> },
     /// A glyph from the Phosphor font.
     Glyph(&'static str, Color32),
     /// Phosphor's page in a colour, with the extension on it when there's room.
@@ -53,7 +54,7 @@ static SHEETS: LazyLock<Pictures> = LazyLock::new(|| read_pictures(include_str!(
 pub(super) const SHEETS_PACK: &str = "sheets";
 
 /// Up to this size in pixels, icons that have a simpler drawing use it.
-const SMALL: u32 = 24;
+pub(super) const SMALL: u32 = 24;
 
 /// The SVG of an icon for this size in pixels. Any pack but Sheets shows Objects, as it also stands in for icons of
 /// other packs that aren't there.
@@ -139,8 +140,63 @@ static FOLDERS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(||
     folders
 });
 
+/// What a file can be about: a folder's icon, to its badge and the icons that say the same without one.
+static TOPICS: LazyLock<HashMap<&'static str, (&'static str, Vec<&'static str>)>> = LazyLock::new(|| {
+    let mut topics = HashMap::new();
+    for row in rows(include_str!("../../assets/icons/topics.txt")) {
+        let [topic, same] = row[..] else { continue };
+        let (Some((folder, _)), Some((badge, _))) = (OBJECTS.get_key_value(format!("folder-{topic}").as_str()), OBJECTS.get_key_value(format!("badge-{topic}").as_str())) else { continue };
+        topics.insert(*folder, (*badge, same.split_whitespace().collect()));
+    }
+    topics
+});
+
+/// Words that say something as a whole name but too little, or something else, as a part of one.
+const VAGUE: &[&str] = &[
+    "file", "files", "datei", "dateien", "content", "contents", "data", "daten", "dati", "user", "account", "unit", "alt", "local", "system", "windows", "public", "best", "store", "app", "apps", "software",
+    "print", "prints", "sport", "sports", "reise", "context", "state", "storage", "records", "sys", "root", "lib", "bin", "var", "etc", "integration", "native", "group", "groups", "house",
+];
+
+/// What `find` knows about one of the words in a name, the last word first, as it's the one that says what the thing is:
+/// `my-app-cache` is a cache. Numbers are passed over, and a word can be the end of a longer one, as in `shopcache` or
+/// `Stromrechnung`.
+pub(super) fn by_word<T>(name: &str, find: impl Fn(&str) -> Option<T>) -> Option<T> {
+    let known = |w: &str| if VAGUE.contains(&w) { None } else { find(w) };
+    let mut words = name.split(|c: char| !c.is_alphabetic()).filter(|w| w.chars().count() >= 3).rev().peekable();
+    let last = words.peek().copied()?;
+    words.find_map(known).or_else(|| {
+        // at least three letters before it, and five of its own: "contest" is no test and "berechnung" no invoice
+        last.char_indices().skip(3).map(|(at, _)| &last[at..]).take_while(|end| end.chars().count() >= 5).find_map(known)
+    })
+}
+
+/// The badge for a file with this name, unless its icon says it already.
+fn topic_of(name: &str, icon: &str) -> Option<&'static str> {
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let (badge, same) = by_word(stem, |w| TOPICS.get(FOLDERS.get(w)?))?;
+    (!same.contains(&icon)).then_some(*badge)
+}
+
 fn by_file_name(name: &str) -> Option<&'static str> {
     TYPES.by_name.get(name).copied().or_else(|| TYPES.by_pattern.iter().find(|(pattern, _)| fits(name, pattern)).map(|(_, id)| *id))
+}
+
+/// How programs like to end the names of their own file types, and the ending whose icon says the same: a `.gamepack` is
+/// a package, a `.shopbackup` a backup.
+const TAILS: &[(&str, &str)] = &[
+    ("pack", "pack"), ("package", "pack"), ("bundle", "pack"), ("pkg", "pack"), ("addon", "vsix"), ("plugin", "vsix"), ("extension", "vsix"),
+    ("zip", "zip"), ("archive", "zip"), ("backup", "bak"), ("bak", "bak"), ("project", "csproj"), ("proj", "csproj"), ("prj", "csproj"), ("workspace", "sublime-workspace"),
+    ("db", "db"), ("database", "db"), ("sqlite", "sqlite"), ("data", "dat"), ("cache", "cache"), ("temp", "tmp"), ("tmp", "tmp"), ("save", "sav"),
+    ("config", "ini"), ("conf", "ini"), ("cfg", "ini"), ("settings", "ini"), ("prefs", "ini"), ("template", "template"), ("theme", "theme"), ("log", "log"), ("dump", "dmp"),
+    ("json", "json"), ("xml", "xml"), ("yaml", "yaml"), ("yml", "yaml"), ("toml", "toml"), ("csv", "csv"), ("sql", "sql"), ("html", "html"), ("text", "txt"), ("txt", "txt"),
+    ("script", "sh"), ("font", "ttf"), ("model", "obj"), ("audio", "mp3"), ("video", "mp4"), ("book", "epub"), ("playlist", "m3u"),
+];
+
+/// For an ending nobody knows: the ending of a kind of file it's likely to be, by how it ends. A number after it, as in
+/// `.mypack2`, doesn't count.
+pub(super) fn stand_in(ext: &str) -> Option<&'static str> {
+    let word = ext.trim_end_matches(|c: char| c.is_ascii_digit());
+    TAILS.iter().filter(|(tail, _)| word.ends_with(tail)).max_by_key(|(tail, _)| tail.len()).map(|(_, known)| *known)
 }
 
 fn by_place(place: &str) -> Option<&'static str> {
@@ -152,6 +208,7 @@ fn by_place(place: &str) -> Option<&'static str> {
         "Pictures" => "place-pictures", // i18n-ignore: place name compared as a key
         "Music" => "place-music", // i18n-ignore: place name compared as a key
         "Videos" => "place-videos", // i18n-ignore: place name compared as a key
+        "This PC" => "place-pc", // i18n-ignore: place name compared as a key
         _ => return None,
     })
 }
@@ -191,18 +248,38 @@ pub(super) fn resolve(t: &IconFor) -> Art {
     } else if let Some(provider) = t.cloud {
         by_cloud(provider)
     } else if t.kind == Kind::Folder {
-        FOLDERS.get(t.name).copied().filter(|_| t.named_folders).unwrap_or("folder")
-    } else if let Some(id) = by_file_name(t.name).or_else(|| TYPES.by_ending.get(t.ext).copied()) {
+        Some(t.name).filter(|_| t.named_folders).and_then(|n| FOLDERS.get(n).copied().or_else(|| by_word(n, |w| FOLDERS.get(w).copied()))).unwrap_or("folder")
+    } else if let Some(id) = by_file_name(t.name) {
         id
-    } else if t.ext.is_empty() {
-        "blank"
     } else {
-        return Art::Picture { id: "unknown", label: Some(t.ext.chars().take(4).collect::<String>().to_uppercase()) };
+        let known = TYPES.by_ending.get(t.ext).or_else(|| TYPES.by_ending.get(stand_in(t.ext)?)).copied();
+        let id = known.unwrap_or(if t.ext.is_empty() { "blank" } else { "unknown" });
+        let label = (id == "unknown").then(|| t.ext.chars().take(4).collect::<String>().to_uppercase());
+        return Art::Picture { id, label, badge: topic_of(t.name, id) };
     };
-    Art::Picture { id, label: None }
+    Art::Picture { id, label: None, badge: None }
 }
 
 // ---------------------------------------------------------------- drawing
+
+/// Puts a badge into the lower right corner of an icon, with a clear line around it so the two stay apart.
+pub(super) fn add_badge(icon: &mut egui::ColorImage, badge: &egui::ColorImage) {
+    let ([w, h], [bw, bh]) = (icon.size, badge.size);
+    let line = (w / 20).max(1);
+    let (left, top) = (w.saturating_sub(bw), h.saturating_sub(bh));
+    for y in top.saturating_sub(line)..h {
+        for x in left.saturating_sub(line)..w {
+            let under = &mut icon.pixels[y * w + x];
+            // how much of the badge is within the line's width of here
+            let near = (y.saturating_sub(line)..=y + line).flat_map(|v| (x.saturating_sub(line)..=x + line).map(move |u| (u, v)));
+            let near = near.filter(|&(u, v)| u >= left && v >= top && u < left + bw && v < top + bh).map(|(u, v)| badge.pixels[(v - top) * bw + u - left].a()).max().unwrap_or(0);
+            *under = under.gamma_multiply_u8(255 - near);
+            if x >= left && y >= top {
+                *under = under.blend(badge.pixels[(y - top) * bw + x - left]);
+            }
+        }
+    }
+}
 
 /// Text on an icon, once it's big enough to read.
 pub(super) fn paint_label(p: &egui::Painter, r: Rect, label: &str, color: Color32, dim: bool) {
@@ -300,6 +377,7 @@ mod tests {
             (".env.local", "key"), ("dockerfile", "docker"), ("arch.pkg.tar.zst", "linuxpackage"), ("a.zst", "zst"), ("license", "certificate"), ("cargo.lock", "lock"),
             ("agents.md", "agent"), ("claude.md", "agent-claude"), ("copilot-instructions.md", "agent-copilot"), ("vite.config.ts", "tool-vi"), ("tsconfig.build.json", "tool-ts"), ("login.test.tsx", "test"), ("index.d.ts", "typedef"), ("docker-compose.prod.yml", "docker"),
             ("security.md", "security"), ("security.ts", "code-ts"), ("history.js", "code-js"), ("robots.txt", "website"), ("desktop.ini", "systemfile"), ("ci.yml", "ci"), ("de.json", "translation"), (".env.example", "template"), ("app.sqlite-wal", "database"), ("noending", "blank"), ("a.qqqq", "unknown"),
+            ("notes.textpack", "textpack"), ("mods.mrpack", "pack"), ("a.whateverpack", "pack"), ("a.mypack2", "pack"), ("a.shopbackup", "backup"), ("a.gameproj", "projectfile"), ("a.7", "unknown"), ("a.themepack", "theme"),
         ] {
             assert_eq!(id_of(&file(name)), id, "{name}");
         }
@@ -321,13 +399,49 @@ mod tests {
     #[test]
     fn places_drives_and_clouds_have_pictures() {
         let mut ids = vec!["folder", "blank", "unknown"];
-        ids.extend(["Home", "Desktop", "Downloads", "Documents", "Pictures", "Music", "Videos"].map(|p| by_place(p).expect(p))); // i18n-ignore: place names the code compares
+        ids.extend(["Home", "Desktop", "Downloads", "Documents", "Pictures", "Music", "Videos", "This PC"].map(|p| by_place(p).expect(p))); // i18n-ignore: place names the code compares
         for kind in [DriveKind::Fixed, DriveKind::Removable, DriveKind::Network, DriveKind::Optical, DriveKind::Ram, DriveKind::Unknown] {
             ids.extend([by_drive(kind, false), by_drive(kind, true)]);
         }
         ids.extend(["OneDrive", "Dropbox", "GoogleDrive", "iCloud", "Nextcloud"].map(by_cloud)); // i18n-ignore: names of services
         for id in ids {
             assert!(picture("flat", id, 48).is_some() && picture(SHEETS_PACK, id, 16).is_some(), "{id}");
+        }
+    }
+
+    #[test]
+    fn words_in_a_name_say_what_its_about() {
+        let badge = |name: &str| match resolve(&file(name)) {
+            Art::Picture { badge, .. } => badge.unwrap_or(""),
+            _ => "",
+        };
+        for (name, topic) in [
+            ("log-2026-10-12.txt", "badge-logs"), ("server_log.csv", "badge-logs"), ("stromrechnung.pdf", "badge-invoices"), ("invoice 0042.docx", "badge-invoices"), ("db.backup.sql", "badge-backup"),
+            ("2026-10-12.log", ""), ("log-1.log", ""), ("berechnung.xlsx", ""), ("contest.txt", ""), ("reisepass.pdf", ""), ("my file.txt", ""), ("archive-2.zip", ""), ("readme.md", ""), ("log", "badge-logs"),
+        ] {
+            assert_eq!(badge(name), topic, "{name}");
+        }
+        for (name, id) in [("whatevercache", "folder-temp"), ("whatever-cache", "folder-temp"), ("my-app-logs", "folder-logs"), ("photos from milan 2025", "folder-photos"), ("projektdokumente", "folder-docs"), ("transport", "folder"), ("local stuff", "folder"), ("q3 2026", "folder")] {
+            assert_eq!(id_of(&folder(name)), id, "{name}");
+        }
+        let topics = rows(include_str!("../../assets/icons/topics.txt")).count();
+        assert_eq!(TOPICS.len(), topics, "every topic is a folder with a badge");
+        assert!(TOPICS.values().flat_map(|(_, same)| same).all(|id| OBJECTS.contains_key(id)));
+    }
+
+    #[test]
+    fn a_badge_covers_only_its_corner() {
+        let mut icon = egui::ColorImage::filled([18, 18], Color32::RED);
+        add_badge(&mut icon, &egui::ColorImage::filled([10, 10], Color32::BLUE));
+        assert_eq!((icon.pixels[0], icon.pixels[17 * 18 + 17]), (Color32::RED, Color32::BLUE));
+        assert_eq!((icon.pixels[8 * 18 + 7], icon.pixels[6 * 18 + 6]), (Color32::TRANSPARENT, Color32::RED));
+    }
+
+    #[test]
+    fn every_stand_in_is_a_type_both_packs_know() {
+        for (tail, known) in TAILS {
+            assert!(TYPES.by_ending.contains_key(known), "{tail}: {known}");
+            assert!(crate::app::phosphor_icons::knows(known), "{tail}: Phosphor has nothing for {known}");
         }
     }
 

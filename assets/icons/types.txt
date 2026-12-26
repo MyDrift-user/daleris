@@ -77,7 +77,9 @@ linuxpackage | appimage deb rpm snap flatpak flatpakref pacman run | *.pkg.tar.z
 macpackage | app dmg pkg mpkg ipa |
 androidpackage | apk aab xapk apks apkm |
 extension | vsix vsixpackage crx xpi unitypackage |
-package | nupkg snupkg whl egg gem crate jar war ear apkg aar asar phar rbz mrpack oxt | package.json cargo.toml pyproject.toml requirements.txt go.mod gemfile pom.xml composer.json manifest.webmanifest *.nuspec
+package | nupkg snupkg whl egg gem crate jar war ear apkg aar asar phar rbz oxt | package.json cargo.toml pyproject.toml requirements.txt go.mod gemfile pom.xml composer.json manifest.webmanifest *.nuspec
+pack | pack mrpack |
+textpack | textpack textbundle |
 library | dll so dylib lib a o ocx drv sys ko cpl |
 compiled | class pyc pyo wasm elf pdb |
 binary | bin dat hex |
