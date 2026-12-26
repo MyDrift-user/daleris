@@ -294,4 +294,9 @@ pub const T: &[(&str, &str)] = &[
     ("Decided by", "Bestimmt durch"),
     ("On", "Ein"),
     ("Off", "Aus"),
+    ("Zoom", "Zoom"),
+    ("Larger", "Größer"),
+    ("Smaller", "Kleiner"),
+    ("Back to 100 %", "Zurück auf 100 %"),
+    ("How large files are drawn. Each view has its own. Over the files, Ctrl with the mouse wheel does the same.", "Wie groß Dateien dargestellt werden. Jede Ansicht hat ihren eigenen Zoom. Über den Dateien bewirkt Strg mit dem Mausrad dasselbe."),
 ];

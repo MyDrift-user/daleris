@@ -116,6 +116,8 @@
       <string id="AccentColor">Accent colour</string>
       <string id="AccentWindows">Windows accent colour</string>
       <string id="RowHeight">Row height</string>
+      <string id="ZoomDetails">Zoom of the Details view</string>
+      <string id="ZoomLargeIcons">Zoom of the large icons</string>
       <string id="Compact">Compact</string>
       <string id="Normal">Normal</string>
       <string id="Comfortable">Comfortable</string>
@@ -215,6 +217,8 @@
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>
       <presentation id="RowHeight"><dropdownList refId="RowHeight" noSort="true" /></presentation>
+      <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Percent, from 60 to 300</decimalTextBox></presentation>
+      <presentation id="ZoomLargeIcons"><decimalTextBox refId="ZoomLargeIcons" defaultValue="100" spinStep="10">Percent, from 60 to 300</decimalTextBox></presentation>
       <presentation id="IconPack"><textBox refId="IconPack"><label>Icon pack</label></textBox></presentation>
       <presentation id="NewTabOpens"><textBox refId="NewTabOpens"><label>Where a new tab opens</label></textBox></presentation>
       <presentation id="RibbonLeft"><textBox refId="RibbonLeft"><label>Ribbon bar: left side</label></textBox></presentation>

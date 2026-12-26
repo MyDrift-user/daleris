@@ -21,6 +21,14 @@ impl App {
     /// Name fills the space that's left; Type shows every type name in full when there is
     /// room for that, and otherwise is as wide as the average type name.
     fn columns(&self, ui: &Ui, t: &Tab, full: f32) -> Vec<ColSpec> {
+        // widths are kept as they are without zoom
+        let z = self.settings.zoom();
+        let mut cols = self.columns_unzoomed(ui, t, (full - COL_LEFT - COL_RIGHT) / z + COL_LEFT + COL_RIGHT);
+        cols.iter_mut().for_each(|c| c.w *= z);
+        cols
+    }
+
+    fn columns_unzoomed(&self, ui: &Ui, t: &Tab, full: f32) -> Vec<ColSpec> {
         let search = t.searching();
         let user = |id: &str| self.settings.col_w.get(id).copied();
         let status_w = if t.in_cloud || (search && !self.clouds.is_empty()) { 60.0 } else { 0.0 };
@@ -173,7 +181,7 @@ impl App {
             }
             let min = if id == "name" { 90.0 } else { 40.0 };
             if resp.dragged() {
-                let nw = (w + resp.drag_delta().x).max(min);
+                let nw = ((w + resp.drag_delta().x) / self.settings.zoom()).max(min);
                 self.settings.col_w.insert(id.to_string(), nw);
             }
             if resp.drag_stopped() {
@@ -434,6 +442,7 @@ impl App {
         let bg = self.background_claim(ui, t);
         let n = self.row_count(t);
         let row_h = self.settings.row_h();
+        let z = self.settings.zoom();
         // no drag-to-scroll: it would cover the empty space once the list can scroll, and swallow its clicks
         let mut sa = egui::ScrollArea::both().auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() }).id_salt(("list", t.id));
         let mem_id = egui::Id::unique(("scroll", t.id));
@@ -481,12 +490,12 @@ impl App {
                 let cy = rect.center().y;
                 let mut x = rect.left() + COL_LEFT;
                 // the icon and the name: where an item is picked up, and clicked again to rename it
-                let mut name_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(36.0, row_h));
+                let mut name_rect = Rect::from_min_size(pos2(x, rect.top()), vec2(36.0 * z, row_h));
                 for c in &cols {
                     let w = c.w;
                     match c.id {
                         "name" => {
-                            let icon = Rect::from_center_size(pos2(x + 17.0, cy), vec2(18.0, 18.0));
+                            let icon = Rect::from_center_size(pos2(x + 17.0 * z, cy), vec2(18.0, 18.0) * z);
                             self.in_hand = selected || resp.hovered();
                             self.draw_icon(ui, icon, &row.path, &row.ext, row.is_dir, row.attrs);
                             self.in_hand = false;
@@ -495,7 +504,7 @@ impl App {
                             if let Some(tr) = &transit {
                                 tr.draw(ui, icon);
                             }
-                            let tx = x + 36.0;
+                            let tx = x + 36.0 * z;
                             let name_col = match &transit {
                                 Some(tr) => tr.text(),
                                 None if row.attrs & fsx::A_HIDDEN != 0 => DIM(),
@@ -504,9 +513,9 @@ impl App {
                             let shown = display_name(&row, self.settings.show_ext);
                             if t.rename.as_ref().is_some_and(|r| r.key == row.key) {
                                 let r = t.rename.as_mut().unwrap();
-                                let er = Rect::from_min_size(pos2(tx - 4.0, rect.top() + 3.0), vec2((w - 40.0).max(120.0), row_h - 6.0));
+                                let er = Rect::from_min_size(pos2(tx - 4.0, rect.top() + 3.0), vec2((w - 40.0 * z).max(120.0), row_h - 6.0));
                                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(er));
-                                let te = child.add(egui::TextEdit::singleline(&mut r.buf).desired_width(er.width()).id_salt("rename"));
+                                let te = child.add(egui::TextEdit::singleline(&mut r.buf).font(FontId::proportional(13.5 * z)).desired_width(er.width()).id_salt("rename"));
                                 if r.focus {
                                     te.request_focus();
                                     // select the name without its extension, like Explorer
@@ -528,13 +537,13 @@ impl App {
                             } else {
                                 // who has it open, at the end of the name's column, and the name in what's left
                                 let openers = self.openers(t, &row.path);
-                                let face = (row_h - 6.0).clamp(14.0, 22.0);
+                                let face = (row_h - 6.0).clamp(14.0, 22.0 * z.max(1.0));
                                 let taken = self.draw_openers(ui, &openers, x + w - 10.0, cy, face);
-                                let room = w - 44.0 - if taken > 0.0 { taken + 10.0 } else { 0.0 };
+                                let room = w - 36.0 * z - 8.0 - if taken > 0.0 { taken + 10.0 } else { 0.0 };
                                 let g = if highlight.is_empty() {
-                                    truncated(ui, &shown, FontId::proportional(13.5), name_col, room)
+                                    truncated(ui, &shown, FontId::proportional(13.5 * z), name_col, room)
                                 } else {
-                                    highlighted(ui, &shown, &highlight, room)
+                                    highlighted(ui, &shown, &highlight, room, 13.5 * z)
                                 };
                                 name_rect = Rect::from_min_max(pos2(x, rect.top()), pos2(tx + g.size().x + 6.0, rect.bottom()));
                                 ui.painter().galley(pos2(tx, cy - g.size().y / 2.0), g, name_col);
@@ -542,7 +551,7 @@ impl App {
                         }
                         "folder" => {
                             if let Some(f) = &row.folder {
-                                let g = truncated(ui, f, FontId::proportional(12.5), DIM(), w - 16.0);
+                                let g = truncated(ui, f, FontId::proportional(12.5 * z), DIM(), w - 16.0);
                                 ui.painter().galley(pos2(x + 8.0, cy - g.size().y / 2.0), g, DIM());
                             }
                         }
@@ -573,7 +582,7 @@ impl App {
                             };
                             // a folder still being counted is shown fainter
                             let col = if id == "size" && row.is_dir && text.ends_with('…') { FAINT() } else { DIM() };
-                            let g = truncated(ui, &text, FontId::proportional(12.5), col, w - 16.0);
+                            let g = truncated(ui, &text, FontId::proportional(12.5 * z), col, w - 16.0);
                             let gx = if id == "size" { x + w - 12.0 - g.size().x } else { x + 8.0 };
                             ui.painter().galley(pos2(gx, cy - g.size().y / 2.0), g, col);
                         }
@@ -583,12 +592,19 @@ impl App {
                 self.row_interact(ui, t, &resp, &row, i, name_rect, name_rect);
             }
         });
+        let step = row_h + ui.spacing().item_spacing.y;
+        if let Some(p) = self.zoomed(ui, out.inner_rect) {
+            // what's under the pointer stays there
+            let y = p.y - out.inner_rect.top();
+            let at = (out.state.clamped_offset().y + y) / step;
+            let to = at * (self.settings.row_h() + ui.spacing().item_spacing.y) - y;
+            ui.ctx().memory_mut(|m| m.data.insert_temp(band_scroll_id(t), to.max(0.0)));
+        }
         ui.ctx().memory_mut(|m| {
             m.data.insert_temp(mem_id, out.state.clamped_offset().y);
             m.data.insert_temp(hkey, out.state.clamped_offset().x);
         });
         // rows touched by the rectangle: those its height reaches, anywhere along them, as in Explorer's details
-        let step = row_h + ui.spacing().item_spacing.y;
         let band_rows = |r: Rect| -> Vec<usize> {
             if n == 0 || r.max.y < 0.0 || r.max.x < COL_LEFT || r.min.x > total - COL_RIGHT {
                 return Vec::new();
@@ -603,6 +619,32 @@ impl App {
         self.background_area(ui, t, bg);
     }
 
+    /// Ctrl with the wheel over the files, or two fingers on a touchpad, makes them larger or smaller. Where the pointer
+    /// is when that changed them.
+    pub(super) fn zoomed(&mut self, ui: &Ui, over: Rect) -> Option<egui::Pos2> {
+        let (by, at) = ui.input(|i| (i.zoom_delta(), i.pointer.hover_pos()));
+        if by == 1.0 {
+            // at rest: the next notch starts afresh
+            self.zoom_way = 0.0;
+            return None;
+        }
+        let at = at.filter(|p| over.contains(*p) && ui.rect_contains_pointer(over))?;
+        self.zoom_way += by.ln();
+        // a notch of the wheel is one step: it comes smoothed over a few frames, 0.2 in all but for a little at the end
+        const NOTCH: f32 = 0.17;
+        let steps = (self.zoom_way / NOTCH) as i32;
+        if steps == 0 {
+            return None;
+        }
+        self.zoom_way -= steps as f32 * NOTCH;
+        if !self.settings.zoom_by(steps) {
+            return None;
+        }
+        self.save_settings();
+        ui.ctx().request_repaint();
+        Some(at)
+    }
+
     pub(super) fn grid(&mut self, ui: &mut Ui, t: &mut Tab) {
         if self.empty_or_error(ui, t) {
             return;
@@ -610,7 +652,8 @@ impl App {
         self.stalled_banner(ui, t);
         let bg = self.background_claim(ui, t);
         let full = ui.available_width();
-        let (tile_w, tile_h) = (116.0, 132.0);
+        let z = self.settings.zoom();
+        let (tile_w, tile_h) = tile_size(z);
         let cols = ((full - 16.0) / tile_w).floor().max(1.0) as usize;
         let n = self.row_count(t);
         let lines = n.div_ceil(cols);
@@ -650,7 +693,7 @@ impl App {
                             let ok = self.drop_look(ui.ctx(), &row.path);
                             drop_mark(ui.painter(), inner, 6, ok);
                         }
-                        let img = Rect::from_min_size(inner.min + vec2(10.0, 6.0), vec2(inner.width() - 20.0, 76.0));
+                        let img = Rect::from_min_size(inner.min + vec2(10.0, 6.0), vec2(inner.width() - 20.0, 76.0 * z));
                         self.in_hand = t.sel.contains(&row.key) || resp.hovered();
                         self.draw_thumb(ui, img, &row.path, &row.ext, row.is_dir, row.attrs, row.mtime);
                         self.in_hand = false;
@@ -679,6 +722,16 @@ impl App {
             }
         });
         ui.ctx().memory_mut(|m| m.data.insert_temp(mem_id, out.state.clamped_offset().y));
+        if let Some(p) = self.zoomed(ui, out.inner_rect) {
+            // the line under the pointer stays there, with as many beside each other as fit now
+            let gap = ui.spacing().item_spacing.y;
+            let y = p.y - out.inner_rect.top();
+            let first = ((out.state.clamped_offset().y + y) / (tile_h + gap)) as usize * cols;
+            let (w, h) = tile_size(self.settings.zoom());
+            let now = ((full - 16.0) / w).floor().max(1.0) as usize;
+            let to = (first / now) as f32 * (h + gap) - (y - h / 2.0).max(0.0);
+            ui.ctx().memory_mut(|m| m.data.insert_temp(band_scroll_id(t), to.max(0.0)));
+        }
         // tiles the rectangle touches
         let line_h = tile_h + ui.spacing().item_spacing.y;
         let band_tiles = |r: Rect| -> Vec<usize> {
@@ -1247,6 +1300,11 @@ impl App {
 }
 
 /// Where a selection rectangle pulled past the list's edge leaves the scrolling for the next frame.
+/// How large a tile of the large icons is, its picture and two lines of name, at this zoom. The name keeps its size.
+pub(super) fn tile_size(zoom: f32) -> (f32, f32) {
+    ((28.0 + 88.0 * zoom).round(), (56.0 + 76.0 * zoom).round())
+}
+
 fn band_scroll_id(t: &Tab) -> egui::Id {
     egui::Id::unique(("band_scroll", t.id))
 }

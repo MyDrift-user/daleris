@@ -209,12 +209,17 @@ impl App {
             if s.dirs_first { b.dir.cmp(&a.dir).then(by) } else { by }
         });
         let (sizes, show_ext, icons, pane) = (s.folder_sizes, s.show_ext, s.view == View::Icons, s.show_preview);
-        let row_h = [24.0, 28.0, 34.0][s.density().min(2) as usize];
+        let (row_h, z) = (s.row_h(), s.zoom());
 
         // as tall as it gets, so the page under it stays where it is
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0 + 6.0 * 34.0), Sense::hover());
         ui.painter().rect_filled(r, CornerRadius::same(8), BG());
         ui.painter().rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+        // the wheel works here as it does over the real files
+        self.zoomed(ui, r);
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        inside.set_clip_rect(r.shrink(1.0).intersect(ui.clip_rect()));
+        let ui = &mut inside;
         let mut list = r.shrink(6.0);
         if pane {
             let side = Rect::from_min_max(pos2(r.right() - (r.width() * 0.28).min(190.0), r.top() + 1.0), r.max - vec2(1.0, 1.0));
@@ -232,13 +237,14 @@ impl App {
             app.draw_icon(ui, at, &path, &ext(x), x.dir, if x.hidden { fsx::A_HIDDEN } else { 0 });
         };
         if icons {
-            let w = 92.0;
+            let (w, h) = list::tile_size(z);
+            ui.set_clip_rect(list.expand2(vec2(0.0, 5.0)).intersect(ui.clip_rect()));
             let cols = (list.width() / w).floor().max(1.0) as usize;
             for (n, x) in files.iter().enumerate() {
-                let c = Rect::from_min_size(list.min + vec2((n % cols) as f32 * w, 8.0 + (n / cols) as f32 * 104.0), vec2(w, 100.0));
-                icon(self, ui, Rect::from_center_size(c.center_top() + vec2(0.0, 36.0), vec2(52.0, 52.0)), x);
+                let c = Rect::from_min_size(list.min + vec2((n % cols) as f32 * w, (n / cols) as f32 * h), vec2(w, h));
+                icon(self, ui, Rect::from_center_size(c.center_top() + vec2(0.0, 10.0 + 38.0 * z), vec2(61.0, 61.0) * z), x);
                 let g = truncated(ui, &shown(x), FontId::proportional(12.5), TEXT(), w - 8.0);
-                ui.painter().galley(pos2(c.center().x - g.size().x / 2.0, c.top() + 70.0), g, TEXT());
+                ui.painter().galley(pos2(c.center().x - g.size().x / 2.0, c.top() + 16.0 + 76.0 * z), g, TEXT());
             }
             return;
         }
@@ -254,14 +260,14 @@ impl App {
         for (n, x) in files.iter().enumerate() {
             let row = Rect::from_min_size(pos2(list.left(), list.top() + 25.0 + n as f32 * row_h), vec2(list.width(), row_h));
             let y = row.center().y;
-            icon(self, ui, Rect::from_center_size(pos2(row.left() + 18.0, y), vec2(18.0, 18.0)), x);
-            let g = truncated(ui, &shown(x), FontId::proportional(13.0), if x.hidden { DIM() } else { TEXT() }, date_x - row.left() - 150.0 + if narrow { 80.0 } else { 0.0 });
-            ui.painter().galley(pos2(row.left() + 36.0, y - g.size().y / 2.0), g, TEXT());
+            icon(self, ui, Rect::from_center_size(pos2(row.left() + 18.0 * z, y), vec2(18.0, 18.0) * z), x);
+            let g = truncated(ui, &shown(x), FontId::proportional(13.0 * z), if x.hidden { DIM() } else { TEXT() }, date_x - row.left() - 150.0 + if narrow { 80.0 } else { 0.0 });
+            ui.painter().galley(pos2(row.left() + 36.0 * z, y - g.size().y / 2.0), g, TEXT());
             if !narrow {
-                ui.painter().text(pos2(date_x, y), Align2::RIGHT_CENTER, format!("2026-11-0{}", x.age), FontId::proportional(11.5), FAINT());
+                ui.painter().text(pos2(date_x, y), Align2::RIGHT_CENTER, format!("2026-11-0{}", x.age), FontId::proportional(11.5 * z), FAINT());
             }
             if !x.dir || sizes {
-                ui.painter().text(pos2(size_x, y), Align2::RIGHT_CENTER, crate::util::fmt_size(x.size), FontId::proportional(11.5), FAINT());
+                ui.painter().text(pos2(size_x, y), Align2::RIGHT_CENTER, crate::util::fmt_size(x.size), FontId::proportional(11.5 * z), FAINT());
             }
         }
     }

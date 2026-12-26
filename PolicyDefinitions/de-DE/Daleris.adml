@@ -116,6 +116,8 @@
       <string id="AccentColor">Akzentfarbe</string>
       <string id="AccentWindows">Windows-Akzentfarbe</string>
       <string id="RowHeight">Zeilenhöhe</string>
+      <string id="ZoomDetails">Zoom der Detailansicht</string>
+      <string id="ZoomLargeIcons">Zoom der großen Symbole</string>
       <string id="Compact">Kompakt</string>
       <string id="Normal">Normal</string>
       <string id="Comfortable">Komfortabel</string>
@@ -215,6 +217,8 @@
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>
       <presentation id="RowHeight"><dropdownList refId="RowHeight" noSort="true" /></presentation>
+      <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Prozent, von 60 bis 300</decimalTextBox></presentation>
+      <presentation id="ZoomLargeIcons"><decimalTextBox refId="ZoomLargeIcons" defaultValue="100" spinStep="10">Prozent, von 60 bis 300</decimalTextBox></presentation>
       <presentation id="IconPack"><textBox refId="IconPack"><label>Symbolpaket</label></textBox></presentation>
       <presentation id="NewTabOpens"><textBox refId="NewTabOpens"><label>Wo eine neue Registerkarte geöffnet wird</label></textBox></presentation>
       <presentation id="RibbonLeft"><textBox refId="RibbonLeft"><label>Befehlsleiste: linke Seite</label></textBox></presentation>

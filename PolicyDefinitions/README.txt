@@ -72,6 +72,8 @@ VALUES
   TopicBadges               SZ        always (the default), rest (not on the selected item or the one pointed at) or
                                       never: the small badge for what a file is about, such as an invoice
   RowHeight                 DWORD     0 compact, 1 normal, 2 comfortable
+  ZoomDetails               DWORD     60 to 300: how large the Details view is drawn, in percent
+  ZoomLargeIcons            DWORD     60 to 300: how large the large icons are drawn, in percent
   CustomTitleBar            DWORD     0 standard Windows title bar, 1 Daleris title bar
   TitleBarLogo              DWORD     0 off, 1 on
   TitleBarName              DWORD     0 off, 1 on
