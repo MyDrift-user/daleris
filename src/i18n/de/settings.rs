@@ -440,4 +440,5 @@ pub const T: &[(&str, &str)] = &[
     ("Extension for the browser", "Erweiterung für den Browser"),
     ("Opens the page that says how to add it to your browser.", "Öffnet die Seite, auf der steht, wie sie in den Browser kommt."),
     ("Get it", "Holen"),
+    ("Windows doesn't offer this here any more", "Windows bietet das hier nicht mehr an"),
 ];

@@ -108,6 +108,8 @@ pub(super) struct Popup {
     sizes: HashMap<String, egui::Vec2>,
     close: bool,
     opened: f64,
+    /// nothing can be clicked before this
+    settles: f64,
     /// (depth, key, since) of the row under the pointer, for the open/close delay
     hover: (usize, String, f64),
 }
@@ -156,8 +158,11 @@ pub(super) struct MenuCtx {
     own_sort: bool,
 }
 
-/// The longest a menu waits for the part Windows adds, in seconds.
-const POPUP_WAITS: f64 = 1.5;
+/// The longest a menu waits for the part Windows adds, in seconds, where nothing is remembered from an earlier one. What
+/// comes later is added to the open menu.
+const POPUP_WAITS: f64 = 0.35;
+/// How long nothing can be clicked after the menu changed under the pointer, in seconds.
+const SETTLES: f64 = 0.3;
 
 /// A right-click menu that's still to open.
 pub(super) struct PopupWanted {
@@ -170,8 +175,8 @@ pub(super) struct PopupWanted {
 }
 
 impl App {
-    /// Opens the right-click menu at the pointer once Windows has said what goes into it: whole, so that nothing in it
-    /// moves afterwards. The window goes on meanwhile, and doesn't wait for a program that takes too long over it.
+    /// Opens the right-click menu at the pointer: at once with what Windows added the last time to one of this kind, and
+    /// what it adds now takes that part's place. Without a last time it waits a moment, so that nothing moves.
     pub(super) fn ask_for_popup(&mut self, m: MenuCtx, background: bool, target: (Vec<PathBuf>, PathBuf), extended: bool) {
         self.popup = None;
         self.shell_menu = None;
@@ -180,26 +185,93 @@ impl App {
         let serial = self.popup_serial;
         let pos = self.ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default();
         let sealed = crate::archive::of(&target.1).is_some();
+        let kind = menu_memory::kind_of_menu(&target.0, m.row.as_ref().is_some_and(|r| r.is_dir), extended);
         self.popup_wanted = Some(PopupWanted { at: self.ctx.input(|i| i.time), pos, ctx: m, background, target: target.clone() });
         // Windows knows of nothing in an archive
         if sealed {
             return self.open_wanted_popup();
         }
+        self.menu_kind = kind.clone();
+        if let Some(entries) = self.menu_memory.get(&kind).map(<[ShellEntry]>::to_vec) {
+            let sm = ShellMenu::remembered(target.0.clone(), entries);
+            self.shell_tex = self.shell_textures(&sm);
+            self.shell_menu = Some(sm);
+            self.open_wanted_popup();
+        }
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         ShellMenu::build(target.0, target.1, extended, move |sm| {
-            let _ = tx.send(Msg::Then(Box::new(move |app| {
-                // for a menu that has been closed, or another that was asked for since
-                if app.popup_serial != serial {
-                    return;
-                }
-                if let Some(sm) = sm {
-                    app.shell_tex = app.shell_textures(&sm);
-                    app.shell_menu = Some(sm);
-                }
-                app.open_wanted_popup();
-            })));
+            let _ = tx.send(Msg::Then(Box::new(move |app| app.shell_menu_came(sm, serial, &kind))));
             ctx.request_repaint();
         });
+    }
+
+    /// Windows has its part of the menu ready.
+    fn shell_menu_came(&mut self, sm: Option<ShellMenu>, serial: u64, kind: &str) {
+        let waits = self.shell_waits.take_if(|w| w.0 == serial).map(|w| w.1);
+        let mut changed = false;
+        let mut sm = sm;
+        if let Some(sm) = &mut sm {
+            let old = self.menu_memory.get(kind).unwrap_or_default();
+            changed = !menu_memory::same(old, &sm.entries);
+            menu_memory::keep_icons(&mut sm.entries, old);
+            self.menu_memory.set(kind, sm.entries.clone());
+            if changed {
+                self.save_menu_memory();
+            }
+            if let Some(key) = waits {
+                match menu_memory::find(&sm.entries, &|e| e.key == key).filter(|e| !e.disabled) {
+                    Some(e) => self.shell_invoke(sm, e.id),
+                    None => self.toast(tr("Windows doesn't offer this here any more"), true),
+                }
+            }
+        }
+        // for another menu that was asked for since
+        if self.popup_serial != serial {
+            return;
+        }
+        let was = self.shell_menu.take().is_some();
+        self.shell_tex.clear();
+        if let Some(sm) = sm {
+            self.shell_tex = self.shell_textures(&sm);
+            self.shell_menu = Some(sm);
+        } else {
+            changed = was;
+        }
+        if let Some(pp) = self.popup.as_mut().filter(|_| changed) {
+            pp.settles = self.ctx.input(|i| i.time) + SETTLES;
+        }
+        self.open_wanted_popup();
+    }
+
+    pub(super) fn shell_invoke(&self, sm: &ShellMenu, id: u32) {
+        let (tx, ctx, items) = (self.tx.clone(), self.ctx.clone(), sm.items.clone());
+        sm.invoke(id, move |chosen| {
+            let _ = tx.send(Msg::Then(Box::new(move |app| app.acts.extend(actions::own_act(chosen, &items)))));
+            ctx.request_repaint();
+        });
+    }
+
+    fn menu_file() -> Option<PathBuf> {
+        Some(crate::util::log_dir()?.join("menus.txt"))
+    }
+
+    fn save_menu_memory(&self) {
+        let text = self.menu_memory.text();
+        if self.writes_settings() {
+            bg::spawn("menus", move || {
+                if let Some(Err(e)) = Self::menu_file().map(|f| crate::download::write(&f, &text)) {
+                    log::warn!("couldn't remember the menus: {e}");
+                }
+            });
+        }
+    }
+
+    pub(super) fn load_menu_memory(&self) {
+        if cfg!(windows) {
+            self.aside("menus", || Self::menu_file().and_then(|f| std::fs::read_to_string(f).ok()), |app, text| {
+                app.menu_memory = menu_memory::MenuMemory::read(&text.unwrap_or_default());
+            });
+        }
     }
 
     /// Opens the menu that was asked for.
@@ -214,11 +286,19 @@ impl App {
         let fresh = |sm: &Option<ShellMenu>| sm.as_ref().is_some_and(|s| s.built.elapsed() < Duration::from_secs(2));
         if fresh(&self.shell_menu) {
             let found = self.shell_menu.as_ref().map(|s| s.late_icons()).unwrap_or_default();
+            let mut late = false;
             for (id, img) in found {
+                if let Some(key) = self.shell_menu.as_ref().and_then(|s| menu_memory::find(&s.entries, &|e| e.id == id)).map(|e| e.key.clone()) {
+                    self.menu_memory.set_icon(&self.menu_kind, &key, &img);
+                    late = true;
+                }
                 if !self.shell_tex.contains_key(&id) {
                     let t = self.ctx.load_texture(format!("shm{id}"), egui::ColorImage::from_rgba_premultiplied([img.w, img.h], &img.rgba), egui::TextureOptions::LINEAR);
                     self.shell_tex.insert(id, t);
                 }
+            }
+            if late {
+                self.save_menu_memory();
             }
         }
         if fresh(&self.customizer.shell) {
@@ -582,6 +662,7 @@ impl App {
             sizes: HashMap::new(),
             close: false,
             opened: self.ctx.input(|i| i.time),
+            settles: 0.0,
             hover: (usize::MAX, String::new(), 0.0),
         });
     }
@@ -595,7 +676,7 @@ impl App {
                 self.popup_wanted = None;
                 self.popup_serial += 1;
             } else if waits > POPUP_WAITS {
-                log::info!("the menu opens without what Windows adds, which takes too long");
+                log::info!("the menu opens before Windows has its part, which there's none remembered of");
                 self.open_wanted_popup();
             } else {
                 ctx.request_repaint_after(Duration::from_secs_f64(POPUP_WAITS - waits + 0.01));
@@ -740,7 +821,7 @@ impl App {
                 if resp.hovered() && pp.open.len() > depth && self.dwell(ctx, pp, depth, &e.key) {
                     pp.open.truncate(depth);
                 }
-                if resp.clicked() && e.enabled {
+                if resp.clicked() && e.enabled && ctx.input(|i| i.time) >= pp.settles {
                     self.acts.push(match &e.kind {
                         MKind::Act(a) => a.clone(),
                         MKind::Shell(id) => Act::ShellInvoke(*id),

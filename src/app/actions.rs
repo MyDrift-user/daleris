@@ -396,12 +396,11 @@ impl App {
                 }
             }
             Act::ShellInvoke(id) => {
-                if let Some(sm) = &self.shell_menu {
-                    let (tx, ctx, items) = (self.tx.clone(), self.ctx.clone(), sm.items.clone());
-                    sm.invoke(id, move |chosen| {
-                        let _ = tx.send(Msg::Then(Box::new(move |app| app.acts.extend(own_act(chosen, &items)))));
-                        ctx.request_repaint();
-                    });
+                match &self.shell_menu {
+                    Some(sm) if sm.is_live() => self.shell_invoke(sm, id),
+                    // chosen before Windows had its menu ready: done as soon as it is
+                    Some(sm) => self.shell_waits = menu_memory::find(&sm.entries, &|e| e.id == id).map(|e| (self.popup_serial, e.key.clone())),
+                    None => {}
                 }
             }
             Act::CopyContents(p) if crate::archive::is_inside(&p) => self.with_copy_of(p, |app, p| app.acts.push(Act::CopyContents(p))),
@@ -837,7 +836,7 @@ pub(super) fn save_png(path: &Path, img: &egui::ColorImage) -> std::io::Result<(
 
 /// What Daleris does itself when it's chosen in Windows's menu for `items`, which are what's selected; none for the
 /// folder's own menu.
-fn own_act(chosen: shell::MenuOutcome, items: &[PathBuf]) -> Option<Act> {
+pub(super) fn own_act(chosen: shell::MenuOutcome, items: &[PathBuf]) -> Option<Act> {
     use shell::MenuOutcome as M;
     Some(match chosen {
         M::Rename => Act::StartRename,
