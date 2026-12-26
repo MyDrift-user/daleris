@@ -28,6 +28,7 @@ mod editors;
 mod file_icons;
 mod phosphor_icons;
 mod integration_page;
+mod downloads_page;
 mod history_page;
 mod list;
 mod menu;
@@ -59,10 +60,15 @@ use file_icons::{Art, IconFor};
 pub enum Loc {
     ThisPc,
     Settings,
+    Downloads,
     Dir(PathBuf),
 }
 
 impl Loc {
+    /// One of Daleris's own pages: there's only ever one tab of each, in the window it was opened in.
+    fn is_page(&self) -> bool {
+        matches!(self, Loc::Settings | Loc::Downloads)
+    }
     fn path(&self) -> Option<&Path> {
         match self {
             Loc::Dir(p) => Some(p),
@@ -73,6 +79,7 @@ impl Loc {
         match self {
             Loc::ThisPc => tr("This PC").into(),
             Loc::Settings => tr("Settings").into(),
+            Loc::Downloads => tr("Downloads").into(),
             Loc::Dir(p) if fsx::is_shell(p) => crate::shellpath::title(p, tr("Portable device")),
             Loc::Dir(p) => match p.file_name() {
                 Some(n) => known_place_name(p).unwrap_or_else(|| n.to_string_lossy().to_string()),
@@ -521,6 +528,8 @@ enum Act {
     ToggleHidden,
     TogglePreview,
     OpenSettings(Option<settings_page::Page>),
+    /// the tab with the downloads
+    Downloads,
     NativeProperties(PathBuf),
     /// mount a server address (Linux/macOS): url, user, password
     #[allow(dead_code)]
@@ -713,6 +722,14 @@ pub struct Settings {
     /// what's done to files is written down, and for how many days that's kept, 0 for good
     history: bool,
     history_days: u32,
+    /// where downloads go, the system's Downloads folder when empty, and whether each type gets a folder in there
+    downloads_folder: String,
+    downloads_by_type: bool,
+    downloads_at_once: u32,
+    /// for one file
+    downloads_connections: u32,
+    /// in KB a second for all together, 0 for none
+    downloads_limit: u32,
     /// where the window for file transfers comes up, one of `policy::PLACES`
     transfer_window: String,
     /// file transfers show in the status bar, whichever window started them
@@ -836,7 +853,7 @@ pub struct Settings {
 }
 
 /// Everything the ribbon bar can show: id, icon, name in Settings.
-const RIBBON_ITEMS: [(&str, &str, &str); 16] = [
+const RIBBON_ITEMS: [(&str, &str, &str); 17] = [
     ("new", I_ADD, tx("New")),
     ("sep1", I_GRIP, tx("Divider")),
     ("cut", I_CUT, tx("Cut")),
@@ -853,9 +870,10 @@ const RIBBON_ITEMS: [(&str, &str, &str); 16] = [
     ("hidden", I_EYE, tx("Show hidden items")),
     ("panes", I_PANES, tx("Two panes")),
     ("preview", I_PANE, tx("Preview pane")),
+    ("downloads", I_DOWNLOAD, tx("Downloads")),
 ];
 const RIBBON_LEFT: [&str; 11] = ["new", "sep1", "cut", "copy", "paste", "rename", "delete", "sep2", "sort", "filter", "view"];
-const RIBBON_RIGHT: [&str; 5] = ["more", "terminal", "hidden", "panes", "preview"];
+const RIBBON_RIGHT: [&str; 6] = ["more", "terminal", "hidden", "panes", "preview", "downloads"];
 
 /// The smallest and the largest the files can be drawn, in percent.
 const ZOOM: (u16, u16) = (60, 300);
@@ -963,6 +981,11 @@ impl Settings {
             share_marks: false,
             history: true,
             history_days: 90,
+            downloads_folder: String::new(),
+            downloads_by_type: false,
+            downloads_at_once: 3,
+            downloads_connections: 6,
+            downloads_limit: 0,
             transfer_window: policy::PLACES[0].into(),
             transfer_bar: true,
             zoom_details: 100,
@@ -1291,6 +1314,12 @@ impl Settings {
             "share_marks" => self.share_marks = on,
             "history" => self.history = on,
             "history_days" => self.history_days = v.parse().unwrap_or(90),
+            // an administrator's can have %USERPROFILE% in it
+            "downloads_folder" => self.downloads_folder = policy::expand(v.trim()),
+            "downloads_by_type" => self.downloads_by_type = on,
+            "downloads_at_once" => self.downloads_at_once = v.parse().unwrap_or(3).clamp(1, downloads_page::MOST_AT_ONCE),
+            "downloads_connections" => self.downloads_connections = v.parse().unwrap_or(6).clamp(1, downloads_page::MOST_CONNECTIONS),
+            "downloads_limit" => self.downloads_limit = v.parse().unwrap_or(0).min(downloads_page::MOST_LIMIT),
             "transfer_window" => self.transfer_window = if policy::PLACES.contains(&v) { v.to_string() } else { policy::PLACES[0].into() },
             "transfer_bar" => self.transfer_bar = on,
             "sort_key" => self.sort_key = SortKey::from_word(v).unwrap_or(SortKey::Name),
@@ -1378,6 +1407,11 @@ impl Settings {
             ("share_marks", b(self.share_marks)),
             ("history", b(self.history)),
             ("history_days", self.history_days.to_string()),
+            ("downloads_folder", self.downloads_folder.clone()),
+            ("downloads_by_type", b(self.downloads_by_type)),
+            ("downloads_at_once", self.downloads_at_once.to_string()),
+            ("downloads_connections", self.downloads_connections.to_string()),
+            ("downloads_limit", self.downloads_limit.to_string()),
             ("transfer_window", self.transfer_window.clone()),
             ("transfer_bar", b(self.transfer_bar)),
             ("sort_key", self.sort_key.word().to_string()),
@@ -1851,6 +1885,7 @@ pub struct App {
     arrange: arrange::Dragging,
     settings_page: settings_page::Page,
     history: history_page::HistoryView,
+    downloads: downloads_page::DownloadsView,
     /// the file transfers of every window, see `transfers::follow_board`
     board: Arc<std::sync::Mutex<Vec<transfers::Running>>>,
     /// when the files were last zoomed, for the slider that comes up then
@@ -2104,6 +2139,7 @@ impl App {
             arrange: Default::default(),
             settings_page: settings_page::Page::General,
             history: Default::default(),
+            downloads: Default::default(),
             board: Default::default(),
             zoom_way: 0.0,
             zoomed_at: None,
@@ -2175,14 +2211,16 @@ impl App {
         }
         if app.picker.is_none() {
             transfers::follow_board(app.board.clone(), app.ctx.clone());
+            downloads_page::follow(app.tx.clone(), app.ctx.clone());
         }
-        // test hook: DALERIS_PAGE=general|appearance|icons|files|search|sidebar|ribbon|menu|explorer|about opens Settings on that page
+        // test hook: DALERIS_PAGE=general|appearance|icons|files|search|history|downloads|sidebar|ribbon|menu|explorer|about opens Settings on that page
         if let Ok(p) = std::env::var("DALERIS_PAGE") {
             app.settings_page = match p.as_str() {
                 "general" => settings_page::Page::General,
                 "icons" => settings_page::Page::Icons,
                 "search" => settings_page::Page::Search,
                 "history" => settings_page::Page::History,
+                "downloads" => settings_page::Page::Downloads,
                 "sidebar" => settings_page::Page::Sidebar,
                 "ribbon" => settings_page::Page::Ribbon,
                 "menu" => settings_page::Page::ContextMenu,
@@ -2297,11 +2335,11 @@ impl App {
 
     // ------------------------------------------------------------------ tabs & loading
 
-    /// Without tabs, only the first place a window shows opens here: Settings takes the place of the folder in front, with
-    /// Back leading to it again, and anything else gets a window of its own.
+    /// Without tabs, only the first place a window shows opens here: a page such as Settings takes the place of the folder
+    /// in front, with Back leading to it again, and anything else gets a window of its own.
     fn open_tab(&mut self, loc: Loc, activate: bool) {
         if self.settings.no_tabs && self.picker.is_none() && !self.tabs.is_empty() {
-            if loc == Loc::Settings {
+            if loc.is_page() {
                 let ai = self.active;
                 let mut t = std::mem::replace(&mut self.tabs[ai], Tab::new(0, Loc::ThisPc));
                 self.navigate(&mut t, loc);
@@ -2363,7 +2401,7 @@ impl App {
         }
         t.refreshing = refresh;
         match t.loc.clone() {
-            Loc::ThisPc | Loc::Settings => {
+            Loc::ThisPc | Loc::Settings | Loc::Downloads => {
                 t.loading = false;
                 t.watcher = None;
                 t.watched = None;
@@ -3324,6 +3362,8 @@ impl App {
     /// own message in the tab, as it would anywhere else.
     fn new_tab_loc(&self, current: &Loc) -> Loc {
         match self.settings.new_tab.as_str() {
+            // the pages are there only once
+            "same" if current.is_page() => Loc::ThisPc,
             "same" => current.clone(),
             "thispc" => Loc::ThisPc,
             "home" => self.home_loc(),
@@ -3838,6 +3878,7 @@ impl App {
         self.drag_out_of_window(ctx);
         self.dropped_files(ctx, &t);
         let in_settings = t.loc == Loc::Settings;
+        let in_downloads = t.loc == Loc::Downloads;
         // A picker is a dialog: what's for managing files or the window it doesn't need.
         if self.picker.is_some() {
             self.picker_top(root, &mut t);
@@ -3862,13 +3903,15 @@ impl App {
             }
             // two lists and a preview beside them need the room
             let room = other.is_none() || ctx.content_rect().width() >= 1000.0;
-            if self.settings.show_preview && !in_settings && room {
+            if self.settings.show_preview && !t.loc.is_page() && room {
                 self.preview_panel(root, &t);
             }
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG())).show(root, |ui| {
             if in_settings {
                 self.settings_ui(ui, &mut t);
+            } else if in_downloads {
+                self.downloads_ui(ui, &mut t);
             } else if let Some(id) = other {
                 self.with_tab(id, |app, o| app.panes_ui(ui, &mut t, o));
             } else {
@@ -3889,6 +3932,7 @@ impl App {
         self.delete_check(ctx);
         self.rename_many_dialog(ctx);
         self.password_dialog(ctx);
+        self.downloads_dialogs(ctx);
 
         self.tabs[self.active] = t;
         for a in std::mem::take(&mut self.acts) {
@@ -4387,6 +4431,7 @@ impl App {
                         }
                         Key::F if m.command => self.focus_search = true,
                         Key::F3 => self.focus_search = true,
+                        Key::J if m.command && self.picker.is_none() => self.acts.push(Act::Downloads),
                         Key::F6 if self.picker.is_none() => self.acts.push(Act::NextPane),
                         Key::L if m.command => self.start_address_edit(t),
                         Key::D if m.alt => self.start_address_edit(t),
@@ -4491,6 +4536,8 @@ impl App {
     fn dropped_files(&mut self, ctx: &egui::Context, t: &Tab) {
         #[cfg(windows)]
         shell::set_drop_folder(t.dir().filter(|_| !t.searching()));
+        #[cfg(windows)]
+        shell::want_links(t.loc == Loc::Downloads);
         let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if !files.is_empty() && t.dir().is_some() {
             self.acts.push(Act::Import(files));

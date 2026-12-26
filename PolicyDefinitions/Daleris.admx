@@ -82,6 +82,32 @@
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><decimal id="HistoryDays" valueName="HistoryDays" minValue="0" maxValue="3650" /></elements>
     </policy>
+    <policy name="Fixed_DownloadsFolder" class="Both" displayName="$(string.DownloadsFolder)" explainText="$(string.ExplainFixed)" presentation="$(presentation.DownloadsFolder)" key="Software\Policies\Daleris">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><text id="DownloadsFolder" valueName="DownloadsFolder" /></elements>
+    </policy>
+    <policy name="Fixed_DownloadsByType" class="Both" displayName="$(string.DownloadsByType)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="DownloadsByType">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Fixed_DownloadsAtOnce" class="Both" displayName="$(string.DownloadsAtOnce)" explainText="$(string.ExplainFixed)" presentation="$(presentation.DownloadsAtOnce)" key="Software\Policies\Daleris">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><decimal id="DownloadsAtOnce" valueName="DownloadsAtOnce" minValue="1" maxValue="10" /></elements>
+    </policy>
+    <policy name="Fixed_DownloadsConnections" class="Both" displayName="$(string.DownloadsConnections)" explainText="$(string.ExplainFixed)" presentation="$(presentation.DownloadsConnections)" key="Software\Policies\Daleris">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><decimal id="DownloadsConnections" valueName="DownloadsConnections" minValue="1" maxValue="16" /></elements>
+    </policy>
+    <policy name="Fixed_DownloadsLimit" class="Both" displayName="$(string.DownloadsLimit)" explainText="$(string.ExplainFixed)" presentation="$(presentation.DownloadsLimit)" key="Software\Policies\Daleris">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><decimal id="DownloadsLimit" valueName="DownloadsLimit" minValue="0" maxValue="104857600" /></elements>
+    </policy>
     <policy name="Fixed_TransferWindow" class="Both" displayName="$(string.TransferWindow)" explainText="$(string.ExplainFixed)" presentation="$(presentation.TransferWindow)" key="Software\Policies\Daleris">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -671,6 +697,32 @@
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><decimal id="HistoryDays" valueName="HistoryDays" minValue="0" maxValue="3650" /></elements>
+    </policy>
+    <policy name="Rec_DownloadsFolder" class="Both" displayName="$(string.DownloadsFolder)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.DownloadsFolder)" key="Software\Policies\Daleris\Recommended">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><text id="DownloadsFolder" valueName="DownloadsFolder" /></elements>
+    </policy>
+    <policy name="Rec_DownloadsByType" class="Both" displayName="$(string.DownloadsByType)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="DownloadsByType">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_DownloadsAtOnce" class="Both" displayName="$(string.DownloadsAtOnce)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.DownloadsAtOnce)" key="Software\Policies\Daleris\Recommended">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><decimal id="DownloadsAtOnce" valueName="DownloadsAtOnce" minValue="1" maxValue="10" /></elements>
+    </policy>
+    <policy name="Rec_DownloadsConnections" class="Both" displayName="$(string.DownloadsConnections)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.DownloadsConnections)" key="Software\Policies\Daleris\Recommended">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><decimal id="DownloadsConnections" valueName="DownloadsConnections" minValue="1" maxValue="16" /></elements>
+    </policy>
+    <policy name="Rec_DownloadsLimit" class="Both" displayName="$(string.DownloadsLimit)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.DownloadsLimit)" key="Software\Policies\Daleris\Recommended">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><decimal id="DownloadsLimit" valueName="DownloadsLimit" minValue="0" maxValue="104857600" /></elements>
     </policy>
     <policy name="Rec_TransferWindow" class="Both" displayName="$(string.TransferWindow)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.TransferWindow)" key="Software\Policies\Daleris\Recommended">
       <parentCategory ref="Recommended" />

@@ -41,7 +41,7 @@ pub(super) struct HistoryView {
     clearing: bool,
 }
 
-fn filetime(ms: u64) -> u64 {
+pub(super) fn filetime(ms: u64) -> u64 {
     (ms / 1000 + crate::fscommon::UNIX_EPOCH_AS_FILETIME_SECS) * 10_000_000
 }
 

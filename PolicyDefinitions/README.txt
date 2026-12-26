@@ -54,10 +54,18 @@ VALUES
   KeepHistory               DWORD     1 on (the default), 0 off: what's done to files is written down, on this PC only, for
                                       Settings > History
   HistoryDays               DWORD     how many days that's kept, 90 by default, 0 for good
+  DownloadsFolder           SZ        the folder downloads go to, the person's Downloads folder unless set. %USERPROFILE%
+                                      and other environment variables work, and on Linux and macOS ~
+  DownloadsByType           DWORD     1 on, 0 off (the default): pictures, videos, music, documents, archives and programs
+                                      each go into a folder of their own in there
+  DownloadsAtOnce           DWORD     1 to 10: how many downloads run at the same time, 3 by default. The others wait
+  DownloadsConnections      DWORD     1 to 16: in how many pieces at once a large file comes, 6 by default
+  DownloadsLimit            DWORD     the most KB a second for all downloads together, 0 (the default) for no limit
   TransferWindow            SZ        where the window for file transfers comes up: float (the middle of the screen, the
                                       default), top_left, top_right, bottom_left, bottom_right or none. It always comes up
                                       when something needs an answer
-  TransferStatusBar         DWORD     1 on (the default), 0 off: every window's bottom bar shows all file transfers
+  TransferStatusBar         DWORD     1 on (the default), 0 off: every window's bottom bar shows all file transfers and
+                                      downloads
   DefaultSort               SZ        name, modified, created, type, extension or size: how a folder is sorted until someone chooses
   DefaultSortAscending      DWORD     1 from A, the oldest or the smallest, 0 the other way round
   FoldersFirst              DWORD     1 keeps folders above files by default, 0 mixes them in
@@ -172,7 +180,8 @@ VALUES
                                       from sign-in so Win + E shows one at once
   ExplorerDialogExclusions  SZ        apps that keep the Windows file dialog, separated by |, as names or folders
 
-  Ribbon items: new sep1 cut copy paste rename delete sep2 sort filter view more terminal hidden preview
+  Ribbon items: new sep1 cut copy paste rename delete sep2 sort filter view more terminal hidden panes preview
+                downloads
   Fixing RibbonLeft or RibbonRight shows only the items listed on either side.
 
 LOCKS (under the fixed keys only: DWORD, 1 turns it on)

@@ -10,6 +10,7 @@ pub enum Page {
     Files,
     Search,
     History,
+    Downloads,
     Sidebar,
     Ribbon,
     ContextMenu,
@@ -20,7 +21,7 @@ pub enum Page {
 /// The pages in the order they're listed, in groups with a title each.
 const PAGES: [(&str, &[(Page, &str, &str)]); 4] = [
     (tx("Basics"), &[(Page::General, I_SETTINGS, tx("General")), (Page::Appearance, I_PALETTE, tx("Appearance")), (Page::Icons, I_PICTURE, tx("Icons"))]),
-    (tx("Files"), &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search")), (Page::History, I_HISTORY, tx("History")), (Page::Explorer, I_EXPLORER, tx("Windows Explorer"))]),
+    (tx("Files"), &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search")), (Page::History, I_HISTORY, tx("History")), (Page::Downloads, I_DOWNLOAD, tx("Downloads")), (Page::Explorer, I_EXPLORER, tx("Windows Explorer"))]),
     (tx("Layout"), &[(Page::Sidebar, I_NAVPANE, tx("Sidebar")), (Page::Ribbon, I_GRID, tx("Ribbon bar")), (Page::ContextMenu, I_MORE, tx("Right-click menu"))]),
     ("Daleris", &[(Page::About, I_INFO, tx("About & updates"))]), // i18n-ignore: the app's name
 ];
@@ -775,6 +776,7 @@ impl App {
                     Page::Files => self.page_files(ui),
                     Page::Search => self.page_search(ui),
                     Page::History => self.page_history(ui),
+                    Page::Downloads => self.page_downloads(ui),
                     _ => {
                         self.about_card(ui);
                         ui.add_space(BETWEEN);
@@ -900,7 +902,7 @@ impl App {
             });
         });
         group(ui, |ui| {
-            ch |= switch_row(ui, 0.0, &mut self.settings.transfer_bar, "transfer_bar", tr("Progress in the bottom bar"), tr("In every Daleris window, whichever one started them. A click shows their window."), None);
+            ch |= switch_row(ui, 0.0, &mut self.settings.transfer_bar, "transfer_bar", tr("Progress in the bottom bar"), tr("In every Daleris window, whichever one started them. A click shows their window. Downloads are there too, and a click on those shows the list."), None);
         });
         ui.add_space(BETWEEN);
         section(ui, tr("Network"), "", |ui| {

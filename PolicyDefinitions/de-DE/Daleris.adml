@@ -21,6 +21,11 @@
       <string id="ShareTransferNotes">Anderen auf Netzwerkfreigaben zeigen, was Sie kopieren, verschieben, löschen und geöffnet haben</string>
       <string id="KeepHistory">Verlauf der Dateiaktionen führen</string>
       <string id="HistoryDays">Wie lange der Verlauf aufbewahrt wird</string>
+      <string id="DownloadsFolder">Ordner für Downloads</string>
+      <string id="DownloadsByType">Downloads nach Typ in Ordner einsortieren</string>
+      <string id="DownloadsAtOnce">Gleichzeitige Downloads</string>
+      <string id="DownloadsConnections">Verbindungen pro Download</string>
+      <string id="DownloadsLimit">Geschwindigkeitslimit für Downloads</string>
       <string id="TransferWindow">Fenster für Dateiübertragungen</string>
       <string id="TransferStatusBar">Dateiübertragungen in der unteren Leiste</string>
       <string id="PlaceFloat">Schwebend</string>
@@ -245,6 +250,10 @@
       <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Prozent, von 60 bis 300</decimalTextBox></presentation>
       <presentation id="HistoryDays"><decimalTextBox refId="HistoryDays" defaultValue="90" spinStep="30">Tage, 0 für unbegrenzt</decimalTextBox></presentation>
+      <presentation id="DownloadsFolder"><textBox refId="DownloadsFolder"><label>Ordner für Downloads</label></textBox></presentation>
+      <presentation id="DownloadsAtOnce"><decimalTextBox refId="DownloadsAtOnce" defaultValue="3" spinStep="1">Von 1 bis 10</decimalTextBox></presentation>
+      <presentation id="DownloadsConnections"><decimalTextBox refId="DownloadsConnections" defaultValue="6" spinStep="1">Von 1 bis 16</decimalTextBox></presentation>
+      <presentation id="DownloadsLimit"><decimalTextBox refId="DownloadsLimit" defaultValue="0" spinStep="1024">KB pro Sekunde, 0 für keines</decimalTextBox></presentation>
       <presentation id="ZoomLargeIcons"><decimalTextBox refId="ZoomLargeIcons" defaultValue="100" spinStep="10">Prozent, von 60 bis 300</decimalTextBox></presentation>
       <presentation id="IconPack"><textBox refId="IconPack"><label>Symbolpaket</label></textBox></presentation>
       <presentation id="NewTabOpens"><textBox refId="NewTabOpens"><label>Wo eine neue Registerkarte geöffnet wird</label></textBox></presentation>
