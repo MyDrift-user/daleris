@@ -876,6 +876,31 @@ impl App {
                 ch |= switch_row(ui, 0.0, &mut self.settings.native_props, "native_props", tr("Windows Properties dialog"), tr("Use the Windows Properties dialog instead of Daleris's"), None);
             }
         });
+        section_title(ui, tr("File transfers"), tr("Copying, moving, deleting and compressing. They go on by themselves, whatever happens to the window they were started from."), policy::is_fixed("transfer_window"));
+        let bar = self.settings.transfer_bar;
+        ui.add_enabled_ui(!policy::is_fixed("transfer_window"), |ui| {
+            tiles(ui, policy::PLACES.len(), (ui.available_width() / 3.6).max(130.0), 300.0, |ui, i, w| {
+                let place = policy::PLACES[i];
+                let (name, tip) = match place {
+                    "float" => (tr("Floating"), tr("Comes up in the middle of the screen, and stays where you put it.")),
+                    "top_left" => (tr("Top left"), ""),
+                    "top_right" => (tr("Top right"), ""),
+                    "bottom_left" => (tr("Bottom left"), ""),
+                    "bottom_right" => (tr("Bottom right"), ""),
+                    _ => (tr("No window"), tr("One still comes up when something needs an answer, such as a name that's taken.")),
+                };
+                let r = window_tile(ui, w, name, self.settings.transfer_window == place, |p, r| miniatures::screen(p, r, place, bar));
+                let r = if tip.is_empty() { r } else { r.on_hover_text(tip) };
+                if r.clicked() {
+                    self.settings.transfer_window = place.into();
+                    ch = true;
+                }
+            });
+        });
+        group(ui, |ui| {
+            ch |= switch_row(ui, 0.0, &mut self.settings.transfer_bar, "transfer_bar", tr("Progress in the bottom bar"), tr("In every Daleris window, whichever one started them. A click shows their window."), None);
+        });
+        ui.add_space(BETWEEN);
         section(ui, tr("Network"), "", |ui| {
             let share_tip = format!(
                 "{}\n\n{}",

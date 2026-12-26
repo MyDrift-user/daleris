@@ -1211,18 +1211,47 @@ impl App {
         }
     }
 
-    /// How far this window's copies are, all together; a click brings their window.
+    /// Every copy, move and delete that's going on, whichever window started it, and also when that one is gone.
     fn transfer_status(&mut self, ui: &mut Ui) {
-        let jobs = &self.transfers.jobs;
-        // as long as it takes for the window with the progress to come up
-        if !jobs.iter().any(|j| j.started.elapsed() > Duration::from_millis(700)) {
+        if !self.settings.transfer_bar {
             return;
         }
-        let done = jobs.iter().map(|j| j.frac.unwrap_or(0.0)).sum::<f32>() / jobs.len() as f32;
-        let text = format!("{}  {:.0} %", ic(I_COPY), done * 100.0);
-        let label = egui::Label::new(egui::RichText::new(text).font(icon_font(12.0)).color(ACCENT())).sense(Sense::click());
-        if ui.add(label).on_hover_text(tr("Show the file transfers")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            self.transfers.show();
+        let all = self.transfers.everywhere(&self.board.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        if all.is_empty() {
+            return;
+        }
+        let known: Vec<f32> = all.iter().filter_map(|r| r.frac).collect();
+        let done = known.iter().sum::<f32>() / all.len() as f32;
+        let (r, resp) = ui.allocate_exact_size(vec2(138.0, 18.0), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Show the file transfers")));
+        let y = r.center().y;
+        let p = ui.painter();
+        p.text(pos2(r.left() + 7.0, y), Align2::CENTER_CENTER, ic(I_COPY), icon_font(12.0), ACCENT());
+        let bar = Rect::from_min_size(pos2(r.left() + 20.0, y - 2.0), vec2(78.0, 4.0));
+        p.rect_filled(bar, CornerRadius::same(2), LINE());
+        if known.is_empty() {
+            // nothing to go by yet
+            chrome::shimmer(ui, bar);
+        } else {
+            p.rect_filled(bar.with_max_x(bar.left() + bar.width() * done.clamp(0.0, 1.0)), CornerRadius::same(2), ACCENT());
+            ui.painter().text(pos2(bar.right() + 8.0, y), Align2::LEFT_CENTER, format!("{:.0} %", done * 100.0), FontId::proportional(12.0), if resp.hovered() { TEXT() } else { ACCENT() });
+        }
+        // each on its own, as the bar is all of them together
+        let line = |r: &transfers::Running| {
+            let mut s = r.title.clone();
+            if let Some(f) = r.frac {
+                s += &format!(": {:.0} %", f * 100.0);
+            }
+            if r.speed > 0 {
+                s += &format!(", {}/s", fmt_size(r.speed));
+            }
+            s
+        };
+        let tip = format!("{}\n\n{}", all.iter().map(line).collect::<Vec<_>>().join("\n"), tr("Show the file transfers"));
+        if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            let mut pids: Vec<u32> = all.iter().map(|r| r.pid).collect();
+            pids.dedup();
+            self.transfers.show_all(pids.into_iter());
         }
         ui.add_space(14.0);
     }

@@ -61,7 +61,7 @@ impl App {
         if let Some((file, word)) = archive.and_then(|f| Some((f.clone(), crate::archive::password(&f)?))) {
             self.transfers.password(&file, &word, &self.tx, &self.ctx);
         }
-        match self.transfers.start(kind, files, dest, self.settings.share_marks, &self.tx, &self.ctx) {
+        match self.transfers.start(kind, files, dest, self.settings.share_marks, !["float", "none"].contains(&self.settings.transfer_window.as_str()), &self.tx, &self.ctx) {
             Ok(id) => Some(id),
             Err(e) => {
                 log::error!("the process for file transfers didn't start: {e}");

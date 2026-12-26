@@ -51,6 +51,10 @@ VALUES
                                       there, Daleris leaves a small hidden note in the folder (.daleris-transit-*), with the
                                       person's name and Windows account picture, so Daleris on other PCs shows it, and removes it
                                       when done. Off by default
+  TransferWindow            SZ        where the window for file transfers comes up: float (the middle of the screen, the
+                                      default), top_left, top_right, bottom_left, bottom_right or none. It always comes up
+                                      when something needs an answer
+  TransferStatusBar         DWORD     1 on (the default), 0 off: every window's bottom bar shows all file transfers
   DefaultSort               SZ        name, modified, created, type, extension or size: how a folder is sorted until someone chooses
   DefaultSortAscending      DWORD     1 from A, the oldest or the smallest, 0 the other way round
   FoldersFirst              DWORD     1 keeps folders above files by default, 0 mixes them in

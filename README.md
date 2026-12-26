@@ -39,7 +39,7 @@ Out of the box on Windows, Daleris has Explorer's colours, lines, Mica, icons an
 <p align="center"><img src="assets/screenshots/daleris-look.png" width="820" alt="Daleris's own look in dark, with photo thumbnails"></p>
 
 ### 📦 See what's happening to your files
-Copies, moves and deletes work on many files at once, several times as fast as File Explorer with lots of small files. They run in a window of their own that you can pause, stop and undo, and that carries on when you close Daleris. On the item itself a ring fills with its progress, with badges for where it's copied from and what's being written. A name that's taken or a file that's open somewhere never holds up the rest.
+Copies, moves and deletes work on many files at once, several times as fast as File Explorer with lots of small files. They run in a window of their own that you can pause, stop and undo, and that carries on when you close Daleris. It floats, keeps to a corner of the screen, or stays away; every Daleris window shows how far they are at the bottom. On the item itself a ring fills with its progress, with badges for where it's copied from and what's being written. A name that's taken or a file that's open somewhere never holds up the rest.
 
 <p align="center"><img src="assets/screenshots/copying.png" width="512" alt="A folder being copied, with a progress ring on the copy, and the window with its speed"></p>
 

@@ -23,6 +23,9 @@ enum Kind {
 /// With the Windows icons: whose icon a file gets that Windows has only a blank page for. Nobody's, or one of Daleris's packs.
 pub const GAPS: &[&str] = &["off", "flat", "sheets", "phosphor"];
 
+/// Where the window for file transfers comes up: over what's in front, in a corner of the screen, or not at all unless
+/// something needs an answer.
+pub const PLACES: &[&str] = &["float", "top_left", "top_right", "bottom_left", "bottom_right", "none"];
 /// The buttons of Daleris's own title bar on Linux: the ones the desktop's windows have, all three, only Close, or none.
 pub const BUTTONS: &[&str] = &["auto", "all", "close", "none"];
 
@@ -30,7 +33,7 @@ pub const BUTTONS: &[&str] = &["auto", "all", "close", "none"];
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 81] = [
+const VALUES: [(&str, &str, Kind); 83] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -40,6 +43,8 @@ const VALUES: [(&str, &str, Kind); 81] = [
     ("OpenNewDrives", "open_new_drives", Kind::Bool),
     ("StartNewWindow", "start_new_window", Kind::Bool),
     ("ShareTransferNotes", "share_marks", Kind::Bool),
+    ("TransferWindow", "transfer_window", Kind::OneOf(PLACES)),
+    ("TransferStatusBar", "transfer_bar", Kind::Bool),
     ("DefaultSort", "sort_key", Kind::Text),
     ("DefaultSortAscending", "sort_asc", Kind::Bool),
     ("FoldersFirst", "dirs_first", Kind::Bool),
