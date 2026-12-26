@@ -291,6 +291,7 @@ impl App {
         self.away(&lane, "rename", move || crate::fileops::rename_many(&pairs), move |app, (steps, failed)| {
             app.with_tab(id, |_, t| t.renamed(&steps));
             if !steps.is_empty() {
+                ops::note_renames(&steps);
                 app.did(ops::Did::Rename(steps));
             }
             if let Some((p, e)) = failed.first() {

@@ -9,6 +9,7 @@ pub enum Page {
     Icons,
     Files,
     Search,
+    History,
     Sidebar,
     Ribbon,
     ContextMenu,
@@ -19,7 +20,7 @@ pub enum Page {
 /// The pages in the order they're listed, in groups with a title each.
 const PAGES: [(&str, &[(Page, &str, &str)]); 4] = [
     (tx("Basics"), &[(Page::General, I_SETTINGS, tx("General")), (Page::Appearance, I_PALETTE, tx("Appearance")), (Page::Icons, I_PICTURE, tx("Icons"))]),
-    (tx("Files"), &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search")), (Page::Explorer, I_EXPLORER, tx("Windows Explorer"))]),
+    (tx("Files"), &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search")), (Page::History, I_HISTORY, tx("History")), (Page::Explorer, I_EXPLORER, tx("Windows Explorer"))]),
     (tx("Layout"), &[(Page::Sidebar, I_NAVPANE, tx("Sidebar")), (Page::Ribbon, I_GRID, tx("Ribbon bar")), (Page::ContextMenu, I_MORE, tx("Right-click menu"))]),
     ("Daleris", &[(Page::About, I_INFO, tx("About & updates"))]), // i18n-ignore: the app's name
 ];
@@ -415,7 +416,7 @@ pub(super) fn warn_icon(ui: &mut Ui, tip: &str) {
 }
 
 /// A row with a few choices side by side, for one settings value: a dropdown where they don't fit. Gives back the choice.
-fn choice_row(ui: &mut Ui, key: &str, label: &str, tip: &str, options: &[&str], at: usize) -> Option<usize> {
+pub(super) fn choice_row(ui: &mut Ui, key: &str, label: &str, tip: &str, options: &[&str], at: usize) -> Option<usize> {
     let font = FontId::proportional(13.0);
     let widths: Vec<f32> = options.iter().map(|o| ui.fonts_mut(|f| f.layout_no_wrap(o.to_string(), font.clone(), TEXT()).size().x) + 26.0).collect();
     let total: f32 = widths.iter().sum::<f32>() + 4.0;
@@ -681,7 +682,7 @@ impl App {
         for (_, page, _, name) in pages() {
             let name = tr(name).to_string();
             out.push(Hit { page, section: String::new(), text: name.to_lowercase(), name });
-            if matches!(page, Page::Sidebar | Page::Ribbon | Page::ContextMenu) {
+            if matches!(page, Page::Sidebar | Page::Ribbon | Page::ContextMenu | Page::History) {
                 continue;
             }
             ui.data_mut(|d| {
@@ -773,6 +774,7 @@ impl App {
                     Page::Icons => self.page_icons(ui),
                     Page::Files => self.page_files(ui),
                     Page::Search => self.page_search(ui),
+                    Page::History => self.page_history(ui),
                     _ => {
                         self.about_card(ui);
                         ui.add_space(BETWEEN);

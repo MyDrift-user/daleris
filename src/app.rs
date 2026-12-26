@@ -28,6 +28,7 @@ mod editors;
 mod file_icons;
 mod phosphor_icons;
 mod integration_page;
+mod history_page;
 mod list;
 mod menu;
 mod miniatures;
@@ -527,6 +528,8 @@ enum Act {
     CustomizeMenu,
     Navigate(Loc),
     NavigateNewTab(Loc),
+    /// a folder in a new tab, with the item of that name selected
+    OpenAt(PathBuf, Option<String>),
     Open(PathBuf),
     OpenWith(PathBuf),
     RunAdmin(PathBuf),
@@ -707,6 +710,9 @@ pub struct Settings {
     start_new_window: bool,
     /// on network shares, leave a note while copying or moving, so other people's Daleris shows it
     share_marks: bool,
+    /// what's done to files is written down, and for how many days that's kept, 0 for good
+    history: bool,
+    history_days: u32,
     /// where the window for file transfers comes up, one of `policy::PLACES`
     transfer_window: String,
     /// file transfers show in the status bar, whichever window started them
@@ -951,6 +957,8 @@ impl Settings {
             open_new_drives: true,
             start_new_window: true,
             share_marks: false,
+            history: true,
+            history_days: 90,
             transfer_window: policy::PLACES[0].into(),
             transfer_bar: true,
             zoom_details: 100,
@@ -1275,6 +1283,8 @@ impl Settings {
             "open_new_drives" => self.open_new_drives = on,
             "start_new_window" => self.start_new_window = on,
             "share_marks" => self.share_marks = on,
+            "history" => self.history = on,
+            "history_days" => self.history_days = v.parse().unwrap_or(90),
             "transfer_window" => self.transfer_window = if policy::PLACES.contains(&v) { v.to_string() } else { policy::PLACES[0].into() },
             "transfer_bar" => self.transfer_bar = on,
             "sort_key" => self.sort_key = SortKey::from_word(v).unwrap_or(SortKey::Name),
@@ -1358,6 +1368,8 @@ impl Settings {
             ("open_new_drives", b(self.open_new_drives)),
             ("start_new_window", b(self.start_new_window)),
             ("share_marks", b(self.share_marks)),
+            ("history", b(self.history)),
+            ("history_days", self.history_days.to_string()),
             ("transfer_window", self.transfer_window.clone()),
             ("transfer_bar", b(self.transfer_bar)),
             ("sort_key", self.sort_key.word().to_string()),
@@ -1826,6 +1838,7 @@ pub struct App {
     /// what's being dragged in the editors in Settings
     arrange: arrange::Dragging,
     settings_page: settings_page::Page,
+    history: history_page::HistoryView,
     /// the file transfers of every window, see `transfers::follow_board`
     board: Arc<std::sync::Mutex<Vec<transfers::Running>>>,
     /// when the files were last zoomed, for the slider that comes up then
@@ -2066,6 +2079,7 @@ impl App {
             customizer: menu::Customizer::default(),
             arrange: Default::default(),
             settings_page: settings_page::Page::General,
+            history: Default::default(),
             board: Default::default(),
             zoom_way: 0.0,
             zoomed_at: None,
@@ -2144,6 +2158,7 @@ impl App {
                 "general" => settings_page::Page::General,
                 "icons" => settings_page::Page::Icons,
                 "search" => settings_page::Page::Search,
+                "history" => settings_page::Page::History,
                 "sidebar" => settings_page::Page::Sidebar,
                 "ribbon" => settings_page::Page::Ribbon,
                 "menu" => settings_page::Page::ContextMenu,
@@ -2682,6 +2697,7 @@ impl App {
                 Msg::Recycled { gone, no_bin, result } => {
                     self.sizer.clear();
                     if !gone.is_empty() {
+                        crate::history::note_aside(crate::history::Deed::Recycle, gone.clone(), Vec::new());
                         self.did(ops::Did::Recycle(gone));
                     }
                     // deleting for good is another thing than what was asked for, so it's asked about
@@ -3806,6 +3822,8 @@ impl App {
         }
         self.follow_logo(ctx);
         self.look_for_openers();
+        // the file dialog writes down what other programs save, too
+        crate::history::keep(self.settings.history && (self.writes_settings() || (self.picker.is_some() && self.shot.is_none())));
         self.auto_update_on.store(self.settings.auto_update, Ordering::Relaxed);
         let title = self.picker.as_ref().map_or_else(|| format!("{} - Daleris", self.tabs[self.active].loc.title()), Picker::window_title); // i18n-ignore: the place's name (translated) and the app's name, alike in every language
         if title != self.window_title {

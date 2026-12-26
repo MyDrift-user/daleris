@@ -532,6 +532,9 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_MAX => ph::SQUARE,
         I_RESTORE => ph::COPY_SIMPLE,
         I_UNDO => ph::ARROW_COUNTER_CLOCKWISE,
+        I_HISTORY => ph::CLOCK_COUNTER_CLOCKWISE,
+        I_SAVE => ph::FLOPPY_DISK,
+        I_DOWNLOAD => ph::DOWNLOAD_SIMPLE,
         I_WCLOSE => ph::X,
         I_PALETTE => ph::PALETTE,
         I_PICTURE => ph::IMAGE,
@@ -588,6 +591,9 @@ pub const I_CHEV_U: &str = "\u{E70E}";
 pub const I_HIDE: &str = "\u{ED1A}";
 pub const I_MIN: &str = "\u{E921}";
 pub const I_MAX: &str = "\u{E922}";
+pub const I_HISTORY: &str = "\u{E81C}";
+pub const I_SAVE: &str = "\u{E74E}";
+pub const I_DOWNLOAD: &str = "\u{E896}";
 /// back to how it was
 pub const I_UNDO: &str = "\u{E7A7}";
 pub const I_RESTORE: &str = "\u{E923}";

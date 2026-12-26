@@ -19,6 +19,8 @@
       <string id="OpenNewDrives">Open a tab for a drive when it's connected (Windows)</string>
       <string id="StartNewWindow">Starting Daleris again opens a new window (Windows)</string>
       <string id="ShareTransferNotes">Show others on network shares what you copy, move, delete and have open</string>
+      <string id="KeepHistory">Keep a history of file actions</string>
+      <string id="HistoryDays">How long the history is kept</string>
       <string id="TransferWindow">Window for file transfers</string>
       <string id="TransferStatusBar">File transfers in the bottom bar</string>
       <string id="PlaceFloat">Floating</string>
@@ -236,6 +238,7 @@
       <presentation id="TransferWindow"><dropdownList refId="TransferWindow" noSort="true" /></presentation>
       <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Percent, from 60 to 300</decimalTextBox></presentation>
+      <presentation id="HistoryDays"><decimalTextBox refId="HistoryDays" defaultValue="90" spinStep="30">Days, 0 for good</decimalTextBox></presentation>
       <presentation id="ZoomLargeIcons"><decimalTextBox refId="ZoomLargeIcons" defaultValue="100" spinStep="10">Percent, from 60 to 300</decimalTextBox></presentation>
       <presentation id="IconPack"><textBox refId="IconPack"><label>Icon pack</label></textBox></presentation>
       <presentation id="NewTabOpens"><textBox refId="NewTabOpens"><label>Where a new tab opens</label></textBox></presentation>

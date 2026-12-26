@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use std::ffi::OsStr;
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A folder from the environment, ignored when empty or relative as the XDG rules ask.
 #[cfg(not(windows))]
@@ -113,6 +113,43 @@ pub fn log_dir() -> Option<PathBuf> {
     return env_dir("HOME").map(|h| h.join("Library/Logs/Daleris"));
     #[cfg(not(any(windows, target_os = "macos")))]
     return env_dir("XDG_STATE_HOME").or_else(|| env_dir("HOME").map(|h| h.join(".local/state"))).map(|d| d.join("daleris"));
+}
+
+/// A path as plain letters, for a line of words with a tab or a `|` between them. Byte by byte, so any name gets through,
+/// also one that isn't valid Unicode.
+pub fn esc(p: &Path) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for &b in p.as_os_str().as_encoded_bytes() {
+        if (0x20..0x7f).contains(&b) && b != b'%' && b != b'|' {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// The path `esc` wrote.
+pub fn unesc(s: &str) -> PathBuf {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |k: usize| b.get(k).and_then(|c| (*c as char).to_digit(16)).map(|d| d as u8);
+        match (b[i], hex(i + 1), hex(i + 2)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push(h << 4 | l);
+                i += 3;
+            }
+            (c, ..) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    // SAFETY: `esc` made it from the bytes of a path, in this same program: at the other end of a pipe nobody else holds, or in a file of its own
+    PathBuf::from(unsafe { std::ffi::OsString::from_encoded_bytes_unchecked(out) })
 }
 
 /// Null-terminated UTF-16 for Win32 calls.

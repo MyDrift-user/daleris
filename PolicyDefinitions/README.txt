@@ -51,6 +51,9 @@ VALUES
                                       there, Daleris leaves a small hidden note in the folder (.daleris-transit-*), with the
                                       person's name and Windows account picture, so Daleris on other PCs shows it, and removes it
                                       when done. Off by default
+  KeepHistory               DWORD     1 on (the default), 0 off: what's done to files is written down, on this PC only, for
+                                      Settings > History
+  HistoryDays               DWORD     how many days that's kept, 90 by default, 0 for good
   TransferWindow            SZ        where the window for file transfers comes up: float (the middle of the screen, the
                                       default), top_left, top_right, bottom_left, bottom_right or none. It always comes up
                                       when something needs an answer

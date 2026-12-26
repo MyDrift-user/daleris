@@ -102,6 +102,7 @@ English, German and Italian, following the language Windows is shown in, or chos
 - On Windows, the previews that Office and other programs install for Explorer work there too
 - Preview pane for pictures, text files and folder summaries, plus a details panel for files
 - ZIP, 7z, RAR and tar archives open like folders, locked ones too: look inside, preview, search and take out what you need. "Extract to" and "Compress to ZIP" are in the right-click menu
+- A history of what was done to files, by day and with search: find where something went, see which site a download is from, and take back a rename, a move or a delete days later
 - Rename many files at once (`F2` with several selected): numbers, dates, find and replace, upper and lower case, with every new name shown first
 - Cut, copy, paste, rename and delete, including drag and drop onto folders, tabs, the sidebar and any part of the path
 - Select by dragging a rectangle from empty space, and rename by clicking the name of the selected item again, as in Explorer

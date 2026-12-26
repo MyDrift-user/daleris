@@ -33,7 +33,7 @@ pub const BUTTONS: &[&str] = &["auto", "all", "close", "none"];
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 84] = [
+const VALUES: [(&str, &str, Kind); 86] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -43,6 +43,8 @@ const VALUES: [(&str, &str, Kind); 84] = [
     ("OpenNewDrives", "open_new_drives", Kind::Bool),
     ("StartNewWindow", "start_new_window", Kind::Bool),
     ("ShareTransferNotes", "share_marks", Kind::Bool),
+    ("KeepHistory", "history", Kind::Bool),
+    ("HistoryDays", "history_days", Kind::Max(3650)),
     ("TransferWindow", "transfer_window", Kind::OneOf(PLACES)),
     ("TransferStatusBar", "transfer_bar", Kind::Bool),
     ("DefaultSort", "sort_key", Kind::Text),
