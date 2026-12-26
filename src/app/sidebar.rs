@@ -161,6 +161,21 @@ impl App {
         self.save_settings();
     }
 
+    /// Puts `key` right before `before` in its section, or after the last one shown.
+    pub(super) fn place_side_item(&mut self, section: &str, key: &str, before: Option<&str>) {
+        let model = self.sidebar_model();
+        let Some(sec) = model.iter().find(|s| s.id == section) else { return };
+        let others: Vec<&SideItem> = sec.items.iter().filter(|i| i.key != key).collect();
+        let to = match before {
+            Some(b) => others.iter().position(|i| i.key == b),
+            None => others.iter().rposition(|i| i.visible).map(|i| i + 1),
+        };
+        let mut keys: Vec<String> = others.iter().map(|i| i.key.clone()).collect();
+        keys.insert(to.unwrap_or(keys.len()), key.to_string());
+        self.settings.side_order.insert(section.to_string(), keys);
+        self.save_settings();
+    }
+
     pub(super) fn move_section(&mut self, id: &str, delta: i32) {
         if policy::current().sidebar_locked() {
             return;

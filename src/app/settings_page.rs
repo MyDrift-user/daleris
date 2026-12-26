@@ -1,7 +1,6 @@
 //! The Settings page (opens as its own tab): appearance (theme, accent, icon pack,
-//! density, title bar), the sidebar and ribbon bar editors, the right-click menu editor, file options, and About & updates.
+//! density, title bar), file options, and About & updates. The editors are in `editors` and `menu`.
 
-use super::sidebar::side_key;
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -84,7 +83,7 @@ fn something_above(ui: &mut Ui, now: bool) -> bool {
 }
 
 /// A page's title, what the page is for in its tooltip, and the lock when a policy fixes all of it.
-fn page_title(ui: &mut Ui, title: &str, sub: &str, locked: bool) {
+pub(super) fn page_title(ui: &mut Ui, title: &str, sub: &str, locked: bool) {
     ui.horizontal(|ui| {
         let r = ui.label(egui::RichText::new(title).size(24.0).strong());
         if !sub.is_empty() {
@@ -486,7 +485,7 @@ impl App {
                     Page::Sidebar => self.page_sidebar(ui, title),
                     Page::Ribbon => self.page_ribbon(ui, title),
                     Page::ContextMenu => {
-                        page_title(ui, title, tr("This is your menu exactly as it will look. Drag items to reorder them, or drag them into \"Show more options\" or \"Not shown\". Items from Windows and installed apps (7-Zip, Git, VS Code, Photos…) are included."), policy::current().menu_locked());
+                        page_title(ui, title, tr("Your menu as it will look. Drag items to where you want them, into \"Show more options\" or to \"Not shown\". What Windows and installed apps add (7-Zip, Git, VS Code, Photos…) is here too. With the keyboard, Ctrl with the up and down arrows moves what has the focus, and Delete hides it."), policy::current().menu_locked());
                         self.menu_editor(ui);
                     }
                     Page::Files => {
@@ -788,257 +787,6 @@ impl App {
             self.draw_icon(ui, r.shrink(2.0), &path, &ext, dir, attrs);
         }
         self.settings.icon_pack = saved;
-    }
-
-    // ------------------------------------------------------------------ sidebar editor
-
-    fn page_sidebar(&mut self, ui: &mut Ui, title: &str) {
-        let locked = policy::current().sidebar_locked();
-        page_title(
-            ui,
-            title,
-            tr("Show, hide and reorder sections and the places in them. In the sidebar itself you can also drag places to reorder them, \
-                drag folders from the file list onto a section title to pin them, and right-click anything for more."),
-            locked,
-        );
-        ui.add_enabled_ui(!locked, |ui| self.sidebar_editor(ui));
-    }
-
-    fn sidebar_editor(&mut self, ui: &mut Ui) {
-        let model = self.sidebar_model();
-        let n = model.len();
-        for (si, sec) in model.iter().enumerate() {
-            group(ui, |ui| {
-                let shown_name = if sec.custom { sec.title.clone() } else { tr_dyn(&sec.title) };
-                let mut add_folder = false;
-                let act = list_row(ui, sec.visible, &shown_name, sec.custom.then(|| (I_DELETE, tr("Delete section"))), (si > 0).then(|| tr("Move section up")), (si + 1 < n).then(|| tr("Move section down")), |ui| {
-                    if sec.accepts_pins {
-                        add_folder = small_btn(ui, I_ADD, tr("Add folder…"));
-                    }
-                }, |ui| {
-                    if sec.custom {
-                        let mut title = sec.title.clone();
-                        let field = ui.add(egui::TextEdit::singleline(&mut title).desired_width(ui.available_width().min(220.0)).font(FontId::proportional(14.0)));
-                        field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Section name")));
-                        if field.changed() {
-                            if let Some(s) = self.settings.section_mut(&sec.id) {
-                                s.title = title;
-                            }
-                            self.save_settings();
-                        }
-                    } else {
-                        ui.add(egui::Label::new(egui::RichText::new(&shown_name).size(14.0).strong().color(if sec.visible { TEXT() } else { FAINT() })).truncate());
-                    }
-                });
-                if act.switch {
-                    if let Some(s) = self.settings.section_mut(&sec.id) {
-                        s.visible = !sec.visible;
-                    }
-                    self.save_settings();
-                }
-                if act.remove {
-                    self.settings.sections.retain(|s| s.id != sec.id);
-                    self.save_settings();
-                }
-                if act.up {
-                    self.move_section(&sec.id, -1);
-                }
-                if act.down {
-                    self.move_section(&sec.id, 1);
-                }
-                if add_folder {
-                    let id = sec.id.clone();
-                    self.pick_folder(move |app, p| app.pin_to(&id, p));
-                }
-                let m = sec.items.len();
-                for (ii, item) in sec.items.iter().enumerate() {
-                    // a place or a drive in the language shown, a pinned folder by its own name
-                    let label = if item.pinned { item.label.clone() } else { tr_dyn(&item.label) };
-                    let act = list_row(ui, item.visible, &label, item.pinned.then(|| (I_CLOSE, tr("Unpin"))), (ii > 0).then(|| tr("Move up")), (ii + 1 < m).then(|| tr("Move down")), |_| {}, |ui| {
-                        ui.add_space(SUB);
-                        let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-                        self.side_icon(ui, r, item);
-                        // a pinned folder's name can be long: it's cut short before "pinned"
-                        let pinned = item.pinned.then(|| egui::RichText::new(tr("pinned")).small().color(FAINT()));
-                        let keep = if item.pinned { button_w(ui, tr("pinned"), FontId::proportional(11.0)) + 8.0 } else { 0.0 };
-                        row_label(ui, egui::RichText::new(&label).color(if item.visible && sec.visible { TEXT() } else { FAINT() }), keep);
-                        if let Some(p) = pinned {
-                            ui.label(p);
-                        }
-                    });
-                    if act.switch {
-                        self.toggle_side_item(&sec.id, &item.key);
-                    }
-                    if act.remove {
-                        if let Some(s) = self.settings.section_mut(&sec.id) {
-                            s.pins.retain(|p| side_key(p) != item.key);
-                        }
-                        self.save_settings();
-                    }
-                    if act.up {
-                        self.move_side_item(&sec.id, &item.key, None, -1);
-                    }
-                    if act.down {
-                        self.move_side_item(&sec.id, &item.key, None, 1);
-                    }
-                }
-            });
-            ui.add_space(10.0);
-        }
-        ui.horizontal_wrapped(|ui| {
-            whole_words(ui);
-            if button(ui, Some(I_ADD), tr("New section"), true).clicked() {
-                self.new_section(None);
-                self.renaming_section = None; // rename right here instead
-            }
-            if button(ui, None, tr("Reset sidebar"), true).clicked() {
-                let pins: Vec<(String, Vec<PathBuf>)> = self.settings.sections.iter().map(|s| (s.id.clone(), s.pins.clone())).collect();
-                self.settings.sections = default_sections();
-                for (id, p) in pins {
-                    if let Some(s) = self.settings.section_mut(&id) {
-                        s.pins = p;
-                    }
-                }
-                self.settings.side_hidden.clear();
-                self.settings.side_order.clear();
-                self.save_settings();
-            }
-        });
-    }
-
-    // ------------------------------------------------------------------ ribbon bar editor
-
-    fn page_ribbon(&mut self, ui: &mut Ui, title: &str) {
-        let locked = policy::current().ribbon_locked();
-        page_title(ui, title, tr("Show, hide and reorder what's in the bar above the file list, and choose which side each item sits on."), locked);
-        self.ribbon_preview(ui);
-        ui.add_space(10.0);
-        group(ui, |ui| {
-            if switch_row(ui, 0.0, &mut self.settings.ribbon_colours, "ribbon_colours", tr("Commands in colour"), tr("Commands in colour, as in Explorer"), None) {
-                self.save_settings();
-            }
-        });
-        ui.add_space(10.0);
-        ui.add_enabled_ui(!locked, |ui| {
-            self.ribbon_side(ui, true);
-            ui.add_space(10.0);
-            self.ribbon_side(ui, false);
-            ui.add_space(10.0);
-            if button(ui, None, tr("Reset ribbon bar"), true).clicked() {
-                let d = Settings::baseline();
-                self.settings.ribbon_left = d.ribbon_left;
-                self.settings.ribbon_right = d.ribbon_right;
-                self.settings.ribbon_hidden = d.ribbon_hidden;
-                self.save_settings();
-            }
-        });
-    }
-
-    /// The bar as it will look, so a change can be seen without leaving Settings.
-    fn ribbon_preview(&self, ui: &mut Ui) {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, CornerRadius::same(8), PANEL());
-        painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
-        let colour = |id: &str| if self.settings.ribbon_colours { command_colour(id) } else { None }.unwrap_or(TEXT());
-        let item_w = |id: &str| -> (f32, Option<Arc<egui::Galley>>) {
-            let (glyph, word) = match id {
-                "new" => (I_ADD, tr("New")),
-                "sort" => (I_SORT, tr("Sort: Name")),
-                "view" => (I_LIST, tr("View")),
-                _ => return (if id.starts_with("sep") { 22.0 } else { 34.0 }, None),
-            };
-            let mut job = egui::text::LayoutJob::default();
-            job.append(ic(glyph), 0.0, egui::TextFormat::simple(icon_font(13.5), colour(id)));
-            job.append(&format!("  {word}"), 0.0, egui::TextFormat::simple(icon_font(13.5), TEXT()));
-            let g = painter.layout_job(job);
-            (g.size().x + 16.0, Some(g))
-        };
-        let draw = |x: f32, id: &str, w: f32, galley: Option<Arc<egui::Galley>>| {
-            let cy = rect.center().y;
-            if let Some(g) = galley {
-                painter.galley(pos2(x + 8.0, cy - g.size().y / 2.0), g, TEXT());
-            } else if id.starts_with("sep") {
-                painter.line_segment([pos2(x + w / 2.0, cy - 11.0), pos2(x + w / 2.0, cy + 11.0)], Stroke::new(1.0_f32, LINE()));
-            } else if let Some((_, g, _)) = RIBBON_ITEMS.iter().find(|(k, _, _)| *k == id) {
-                painter.text(pos2(x + w / 2.0, cy), Align2::CENTER_CENTER, ic(g), icon_font(15.0), colour(id));
-            }
-        };
-        let mut right = rect.right() - 8.0;
-        for id in self.settings.ribbon_shown(&self.settings.ribbon_right).iter().rev() {
-            let (w, g) = item_w(id);
-            right -= w;
-            draw(right, id, w, g);
-        }
-        // in a narrow window the left side stops before the right one rather than run into it
-        let mut x = rect.left() + 8.0;
-        for id in self.settings.ribbon_shown(&self.settings.ribbon_left) {
-            let (w, g) = item_w(&id);
-            if x + w > right - 8.0 {
-                break;
-            }
-            draw(x, &id, w, g);
-            x += w;
-        }
-    }
-
-    /// One side of the bar: the same rows as the sidebar editor, plus a button to change sides.
-    fn ribbon_side(&mut self, ui: &mut Ui, left: bool) {
-        group(ui, |ui| {
-            heading(ui, if left { tr("Left side") } else { tr("Right side") }, "");
-            let ids = if left { self.settings.ribbon_left.clone() } else { self.settings.ribbon_right.clone() };
-            let m = ids.len();
-            for (i, id) in ids.iter().enumerate() {
-                let Some((_, glyph, label)) = RIBBON_ITEMS.iter().find(|(k, _, _)| k == id) else { continue };
-                if id == "more" && !cfg!(windows) {
-                    continue;
-                }
-                let vis = !self.settings.ribbon_hidden.contains(id);
-                let side = if left { (I_FWD, tr("Move to the right side")) } else { (I_BACK, tr("Move to the left side")) };
-                let act = list_row(ui, vis, tr(*label), Some(side), (i > 0).then(|| tr("Move up (further left in the bar)")), (i + 1 < m).then(|| tr("Move down (further right in the bar)")), |_| {}, |ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-                    ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(14.0), if vis { ACCENT() } else { FAINT() });
-                    row_label(ui, egui::RichText::new(tr(*label)).color(if vis { TEXT() } else { FAINT() }), 0.0);
-                });
-                if act.switch {
-                    if vis {
-                        self.settings.ribbon_hidden.insert(id.clone());
-                    } else {
-                        self.settings.ribbon_hidden.remove(id);
-                    }
-                    self.save_settings();
-                }
-                if act.remove {
-                    self.ribbon_switch_side(id, left);
-                }
-                if act.up {
-                    self.ribbon_move(left, i, i - 1);
-                }
-                if act.down {
-                    self.ribbon_move(left, i, i + 1);
-                }
-            }
-        });
-    }
-
-    fn ribbon_move(&mut self, left: bool, from: usize, to: usize) {
-        let side = if left { &mut self.settings.ribbon_left } else { &mut self.settings.ribbon_right };
-        if from < side.len() && to < side.len() {
-            side.swap(from, to);
-            self.save_settings();
-        }
-    }
-
-    /// Move an item to the other side, to the end nearest the side it came from.
-    fn ribbon_switch_side(&mut self, id: &str, from_left: bool) {
-        if from_left {
-            self.settings.ribbon_left.retain(|k| k != id);
-            self.settings.ribbon_right.insert(0, id.to_string());
-        } else {
-            self.settings.ribbon_right.retain(|k| k != id);
-            self.settings.ribbon_left.push(id.to_string());
-        }
-        self.save_settings();
     }
 
     // ------------------------------------------------------------------ files
@@ -1539,23 +1287,8 @@ fn rule_chip(ui: &mut Ui, text: &str, locked: bool, invalid: Option<String>) -> 
 }
 
 /// Buttons and choices in this row keep their words on one line, moving whole to the next line when out of room.
-fn whole_words(ui: &mut Ui) {
+pub(super) fn whole_words(ui: &mut Ui) {
     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-}
-
-/// How wide a button or selectable label with this text is drawn, to know before drawing it whether it fits.
-fn button_w(ui: &mut Ui, text: &str, font: FontId) -> f32 {
-    ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, TEXT()).size().x) + 2.0 * ui.spacing().button_padding.x
-}
-
-/// A list row's name, leaving `keep` free after it: cut short with "…" when it doesn't fit, the whole name in its
-/// tooltip.
-fn row_label(ui: &mut Ui, text: egui::RichText, keep: f32) {
-    let w = (ui.available_width() - keep).max(40.0);
-    ui.scope(|ui| {
-        ui.set_max_width(w);
-        ui.add(egui::Label::new(text).truncate());
-    });
 }
 
 /// A small icon button, named for a screen reader by its tooltip.
@@ -1570,42 +1303,6 @@ pub(super) fn small_btn(ui: &mut Ui, glyph: &'static str, tip: &str) -> bool {
     }
     ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(12.0), DIM());
     resp.on_hover_text(tip).clicked()
-}
-
-/// What was clicked in a list row.
-#[derive(Default)]
-struct ListAct {
-    switch: bool,
-    remove: bool,
-    up: bool,
-    down: bool,
-}
-
-/// A row of the sidebar or ribbon bar editor: what `name` draws on the left, and at the right edge the switch that
-/// shows or hides it, then the remove button, down and up, and what `extra` adds before them. A button that doesn't
-/// apply to this row keeps its room, so each column lines up from row to row and nothing moves.
-#[allow(clippy::too_many_arguments)]
-fn list_row(ui: &mut Ui, shown: bool, label: &str, remove: Option<(&'static str, &str)>, up: Option<&str>, down: Option<&str>, extra: impl FnOnce(&mut Ui), name: impl FnOnce(&mut Ui)) -> ListAct {
-    let mut act = ListAct::default();
-    let w = ui.available_width();
-    ui.allocate_ui_with_layout(vec2(w, 34.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.set_min_size(vec2(w, 34.0));
-        act.switch = switch(ui, Some(shown), label).clicked();
-        let slot = |ui: &mut Ui, b: Option<(&'static str, &str)>| match b {
-            Some((g, tip)) => small_btn(ui, g, tip),
-            None => {
-                ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                false
-            }
-        };
-        act.remove = slot(ui, remove);
-        act.down = slot(ui, down.map(|t| (I_CHEV_D, t)));
-        act.up = slot(ui, up.map(|t| (I_CHEV_U, t)));
-        extra(ui);
-        ui.add_space(8.0);
-        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), name);
-    });
-    act
 }
 
 /// A row of "Leave out of search": a switch, in the middle when only part of the group is on, and for a group the
@@ -1629,8 +1326,25 @@ fn skip_row(ui: &mut Ui, indent: f32, state: Option<bool>, fixed: bool, label: &
     (!fixed && (sw.clicked() || name.clicked()), unfold)
 }
 
-/// A clickable miniature of the window in a given theme.
-/// A clickable miniature of the window in a given theme, `w` wide (178 at most), drawn to scale.
+/// One of several pictures to choose from: its frame and its name under what the caller draws in it, above the last 28
+/// points. The one chosen has the accent colour around it.
+pub(super) fn choice_tile(ui: &mut Ui, size: egui::Vec2, name: &str, selected: bool) -> (Rect, Response) {
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, name));
+    let p = ui.painter();
+    p.rect_filled(r, CornerRadius::same(8), if resp.hovered() && !selected { HOVER() } else { PANEL() });
+    p.rect_stroke(r, CornerRadius::same(8), if selected { Stroke::new(2.0_f32, ACCENT()) } else { Stroke::new(1.0_f32, LINE()) }, StrokeKind::Inside);
+    if resp.has_focus() {
+        p.rect_stroke(r.expand(3.0), CornerRadius::same(10), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
+    }
+    // a long name is cut short, the whole of it in the tooltip
+    let col = if selected { TEXT() } else { DIM() };
+    let gal = truncated(ui, name, FontId::proportional(12.5), col, size.x - 12.0);
+    let cut = gal.elided;
+    ui.painter().galley(pos2(r.center().x - gal.size().x / 2.0, r.bottom() - 16.0 - gal.size().y / 2.0), gal, col);
+    (r, if cut { resp.on_hover_text(name) } else { resp })
+}
+
 /// One of the logos to choose from, large, on what's behind it.
 fn logo_card(ui: &mut Ui, which: usize, name: &str, selected: bool) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(132.0, 122.0), Sense::click());

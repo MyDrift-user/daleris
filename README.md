@@ -76,14 +76,14 @@ The **filter panel** narrows the folder by kind, extension, date, size and name,
 ### 🎨 Make it yours
 - Daleris's look or Explorer's, dark, light or following Windows, with a choice of accent colours
 - Icon packs: Objects and Sheets, drawn for Daleris with icons for over 700 file types, for files known by name such as AGENTS.md or vite.config.ts, and for 1,700 folder names from AppData to node_modules, also as a word in a longer name (a switch turns the folder ones off), Phosphor, the real Windows icons on Windows, or your own pack made from PNG files
-- A sidebar, ribbon bar and right-click menu you can rearrange, hide parts of and add your own commands to, using `{path}`, `{paths}`, `{name}` and `{dir}`
+- A sidebar, ribbon bar and right-click menu you drag into shape: Settings shows each as it is, with a tray for what's hidden. Add your own commands to the menu, using `{path}`, `{paths}`, `{name}` and `{dir}`
 - No tabs at all, if you like a window for each folder better, or where new tabs open
 - Two app icons to choose from, for the title bar, the taskbar and your shortcuts
 - Which switches the search box shows, whether the logo is the settings button, and a custom title bar or the standard one
 
 <p align="center"><img src="assets/screenshots/settings.png" width="820" alt="Settings, Appearance: language, look, theme and accent colour"></p>
 
-<p align="center"><img src="assets/screenshots/ribbon-bar.png" width="820" alt="Settings, Ribbon bar: every item, shown or hidden, in order, on the left or the right"></p>
+<p align="center"><img src="assets/screenshots/ribbon-bar.png" width="820" alt="Settings, Ribbon bar"></p>
 
 ### 🌍 Speaks your language
 English, German and Italian, following the language Windows is shown in, or chosen in **Settings > Appearance**. Numbers and dates are written the way each language writes them, and the installers follow Windows's language too.

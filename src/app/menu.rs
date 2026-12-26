@@ -139,10 +139,6 @@ pub(super) struct Customizer {
     new_exts: String,
 }
 
-/// Payload when dragging a row in the menu editor.
-#[derive(Clone)]
-struct MenuDrag(String);
-
 /// What was right-clicked.
 pub(super) struct MenuCtx {
     row: Option<Row>,
@@ -752,15 +748,17 @@ impl App {
 
     // ------------------------------------------------------------------ WYSIWYG editor
 
-    fn sample_path(&self, i: usize) -> Option<PathBuf> {
-        let docs = self.places.iter().find(|p| p.name == "Documents").map(|p| p.path.clone()); // i18n-ignore: place names stay English inside the program
+    /// What stands for each kind of thing: something that's there, or else a made-up one of that kind, which has the
+    /// same menu but for what Windows adds.
+    fn sample_path(&self, i: usize) -> PathBuf {
+        let docs = self.places.iter().find(|p| p.name == "Documents").or(self.places.first()).map_or_else(|| PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" }), |p| p.path.clone()); // i18n-ignore: place names stay English inside the program
         let win = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()));
-        let first = |c: Vec<PathBuf>| c.into_iter().find(|p| p.exists());
+        let first = |c: Vec<PathBuf>, name: &str| c.into_iter().filter(|_| cfg!(windows)).find(|p| p.exists()).unwrap_or_else(|| docs.join(name));
         match i {
             0 | 4 => docs,
-            1 => first(vec![win.join("win.ini"), win.join("system.ini")]),
-            2 => first(vec![win.join(r"Web\Wallpaper\Windows\img0.jpg"), win.join(r"Web\Screen\img100.jpg"), win.join(r"Web\Wallpaper\Windows\img19.jpg")]),
-            _ => first(vec![win.join(r"System32\notepad.exe"), win.join("notepad.exe")]),
+            1 => first(vec![win.join("win.ini"), win.join("system.ini")], "a.txt"),
+            2 => first(vec![win.join(r"Web\Wallpaper\Windows\img0.jpg"), win.join(r"Web\Screen\img100.jpg"), win.join(r"Web\Wallpaper\Windows\img19.jpg")], "a.jpg"),
+            _ => first(vec![win.join(r"System32\notepad.exe"), win.join("notepad.exe")], if cfg!(windows) { "a.exe" } else { "a.sh" }),
         }
     }
 
@@ -769,7 +767,7 @@ impl App {
         if i == 5 {
             return self.customizer.target.clone();
         }
-        let p = self.sample_path(i)?;
+        let p = self.sample_path(i);
         Some(if i == 4 { (Vec::new(), p, true) } else { (vec![p.clone()], p.parent().map(|x| x.to_path_buf()).unwrap_or_default(), false) })
     }
 
@@ -804,27 +802,10 @@ impl App {
     }
 
     fn menu_zones(&mut self, ui: &mut Ui) {
-        // what was right-clicked to open this, when it was, comes last, by what it is in the tooltip
-        let shown: Vec<usize> = (0..SAMPLES.len()).filter(|i| *i != 5 || self.customizer.target.is_some()).collect();
-        let items: Vec<(String, bool)> = shown.iter().map(|i| (tr(SAMPLES[*i]).to_string(), true)).collect();
-        let at = shown.iter().position(|i| *i == self.customizer.sample);
-        let tip = match (&self.customizer.target, self.customizer.sample) {
-            (Some((_, dir, true)), 5) => trf!("Showing the menu for the background of {folder}", folder = dir.display()),
-            (Some((items, _, false)), 5) => {
-                let list = items.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
-                trf!("Showing the menu for {items}", items = list)
-            }
-            _ => String::new(),
-        };
-        if let Some(i) = settings_page::dropdown_row(ui, 0.0, "", tr("Preview the menu for"), &tip, tr(SAMPLES[self.customizer.sample]), &items, at) {
-            self.customizer.sample = shown[i];
-        }
-        ui.add_space(8.0);
+        self.sample_tiles(ui);
+        ui.add_space(14.0);
         let sample = self.customizer.sample;
-        let Some((items, dir, background)) = self.sample_target(sample) else {
-            ui.label(egui::RichText::new(tr("No sample file of this kind was found on this PC.")).color(FAINT()));
-            return;
-        };
+        let Some((items, dir, background)) = self.sample_target(sample) else { return };
         if self.customizer.built_for != Some(sample) {
             self.customizer.built_for = Some(sample);
             self.customizer.shell = None;
@@ -849,57 +830,102 @@ impl App {
         let list = self.arrange(entries);
 
         // a menu the policy fixes has the lock beside the page's title
-        let pol = policy::current();
-        let menu_enabled = !pol.menu_locked();
-        let wide = ui.available_width() > 820.0;
-        let menu_w = if wide { (ui.available_width() * 0.56).min(520.0) } else { ui.available_width().min(560.0) };
-        let mut handled = false;
-        let draw = |app: &mut App, ui: &mut Ui, handled: &mut bool| {
-            ui.vertical(|ui| {
-                ui.set_width(menu_w);
-                app.editor_zone(ui, &list, MenuMode::Show, tr("Menu"), "", handled);
-            });
-            if wide {
-                ui.add_space(16.0);
-            }
-            ui.vertical(|ui| {
-                ui.set_width(if wide { ui.available_width().max(240.0) } else { menu_w });
-                app.editor_zone(ui, &list, MenuMode::More, tr("Show more options submenu"), tr("Rarely used items, one level down."), handled);
+        let free = !policy::current().menu_locked();
+        let mut drag = std::mem::take(&mut self.arrange);
+        let mut todo: Vec<(String, MenuMode)> = Vec::new();
+        let mut moved: Option<(String, i32)> = None;
+        ui.add_enabled_ui(free, |ui| {
+            editors::two_columns(ui, |ui, first| {
+                if first {
+                    editors::column_title(ui, tr("Shown"));
+                    self.editor_zone(ui, &mut drag, &list, MenuMode::Show, &mut todo, &mut moved);
+                    return;
+                }
+                editors::column_title(ui, tr("In \"Show more options\""));
+                self.editor_zone(ui, &mut drag, &list, MenuMode::More, &mut todo, &mut moved);
+                ui.add_space(14.0);
+                editors::column_title(ui, tr("Not shown"));
+                self.editor_zone(ui, &mut drag, &list, MenuMode::Hide, &mut todo, &mut moved);
                 ui.add_space(12.0);
-                app.editor_zone(ui, &list, MenuMode::Hide, tr("Not shown"), tr("Never shown. Includes Windows' own copies of commands this menu already has."), handled);
-                ui.add_space(8.0);
-                if settings_page::button(ui, None, tr("Reset this menu to defaults"), true).clicked() {
+                if settings_page::button(ui, None, tr("Reset this menu"), true).clicked() {
                     let keys: HashSet<String> = list.iter().flat_map(|(e, _)| std::iter::once(e.key.clone()).chain(e.alt_key.clone())).collect();
-                    app.settings.menu_rules.retain(|k, _| !keys.contains(k));
-                    app.settings.menu_order.retain(|k| !keys.contains(k));
-                    app.save_settings();
+                    self.settings.menu_rules.retain(|k, _| !keys.contains(k));
+                    self.settings.menu_order.retain(|k| !keys.contains(k));
+                    self.save_settings();
                 }
             });
-        };
-        ui.add_enabled_ui(menu_enabled, |ui| {
-            if wide {
-                ui.horizontal_top(|ui| draw(self, ui, &mut handled));
-            } else {
-                draw(self, ui, &mut handled);
+        });
+        let held = drag.held().and_then(|h| find_entry(&list, &h.key));
+        let dropped = drag.finish(ui, |ui, r| {
+            if let Some(e) = &held {
+                entry_look(ui, r, e, None, 0.0, 1.0);
             }
         });
-        // the dragged item follows the pointer
-        if let (Some(d), Some(pos)) = (egui::DragAndDrop::payload::<MenuDrag>(ui.ctx()), ui.ctx().pointer_interact_pos()) {
-            if let Some((e, _)) = list.iter().find(|(e, _)| e.key == d.0) {
-                let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("menudrag")));
-                let g = painter.layout_no_wrap(e.label.clone(), FontId::proportional(13.5), TEXT());
-                let r = Rect::from_min_size(pos + vec2(12.0, -14.0), g.size() + vec2(20.0, 12.0));
-                painter.rect_filled(r, CornerRadius::same(6), RAISED());
-                painter.rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
-                painter.galley(r.min + vec2(10.0, 6.0), g, TEXT());
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        self.arrange = drag;
+        if let Some(d) = dropped {
+            let zone = if d.zone == zone_name(MenuMode::Show) { MenuMode::Show } else if d.zone == zone_name(MenuMode::More) { MenuMode::More } else { MenuMode::Hide };
+            let before = list.iter().filter(|(e, m)| *m == zone && e.key != d.key).nth(d.index).map(|(e, _)| e.key.clone());
+            self.move_entry(&list, &d.key, before.as_deref(), zone);
+        }
+        for (key, mode) in todo {
+            if let Some(e) = find_entry(&list, &key) {
+                self.set_mode(&e, mode);
             }
         }
+        if let Some((key, by)) = moved {
+            let Some(mode) = list.iter().find(|(e, _)| e.key == key).map(|(_, m)| *m) else { return };
+            let zone: Vec<&str> = list.iter().filter(|(_, m)| *m == mode).map(|(e, _)| e.key.as_str()).collect();
+            let at = zone.iter().position(|k| *k == key).unwrap_or(0) as i32;
+            let others: Vec<&str> = zone.iter().copied().filter(|k| *k != key).collect();
+            let before = others.get((at + by).max(0) as usize).copied();
+            self.move_entry(&list, &key, before, mode);
+        }
+    }
+
+    /// What the menu below is for, as pictures to choose from; what was right-clicked last, when something was.
+    fn sample_tiles(&mut self, ui: &mut Ui) {
+        let shown: Vec<usize> = (0..SAMPLES.len()).filter(|i| *i != 5 || self.customizer.target.is_some()).collect();
+        let gap = 8.0;
+        let w = ((ui.available_width() - gap * (shown.len() - 1) as f32) / shown.len() as f32).floor().min(150.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for i in shown {
+                let tip = match (&self.customizer.target, i) {
+                    (Some((_, dir, true)), 5) => trf!("Showing the menu for the background of {folder}", folder = dir.display()),
+                    (Some((items, _, false)), 5) => {
+                        let list = items.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
+                        trf!("Showing the menu for {items}", items = list)
+                    }
+                    _ => String::new(),
+                };
+                let name = tr(SAMPLES[i]);
+                let (r, resp) = settings_page::choice_tile(ui, vec2(w, 72.0), name, self.customizer.sample == i);
+                let pic = Rect::from_center_size(pos2(r.center().x, r.top() + 27.0), vec2(28.0, 28.0));
+                match i {
+                    4 => {
+                        // the empty part of a window
+                        ui.painter().rect_stroke(pic, CornerRadius::same(4), Stroke::new(1.5_f32, DIM()), StrokeKind::Inside);
+                        ui.painter().hline(pic.x_range(), pic.top() + 7.0, Stroke::new(1.5_f32, DIM()));
+                    }
+                    5 => {
+                        ui.painter().text(pic.center(), Align2::CENTER_CENTER, ic(I_MORE), icon_font(20.0), DIM());
+                    }
+                    _ => {
+                        let p = self.sample_path(i);
+                        self.draw_icon(ui, pic, &p, &ext_of(&p.to_string_lossy(), i == 0), i == 0, if i == 0 { fsx::A_READONLY } else { 0 });
+                    }
+                }
+                let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
+                if resp.clicked() {
+                    self.customizer.sample = i;
+                }
+            }
+        });
     }
 
     /// The page: the menu and its zones, your own commands, and the Windows items seen so far, each a card.
     pub(super) fn menu_editor(&mut self, ui: &mut Ui) {
-        settings_page::group(ui, |ui| self.menu_zones(ui));
+        self.menu_zones(ui);
         ui.add_space(14.0);
         let pol = policy::current();
         let menu_enabled = !pol.menu_locked();
@@ -928,132 +954,125 @@ impl App {
         }
     }
 
-    /// One drop zone of the editor (the menu, the "Show more options" submenu, or hidden).
-    fn editor_zone(&mut self, ui: &mut Ui, list: &[(MEntry, MenuMode)], zone: MenuMode, title: &str, sub: &str, handled: &mut bool) {
-        let t = ui.label(egui::RichText::new(title).strong());
-        if !sub.is_empty() {
-            t.on_hover_text(sub);
-        }
-        let dragging = egui::DragAndDrop::has_payload_of_type::<MenuDrag>(ui.ctx());
-        let (_, dropped) = ui.dnd_drop_zone::<MenuDrag, ()>(menu_frame(), |ui| {
-            ui.set_width(ui.available_width());
-            let items: Vec<&(MEntry, MenuMode)> = list.iter().filter(|(_, m)| *m == zone).collect();
+    /// One zone of the editor: the menu, the "Show more options" submenu, or what's not shown.
+    fn editor_zone(&mut self, ui: &mut Ui, drag: &mut arrange::Dragging, list: &[(MEntry, MenuMode)], zone: MenuMode, todo: &mut Vec<(String, MenuMode)>, moved: &mut Option<(String, i32)>) {
+        let name = zone_name(zone);
+        let held = drag.held().map(|h| h.key.clone());
+        editors::zone_frame(ui, drag, name, zone == MenuMode::Show, |ui, drag| {
+            struct Line {
+                e: MEntry,
+                indent: f32,
+                parent: Option<String>,
+            }
+            /// how tall the line between two groups is
+            const RULE: f32 = 9.0;
+            // each block is an item with what's unfolded below it
+            let mut blocks: Vec<(Vec<Line>, f32)> = Vec::new();
             let mut last: Option<u32> = None;
-            // where the "Show more options" submenu sits: first in the bottom block, as in the real menu
-            let more_row = |ui: &mut Ui| {
-                ui.add(egui::Separator::default().spacing(4.0));
-                ui.horizontal(|ui| {
-                    ui.add_space(26.0);
-                    ui.label(egui::RichText::new(format!("{}   {}  {}", ic(I_MORE), tr("Show more options"), ic(I_CHEV_R))).font(icon_font(13.5)).color(FAINT()));
-                });
-            };
-            let mut more_placed = zone != MenuMode::Show;
-            for (e, _) in &items {
-                if !more_placed && e.group >= G_TAIL {
-                    more_row(ui);
-                    more_placed = true;
-                    last = Some(G_TAIL);
+            // where "Show more options" sits: first in the bottom block, as in the real menu
+            let mut more_at: Option<usize> = None;
+            for (e, _) in list.iter().filter(|(_, m)| *m == zone) {
+                let mut lines = vec![Line { e: e.clone(), indent: 0.0, parent: None }];
+                self.unfolded(e, 1, &mut |k, level| lines.push(Line { e: k, indent: 22.0 * level as f32, parent: None }));
+                let mut lead = 0.0;
+                if zone == MenuMode::Show && Some(e.key.as_str()) != held.as_deref() {
+                    if more_at.is_none() && e.group >= G_TAIL {
+                        more_at = Some(blocks.len());
+                        lead = RULE + EDIT_ROW;
+                    } else if last.is_some_and(|g| g != e.group && !(g >= G_TAIL && e.group >= G_TAIL)) {
+                        lead = RULE;
+                    }
+                    last = Some(e.group);
                 }
-                if zone == MenuMode::Show && last.is_some_and(|g| g != e.group && !(g >= G_TAIL && e.group >= G_TAIL)) {
-                    ui.add(egui::Separator::default().spacing(4.0));
-                }
-                last = Some(e.group);
-                self.editor_row(ui, list, e, zone, handled, 0.0, None);
-                self.editor_children(ui, list, e, zone, handled, 1);
+                blocks.push((lines, lead));
             }
-            if !more_placed {
-                more_row(ui);
-            }
-            // hidden items from inside submenus are listed here too, so they can be brought back
+            // hidden things from inside submenus are here too, so they can be brought back
             if zone == MenuMode::Hide {
-                for (child, parent) in self.hidden_children(list) {
-                    self.editor_row(ui, list, &child, zone, handled, 0.0, Some(&parent));
+                blocks.extend(self.hidden_children(list).into_iter().map(|(e, parent)| (vec![Line { e, indent: 0.0, parent: Some(parent) }], 0.0)));
+            }
+            let slots: Vec<arrange::Slot> = blocks.iter().map(|(l, lead)| arrange::Slot { key: &l[0].e.key, lead: *lead, size: EDIT_ROW * l.len() as f32 }).collect();
+            let len = drag.length(name, arrange::Run::Down, &slots);
+            let end = zone == MenuMode::Show && more_at.is_none();
+            if len == 0.0 && zone != MenuMode::Show {
+                drag.steady(name, 64.0);
+                editors::empty_tray(ui, if zone == MenuMode::Hide { tr("Drag here to hide") } else { tr("Drag items here") });
+                drag.lay_out(ui, name, ui.cursor().min, arrange::Run::Down, &slots, true);
+                return;
+            }
+            let tall = drag.steady(name, (len + if end { RULE + EDIT_ROW } else { 0.0 }).max(64.0));
+            let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), tall), Sense::hover());
+            let tops = drag.lay_out(ui, name, area.min, arrange::Run::Down, &slots, true);
+            let more_row = |ui: &Ui, top: f32| {
+                let r = Rect::from_min_size(pos2(area.left(), top), vec2(area.width(), EDIT_ROW));
+                ui.painter().hline(area.x_range(), top - RULE / 2.0, Stroke::new(1.0_f32, LINE()));
+                ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, ic(I_MORE), icon_font(13.0), FAINT());
+                ui.painter().text(pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, tr("Show more options"), FontId::proportional(13.5), FAINT());
+                ui.painter().text(r.right_center() - vec2(14.0, 0.0), Align2::CENTER_CENTER, ic(I_CHEV_R), icon_font(10.0), FAINT());
+            };
+            for (n, ((lines, lead), top)) in blocks.iter().zip(&tops).enumerate() {
+                let top = area.top() + top;
+                if more_at == Some(n) {
+                    more_row(ui, top - EDIT_ROW);
+                } else if *lead > 0.0 {
+                    ui.painter().hline(area.x_range(), top - RULE / 2.0, Stroke::new(1.0_f32, LINE()));
+                }
+                for (i, line) in lines.iter().enumerate() {
+                    let child = i > 0 || line.parent.is_some();
+                    // what's held is at the pointer; one from a submenu leaves its place there open
+                    if drag.holds(&line.e.key) {
+                        if !child {
+                            break;
+                        }
+                        continue;
+                    }
+                    let full = Rect::from_min_size(pos2(area.left(), top + EDIT_ROW * i as f32), vec2(area.width(), EDIT_ROW));
+                    self.editor_row(ui, drag, &line.e, full, zone, line.indent, line.parent.as_deref(), child, todo, moved);
                 }
             }
-            if (items.is_empty() && !(zone == MenuMode::Hide && !self.hidden_children(list).is_empty())) || dragging {
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), if items.is_empty() { 40.0 } else { 26.0 }), Sense::hover());
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, if dragging { tr("Drop here") } else { tr("Drag items here") }, FontId::proportional(12.5), FAINT());
+            if end {
+                more_row(ui, area.top() + len + RULE);
             }
         });
-        if let Some(d) = dropped {
-            if !*handled {
-                *handled = true;
-                self.move_entry(list, &d.0, None, zone);
-            }
-        }
     }
 
-    /// One row: drawn exactly like the menu item, and draggable as a whole.
-    /// `indent` > 0 for items inside an unfolded submenu; `parent` names the submenu of a hidden child.
-    #[allow(clippy::too_many_arguments)]
-    fn editor_row(&mut self, ui: &mut Ui, list: &[(MEntry, MenuMode)], e: &MEntry, zone: MenuMode, handled: &mut bool, indent: f32, parent: Option<&str>) {
-        let w = ui.available_width();
-        let (full, row) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click_and_drag());
-        let rect = Rect::from_min_max(full.min + vec2(indent, 0.0), full.max);
-        let is_sub = matches!(e.kind, MKind::Sub(_));
-        if is_sub && row.clicked() {
-            if !self.customizer.expanded.remove(&e.key) {
-                self.customizer.expanded.insert(e.key.clone());
-            }
-        }
-        let being_dragged = egui::DragAndDrop::payload::<MenuDrag>(ui.ctx()).is_some_and(|d| d.0 == e.key);
-        let drop_here = row.dnd_hover_payload::<MenuDrag>().is_some_and(|d| d.0 != e.key);
-        if row.hovered() && !being_dragged {
-            ui.painter().rect_filled(rect, CornerRadius::same(4), HOVER());
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-        }
-        if drop_here {
-            ui.painter().rect_filled(Rect::from_min_size(rect.left_top() - vec2(0.0, 1.5), vec2(rect.width(), 3.0)), CornerRadius::same(2), ACCENT());
-        }
-        if row.drag_started() {
-            row.dnd_set_drag_payload(MenuDrag(e.key.clone()));
-        }
-        if let Some(d) = row.dnd_release_payload::<MenuDrag>() {
-            if !*handled && d.0 != e.key {
-                *handled = true;
-                self.move_entry(list, &d.0, Some(&e.key), zone);
-            }
-        }
-        let fade = if being_dragged { 0.35 } else if zone == MenuMode::Hide { 0.55 } else { 1.0 };
-        ui.painter().text(pos2(rect.left() + 11.0, rect.center().y), Align2::CENTER_CENTER, ic(I_GRIP), icon_font(11.0), FAINT().gamma_multiply(fade));
-        let ic_c = pos2(rect.left() + 36.0, rect.center().y);
-        if let Some(t) = e.tex {
-            ui.painter().image(t, Rect::from_center_size(ic_c, vec2(16.0, 16.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(fade));
-        } else if let Some(gl) = e.glyph {
-            ui.painter().text(ic_c, Align2::CENTER_CENTER, ic(gl), icon_font(13.0), (if e.bold { ACCENT() } else { DIM() }).gamma_multiply(fade));
-        }
-        let mut label = e.label.clone();
-        if let Some(p) = parent {
-            label = trf!("{item}   (in {submenu})", item = label, submenu = p);
-        }
-        if is_sub {
-            let open = self.customizer.expanded.contains(&e.key);
-            ui.painter().text(rect.right_center() - vec2(14.0, 0.0), Align2::CENTER_CENTER, ic(if open { I_CHEV_D } else { I_CHEV_R }), icon_font(10.0), DIM().gamma_multiply(fade));
-        }
-        let col = TEXT().gamma_multiply(fade);
-        let gal = truncated(ui, &label, FontId::proportional(13.5), col, rect.width() - 64.0 - if is_sub { 30.0 } else { shortcut_room(ui.ctx(), e.shortcut) });
-        let pos = pos2(rect.left() + 54.0, rect.center().y - gal.size().y / 2.0);
-        ui.painter().galley(pos, gal.clone(), col);
-        if e.bold {
-            ui.painter().galley(pos + vec2(0.6, 0.0), gal, col);
-        }
-        if !e.shortcut.is_empty() && !is_sub {
-            ui.painter().text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, e.shortcut, FontId::proportional(12.0), FAINT().gamma_multiply(fade));
-        }
-    }
-
-    /// The (non-hidden) items of an unfolded submenu, indented under it.
-    fn editor_children(&mut self, ui: &mut Ui, list: &[(MEntry, MenuMode)], e: &MEntry, zone: MenuMode, handled: &mut bool, level: u32) {
+    /// What's inside `e` and its submenus, when they're unfolded in the editor.
+    fn unfolded(&self, e: &MEntry, level: u32, add: &mut impl FnMut(MEntry, u32)) {
         let MKind::Sub(kids) = &e.kind else { return };
         if !self.customizer.expanded.contains(&e.key) {
             return;
         }
-        for k in kids {
-            if self.entry_mode(k) == MenuMode::Hide {
-                continue;
-            }
-            self.editor_row(ui, list, k, zone, handled, 22.0 * level as f32, None);
-            self.editor_children(ui, list, k, zone, handled, level + 1);
+        for k in kids.iter().filter(|k| self.entry_mode(k) != MenuMode::Hide) {
+            add(k.clone(), level);
+            self.unfolded(k, level + 1, add);
+        }
+    }
+
+    /// One row: drawn like the menu item, picked up anywhere on it, with the button that hides or shows it at its end.
+    /// `indent` > 0 for items inside an unfolded submenu; `parent` names the submenu of a hidden `child`.
+    #[allow(clippy::too_many_arguments)]
+    fn editor_row(&mut self, ui: &mut Ui, drag: &mut arrange::Dragging, e: &MEntry, full: Rect, zone: MenuMode, indent: f32, parent: Option<&str>, child: bool, todo: &mut Vec<(String, MenuMode)>, moved: &mut Option<(String, i32)>) {
+        let rect = full.with_min_x(full.left() + indent);
+        let row = ui.interact(rect, ui.scope_id().with(("entry", &e.key)), Sense::click_and_drag());
+        row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), &e.label));
+        if matches!(e.kind, MKind::Sub(_)) && row.clicked() && !self.customizer.expanded.remove(&e.key) {
+            self.customizer.expanded.insert(e.key.clone());
+        }
+        arrange::grabbable(ui, &row, rect);
+        let label = parent.map(|p| trf!("{item}   (in {submenu})", item = e.label, submenu = p));
+        let open = self.customizer.expanded.contains(&e.key);
+        entry_look(ui, rect, e, label.as_deref(), 30.0, if zone == MenuMode::Hide { 0.75 } else { 1.0 });
+        if matches!(e.kind, MKind::Sub(_)) {
+            ui.painter().text(rect.right_center() - vec2(42.0, 0.0), Align2::CENTER_CENTER, ic(if open { I_CHEV_D } else { I_CHEV_R }), icon_font(10.0), DIM());
+        }
+        drag.pick_up(&row, &e.key, rect, child);
+        let (glyph, tip, to) = if zone == MenuMode::Hide { (I_ADD, tr("Show"), MenuMode::Show) } else { (I_HIDE, tr("Hide"), MenuMode::Hide) };
+        let hit = arrange::end_button(ui, rect, 0, glyph, tip, zone == MenuMode::Hide || row.contains_pointer());
+        let (by, gone) = arrange::Dragging::keys(&row, false);
+        if hit || (gone && zone != MenuMode::Hide) {
+            todo.push((e.key.clone(), to));
+        }
+        if by != 0 && !child {
+            *moved = Some((e.key.clone(), by));
         }
     }
 
@@ -1210,6 +1229,51 @@ impl App {
     }
 }
 
+/// How tall a row of the editor is.
+const EDIT_ROW: f32 = 30.0;
+
+/// What the editor's drag and drop calls each zone.
+fn zone_name(mode: MenuMode) -> &'static str {
+    match mode {
+        MenuMode::Show => "menu",
+        MenuMode::More => "more",
+        MenuMode::Hide => "tray",
+    }
+}
+
+/// The entry with this key, at the top or in a submenu.
+fn find_entry(list: &[(MEntry, MenuMode)], key: &str) -> Option<MEntry> {
+    list.iter().find(|(e, _)| e.key == key).map(|(e, _)| e.clone()).or_else(|| find_child(list.iter().map(|(e, _)| e), key))
+}
+
+/// An entry as the menu draws it, `keep` free at its right end, `fade` for one that isn't shown.
+fn entry_look(ui: &mut Ui, rect: Rect, e: &MEntry, label: Option<&str>, keep: f32, fade: f32) {
+    let mid = rect.center().y;
+    if let (MKind::Quick(_), None) = (&e.kind, label) {
+        for (n, g) in [I_CUT, I_COPY, I_PASTE, I_RENAME, I_DELETE].into_iter().enumerate() {
+            ui.painter().text(pos2(rect.left() + 18.0 + 34.0 * n as f32, mid), Align2::CENTER_CENTER, ic(g), icon_font(15.0), TEXT().gamma_multiply(fade));
+        }
+        return;
+    }
+    let at = pos2(rect.left() + 18.0, mid);
+    if let Some(t) = e.tex {
+        ui.painter().image(t, Rect::from_center_size(at, vec2(16.0, 16.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(fade));
+    } else if let Some(gl) = e.glyph {
+        ui.painter().text(at, Align2::CENTER_CENTER, ic(gl), icon_font(13.0), (if e.bold { ACCENT() } else { DIM() }).gamma_multiply(fade));
+    }
+    let col = TEXT().gamma_multiply(fade);
+    let sub = matches!(e.kind, MKind::Sub(_));
+    let gal = truncated(ui, label.unwrap_or(&e.label), FontId::proportional(13.5), col, rect.width() - 42.0 - keep - if sub { 22.0 } else { shortcut_room(ui.ctx(), e.shortcut) });
+    let pos = pos2(rect.left() + 36.0, mid - gal.size().y / 2.0);
+    ui.painter().galley(pos, gal.clone(), col);
+    if e.bold {
+        ui.painter().galley(pos + vec2(0.6, 0.0), gal, col);
+    }
+    if !e.shortcut.is_empty() && !sub {
+        ui.painter().text(rect.right_center() - vec2(10.0 + keep, 0.0), Align2::RIGHT_CENTER, e.shortcut, FontId::proportional(12.0), FAINT().gamma_multiply(fade));
+    }
+}
+
 /// Find an item anywhere inside the submenus of `entries`.
 fn find_child<'a>(entries: impl Iterator<Item = &'a MEntry>, key: &str) -> Option<MEntry> {
     for e in entries {
@@ -1225,9 +1289,6 @@ fn find_child<'a>(entries: impl Iterator<Item = &'a MEntry>, key: &str) -> Optio
     None
 }
 
-fn menu_frame() -> egui::Frame {
-    egui::Frame::new().fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(8).inner_margin(egui::Margin::same(7))
-}
 
 /// A menu row (our own or Windows'), with its icon or glyph.
 /// `chevron` marks a submenu; `open` keeps it highlighted while its submenu shows.
