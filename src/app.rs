@@ -2031,7 +2031,8 @@ pub fn serve_downloads() {
         let s = Settings::load();
         crate::i18n::set(crate::i18n::Lang::from_setting(&s.language));
         crate::history::keep(s.history);
-        crate::fetch::Rules { folder: theirs.clone().unwrap_or_else(std::env::temp_dir), by_type: false, at_once: 3, connections: 6, limit: 0 }
+        let folder = if s.downloads_folder.is_empty() { theirs.clone().unwrap_or_else(std::env::temp_dir) } else { PathBuf::from(s.downloads_folder) };
+        crate::fetch::Rules { folder, by_type: s.downloads_by_type, at_once: s.downloads_at_once as usize, connections: s.downloads_connections as usize, limit: u64::from(s.downloads_limit) * 1024 }
     });
 }
 

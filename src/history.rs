@@ -1,7 +1,7 @@
 //! What was done to files, for Settings > History: renames, copies, moves, deletes, new items, and what other programs
 //! saved through Daleris's file dialog. One line each in a file on this PC, written by whichever process did it, and
-//! only while the person wants one kept. Downloads aren't written down: the files in the Downloads folder say
-//! themselves where they're from.
+//! only while the person wants one kept. A browser's downloads aren't written down: the files in the Downloads
+//! folder say themselves where they're from.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ pub enum Deed {
     Undo,
     /// back from the Recycle Bin
     Restore,
-    /// read from the file, never written
+    /// fetched by Daleris, or by a browser and then read from the file, never written
     Download,
 }
 
