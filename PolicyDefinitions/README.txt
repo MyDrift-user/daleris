@@ -74,6 +74,8 @@ VALUES
   RowHeight                 DWORD     0 compact, 1 normal, 2 comfortable
   ZoomDetails               DWORD     60 to 300: how large the Details view is drawn, in percent
   ZoomLargeIcons            DWORD     60 to 300: how large the large icons are drawn, in percent
+  WindowButtons             SZ        Linux only: the buttons in Daleris's title bar: auto (the ones the desktop gives its
+                                      windows, the default), all, close or none
   CustomTitleBar            DWORD     0 standard Windows title bar, 1 Daleris title bar
   TitleBarLogo              DWORD     0 off, 1 on
   TitleBarName              DWORD     0 off, 1 on

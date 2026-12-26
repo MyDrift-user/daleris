@@ -79,7 +79,7 @@ The **filter panel** narrows the folder by kind, extension, date, size and name,
 - A sidebar, ribbon bar and right-click menu you drag into shape: Settings shows each as it is, with a tray for what's hidden. Add your own commands to the menu, using `{path}`, `{paths}`, `{name}` and `{dir}`
 - No tabs at all, if you like a window for each folder better, or where new tabs open
 - Two app icons to choose from, for the title bar, the taskbar and your shortcuts
-- Which switches the search box shows, whether the logo is the settings button, and a custom title bar or the standard one
+- Which switches the search box shows, whether the logo is the settings button, and a custom title bar or the standard one, on Linux with the window buttons your desktop uses
 
 <p align="center"><img src="assets/screenshots/settings.png" width="820" alt="Settings, Appearance: language, look, theme and accent colour"></p>
 

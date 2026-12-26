@@ -116,6 +116,11 @@
       <string id="AccentColor">Accent colour</string>
       <string id="AccentWindows">Windows accent colour</string>
       <string id="RowHeight">Row height</string>
+      <string id="WindowButtons">Window buttons (Linux)</string>
+      <string id="ButtonsAuto">As the desktop has them</string>
+      <string id="ButtonsAll">All</string>
+      <string id="ButtonsClose">Only Close</string>
+      <string id="ButtonsNone">None</string>
       <string id="ZoomDetails">Zoom of the Details view</string>
       <string id="ZoomLargeIcons">Zoom of the large icons</string>
       <string id="Compact">Compact</string>
@@ -217,6 +222,7 @@
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>
       <presentation id="RowHeight"><dropdownList refId="RowHeight" noSort="true" /></presentation>
+      <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Percent, from 60 to 300</decimalTextBox></presentation>
       <presentation id="ZoomLargeIcons"><decimalTextBox refId="ZoomLargeIcons" defaultValue="100" spinStep="10">Percent, from 60 to 300</decimalTextBox></presentation>
       <presentation id="IconPack"><textBox refId="IconPack"><label>Icon pack</label></textBox></presentation>

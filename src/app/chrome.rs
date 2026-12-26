@@ -6,6 +6,9 @@ use super::*;
 /// How long dragged files are held over a tab before it opens.
 const TAB_OPENS_AFTER: Duration = Duration::from_millis(600);
 
+/// How wide a button of the window is.
+const WINDOW_BUTTON: f32 = 46.0;
+
 impl App {
     pub(super) fn tab_bar(&mut self, root: &mut Ui, t: &mut Tab) {
         let ctx = &root.ctx().clone();
@@ -15,7 +18,10 @@ impl App {
         if !strip && !custom && !self.settings.shows_gear() {
             return; // the system's title bar says it already
         }
-        let frame = egui::Frame::new().fill(CHROME()).inner_margin(egui::Margin { left: 8, right: if custom { 0 } else { 8 }, top: if custom { 0 } else { 6 }, bottom: 0 });
+        let buttons = crate::theme::window_buttons(&self.settings.window_buttons);
+        // a button in the corner reaches into it, as the pointer does
+        let left = if custom && !buttons.0.is_empty() { 0 } else { 8 };
+        let frame = egui::Frame::new().fill(CHROME()).inner_margin(egui::Margin { left, right: if custom { 0 } else { 8 }, top: if custom { 0 } else { 6 }, bottom: 0 });
         egui::Panel::top("tabs").exact_size(if custom { 40.0 } else { 38.0 }).frame(frame).show_separator_line(false).show(root, |ui| {
             // anywhere but a tab or a button is title bar: drag to move, double-click to maximize, right-click for
             // Windows's window menu. Under everything else, so they keep their own clicks.
@@ -25,6 +31,10 @@ impl App {
                 self.title_drag(ui, &bg);
             }
             ui.horizontal(|ui| {
+                if custom && !buttons.0.is_empty() {
+                    self.window_buttons(ui, &buttons.0);
+                    ui.add_space(8.0);
+                }
                 ui.spacing_mut().item_spacing.x = 2.0;
                 // title-bar parts (each can be switched off in Settings > Appearance)
                 let mut left_w = 0.0;
@@ -79,7 +89,7 @@ impl App {
                     }
                     left_w = r.width();
                 }
-                let right_w = if custom { 46.0 * 3.0 } else { 0.0 } + if self.settings.shows_gear() { 40.0 } else { 0.0 };
+                let right_w = if custom { WINDOW_BUTTON * buttons.1.len() as f32 } else { 0.0 } + if self.settings.shows_gear() { 40.0 } else { 0.0 };
                 let tab_y = if custom { 8.0 } else { 0.0 };
                 let count = self.tabs.len();
                 let settings_tab = (0..count).find(|&i| (if i == self.active { &t.loc } else { &self.tabs[i].loc }) == &Loc::Settings);
@@ -208,31 +218,40 @@ impl App {
                     ui.add_space(6.0);
                 }
                 if custom {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    self.maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-                    let max_glyph = if self.maximized { I_RESTORE } else { I_MAX };
-                    for (g, tip, close) in [(I_MIN, tr("Minimize"), false), (max_glyph, if self.maximized { tr("Restore") } else { tr("Maximize") }, false), (I_WCLOSE, tr("Close"), true)] {
-                        let (r, resp) = ui.allocate_exact_size(vec2(46.0, 40.0), Sense::click());
-                        if resp.hovered() {
-                            ui.painter().rect_filled(r, CornerRadius::ZERO, if close { Color32::from_rgb(0xc4, 0x2b, 0x1c) } else { HOVER() });
-                        }
-                        let col = if close && resp.hovered() { Color32::WHITE } else { TEXT() };
-                        ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(g), icon_font(10.0), col);
-                        if resp.clicked() {
-                            ctx.send_viewport_cmd(match g {
-                                I_MIN => egui::ViewportCommand::Minimized(true),
-                                I_WCLOSE => egui::ViewportCommand::Close,
-                                _ => egui::ViewportCommand::Maximized(!self.maximized),
-                            });
-                        }
-                        let _ = resp.on_hover_text(tip);
-                    }
+                    self.window_buttons(ui, &buttons.1);
                 }
             });
             if window_menu {
                 shell::window_menu();
             }
         });
+    }
+
+    /// Buttons of the window, at one end of the title bar.
+    fn window_buttons(&mut self, ui: &mut Ui, which: &[crate::theme::WindowButton]) {
+        use crate::theme::WindowButton as B;
+        ui.spacing_mut().item_spacing.x = 0.0;
+        self.maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+        for b in which {
+            let (glyph, tip, command) = match b {
+                B::Minimize => (I_MIN, tr("Minimize"), egui::ViewportCommand::Minimized(true)),
+                B::Maximize if self.maximized => (I_RESTORE, tr("Restore"), egui::ViewportCommand::Maximized(false)),
+                B::Maximize => (I_MAX, tr("Maximize"), egui::ViewportCommand::Maximized(true)),
+                B::Close => (I_WCLOSE, tr("Close"), egui::ViewportCommand::Close),
+            };
+            let close = *b == B::Close;
+            let (r, resp) = ui.allocate_exact_size(vec2(WINDOW_BUTTON, 40.0), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+            if resp.hovered() {
+                ui.painter().rect_filled(r, CornerRadius::ZERO, if close { Color32::from_rgb(0xc4, 0x2b, 0x1c) } else { HOVER() });
+            }
+            let col = if close && resp.hovered() { Color32::WHITE } else { TEXT() };
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(10.0), col);
+            if resp.clicked() {
+                ui.ctx().send_viewport_cmd(command);
+            }
+            let _ = resp.on_hover_text(tip);
+        }
     }
 
     pub(super) fn place_icon(&mut self, ui: &mut Ui, r: Rect, loc: &Loc) {

@@ -285,6 +285,90 @@ fn cached_query(slot: &'static std::sync::Mutex<Option<(std::time::Instant, Opti
     v
 }
 
+/// A button of the window's own title bar.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WindowButton {
+    Minimize,
+    Maximize,
+    Close,
+}
+
+/// The buttons at the left and at the right end of the title bar.
+pub type WindowButtons = (Vec<WindowButton>, Vec<WindowButton>);
+
+/// Which buttons Daleris's title bar has, for one of `policy::BUTTONS`. By itself, on Linux, the ones the desktop gives
+/// every window: a tiling one often wants only Close, and some have them on the left.
+pub fn window_buttons(wanted: &str) -> WindowButtons {
+    use WindowButton::*;
+    match wanted {
+        _ if !cfg!(target_os = "linux") => (vec![], vec![Minimize, Maximize, Close]),
+        "all" => (vec![], vec![Minimize, Maximize, Close]),
+        "close" => (vec![], vec![Close]),
+        "none" => (vec![], vec![]),
+        _ => desktop_buttons(),
+    }
+}
+
+/// What a desktop says about its windows' buttons, such as `appmenu:minimize,maximize,close`: left and right of the
+/// colon. GNOME, Omarchy and others keep it there, and KDE writes its own down there for GTK programs.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn button_layout(text: &str) -> Option<WindowButtons> {
+    let (left, right) = text.trim().trim_matches('\'').split_once(':')?;
+    let side = |s: &str| {
+        let known = |w: &str| match w.trim() {
+            "minimize" => Some(WindowButton::Minimize),
+            "maximize" => Some(WindowButton::Maximize),
+            "close" => Some(WindowButton::Close),
+            _ => None,
+        };
+        s.split(',').filter_map(known).collect::<Vec<_>>()
+    };
+    Some((side(left), side(right)))
+}
+
+/// The desktop's buttons, looked up again beside the window every ten seconds, as asking takes a program of its own.
+#[cfg(target_os = "linux")]
+fn desktop_buttons() -> WindowButtons {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static KNOWN: Mutex<Option<(Instant, WindowButtons)>> = Mutex::new(None);
+    let ask = || {
+        let out = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.wm.preferences", "button-layout"]).stderr(std::process::Stdio::null()).output().ok(); // i18n-ignore: the desktop's own names
+        let said = out.filter(|o| o.status.success()).and_then(|o| button_layout(&String::from_utf8_lossy(&o.stdout)));
+        said.unwrap_or_else(|| {
+            // nothing to go by: a tiling desktop manages its windows itself, others get all three
+            let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
+            let tiles = ["hyprland", "sway", "i3", "niri", "river", "bspwm", "dwm", "qtile", "awesome", "xmonad"].iter().any(|t| desktop.contains(t));
+            window_buttons(if tiles { "close" } else { "all" })
+        })
+    };
+    let lock = || KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut known = lock();
+    match known.as_mut() {
+        None => {
+            let now = ask();
+            *known = Some((Instant::now(), now.clone()));
+            now
+        }
+        Some((at, buttons)) => {
+            let buttons = buttons.clone();
+            if at.elapsed() > Duration::from_secs(10) {
+                *at = Instant::now();
+                std::thread::spawn(move || {
+                    let now = ask();
+                    *lock() = Some((Instant::now(), now));
+                });
+            }
+            buttons
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn desktop_buttons() -> WindowButtons {
+    window_buttons("all")
+}
+
 /// Is the system in dark mode? macOS: AppleInterfaceStyle; Linux: GNOME/GTK colour scheme.
 #[cfg(not(windows))]
 pub fn system_dark() -> bool {
@@ -684,5 +768,20 @@ mod logo_tests {
                 assert!(drawn > side * side / 3, "{which} at {side}: {drawn} pixels");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_desktops_buttons_are_read_with_their_side_and_order() {
+        use WindowButton::*;
+        assert_eq!(button_layout("'appmenu:close'\n"), Some((vec![], vec![Close])));
+        assert_eq!(button_layout("'close,minimize,maximize:menu'"), Some((vec![Close, Minimize, Maximize], vec![])));
+        assert_eq!(button_layout("'icon:minimize,maximize,close'"), Some((vec![], vec![Minimize, Maximize, Close])));
+        assert_eq!(button_layout("':'"), Some((vec![], vec![])));
+        assert_eq!(button_layout("No such schema"), None);
     }
 }

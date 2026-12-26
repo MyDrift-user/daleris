@@ -512,13 +512,14 @@ impl App {
         let tip = if managed { format!("{what}\n\n{}\n{}", tr(MANAGED), tr("What your organization manages stays as it is.")) } else { what.to_string() };
         let p = pal();
         let accent = system_accent().unwrap_or(ACCENTS[0].1);
+        let buttons = crate::theme::window_buttons(&self.settings.window_buttons);
         let mut chosen = None;
         tiles(ui, 2, 180.0, 260.0, |ui, i, w| {
             let explorer = i == 0;
             let mut palette = if explorer { Palette::explorer(system_dark(), accent) } else { Palette::new(p.dark, p.accent) };
             palette.explorer = explorer;
             let name = if explorer { tr("Windows Explorer") } else { "Daleris" }; // i18n-ignore: the app's name
-            let r = window_tile(ui, w, name, self.settings.has_look(explorer), |p, r| miniatures::window(p, r, miniatures::Mini { palette, tabs: true, dots: false }));
+            let r = window_tile(ui, w, name, self.settings.has_look(explorer), |p, r| miniatures::window(p, r, miniatures::Mini { palette, tabs: true, dots: false, buttons: buttons.clone() }));
             if r.on_hover_text(&tip).clicked() {
                 chosen = Some(explorer);
             }
@@ -795,12 +796,13 @@ impl App {
         section_title(ui, tr("Tabs and windows"), "", policy::is_fixed("no_tabs"));
         let was = self.settings.no_tabs;
         let dots = miniatures::mac_buttons(self.settings.title_custom);
+        let buttons = crate::theme::window_buttons(&self.settings.window_buttons);
         ui.add_enabled_ui(!policy::is_fixed("no_tabs"), |ui| {
             tiles(ui, 2, 180.0, 260.0, |ui, i, w| {
                 let none = i == 1;
                 let (name, tip) = if none { (tr("No tabs"), tr("Every folder opens in a window of its own, and the title bar shows its name where the tabs were.")) } else { (tr("Tabs"), "") };
                 let r = window_tile(ui, w, name, was == none, |p, r| {
-                    let look = |tabs| miniatures::Mini { palette: pal(), tabs, dots };
+                    let look = |tabs| miniatures::Mini { palette: pal(), tabs, dots, buttons: buttons.clone() };
                     if none {
                         // two windows, one over the other
                         let part = r.size() * 0.8;
@@ -899,12 +901,13 @@ impl App {
         section_title(ui, tr("Theme"), "", policy::is_fixed("theme"));
         let accent = self.settings.palette().accent;
         let dots = miniatures::mac_buttons(self.settings.title_custom);
+        let buttons = crate::theme::window_buttons(&self.settings.window_buttons);
         ui.add_enabled_ui(!policy::is_fixed("theme") && !explorer, |ui| {
             tiles(ui, 3, 130.0, 300.0, |ui, i, w| {
                 let name = [if cfg!(windows) { tr("Follow Windows") } else { tr("Follow system") }, tr("Dark"), tr("Light")][i];
                 let chosen = if explorer { 0 } else { self.settings.theme as usize };
                 let r = window_tile(ui, w, name, chosen == i, |p, r| {
-                    let mini = |dark| miniatures::Mini { palette: Palette::new(dark, accent), tabs: true, dots };
+                    let mini = |dark| miniatures::Mini { palette: Palette::new(dark, accent), tabs: true, dots, buttons: buttons.clone() };
                     if i == 0 {
                         // half of each, as it can be either
                         miniatures::window(p, r, mini(false));
@@ -950,6 +953,17 @@ impl App {
             ch |= switch_row_if(ui, 0.0, Forced::off(native, &[own_bar]), &mut s.title_name, "title_name2", tr("Show the app name"), "", None);
             let forced = if native { Forced::off(true, &[own_bar]) } else { Forced::off(!s.title_logo && !s.title_name, &[(tr("Show the logo"), tr("Off")), (tr("Show the app name"), tr("Off"))]) };
             ch |= switch_row_if(ui, SUB, forced, &mut s.title_brand_settings, "title_brand_settings", tr("Click them to open Settings"), tr("Click them to open Settings, in place of the settings button"), None);
+            // Windows and macOS have the same everywhere
+            if cfg!(target_os = "linux") {
+                let options = [tr("As the desktop has them"), tr("All"), tr("Only Close"), tr("None")];
+                let at = policy::BUTTONS.iter().position(|b| *b == s.window_buttons).unwrap_or(0);
+                let tip = tr("Minimize, maximize and close. By itself Daleris has the ones, and on the side, that the desktop gives its other windows. A tiling desktop often needs only Close.");
+                let why = because(&[own_bar]);
+                if let Some(i) = decided(ui, native.then_some(why.as_str()), tip, |ui, tip| choice_row(ui, "window_buttons", tr("Window buttons"), tip, &options, at)) {
+                    s.window_buttons = policy::BUTTONS[i].into();
+                    ch = true;
+                }
+            }
             // the logo and the name are the settings button then
             let mut by = vec![own_bar];
             by.extend([(s.title_logo, tr("Show the logo")), (s.title_name, tr("Show the app name")), (true, tr("Click them to open Settings"))].into_iter().filter(|(on, _)| *on).map(|(_, l)| (l, tr("On"))));
