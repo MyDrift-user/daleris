@@ -140,12 +140,14 @@ impl App {
             name(&p, first.translate(vec2(120.0, 0.0)), tr("Downloads"), false);
         }
         let mut right = strip.right() - 8.0;
+        // at the top of the strip on Windows, as in the real one
+        let row = if cfg!(windows) && s.title_custom { Rect::from_min_size(strip.min, vec2(strip.width(), 30.0)) } else { strip };
         if s.title_custom {
-            window_buttons(&p, strip, 1.7, DIM(), false, &buttons);
+            window_buttons(&p, row, 1.7, DIM(), false, &buttons);
             right -= 11.0 + 17.0 * buttons.1.len() as f32;
         }
         if s.shows_gear() {
-            p.text(pos2(right - 14.0, strip.center().y), Align2::CENTER_CENTER, ic(I_SETTINGS), icon_font(14.0), DIM());
+            p.text(pos2(right - 14.0, row.center().y), Align2::CENTER_CENTER, ic(I_SETTINGS), icon_font(14.0), DIM());
         }
         ui.painter().rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
     }

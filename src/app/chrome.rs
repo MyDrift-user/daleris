@@ -6,19 +6,77 @@ use super::*;
 /// How long dragged files are held over a tab before it opens.
 const TAB_OPENS_AFTER: Duration = Duration::from_millis(600);
 
-/// How wide a button of the window is.
-const WINDOW_BUTTON: f32 = 46.0;
+/// How wide a button of the window is, how tall, and how far the last one is from the window's edge. On Windows as
+/// measured on File Explorer: at the top of the strip, and not as tall as it.
+const WINDOW_BUTTON: f32 = if cfg!(windows) { 47.0 } else { 46.0 };
+const WINDOW_BUTTON_H: f32 = if cfg!(windows) { 30.0 } else { 40.0 };
+const WINDOW_BUTTON_EDGE: f32 = if cfg!(windows) { 1.0 } else { 0.0 };
 
-/// A button in the title bar, as tall as it; `close` turns red under the pointer.
-fn title_button(ui: &mut Ui, glyph: &'static str, size: f32, tip: &str, close: bool) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(WINDOW_BUTTON, 40.0), Sense::click());
+/// What's drawn in a button of the title bar.
+enum TitleSign {
+    Glyph(&'static str),
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+}
+
+/// A button in the title bar, at the top of it. Close turns red under the pointer, and `edge` reaches to the window's.
+fn title_button(ui: &mut Ui, sign: TitleSign, tip: &str, edge: bool) -> Response {
+    let more = if edge { WINDOW_BUTTON_EDGE } else { 0.0 };
+    let (slot, _) = ui.allocate_exact_size(vec2(WINDOW_BUTTON + more, 40.0), Sense::hover());
+    let r = Rect::from_min_size(slot.min, vec2(WINDOW_BUTTON, WINDOW_BUTTON_H));
+    let lit = r.with_max_x(slot.right());
+    let resp = ui.interact(lit, ui.scope_id().with(("title-button", tip)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    let red = matches!(sign, TitleSign::Close) && resp.hovered();
     if resp.hovered() {
-        ui.painter().rect_filled(r, CornerRadius::ZERO, if close { Color32::from_rgb(0xc4, 0x2b, 0x1c) } else { HOVER() });
+        ui.painter().rect_filled(lit, CornerRadius::ZERO, if red { Color32::from_rgb(0xc4, 0x2b, 0x1c) } else { HOVER() });
     }
-    let col = if close && resp.hovered() { Color32::WHITE } else { TEXT() };
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(size), col);
+    // greyed while another window is in front, as every window's are
+    let front = ui.input(|i| i.viewport().focused).unwrap_or(true);
+    let col = if red { Color32::WHITE } else if front || resp.hovered() { TEXT() } else { TEXT().gamma_multiply(0.45) };
+    if let TitleSign::Glyph(g) = sign {
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(g), icon_font(12.5), col);
+    } else {
+        window_sign(ui, r, &sign, col);
+    }
     resp.on_hover_text(tip)
+}
+
+/// A window's own signs, drawn on whole pixels: from a font they'd be between them, blurred and a size too large.
+fn window_sign(ui: &Ui, r: Rect, sign: &TitleSign, col: Color32) {
+    let ppp = ui.ctx().pixels_per_point();
+    // ten points, in whole pixels, with lines as thin as the screen's scale makes them
+    let line = ppp.floor().max(1.0);
+    let side = (10.0 * ppp).floor();
+    let at = |v: f32| (v * ppp).round();
+    let (x, y) = (at(r.center().x) - (side / 2.0).floor(), at(r.center().y) - (side / 2.0).floor());
+    let area = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(pos2(x / ppp, y / ppp), vec2(w / ppp, h / ppp));
+    let p = ui.painter();
+    let stroke = Stroke::new(line / ppp, col);
+    match sign {
+        TitleSign::Glyph(_) => {}
+        TitleSign::Minimize => {
+            p.rect_filled(area(x, y + (side / 2.0).floor(), side, line), CornerRadius::ZERO, col);
+        }
+        TitleSign::Maximize => {
+            p.rect_stroke(area(x, y, side, side), CornerRadius::same(1), stroke, StrokeKind::Inside);
+        }
+        TitleSign::Restore => {
+            let back = (side * 0.2).round();
+            p.rect_stroke(area(x, y + back, side - back, side - back), CornerRadius::same(1), stroke, StrokeKind::Inside);
+            // of the one behind, what shows above and to the right
+            p.rect_filled(area(x + back, y, side - back, line), CornerRadius::ZERO, col);
+            p.rect_filled(area(x + side - line, y, line, side - back), CornerRadius::ZERO, col);
+        }
+        TitleSign::Close => {
+            let (a, b) = (0.5 * line, side - 0.5 * line);
+            let c = |dx: f32, dy: f32| pos2((x + dx) / ppp, (y + dy) / ppp);
+            p.line_segment([c(a, a), c(b, b)], stroke);
+            p.line_segment([c(a, b), c(b, a)], stroke);
+        }
+    }
 }
 
 impl App {
@@ -44,7 +102,7 @@ impl App {
             }
             ui.horizontal(|ui| {
                 if custom && !buttons.0.is_empty() {
-                    self.window_buttons(ui, &buttons.0);
+                    self.window_buttons(ui, &buttons.0, false);
                     ui.add_space(8.0);
                 }
                 ui.spacing_mut().item_spacing.x = 2.0;
@@ -101,7 +159,7 @@ impl App {
                     }
                     left_w = r.width();
                 }
-                let right_w = if custom { WINDOW_BUTTON * buttons.1.len() as f32 } else { 0.0 } + if !self.settings.shows_gear() { 0.0 } else if custom { WINDOW_BUTTON } else { 40.0 };
+                let right_w = if custom { WINDOW_BUTTON * buttons.1.len() as f32 + WINDOW_BUTTON_EDGE } else { 0.0 } + if !self.settings.shows_gear() { 0.0 } else if custom { WINDOW_BUTTON } else { 40.0 };
                 let tab_y = if custom { 8.0 } else { 0.0 };
                 let count = self.tabs.len();
                 let settings_tab = (0..count).find(|&i| (if i == self.active { &t.loc } else { &self.tabs[i].loc }) == &Loc::Settings);
@@ -209,6 +267,8 @@ impl App {
                     });
                 }
                 // empty title-bar space: drag to move the window, double-click to maximise
+                // nothing between it and the buttons, or they'd be pushed over the window's edge
+                ui.spacing_mut().item_spacing.x = 0.0;
                 let free = (ui.available_width() - right_w).max(0.0);
                 let (free_r, rest) = ui.allocate_exact_size(vec2(free, if custom { 40.0 } else { 32.0 }), Sense::click_and_drag());
                 if !strip {
@@ -224,7 +284,7 @@ impl App {
                     // beside the window's buttons it's one of them: as large, and its icon on their line
                     let clicked = if custom {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        title_button(ui, I_SETTINGS, 14.0, tr("Settings (Ctrl+,)"), false).clicked()
+                        title_button(ui, TitleSign::Glyph(I_SETTINGS), tr("Settings (Ctrl+,)"), buttons.1.is_empty()).clicked()
                     } else {
                         icon_button(ui, I_SETTINGS, tr("Settings (Ctrl+,)"), true).clicked()
                     };
@@ -233,7 +293,7 @@ impl App {
                     }
                 }
                 if custom {
-                    self.window_buttons(ui, &buttons.1);
+                    self.window_buttons(ui, &buttons.1, true);
                 }
             });
             if window_menu {
@@ -243,18 +303,20 @@ impl App {
     }
 
     /// Buttons of the window, at one end of the title bar.
-    fn window_buttons(&mut self, ui: &mut Ui, which: &[crate::theme::WindowButton]) {
+    fn window_buttons(&mut self, ui: &mut Ui, which: &[crate::theme::WindowButton], right: bool) {
         use crate::theme::WindowButton as B;
         ui.spacing_mut().item_spacing.x = 0.0;
         self.maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+        let mut n = 0;
         for b in which {
-            let (glyph, tip, command) = match b {
-                B::Minimize => (I_MIN, tr("Minimize"), egui::ViewportCommand::Minimized(true)),
-                B::Maximize if self.maximized => (I_RESTORE, tr("Restore"), egui::ViewportCommand::Maximized(false)),
-                B::Maximize => (I_MAX, tr("Maximize"), egui::ViewportCommand::Maximized(true)),
-                B::Close => (I_WCLOSE, tr("Close"), egui::ViewportCommand::Close),
+            let (sign, tip, command) = match b {
+                B::Minimize => (TitleSign::Minimize, tr("Minimize"), egui::ViewportCommand::Minimized(true)),
+                B::Maximize if self.maximized => (TitleSign::Restore, tr("Restore"), egui::ViewportCommand::Maximized(false)),
+                B::Maximize => (TitleSign::Maximize, tr("Maximize"), egui::ViewportCommand::Maximized(true)),
+                B::Close => (TitleSign::Close, tr("Close"), egui::ViewportCommand::Close),
             };
-            let resp = title_button(ui, glyph, 10.0, tip, *b == B::Close);
+            n += 1;
+            let resp = title_button(ui, sign, tip, right && n == which.len());
             if resp.clicked() {
                 ui.ctx().send_viewport_cmd(command);
             }
