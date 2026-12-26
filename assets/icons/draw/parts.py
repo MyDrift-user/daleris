@@ -44,3 +44,14 @@ def languages(path, prefix='code-'):
 
 # four letters are too many for a small icon
 SHORT = {'dart': 'dt', 'java': 'jv', 'scss': 'sc', 'less': 'ls', 'astr': 'as', 'c++': 'c+'}
+
+
+def badges():
+    """The topics of topics.txt, small and in white on the colour of their folder, for the corner of a file's icon."""
+    from folders import COLOURS, HERE, table
+    folders = table()
+    for row in open(HERE + '/../topics.txt', encoding='utf-8'):
+        if row.strip() and row[0] != '#':
+            topic = row.split('|')[0].strip()
+            c, m, _ = folders[topic]
+            yield 'badge-' + topic, svg(f"<rect width='64' height='64' rx='17' fill='{COLOURS[c][1]}'/>" + put(m, 32, 32, 46, '#fff', COLOURS[c][1], '#ffffffb8'))

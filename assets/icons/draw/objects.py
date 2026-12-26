@@ -42,7 +42,7 @@ def pictured(name, c, size=32):
 def carton(c, name, tape=None):
     """A parcel with what's in it printed on the front."""
     tape = tape or '#f7e3bd'
-    return svg(f"<path d='M12.500 8h39a4 4 0 0 1 3.600 2.200L60 21H4l4.900-10.800A4 4 0 0 1 12.500 8z' fill='{lighter(c, .3)}'/><path d='M4 21h56v31a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z' fill='url(#a)'/><path d='M27 8h10l1.500 13h-13z' fill='{tape}'/><path d='M25.500 21h13v7l-2.200-1.600-2.100 1.600-2.200-1.600-2.200 1.600-2.100-1.600-2.200 1.600z' fill='{darker(tape, .08)}'/><path d='M4.500 21.700h55' stroke='#fff' stroke-opacity='.35' stroke-width='1.400'/>" + put(name, 32, 42.500, 22, '#fff', darker(c, .1), '#ffffffb3'), grad('a', lighter(c, .08), darker(c, .16)))
+    return svg(f"<path d='M12.500 8h39a4 4 0 0 1 3.600 2.200L60 21H4l4.900-10.800A4 4 0 0 1 12.500 8z' fill='{lighter(c, .3)}'/><path d='M4 21h56v31a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z' fill='url(#a)'/><path d='M27 8h10l1.500 13h-13z' fill='{tape}'/><path d='M25.500 21h13v7l-2.200-1.600-2.100 1.600-2.200-1.600-2.200 1.600-2.100-1.600-2.200 1.600z' fill='{darker(tape, .08)}'/><path d='M4.500 21.700h55' stroke='#fff' stroke-opacity='.35' stroke-width='1.400'/>" + (put(name, 32, 42.500, 22, '#fff', darker(c, .1), '#ffffffb3') if name else "<rect x='11' y='35' width='25' height='16' rx='2' fill='#fff' opacity='.94'/>" + line('M15.500 40.500h16M15.500 46h9', darker(c, .1), 2.600)), grad('a', lighter(c, .08), darker(c, .16)))
 
 
 def pouch(c):
@@ -84,6 +84,10 @@ def folder(colour, name=None):
 
 
 I['folder'], SMALL['folder'] = folder('yellow')
+# the PC itself, not a folder: its screen with the case beside it
+TOWER = lambda x, y, w, h: f"<rect x='{x}' y='{y}' width='{w}' height='{h}' rx='3.500' fill='url(#t)' stroke='#f3f5f8' stroke-width='1.600'/>"
+I['place-pc'] = svg("<path d='M20 45h10l2 9H18z' fill='#7d8797'/><rect x='11' y='52' width='28' height='4.500' rx='2.200' fill='#59616f'/><rect x='2' y='9' width='49' height='37' rx='4.500' fill='#3a4152'/><rect x='5.500' y='12.500' width='42' height='30' rx='2' fill='url(#a)'/><path d='M5.500 32L25 12.500h13L8 42.500H7.500a2 2 0 0 1-2-2z' fill='#fff' opacity='.16'/>" + TOWER(42, 19, 20, 39) + line('M47 26.500h10M47 32h10', '#dfe4ec', 2.600) + "<circle cx='52' cy='49.500' r='3' fill='#56e39f'/>", grad('a', '#6fb4ff', '#2f73da') + grad('t', '#8b97aa', '#525b6a'))
+SMALL['place-pc'] = svg("<path d='M18 46h14v10H18z' fill='#67768c'/><rect x='10' y='53' width='30' height='6' rx='3' fill='#59616f'/><rect x='1' y='7' width='52' height='41' rx='6' fill='#343b4b'/><rect x='7' y='13' width='40' height='29' rx='2' fill='url(#a)'/>" + TOWER(41, 18, 22, 42).replace("width='1.600'", "width='2.400'") + "<path d='M47 28h10' stroke='#fff' stroke-width='4.500' stroke-linecap='round'/><circle cx='52' cy='49' r='4' fill='#56e39f'/>", grad('a', '#6fb4ff', '#2f73da') + grad('t', '#8b97aa', '#525b6a'))
 for k, (c, m) in PLACES.items():
     I['place-' + k], SMALL['place-' + k] = folder(c, m)
 for k, (c, m, _) in table().items():
@@ -206,6 +210,9 @@ I['linuxpackage'] = carton('#d08a3c', 'penguin')
 I['macpackage'] = carton('#7f8b9f', 'apple')
 I['androidpackage'] = carton('#45a862', 'droid')
 I['package'] = carton('#c08a52', 'code')
+# any other package: a parcel that doesn't say what's in it, only an address label
+I['pack'] = carton('#c08a52', None)
+I['textpack'] = carton('#4a86dc', 'markdown')
 I['extension'] = solid('puzzle', '#35a68f')
 I['library'] = svg(cog(25, 26, 23, 'url(#a)', '#eef1f5', 9) + cog(47, 47, 15, 'url(#b)', '#eef1f5', 8), span('a', '#a9b4c4', '#5f6d82', 2, 50) + span('b', '#7fb6fb', '#2f73da', 32, 62))
 I['compiled'] = svg(line('M22 5v54M32 5v54M42 5v54M5 22h54M5 32h54M5 42h54', '#d9a93a', 3.600) + "<rect x='12' y='12' width='40' height='40' rx='5' fill='url(#a)'/><rect x='21' y='21' width='22' height='22' rx='2.500' fill='none' stroke='#fff' stroke-opacity='.28' stroke-width='1.600'/><circle cx='18.500' cy='18.500' r='2' fill='#fff' opacity='.6'/>" + text('01', 32, 32, 15, 11, '#9fe8c0'), grad('a', '#59627a', '#2f3544'))
@@ -298,4 +305,4 @@ I['translation'] = svg("<path d='M9 5h32a6 6 0 0 1 6 6v18a6 6 0 0 1-6 6H22L11 44
 I['template'] = svg(f"<rect x='7' y='5' width='50' height='54' rx='6' fill='url(#w)' stroke='#1f9c8a' stroke-width='2.600' stroke-dasharray='5.500 4' stroke-linecap='round'/><rect x='14' y='12' width='36' height='10' rx='2.500' fill='#1f9c8a'/><rect x='14' y='27' width='15' height='25' rx='2.500' fill='#8fd9cd'/><rect x='34' y='27' width='16' height='11' rx='2.500' fill='#8fd9cd'/><rect x='34' y='42' width='16' height='10' rx='2.500' fill='#cfeee9'/>", grad('w', *WHITE))
 I['feed'] = svg("<rect x='5' y='5' width='54' height='54' rx='12' fill='url(#a)'/><circle cx='18.500' cy='45.500' r='5' fill='#fff'/>" + line('M14 30a20 20 0 0 1 20 20M14 16.500a33.500 33.500 0 0 1 33.500 33.500', '#fff', 6), grad('a', '#ffab5e', '#e8692a'))
 I['request'] = screen('#7c51d8', line('M14 34h27l-7-6.500M50 45H23l7 6.500', '#fff', 4.200))
-
+I.update(badges())

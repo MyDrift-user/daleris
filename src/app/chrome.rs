@@ -238,9 +238,7 @@ impl App {
     pub(super) fn place_icon(&mut self, ui: &mut Ui, r: Rect, loc: &Loc) {
         match loc {
             Loc::ThisPc => {
-                if !self.draw_this_pc(ui, r) {
-                    ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_PC), icon_font(14.0), ACCENT());
-                }
+                self.draw_this_pc(ui, r);
             }
             Loc::Settings => {
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_SETTINGS), icon_font(14.0), ACCENT());

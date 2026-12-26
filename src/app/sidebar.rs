@@ -9,7 +9,6 @@ pub(super) struct SideItem {
     pub label: String,
     /// None = an action row (Map network drive…)
     pub loc: Option<Loc>,
-    pub glyph: Option<&'static str>,
     pub usage: Option<f32>,
     pub visible: bool,
     pub pinned: bool,
@@ -76,29 +75,29 @@ impl App {
         let mut out = Vec::new();
         for sec in &self.settings.sections {
             let mut items: Vec<SideItem> = Vec::new();
-            let mut push = |key: String, label: String, loc: Option<Loc>, glyph, usage, pinned, net, tip| {
-                items.push(SideItem { visible: !self.settings.side_hidden.contains(&format!("{}|{key}", sec.id)), key, label, loc, glyph, usage, pinned, net, eject: None, tip });
+            let mut push = |key: String, label: String, loc: Option<Loc>, usage, pinned, net, tip| {
+                items.push(SideItem { visible: !self.settings.side_hidden.contains(&format!("{}|{key}", sec.id)), key, label, loc, usage, pinned, net, eject: None, tip });
             };
             match sec.id.as_str() {
                 "quick" => {
                     for p in &self.places {
-                        push(side_key(&p.path), tr_dyn(&p.name), Some(Loc::Dir(p.path.clone())), None, None, false, None, None);
+                        push(side_key(&p.path), tr_dyn(&p.name), Some(Loc::Dir(p.path.clone())), None, false, None, None);
                     }
                 }
                 "cloud" => {
                     for c in &self.clouds {
-                        push(side_key(&c.path), tr_dyn(&c.name), Some(Loc::Dir(c.path.clone())), None, None, false, None, None);
+                        push(side_key(&c.path), tr_dyn(&c.name), Some(Loc::Dir(c.path.clone())), None, false, None, None);
                     }
                 }
                 "pc" => {
-                    push("thispc".into(), tr("This PC").into(), Some(Loc::ThisPc), Some(I_PC), None, false, None, None);
+                    push("thispc".into(), tr("This PC").into(), Some(Loc::ThisPc), None, false, None, None);
                     for d in self.drives.iter().filter(|d| d.kind != DriveKind::Network) {
                         let usage = (d.ready && d.total > 0).then(|| 1.0 - d.free as f32 / d.total.max(1) as f32);
-                        push(side_key(&d.root), d.title(), Some(Loc::Dir(d.root.clone())), None, usage, false, None, drive_tip(d));
+                        push(side_key(&d.root), d.title(), Some(Loc::Dir(d.root.clone())), usage, false, None, drive_tip(d));
                     }
                     // phones and cameras, which have no drive letter
                     for d in fsx::devices() {
-                        push(side_key(&d.root), d.name.clone(), Some(Loc::Dir(d.root.clone())), None, None, false, None, Some(tr("Portable device").to_string()));
+                        push(side_key(&d.root), d.name.clone(), Some(Loc::Dir(d.root.clone())), None, false, None, Some(tr("Portable device").to_string()));
                     }
                 }
                 "network" => {
@@ -108,7 +107,7 @@ impl App {
                         } else {
                             drive_tip(d)
                         };
-                        push(side_key(&d.root), d.title(), Some(Loc::Dir(d.root.clone())), None, None, false, Some(d.letter), tip);
+                        push(side_key(&d.root), d.title(), Some(Loc::Dir(d.root.clone())), None, false, Some(d.letter), tip);
                     }
                 }
                 _ => {}
@@ -118,7 +117,7 @@ impl App {
                 if self.settings.hides_dotfiles() && fsx::is_dot_name(&name) {
                     continue;
                 }
-                push(side_key(p), name, Some(Loc::Dir(p.clone())), None, None, true, None, Some(p.display().to_string()));
+                push(side_key(p), name, Some(Loc::Dir(p.clone())), None, true, None, Some(p.display().to_string()));
             }
             if sec.id == "pc" {
                 for d in self.drives.iter().filter(|d| crate::eject::ejectable(d)) {
@@ -236,6 +235,15 @@ impl App {
                 }
             });
         });
+    }
+
+    /// What the sidebar and its page in Settings show before an entry's name.
+    pub(super) fn side_icon(&mut self, ui: &Ui, r: Rect, item: &SideItem) {
+        match &item.loc {
+            Some(Loc::ThisPc) => self.draw_this_pc(ui, r),
+            Some(Loc::Dir(p)) => self.draw_icon(ui, r, p, "", true, fsx::A_READONLY),
+            _ => {}
+        }
     }
 
     fn side_header(&mut self, ui: &mut Ui, sec: &SideSection, index: usize, count: usize) {
@@ -363,18 +371,8 @@ impl App {
             ui.painter().line_segment([rect.left_top(), rect.right_top()], Stroke::new(2.0_f32, ACCENT()));
         }
         let ic_c = pos2(rect.left() + 18.0, rect.top() + 14.0);
-        match (&item.loc, item.glyph) {
-            // This PC with Windows's icon when Windows icons are in use
-            (Some(Loc::ThisPc), Some(_)) if self.draw_this_pc(ui, Rect::from_center_size(ic_c, vec2(18.0, 18.0))) => {}
-            (_, Some(g)) => {
-                ui.painter().text(ic_c, Align2::CENTER_CENTER, ic(g), icon_font(14.0), ACCENT());
-            }
-            (Some(Loc::Dir(p)), None) => {
-                let p = p.clone();
-                self.draw_icon(ui, Rect::from_center_size(ic_c, vec2(18.0, 18.0)), &p, "", true, fsx::A_READONLY);
-            }
-            _ => {}
-        }
+        let ic_r = Rect::from_center_size(ic_c, vec2(18.0, 18.0));
+        self.side_icon(ui, ic_r, item);
         let offline = item.net.is_some_and(|l| self.drives.iter().any(|d| d.letter == l && self.drive_offline(d)));
         let col = if offline {
             FAINT()

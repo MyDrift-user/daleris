@@ -62,7 +62,7 @@ pub const T: &[(&str, &str)] = &[
     ("Icon pack", "Pacchetto di icone"),
     ("How files and folders are drawn everywhere in the app.", "Come vengono disegnati file e cartelle in tutta l'app."),
     ("Windows (system icons)", "Windows (icone di sistema)"),
-    ("Add your own pack: make a folder in the icon packs folder and put PNG files in it named folder.png, file.png, drive.png, desktop.png, documents.png, downloads.png…, or by file type (pdf.png, jpg.png) or kind (image.png, video.png, audio.png, code.png, archive.png). Anything missing falls back to the standard icon.", "Aggiungi un tuo pacchetto: crea una cartella nella cartella dei pacchetti di icone e mettici file PNG chiamati folder.png, file.png, drive.png, desktop.png, documents.png, downloads.png…, oppure per tipo di file (pdf.png, jpg.png) o genere (image.png, video.png, audio.png, code.png, archive.png). Per ciò che manca si usa l'icona standard."),
+    ("Add your own pack: make a folder in the icon packs folder and put PNG files in it named folder.png, file.png, drive.png, thispc.png, desktop.png, documents.png, downloads.png…, or by file type (pdf.png, jpg.png) or kind (image.png, video.png, audio.png, code.png, archive.png). Anything missing falls back to the standard icon.", "Aggiungi un tuo pacchetto: crea una cartella nella cartella dei pacchetti di icone e mettici file PNG chiamati folder.png, file.png, drive.png, thispc.png, desktop.png, documents.png, downloads.png…, oppure per tipo di file (pdf.png, jpg.png) o genere (image.png, video.png, audio.png, code.png, archive.png). Per ciò che manca si usa l'icona standard."),
     ("Your own icon packs", "I tuoi pacchetti di icone"),
     ("Open folder", "Apri cartella"),
     ("Reload packs", "Ricarica pacchetti"),

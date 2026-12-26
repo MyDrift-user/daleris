@@ -42,6 +42,9 @@ def folder(colour=None, name=None):
 
 
 I['folder'], SMALL['folder'] = folder()
+# the PC itself, not a folder
+I['place-pc'] = svg(f"<path d='M21 46h10v7H21z' fill='#c9d2de'/><path d='M13.500 55h25' stroke='{EDGE}' stroke-width='4' stroke-linecap='round'/><rect x='2.600' y='9.600' width='47' height='36.500' rx='4.500' fill='url(#w)' stroke='{EDGE}' stroke-width='1.200'/><rect x='7' y='14' width='38' height='27.500' rx='2' fill='url(#c)'/><rect x='41' y='18.600' width='20.400' height='39' rx='4' fill='url(#w)' stroke='{EDGE}' stroke-width='1.200'/>" + line('M46.500 26h9.500M46.500 32h9.500', '#2f73da', 2.800) + "<circle cx='51.200' cy='49' r='3' fill='#35b06b'/>", grad('w', *WHITE) + grad('c', lighter('#2f73da', .3), darker('#2f73da', .06)))
+SMALL['place-pc'] = svg("<path d='M20 47h12v8H20z' fill='#8794a6'/><path d='M13 57h26' stroke='#8794a6' stroke-width='5' stroke-linecap='round'/><rect x='2' y='8' width='50' height='39' rx='5' fill='#fbfcfe' stroke='#8794a6' stroke-width='2.400'/><rect x='8' y='14' width='38' height='27' rx='2' fill='#3f82e0'/><rect x='41' y='18' width='21' height='42' rx='4.500' fill='#fbfcfe' stroke='#8794a6' stroke-width='2.400'/><path d='M47 28h9' stroke='#2f73da' stroke-width='4.500' stroke-linecap='round'/><circle cx='51.500' cy='49' r='4' fill='#35b06b'/>")
 for k, (c, m) in PLACES.items():
     I['place-' + k], SMALL['place-' + k] = folder(c, m)
 for k, (c, m, _) in table().items():
@@ -84,7 +87,7 @@ for k, m, c in (('markdown', 'markdown', '#2f73da'), ('latex', 'formula', '#1f9c
                 ('database', 'database', '#d6962a'), ('columns', 'columns', '#1f9c8a'), ('mail', 'mail', '#2f73da'), ('mailbox', 'inbox', '#2f73da'), ('calendar', 'calendar', '#d9433d'), ('contact', 'person', '#2f73da'),
                 ('rawphoto', 'camera', '#59657a'), ('cursor', 'cursor', '#5560d8'), ('texture', 'cube', '#7c51d8'), ('vector', 'curve', '#e8692a'), ('layered', 'layers', '#d9478a'), ('drawing', 'pentool', '#ec7a26'), ('uidesign', 'components', '#8a55e6'), ('palette', 'palette', '#b0733a'),
                 ('music', 'note', '#d9478a'), ('lossless', 'wave', '#7c51d8'), ('audiobook', 'headphones', '#e8692a'), ('midi', 'staff', '#d9478a'), ('playlist', 'playlist', '#d9478a'), ('musicproject', 'mixer', '#59657a'), ('subtitles', 'captions', '#7c51d8'), ('videoproject', 'timeline', '#d9433d'),
-                ('discimage', 'disc', '#5560d8'), ('virtualdisk', 'machines', '#59657a'), ('installer', 'box', '#2f73da'), ('linuxpackage', 'penguin', '#d6862a'), ('macpackage', 'apple', '#7f8b9f'), ('androidpackage', 'droid', '#319a55'), ('extension', 'puzzle', '#1f9c8a'), ('package', 'box', '#b0733a'),
+                ('discimage', 'disc', '#5560d8'), ('virtualdisk', 'machines', '#59657a'), ('installer', 'box', '#2f73da'), ('linuxpackage', 'penguin', '#d6862a'), ('macpackage', 'apple', '#7f8b9f'), ('androidpackage', 'droid', '#319a55'), ('extension', 'puzzle', '#1f9c8a'), ('package', 'box', '#b0733a'), ('pack', 'box', '#94a1b4'),
                 ('library', 'gear', '#67768c'), ('compiled', 'chip', '#59657a'), ('web', 'globe', '#e8692a'), ('shader', 'cube', '#d9478a'), ('sql', 'database', '#d9478a'), ('projectfile', 'diagram', '#8a55e6'), ('patch', 'patch', '#ec7a26'),
                 ('json', 'braces', '#d29016'), ('xml', 'angles', '#e8692a'), ('yaml', 'sliders', '#67768c'), ('settings', 'gear', '#8794a6'), ('registry', 'blocks', '#1f9c8a'), ('lock', 'lock', '#d6962a'), ('key', 'key', '#d6962a'), ('passwords', 'vault', '#59657a'), ('certificate', 'seal', '#d6962a'), ('encrypted', 'shield', '#1f8f80'), ('checksum', 'hash', '#319a55'),
                 ('model', 'cube', '#7c51d8'), ('scene', 'cube', '#ec7a26'), ('cad', 'ruler', '#1f9382'), ('print3d', 'nozzle', '#ec7a26'), ('circuit', 'circuit', '#23985a'), ('map', 'pin', '#d9433d'), ('cartridge', 'cartridge', '#67768c'), ('gamedata', 'gamepad', '#6a43cc'), ('savegame', 'save', '#7c51d8'), ('aimodel', 'robot', '#1f9c8a'),
@@ -144,5 +147,8 @@ for k, (letters, c, _) in languages(HERE + '/../tools.txt', 'tool-').items():
     ink = darker(c, .42)
     I[k] = page(c, cog(20.500, 17.500, 8.500, '#8794a6', '#f8fafc', 8) + word(letters, 31.500, 49.500, 36, 33, ink))
     SMALL[k] = little(c, word(letters, 31.500, 52, 42, 41, ink))
+I['textpack'] = page('#2f73da', put('box', 27.500, 36.500, 30, '#2f73da', '#fff') + "<rect x='26' y='39' width='26' height='17' rx='3' fill='#fff' stroke='#2f73da' stroke-width='2'/>" + put('markdown', 39, 47.500, 17, darker('#2f73da', .15), '#fff'))
+SMALL['textpack'] = little('#2f73da', put('box', 31.500, 41, 37, '#2766c8', '#fbfcfe'))
 I['unknown'], SMALL['unknown'] = page('#c3ccd8', ''), little('#aeb9c8', '')
 I['blank'], SMALL['blank'] = page('#c3ccd8', line('M14.500 30h34M14.500 40h34M14.500 50h20', '#c3ccd8', 3.200)), little('#aeb9c8', line('M16 34h31M16 46h18', '#aeb9c8', 5.500))
+I.update(badges())
