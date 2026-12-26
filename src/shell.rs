@@ -381,12 +381,15 @@ pub enum ImgReq {
     /// The icon Explorer shows for a known folder (Desktop, Downloads…), read from its
     /// shell identity rather than its disk folder (which can carry a custom desktop.ini icon).
     KnownFolder { key: String, id: windows::core::GUID, px: u32 },
+    /// The icon a file brings itself, or with `by_app` the one an installed app has for files of its type. None where
+    /// it would only be Windows's standard one.
+    Own { key: String, path: String, by_app: bool, px: u32 },
 }
 
 impl ImgReq {
     fn key(&self) -> &str {
         match self {
-            ImgReq::Icon { key, .. } | ImgReq::Thumb { key, .. } | ImgReq::KnownFolder { key, .. } => key,
+            ImgReq::Icon { key, .. } | ImgReq::Thumb { key, .. } | ImgReq::KnownFolder { key, .. } | ImgReq::Own { key, .. } => key,
         }
     }
 }
@@ -442,7 +445,8 @@ impl Loader {
         let q = match &r {
             ImgReq::Icon { path, by_attrs: false, .. } if crate::fsx::is_network_path(Path::new(path)) || crate::shellpath::is_shell(Path::new(path)) => &self.net.q,
             ImgReq::Thumb { path, .. } if crate::fsx::is_network_path(path) || crate::shellpath::is_shell(path) => &self.net.q,
-            ImgReq::Icon { .. } | ImgReq::KnownFolder { .. } => &self.icons.q,
+            ImgReq::Own { path, by_app: false, .. } if crate::fsx::is_network_path(Path::new(path)) || crate::shellpath::is_shell(Path::new(path)) => &self.net.q,
+            ImgReq::Icon { .. } | ImgReq::KnownFolder { .. } | ImgReq::Own { .. } => &self.icons.q,
             ImgReq::Thumb { .. } => &self.thumbs.q,
         };
         let mut v = q.0.lock().unwrap();
@@ -505,6 +509,10 @@ impl Loader {
                             let img = unsafe { thumbnail(path, *size, *icon_only, *preview_only) };
                             ImgResult { key: key.clone(), img, type_name: None, nobody_knows: if key.ends_with(":true") { None } else { unknown_ending(path) } }
                         }
+                        ImgReq::Own { key, path, by_app, px } => {
+                            let img = if *by_app { app_gives_icon(path) } else { brings_icon(path) }.then(|| unsafe { file_icon(path, *by_app, false, *px) }.0).flatten();
+                            ImgResult { key: key.clone(), img, type_name: None, nobody_knows: None }
+                        }
                         ImgReq::KnownFolder { key, id, px } => {
                             let img = unsafe { known_folder_icon(id, *px) };
                             ImgResult { key: key.clone(), img, type_name: None, nobody_knows: None }
@@ -519,6 +527,42 @@ impl Loader {
             })
             .ok();
     }
+}
+
+/// Whether a file has another icon than any file of its type.
+fn brings_icon(path: &str) -> bool {
+    let icon = |name: &str, flags| {
+        let (w, mut sfi) = (wide(name), SHFILEINFOW::default());
+        let r = unsafe { SHGetFileInfoW(PCWSTR(w.as_ptr()), FILE_ATTRIBUTE_NORMAL, Some(&mut sfi), std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | flags) };
+        (r != 0).then_some(sfi.iIcon)
+    };
+    let ext = crate::util::ext_of(path, false);
+    icon(path, SHGFI_FLAGS(0)).is_some_and(|own| icon(&format!("x.{ext}"), SHGFI_USEFILEATTRIBUTES) != Some(own))
+}
+
+/// Whether the icon of a file's type is an installed app's, not one that comes with Windows.
+fn app_gives_icon(name: &str) -> bool {
+    let ext = wide(format!(".{}", crate::util::ext_of(name, false)));
+    let ask = |what| {
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let hr = unsafe { AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, what, PCWSTR(ext.as_ptr()), PCWSTR::null(), Some(windows::core::PWSTR(buf.as_mut_ptr())), &mut n) };
+        hr.is_ok().then(|| from_wide(&buf)).filter(|s| !s.is_empty())
+    };
+    // an app picked with "Open with" may name no icon, and then its own is taken
+    ask(ASSOCSTR_DEFAULTICON).or_else(|| ask(ASSOCSTR_EXECUTABLE)).is_some_and(|i| is_an_apps(&i, &std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())))
+}
+
+/// Whether an icon's place, as the registry has it, is an installed app's. What's in the Windows folder isn't, nor are
+/// the apps that come with Windows, which have one for nearly everything.
+fn is_an_apps(icon: &str, windows: &str) -> bool {
+    let i = icon.trim().trim_start_matches(['"', '@']).to_lowercase();
+    if let Some(package) = i.strip_prefix('{') {
+        return !package.starts_with("microsoft");
+    }
+    // a name alone, such as shell32.dll,-3, is Windows's, and %1 the file itself
+    let elsewhere = i.contains('\\') && !["%systemroot%", "%windir%", "%1", &windows.to_lowercase()].iter().any(|w| i.starts_with(w));
+    elsewhere && ![r"\windowsapps\microsoft", r"\microsoft\edge", r"\windows nt\", r"\windows media player\", r"\windows photo viewer\", r"\internet explorer\"].iter().any(|w| i.contains(w))
 }
 
 /// The ending of a file whose type Windows doesn't know, if that's so. It has one icon for all of those, the same as for
@@ -2071,5 +2115,29 @@ mod clipboard_tests {
         assert!(begun.elapsed().as_millis() < 500, "{:?}", begun.elapsed());
         block[16] = 0;
         assert_eq!((listed_files(&block), listed_files(&[]), listed_files(&[255; 20])), (None, None, None));
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+
+    #[test]
+    fn an_apps_icon_is_told_from_windowss() {
+        let apps = |i: &str| is_an_apps(i, r"C:\WINDOWS");
+        for i in [r"C:\Program Files\Microsoft Office\Root\VFS\Windows\Installer\{90160000}\wordicon.exe,13", r#""C:\Program Files\VideoLAN\VLC\vlc.exe",0"#, "@{SpotifyAB.SpotifyMusic_1.2_x64__zp?ms-resource://x/Files/a.png}", r"D:\Tools\7-Zip\7z.dll,1"] {
+            assert!(apps(i), "{i}");
+        }
+        for i in [r"%SystemRoot%\system32\imageres.dll,-102", r"C:\Windows\System32\shell32.dll,-152", "shell32.dll,-3", "%1", "", "@{Microsoft.Windows.Photos_2026_x64__8wekyb3d8bbwe?ms-resource://x}", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe,11"] {
+            assert!(!apps(i), "{i}");
+        }
+    }
+
+    #[test]
+    fn a_program_brings_its_icon_and_a_text_doesnt() {
+        let windows = std::env::var("SystemRoot").unwrap();
+        assert!(brings_icon(&format!(r"{windows}\explorer.exe")));
+        assert!(!brings_icon(&format!(r"{windows}\win.ini")) && !brings_icon(r"C:\nothing\here.exe"));
+        assert!(!app_gives_icon("x.dll") && !app_gives_icon("x.daleris-nobody-has-this"));
     }
 }

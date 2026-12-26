@@ -20,6 +20,9 @@ enum Kind {
     OneOf(&'static [&'static str]),
 }
 
+/// Which files keep their own icon when a pack draws the others: none, those that bring one, or also those with an app's.
+pub const FILE_ICONS: &[&str] = &["pack", "own", "apps"];
+
 /// With the Windows icons: whose icon a file gets that Windows has only a blank page for. Nobody's, or one of Daleris's packs.
 pub const GAPS: &[&str] = &["off", "flat", "sheets", "phosphor"];
 
@@ -33,7 +36,7 @@ pub const BUTTONS: &[&str] = &["auto", "all", "close", "none"];
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 86] = [
+const VALUES: [(&str, &str, Kind); 88] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -60,6 +63,8 @@ const VALUES: [(&str, &str, Kind); 86] = [
     ("IconPack", "iconpack", Kind::Text),
     ("FolderIcons", "folder_icons", Kind::Bool),
     ("FolderIconsWindows", "folder_pack", Kind::OneOf(GAPS)),
+    ("SystemPlaceIcons", "system_places", Kind::Bool),
+    ("FileIcons", "file_icons", Kind::OneOf(FILE_ICONS)),
     ("IconGaps", "icon_gaps", Kind::OneOf(GAPS)),
     ("TopicBadges", "badges", Kind::OneOf(BADGES)),
     ("AppIcon", "app_icon", Kind::OneOf(&["tempo", "tabs"])),

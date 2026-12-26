@@ -752,6 +752,10 @@ pub struct Settings {
     named_folders: bool,
     /// with the Windows icons, whose icon a folder with a well-known name has, one of `policy::GAPS`
     folder_pack: String,
+    /// with a pack of one's own on Windows: personal folders, drives and the like keep Windows's icons
+    system_places: bool,
+    /// and which files keep theirs, one of `policy::FILE_ICONS`
+    file_icons: String,
     /// one of `policy::BADGES`
     badges: String,
     /// with the Windows icons: whose icon files get that Windows has only a blank page for, one of `policy::GAPS`
@@ -982,6 +986,8 @@ impl Settings {
             icon_pack: if prefers_bundled_icons() { "flat" } else { "system" }.into(),
             named_folders: true,
             folder_pack: policy::GAPS[0].into(),
+            system_places: false,
+            file_icons: policy::FILE_ICONS[0].into(),
             badges: policy::BADGES[0].into(),
             icon_gaps: policy::GAPS[0].into(),
             app_icon: LOGOS[0].0.into(),
@@ -1318,6 +1324,8 @@ impl Settings {
             "rhide" => self.ribbon_hidden = list().collect(),
             "ribbon_colours" => self.ribbon_colours = on,
             "folder_icons" => self.named_folders = on,
+            "system_places" => self.system_places = on,
+            "file_icons" => self.file_icons = if policy::FILE_ICONS.contains(&v) { v.to_string() } else { policy::FILE_ICONS[0].into() },
             "folder_pack" => self.folder_pack = if policy::GAPS.contains(&v) { v.to_string() } else { policy::GAPS[0].into() },
             "icon_gaps" => self.icon_gaps = if policy::GAPS.contains(&v) { v.to_string() } else { policy::GAPS[0].into() },
             "badges" => self.badges = if policy::BADGES.contains(&v) { v.to_string() } else { policy::BADGES[0].into() },
@@ -1385,6 +1393,8 @@ impl Settings {
             ("iconpack", self.icon_pack.clone()),
             ("folder_icons", b(self.named_folders)),
             ("folder_pack", self.folder_pack.clone()),
+            ("system_places", b(self.system_places)),
+            ("file_icons", self.file_icons.clone()),
             ("badges", self.badges.clone()),
             ("icon_gaps", self.icon_gaps.clone()),
             ("app_icon", self.app_icon.clone()),
@@ -3411,7 +3421,7 @@ impl App {
     fn draw_this_pc(&mut self, ui: &Ui, rect: Rect) {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         #[cfg(windows)]
-        if self.settings.pack() == "system" && !prefers_bundled_icons() {
+        if (self.settings.pack() == "system" || self.settings.system_places) && !prefers_bundled_icons() {
             let px = icon_px(ui, rect);
             let key = format!("kf:This PC|{px}"); // i18n-ignore: icon cache key
             let id = windows::Win32::UI::Shell::FOLDERID_ComputerFolder;
@@ -3451,7 +3461,13 @@ impl App {
         };
         let target = IconFor { kind, ext, name: &name, place: place_name.as_deref(), drive, is_root, is_system: is_dir && is_system_root(path), cloud: cloud.as_deref(), dim, named_folders: self.settings.named_folders && self.settings.pack() != "system", badge };
 
-        match self.settings.pack().to_string().as_str() {
+        // with a pack of its own, Windows's icon can stay where it says something the pack can't: what's part of the
+        // system, and files that bring an icon or have an app that does
+        let system = !prefers_bundled_icons() && self.settings.system_places && (place.is_some() || is_drive || cloud.is_some());
+        if !system && self.draw_own_icon(ui, rect, path, ext, is_dir, attrs, tint) {
+            return;
+        }
+        match if system { "system".to_string() } else { self.settings.pack().to_string() }.as_str() {
             "system" => {}
             "flat" | file_icons::SHEETS_PACK | "phosphor" => {
                 self.draw_builtin(ui, rect, &target);
@@ -3516,6 +3532,29 @@ impl App {
         } else {
             self.draw_builtin(ui, rect, &target);
         }
+    }
+
+    /// Draws the icon a file brings itself or has from its app, if there's one and it's wanted over the pack's.
+    fn draw_own_icon(&mut self, ui: &Ui, rect: Rect, path: &Path, ext: &str, is_dir: bool, attrs: u32, tint: Color32) -> bool {
+        if is_dir || ext.is_empty() || prefers_bundled_icons() || self.settings.pack() == "system" || self.settings.file_icons == policy::FILE_ICONS[0] {
+            return false;
+        }
+        let px = icon_px(ui, rect);
+        let there = attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) == 0 && !crate::archive::is_inside(path);
+        let (key, path, by_app) = if PER_FILE_ICON.contains(&ext) {
+            if !there {
+                return false;
+            }
+            let p = path.to_string_lossy().into_owned();
+            (format!("own:{}|{px}", p.to_lowercase()), p, false)
+        } else if self.settings.file_icons == policy::FILE_ICONS[2] {
+            (format!("app:{ext}|{px}"), format!("x.{ext}"), true)
+        } else {
+            return false;
+        };
+        let Some(id) = self.tex(&key, || ImgReq::Own { key: key.clone(), path, by_app, px }) else { return false };
+        ui.painter().image(id, self.on_pixels(ui, rect, &key), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+        true
     }
 
     /// Where to draw a loaded icon: at its own size in pixels, in the middle of `rect`, on whole pixels, so it's never

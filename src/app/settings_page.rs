@@ -1125,6 +1125,22 @@ impl App {
                     self.save_settings();
                 }
             }
+            if !prefers_bundled_icons() {
+                let forced = Forced::on(!own, &by_pack);
+                let tip = tr("Desktop, Documents and the other personal folders, This PC, drives and cloud drives have Windows's icons, and the icon pack draws all other files and folders.");
+                if switch_row_if(ui, 0.0, forced, &mut self.settings.system_places, "system_places", tr("Windows icons for personal folders and drives"), tip, None) {
+                    self.save_settings();
+                }
+                let items: Vec<(String, bool)> = [tr("Icon from the pack"), tr("Their own icon"), tr("Their own or their app's icon")].iter().map(|l| (l.to_string(), true)).collect();
+                let at = policy::FILE_ICONS.iter().position(|g| *g == self.settings.file_icons).unwrap_or(0);
+                let tip = tr("Programs, shortcuts and icon files bring an icon of their own. An installed app can also have one for its types of file, such as Word for documents. Apps that come with Windows don't count.");
+                let at = if own { at } else { 2 };
+                let picked = decided(ui, (!own).then(|| because(&by_pack)).as_deref(), tip, |ui, tip| dropdown_row(ui, 0.0, "file_icons", tr("Files with an icon of their own"), tip, &items[at].0.clone(), &items, Some(at)));
+                if let Some(i) = picked {
+                    self.settings.file_icons = policy::FILE_ICONS[i].into();
+                    self.save_settings();
+                }
+            }
             // neither Windows's icons nor Phosphor's have them, but what fills Windows's gaps can
             let drawn = self.settings.gap_pack().unwrap_or(self.settings.pack());
             let own = !matches!(drawn, "system" | "phosphor");

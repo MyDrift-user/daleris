@@ -376,4 +376,11 @@ pub const T: &[(&str, &str)] = &[
     ("Copy the download address", "Copia l'indirizzo del download"),
     ("and {n} more", "e altri {n}"),
     ("Cut, copy, paste, rename and delete in colour, in the ribbon bar and in the right-click menu", "Taglia, copia, incolla, rinomina ed elimina a colori, nella barra dei comandi e nel menu contestuale"),
+    ("Windows icons for personal folders and drives", "Icone di Windows per cartelle personali e unità"),
+    ("Files with an icon of their own", "File con un'icona propria"),
+    ("Icon from the pack", "Icona del pacchetto"),
+    ("Their own icon", "La loro icona"),
+    ("Their own or their app's icon", "La loro icona o quella dell'app"),
+    ("Desktop, Documents and the other personal folders, This PC, drives and cloud drives have Windows's icons, and the icon pack draws all other files and folders.", "Desktop, Documenti e le altre cartelle personali, Questo PC, le unità e le unità cloud hanno le icone di Windows, e il pacchetto di icone disegna tutti gli altri file e cartelle."),
+    ("Programs, shortcuts and icon files bring an icon of their own. An installed app can also have one for its types of file, such as Word for documents. Apps that come with Windows don't count.", "Programmi, collegamenti e file di icone hanno un'icona propria. Anche un'app installata può averne una per i suoi tipi di file, come Word per i documenti. Le app incluse in Windows non contano."),
 ];

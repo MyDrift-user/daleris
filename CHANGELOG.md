@@ -9,6 +9,7 @@ What changed for people using Daleris, compared with the version before. A relea
 - Cut, copy, paste, rename and delete are in colour in the right-click menu too, as in the ribbon bar. One switch for both, in Settings > Ribbon bar and Settings > Right-click menu
 - Menus are as wide as what's in them. Some were far wider
 - Previews of pictures, films and documents have a shadow, as in File Explorer, and a thin edge, so a white one on a white window no longer looks like nothing's there
+- Windows: with another icon pack, personal folders, This PC and drives can keep Windows's icons, so the pack is only for your files and folders. And files can keep the icon they bring themselves, as programs and shortcuts do, or also the one an installed app has for them. In Settings > Icons, both off to begin with
 - Lists to choose from light up over their whole width
 - Settings: one that another setting decides about shows what's in force while it's greyed out, and its tooltip says which settings decide and what they're set to. The choice made for it stays, and counts again afterwards
 - Ctrl with the mouse wheel over the files, or two fingers on a touchpad, makes them larger or smaller, from 60 to 300 %. Only the files, not the rest of the window. The list and the large icons each keep their own zoom, which is in Settings > Files & folders too, and in the ZoomDetails and ZoomLargeIcons policies. The bottom bar has a slider for it while it isn't 100 %, and for a moment after each zoom, with a button back to 100 %
