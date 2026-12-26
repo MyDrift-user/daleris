@@ -43,7 +43,7 @@ Copies, moves and deletes work on many files at once, several times as fast as F
 
 <p align="center"><img src="assets/screenshots/copying.png" width="512" alt="A folder being copied, with a progress ring on the copy, and the window with its speed"></p>
 
-**Who has a file open** shows as a picture next to its name: programs on this PC, people named by Office's and LibreOffice's lock files, and, on a network share, other people's Daleris, with what they copy, move or delete there. Point at it for who, in which program and since when.
+**Who has a file open** shows as a picture next to its name: programs on this PC, people named by Office's and LibreOffice's lock files, and, on a network share, other people's Daleris, with what they copy, move or delete there, if they've switched that on in **Settings > General**. Point at it for who, in which program and since when.
 
 <p align="center"><img src="assets/screenshots/who-has-it-open.png" width="733" alt="Initials next to two files, and a tooltip saying Ana Müller has one open in Office"></p>
 

@@ -910,7 +910,7 @@ const LOOKS: [(&str, &str, &str); 9] = [
     ("iconpack", "system", "system"),
     ("density", "0", "1"),
     ("search_hide_sub", "1", "0"),
-    ("search_hide_regex", "1", "0"),
+    ("search_hide_regex", "1", "1"),
     ("search_hide_help", "1", "0"),
 ];
 
@@ -931,7 +931,7 @@ impl Settings {
             explorer_mica_bar: true,
             open_new_drives: true,
             start_new_window: true,
-            share_marks: true,
+            share_marks: false,
             sort_key: SortKey::Name,
             sort_asc: true,
             dirs_first: true,
@@ -976,7 +976,7 @@ impl Settings {
             nested_search_network: false,
             regex_search: false,
             search_hide_sub: cfg!(windows),
-            search_hide_regex: cfg!(windows),
+            search_hide_regex: true,
             search_hide_help: cfg!(windows),
             // all of it but cloud folders, which hold the person's own files
             skip_groups: search::SKIP_GROUPS.iter().enumerate().map(|(g, (key, ..))| vec![*key != "search_skip_cloud"; search::group_items(g).len()]).collect(),
