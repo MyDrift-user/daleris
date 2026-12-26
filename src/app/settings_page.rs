@@ -313,6 +313,49 @@ pub(super) fn switch_row(ui: &mut Ui, indent: f32, on: &mut bool, key: &str, lab
     flip
 }
 
+/// What another setting makes of one, and which: the tooltip's lines for it.
+pub(super) struct Forced {
+    pub on: bool,
+    pub why: String,
+}
+
+/// The settings that decide about another, each with what it's set to, as its tooltip says it.
+pub(super) fn because(by: &[(&str, &str)]) -> String {
+    let list = by.iter().map(|(name, value)| format!("- {name}: {value}")).collect::<Vec<_>>().join("\n");
+    format!("{}\n{list}", tr("Decided by"))
+}
+
+/// A row with the explanation `tip`, as `add` draws it: greyed out while other settings decide about it, `why` before
+/// the explanation then, and the tooltip on all of the row.
+fn decided<R>(ui: &mut Ui, why: Option<&str>, tip: &str, add: impl FnOnce(&mut Ui, &str) -> R) -> R {
+    let Some(why) = why else { return add(ui, tip) };
+    let tip = if tip.is_empty() { why.to_string() } else { format!("{why}\n\n{tip}") };
+    let r = ui.add_enabled_ui(false, |ui| add(ui, &tip));
+    ui.interact(r.response.rect, r.response.id.with("why"), Sense::hover()).on_hover_text(tip);
+    r.inner
+}
+
+impl Forced {
+    /// Off because of the settings in `by` when `if_so`.
+    pub(super) fn off(if_so: bool, by: &[(&str, &str)]) -> Option<Forced> {
+        if_so.then(|| Forced { on: false, why: because(by) })
+    }
+
+    pub(super) fn on(if_so: bool, by: &[(&str, &str)]) -> Option<Forced> {
+        if_so.then(|| Forced { on: true, why: because(by) })
+    }
+}
+
+/// A switch other settings can decide about: while they do, it's greyed out and shows what's really in force, and its
+/// tooltip which ones they are. The person's own choice stays as it is and counts again afterwards.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn switch_row_if(ui: &mut Ui, indent: f32, forced: Option<Forced>, on: &mut bool, key: &str, label: &str, tip: &str, warn: Option<&str>) -> bool {
+    let Some(f) = forced else { return switch_row(ui, indent, on, key, label, tip, warn) };
+    let mut shown = f.on;
+    decided(ui, Some(&f.why), tip, |ui, tip| switch_row(ui, indent, &mut shown, key, label, tip, None));
+    false
+}
+
 /// A row with a dropdown for one settings value, greyed out with the lock when a policy fixes `key`. The field is as
 /// wide as its longest choice, up to about half the row, the rest cut short with the whole choice in its tooltip.
 /// Gives back the choice made.
@@ -513,10 +556,8 @@ impl App {
         if shell::has_mica() {
             let late = s.wants_mica() && !crate::theme::mica_window();
             changed |= switch_row(ui, 0.0, &mut s.explorer_mica, "explorer_mica", tr("Mica behind the tab bar"), "", late.then(|| tr("Mica takes effect when Daleris starts again.")));
-            let mica = s.explorer_mica;
-            ui.add_enabled_ui(mica, |ui| {
-                changed |= switch_row(ui, SUB, &mut s.explorer_mica_bar, "explorer_mica_bar", tr("Through the tab in front too"), tr("A little of it through the tab in front and the address bar"), None);
-            });
+            let forced = Forced::off(!s.explorer_mica, &[(tr("Mica behind the tab bar"), tr("Off"))]);
+            changed |= switch_row_if(ui, SUB, forced, &mut s.explorer_mica_bar, "explorer_mica_bar", tr("Through the tab in front too"), tr("A little of it through the tab in front and the address bar"), None);
         }
         if changed {
             self.apply_theme();
@@ -798,7 +839,9 @@ impl App {
             if folder {
                 tip = format!("{now}\n\n{tip}");
             }
-            let picked = ui.add_enabled_ui(tabs, |ui| dropdown_row(ui, 0.0, "new_tab", tr("New tabs open"), &tip, &items[at].0.clone(), &items, Some(at))).inner;
+            let why = because(&[(tr("Tabs and windows"), tr("No tabs"))]);
+            let shown = if tabs { items[at].0.clone() } else { tr("No tabs").to_string() };
+            let picked = decided(ui, (!tabs).then_some(why.as_str()), &tip, |ui, tip| dropdown_row(ui, 0.0, "new_tab", tr("New tabs open"), tip, &shown, &items, tabs.then_some(at)));
             if let Some(i) = picked {
                 if let Some(k) = kinds.get(i) {
                     self.settings.new_tab = k.to_string();
@@ -813,9 +856,8 @@ impl App {
             // Windows opens a drive that was just connected as a folder, which comes here with "Open folders in Daleris"
             if cfg!(windows) {
                 // without tabs it always does
-                let mut always = true;
-                let start = if tabs { &mut self.settings.start_new_window } else { &mut always };
-                ch |= ui.add_enabled_ui(tabs, |ui| switch_row(ui, 0.0, start, "start_new_window", tr("Open a new window on each start"), tr("Starting Daleris again opens a new window (off: a new tab in the open window)"), None)).inner;
+                let forced = Forced::on(!tabs, &[(tr("Tabs and windows"), tr("No tabs"))]);
+                ch |= switch_row_if(ui, 0.0, forced, &mut self.settings.start_new_window, "start_new_window", tr("Open a new window on each start"), tr("Starting Daleris again opens a new window (off: a new tab in the open window)"), None);
                 let (drives, drives_tip) = if tabs {
                     (tr("Open new drives in a tab"), tr("Open a tab for a drive when it's connected, such as a USB stick"))
                 } else {
@@ -853,7 +895,7 @@ impl App {
         }
         // Explorer's colours follow Windows, so there's nothing to choose while they're on
         let explorer = self.settings.explorer_colours();
-        let why = if explorer { tr("Explorer's colours decide this.") } else { tr(MANAGED) };
+        let why = if explorer { because(&[(tr("Explorer's colours"), tr("On"))]) } else { tr(MANAGED).to_string() };
         section_title(ui, tr("Theme"), "", policy::is_fixed("theme"));
         let accent = self.settings.palette().accent;
         let dots = miniatures::mac_buttons(self.settings.title_custom);
@@ -879,12 +921,12 @@ impl App {
             });
         })
         .response
-        .on_disabled_hover_text(why);
+        .on_disabled_hover_text(&why);
         group(ui, |ui| {
             if cfg!(windows) && switch_row(ui, 0.0, &mut self.settings.explorer_colours, "explorer_colours", tr("Explorer's colours"), tr("Explorer's colours, following Windows's light or dark mode and accent"), None) {
                 self.apply_theme();
             }
-            self.accent_row(ui, explorer, why);
+            self.accent_row(ui, explorer, &why);
             if cfg!(windows) {
                 self.window_rows(ui);
             }
@@ -900,24 +942,22 @@ impl App {
                 self.set_titlebar();
                 self.save_settings();
             }
-            ui.add_enabled_ui(self.settings.title_custom, |ui| {
-                let mut ch = switch_row(ui, 0.0, &mut self.settings.title_logo, "title_logo", tr("Show the logo"), "", None);
-                ch |= switch_row(ui, 0.0, &mut self.settings.title_name, "title_name2", tr("Show the app name"), "", None);
-                let shown = self.settings.title_logo || self.settings.title_name;
-                ui.add_enabled_ui(shown, |ui| {
-                    ch |= switch_row(ui, SUB, &mut self.settings.title_brand_settings, "title_brand_settings", tr("Click them to open Settings"), tr("Click them to open Settings, in place of the settings button"), None);
-                });
-                if ch {
-                    self.save_settings();
-                }
-            });
-            let brand = self.settings.brand_opens_settings();
-            let gear_tip = if brand { format!("{}\n{}", tr("Settings also opens with Ctrl+,"), tr("The logo and name are the settings button.")) } else { tr("Settings also opens with Ctrl+,").to_string() };
-            ui.add_enabled_ui(!brand, |ui| {
-                if switch_row(ui, 0.0, &mut self.settings.title_gear, "title_gear", tr("Show the settings button"), &gear_tip, None) {
-                    self.save_settings();
-                }
-            });
+            // the system's own title bar has none of these
+            let native = !self.settings.title_custom;
+            let own_bar = (tr("Daleris title bar"), if native { tr("Off") } else { tr("On") });
+            let s = &mut self.settings;
+            let mut ch = switch_row_if(ui, 0.0, Forced::off(native, &[own_bar]), &mut s.title_logo, "title_logo", tr("Show the logo"), "", None);
+            ch |= switch_row_if(ui, 0.0, Forced::off(native, &[own_bar]), &mut s.title_name, "title_name2", tr("Show the app name"), "", None);
+            let forced = if native { Forced::off(true, &[own_bar]) } else { Forced::off(!s.title_logo && !s.title_name, &[(tr("Show the logo"), tr("Off")), (tr("Show the app name"), tr("Off"))]) };
+            ch |= switch_row_if(ui, SUB, forced, &mut s.title_brand_settings, "title_brand_settings", tr("Click them to open Settings"), tr("Click them to open Settings, in place of the settings button"), None);
+            // the logo and the name are the settings button then
+            let mut by = vec![own_bar];
+            by.extend([(s.title_logo, tr("Show the logo")), (s.title_name, tr("Show the app name")), (true, tr("Click them to open Settings"))].into_iter().filter(|(on, _)| *on).map(|(_, l)| (l, tr("On"))));
+            let forced = Forced::off(s.brand_opens_settings(), &by);
+            ch |= switch_row_if(ui, 0.0, forced, &mut s.title_gear, "title_gear", tr("Show the settings button"), tr("Settings also opens with Ctrl+,"), None);
+            if ch {
+                self.save_settings();
+            }
         });
         ui.add_space(BETWEEN);
 
@@ -1015,17 +1055,19 @@ impl App {
         group(ui, |ui| {
             // Windows's icons are Windows's: it has none for these
             let own = self.settings.pack() != "system";
-            let mut off = false;
-            let shown = if own { &mut self.settings.named_folders } else { &mut off };
+            let pack_name = packs.iter().find(|(id, _)| id == self.settings.pack()).map_or(String::new(), |(_, n)| n.clone());
+            let by_pack = [(tr("Icon pack"), pack_name.as_str())];
             let tip = tr("Folders with a well-known name, such as AppData, Games, Templates, .git or node_modules, have an icon of their own. Documents, Downloads and the other personal folders always do. Not with the Windows icons.");
-            if ui.add_enabled_ui(own, |ui| switch_row(ui, 0.0, shown, "folder_icons", tr("Icons for well-known folders"), tip, None)).inner {
+            if switch_row_if(ui, 0.0, Forced::off(!own, &by_pack), &mut self.settings.named_folders, "folder_icons", tr("Icons for well-known folders"), tip, None) {
                 self.save_settings();
             }
             if !prefers_bundled_icons() {
                 let items: Vec<(String, bool)> = [tr("Windows's blank page"), tr("Icon from Objects"), tr("Icon from Sheets"), tr("Icon from Phosphor")].iter().map(|l| (l.to_string(), true)).collect();
                 let at = policy::GAPS.iter().position(|g| *g == self.settings.icon_gaps).unwrap_or(0);
                 let tip = tr("With the Windows icons: what files show whose type Windows doesn't know, as no program on this PC has an icon for it.");
-                let picked = ui.add_enabled_ui(!own, |ui| dropdown_row(ui, 0.0, "icon_gaps", tr("Files Windows has no icon for"), tip, &items[at].0.clone(), &items, Some(at))).inner;
+                // with a pack of its own they have that one's icon
+                let shown = if own { pack_name.clone() } else { items[at].0.clone() };
+                let picked = decided(ui, own.then(|| because(&by_pack)).as_deref(), tip, |ui, tip| dropdown_row(ui, 0.0, "icon_gaps", tr("Files Windows has no icon for"), tip, &shown, &items, (!own).then_some(at)));
                 if let Some(i) = picked {
                     self.settings.icon_gaps = policy::GAPS[i].into();
                     self.save_settings();
@@ -1036,7 +1078,8 @@ impl App {
             let items: Vec<(String, bool)> = [tr("Always"), tr("Not when pointed at or selected"), tr("Never")].iter().map(|l| (l.to_string(), true)).collect();
             let at = policy::BADGES.iter().position(|b| *b == self.settings.badges).unwrap_or(0);
             let tip = tr("A small badge on a file for what it's about, by the words in its name: a log, an invoice, a backup. Not with the Windows icons or Phosphor.");
-            let picked = ui.add_enabled_ui(own, |ui| dropdown_row(ui, 0.0, "badges", tr("Badges for what a file is about"), tip, &items[at].0.clone(), &items, Some(at))).inner;
+            let at = if own { at } else { 2 };
+            let picked = decided(ui, (!own).then(|| because(&by_pack)).as_deref(), tip, |ui, tip| dropdown_row(ui, 0.0, "badges", tr("Badges for what a file is about"), tip, &items[at].0.clone(), &items, Some(at)));
             if let Some(i) = picked {
                 self.settings.badges = policy::BADGES[i].into();
                 self.save_settings();
@@ -1266,7 +1309,8 @@ impl App {
                 self.tabs.iter_mut().for_each(|t| t.dirty = true);
                 ch = true;
             }
-            if switch_row(ui, SUB, &mut self.settings.folder_sizes_network, "folder_sizes_network", tr("On network drives too"), tr("Counting lists every folder below on the server, which loads it and can look like an attack to its antivirus."), None) {
+            let forced = Forced::off(!self.settings.folder_sizes, &[(tr("Folder sizes"), tr("Off"))]);
+            if switch_row_if(ui, SUB, forced, &mut self.settings.folder_sizes_network, "folder_sizes_network", tr("On network drives too"), tr("Counting lists every folder below on the server, which loads it and can look like an attack to its antivirus."), None) {
                 self.tabs.iter_mut().for_each(|t| t.dirty = true);
                 ch = true;
             }
@@ -1293,7 +1337,8 @@ impl App {
                 self.refilter_tabs();
                 ch = true;
             }
-            if switch_row(ui, SUB, &mut self.settings.nested_search_network, "nested_search_network", tr("On network drives too"), tr("Searching lists every folder below on the server, which loads it and can look like an attack to its antivirus. Off, the status bar offers it for one search at a time."), None) {
+            let forced = Forced::off(!self.settings.nested_search, &[(tr("Search subfolders too"), tr("Off"))]);
+            if switch_row_if(ui, SUB, forced, &mut self.settings.nested_search_network, "nested_search_network", tr("On network drives too"), tr("Searching lists every folder below on the server, which loads it and can look like an attack to its antivirus. Off, the status bar offers it for one search at a time."), None) {
                 self.refilter_tabs();
                 ch = true;
             }

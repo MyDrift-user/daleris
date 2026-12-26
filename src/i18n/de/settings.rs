@@ -8,7 +8,6 @@ pub const T: &[(&str, &str)] = &[
     ("Windows Explorer", "Windows-Explorer"),
     ("About & updates", "Info und Updates"),
     ("Managed by your organization", "Von Ihrer Organisation verwaltet"),
-    ("Explorer's colours decide this.", "Das bestimmen die Farben des Explorers."),
     ("Look", "Stil"),
     ("What your organization manages stays as it is.", "Was Ihre Organisation verwaltet, bleibt unverändert."),
     ("Language", "Sprache"),
@@ -64,7 +63,6 @@ pub const T: &[(&str, &str)] = &[
     ("Settings also opens with Ctrl+,", "Die Einstellungen öffnen sich auch mit Strg+,"),
     ("Click them to open Settings", "Ein Klick darauf öffnet die Einstellungen"),
     ("Daleris title bar", "Titelleiste von Daleris"),
-    ("The logo and name are the settings button.", "Logo und Name dienen als Einstellungsschaltfläche."),
     ("Icon pack", "Symbolpaket"),
     ("How files and folders are drawn everywhere in the app.", "Wie Dateien und Ordner überall in der App dargestellt werden."),
     ("Add your own pack: make a folder in the icon packs folder and put PNG files in it named folder.png, file.png, drive.png, thispc.png, desktop.png, documents.png, downloads.png…, or by file type (pdf.png, jpg.png) or kind (image.png, video.png, audio.png, code.png, archive.png). Anything missing falls back to the standard icon.", "Eigenes Paket hinzufügen: Erstellen Sie im Ordner für Symbolpakete einen Ordner und legen Sie darin PNG-Dateien mit den Namen folder.png, file.png, drive.png, thispc.png, desktop.png, documents.png, downloads.png… ab, oder nach Dateityp (pdf.png, jpg.png) oder Art (image.png, video.png, audio.png, code.png, archive.png). Was fehlt, wird durch das Standardsymbol ersetzt."),
@@ -293,4 +291,7 @@ pub const T: &[(&str, &str)] = &[
     ("No setting has that in its name or description.", "Keine Einstellung hat das im Namen oder in der Beschreibung."),
     ("Basics", "Grundlagen"),
     ("Layout", "Aufbau"),
+    ("Decided by", "Bestimmt durch"),
+    ("On", "Ein"),
+    ("Off", "Aus"),
 ];
