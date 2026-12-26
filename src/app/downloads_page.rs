@@ -887,7 +887,49 @@ impl App {
     }
 
     /// Where the browsers' extension is connected.
-    fn browsers_card(&mut self, _ui: &mut Ui) {}
+    fn browsers_card(&mut self, ui: &mut Ui) {
+        // the disk is asked beside the window, now and then, as one can be installed meanwhile
+        if self.browsers.1.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+            self.browsers.1 = Some(Instant::now());
+            self.aside("browsers", crate::browser::browsers, |app, all| app.browsers.0 = all);
+        }
+        let here: Vec<&str> = self.browsers.0.iter().filter(|b| b.1).map(|b| b.0).collect();
+        let names = here.join(", ");
+        let was = !here.is_empty() && self.browsers.0.iter().filter(|b| b.1).all(|b| b.2);
+        ui.add_space(14.0);
+        let (mut on, mut get) = (was, false);
+        settings_page::group(ui, |ui| {
+            let tip = if here.is_empty() {
+                tr("None of the browsers this works with is here: Chrome, Edge, Brave, Chromium, Vivaldi and Firefox").to_string()
+            } else {
+                trf!("Lets the extension in {browsers} hand downloads over to Daleris, with your sign-in to the site. The browser goes on itself whenever Daleris doesn't take one.", browsers = names)
+            };
+            ui.add_enabled_ui(!here.is_empty(), |ui| settings_page::switch_row(ui, 0.0, &mut on, "", tr("Take over downloads from the browser"), &tip, None));
+            settings_page::row(ui, 0.0, tr("Extension for the browser"), None, tr("Opens the page that says how to add it to your browser."), |ui| {
+                let b = settings_page::button(ui, Some(I_DOWNLOAD), tr("Get it"), true);
+                get = b.clicked();
+                b
+            });
+        });
+        if get {
+            shell::open_url("https://github.com/MyDrift-user/daleris/tree/main/extension");
+        }
+        if on != was {
+            // shown as wanted until the answer is there
+            self.browsers.0.iter_mut().filter(|b| b.1).for_each(|b| b.2 = on);
+            self.browsers.1 = Some(Instant::now());
+            self.aside(
+                "browsers",
+                move || (crate::browser::connect(on), crate::browser::browsers()),
+                |app, (done, all)| {
+                    app.browsers = (all, Some(Instant::now()));
+                    if let Err(e) = done {
+                        app.toast(e, true);
+                    }
+                },
+            );
+        }
+    }
 }
 
 /// The most downloads at the same time, and connections for one of them.

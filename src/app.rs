@@ -1885,6 +1885,8 @@ pub struct App {
     arrange: arrange::Dragging,
     settings_page: settings_page::Page,
     history: history_page::HistoryView,
+    /// the browsers, whether each is here and connected, and when that was looked at
+    browsers: (Vec<(&'static str, bool, bool)>, Option<Instant>),
     downloads: downloads_page::DownloadsView,
     /// the file transfers of every window, see `transfers::follow_board`
     board: Arc<std::sync::Mutex<Vec<transfers::Running>>>,
@@ -2140,6 +2142,7 @@ impl App {
             arrange: Default::default(),
             settings_page: settings_page::Page::General,
             history: Default::default(),
+            browsers: Default::default(),
             downloads: Default::default(),
             board: Default::default(),
             zoom_way: 0.0,
