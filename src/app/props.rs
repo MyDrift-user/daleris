@@ -1,6 +1,6 @@
 //! Our own Properties window: name, type, default app, location, size (folders are
 //! measured in the background), dates, attributes, cloud status and drive space.
-//! Settings > Files & folders can switch back to the Windows dialog.
+//! Settings > General can switch back to the Windows dialog.
 
 use super::*;
 

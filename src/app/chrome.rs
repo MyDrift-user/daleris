@@ -569,12 +569,7 @@ impl App {
         // one setting for every tab, like the regex switch next to it; only "all drives" is a tab's own
         let all_drives = t.scope == Scope::AllDrives;
         let sub_clicked = chip_r.is_some_and(|chip_r| square_toggle(ui, chip_r, "nested-search", self.settings.nested_search || all_drives, !sub_fixed && !all_drives, &tip, |p, r, col| {
-            // a folder with a branch below it: "this folder and the ones inside"
-            p.text(r.center() + vec2(1.5, -2.5), Align2::CENTER_CENTER, ic(I_FOLDER), icon_font(11.0), col);
-            let s = Stroke::new(1.3_f32, col);
-            let a = r.center() + vec2(-6.0, -1.0);
-            p.line_segment([a, a + vec2(0.0, 7.0)], s);
-            p.line_segment([a + vec2(0.0, 7.0), a + vec2(4.0, 7.0)], s);
+            miniatures::subfolders_sign(p, r.center(), col);
         }));
         // square switch: regular expressions
         let rx_tip = match &t.query_error {

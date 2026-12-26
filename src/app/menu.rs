@@ -886,7 +886,7 @@ impl App {
     fn sample_tiles(&mut self, ui: &mut Ui) {
         let shown: Vec<usize> = (0..SAMPLES.len()).filter(|i| *i != 5 || self.customizer.target.is_some()).collect();
         let gap = 8.0;
-        let w = ((ui.available_width() - gap * (shown.len() - 1) as f32) / shown.len() as f32).floor().min(150.0);
+        let w = ((ui.available_width() - gap * (shown.len() - 1) as f32) / shown.len() as f32).floor();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             for i in shown {
@@ -926,26 +926,21 @@ impl App {
     /// The page: the menu and its zones, your own commands, and the Windows items seen so far, each a card.
     pub(super) fn menu_editor(&mut self, ui: &mut Ui) {
         self.menu_zones(ui);
-        ui.add_space(14.0);
+        ui.add_space(22.0);
         let pol = policy::current();
         let menu_enabled = !pol.menu_locked();
-        settings_page::group(ui, |ui| {
-            let what = tr("Run any program on the right-clicked items. Use {path}, {paths}, {name} and {dir} in the command.");
-            if pol.no_custom_commands || pol.has_fixed(policy::COMMANDS) {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(tr("Your own commands")).size(15.0).strong()).on_hover_text(what);
-                    settings_page::managed_note(ui);
-                });
-                ui.add_space(8.0);
-                if !pol.no_custom_commands {
-                    for cmd in self.settings.commands() {
-                        settings_page::row(ui, 0.0, &cmd.label, Some(egui::RichText::new(&cmd.command).monospace().size(12.0).color(DIM())), "", |ui| settings_page::managed_lock(ui));
-                    }
+        let what = tr("Run any program on the right-clicked items. Use {path}, {paths}, {name} and {dir} in the command.");
+        let fixed = pol.no_custom_commands || pol.has_fixed(policy::COMMANDS);
+        settings_page::section_title(ui, tr("Your own commands"), what, fixed);
+        if !fixed {
+            settings_page::group(ui, |ui| ui.add_enabled_ui(menu_enabled, |ui| self.custom_commands_editor(ui)));
+        } else if !pol.no_custom_commands {
+            settings_page::group(ui, |ui| {
+                for cmd in self.settings.commands() {
+                    settings_page::row(ui, 0.0, &cmd.label, Some(egui::RichText::new(&cmd.command).monospace().size(12.0).color(DIM())), "", |ui| settings_page::managed_lock(ui));
                 }
-            } else {
-                ui.add_enabled_ui(menu_enabled, |ui| self.custom_commands_editor(ui));
-            }
-        });
+            });
+        }
         if self.has_other_shell_items() {
             ui.add_space(14.0);
             settings_page::group(ui, |ui| {
@@ -1130,8 +1125,6 @@ impl App {
 
     fn custom_commands_editor(&mut self, ui: &mut Ui) {
         let what = tr("Run any program on the right-clicked items. Use {path}, {paths}, {name} and {dir} in the command.");
-        ui.label(egui::RichText::new(tr("Your own commands")).size(15.0).strong()).on_hover_text(what);
-        ui.add_space(8.0);
         let mut remove = None;
         for (i, cmd) in self.settings.custom.iter().enumerate() {
             // the command under its name, and what it shows for, as data
@@ -1170,8 +1163,7 @@ impl App {
             settings_page::row(ui, settings_page::SUB, tr("File types"), None, &example("jpg, png, gif"), |ui| field(ui, &mut c.new_exts, tr("File types")));
         }
         let ready = !c.new_label.trim().is_empty() && !c.new_command.trim().is_empty();
-        ui.add_space(4.0);
-        let add = ui.allocate_ui_with_layout(vec2(ui.available_width(), 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| settings_page::button(ui, Some(I_ADD), tr("Add command"), ready).clicked()).inner;
+        let add = ui.allocate_ui_with_layout(vec2(ui.available_width(), 42.0), egui::Layout::right_to_left(egui::Align::Center), |ui| settings_page::button(ui, Some(I_ADD), tr("Add command"), ready).clicked()).inner;
         if add {
             let c = &mut self.customizer;
             let applies = if c.new_applies == "ext" {

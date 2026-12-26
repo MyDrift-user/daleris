@@ -34,7 +34,7 @@ Native, written in Rust, with no web view and no runtime to install.
 ## ✨ Features
 
 ### 🪟 Looks like Explorer, or like itself
-Out of the box on Windows, Daleris has Explorer's colours, lines, Mica, icons and compact rows. One button in **Settings > Appearance** gives it Daleris's own look instead, with its own icon set, a dark or light theme and an accent colour; each part stays a setting of its own.
+Out of the box on Windows, Daleris has Explorer's colours, lines, Mica, icons and compact rows. One click in **Settings > Appearance** gives it Daleris's own look instead, with its own icon set, a dark or light theme and an accent colour; each part stays a setting of its own.
 
 <p align="center"><img src="assets/screenshots/daleris-look.png" width="820" alt="Daleris's own look in dark, with photo thumbnails"></p>
 
@@ -86,7 +86,7 @@ The **filter panel** narrows the folder by kind, extension, date, size and name,
 <p align="center"><img src="assets/screenshots/ribbon-bar.png" width="820" alt="Settings, Ribbon bar"></p>
 
 ### 🌍 Speaks your language
-English, German and Italian, following the language Windows is shown in, or chosen in **Settings > Appearance**. Numbers and dates are written the way each language writes them, and the installers follow Windows's language too.
+English, German and Italian, following the language Windows is shown in, or chosen in **Settings > General**. Numbers and dates are written the way each language writes them, and the installers follow Windows's language too.
 
 <p align="center"><img src="assets/screenshots/german.png" width="820" alt="A folder in German"></p>
 
