@@ -956,7 +956,10 @@ impl App {
                     self.acts.push(Act::Delete(ui.input(|i| i.modifiers.shift)));
                 }
             }
-            "sort" => self.sort_button(ui, t),
+            // the downloads have an order of their own
+            "sort" => {
+                ui.add_enabled_ui(t.loc != Loc::Downloads, |ui| self.sort_button(ui, t));
+            }
             "filter" => self.filter_button(ui, t),
             "view" => {
                 let view_glyph = if self.settings.view == View::Details { I_LIST } else { I_GRID };
