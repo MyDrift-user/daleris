@@ -33,7 +33,7 @@ pub const BUTTONS: &[&str] = &["auto", "all", "close", "none"];
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 83] = [
+const VALUES: [(&str, &str, Kind); 84] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -57,6 +57,7 @@ const VALUES: [(&str, &str, Kind); 83] = [
     ("Language", "language", Kind::OneOf(&["system", "en", "de", "it"])), // i18n-ignore: registry value name
     ("IconPack", "iconpack", Kind::Text),
     ("FolderIcons", "folder_icons", Kind::Bool),
+    ("FolderIconsWindows", "folder_pack", Kind::OneOf(GAPS)),
     ("IconGaps", "icon_gaps", Kind::OneOf(GAPS)),
     ("TopicBadges", "badges", Kind::OneOf(BADGES)),
     ("AppIcon", "app_icon", Kind::OneOf(&["tempo", "tabs"])),

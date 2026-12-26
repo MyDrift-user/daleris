@@ -209,6 +209,15 @@ fn colour_of(ext: &str) -> Color32 {
     PALETTE[hash as usize % PALETTE.len()]
 }
 
+/// Whether a folder's name, in lower case, has an icon of its own.
+pub(super) fn knows_folder(name: &str) -> bool {
+    folder_by_name(name).is_some()
+}
+
+fn folder_by_name(name: &str) -> Option<(&'static str, Color32)> {
+    by_folder_name(name).or_else(|| by_word(name, by_folder_name))
+}
+
 pub(super) fn resolve(t: &IconFor) -> Art {
     let known = if let Some(kind) = t.drive {
         Some(by_drive(kind))
@@ -219,7 +228,7 @@ pub(super) fn resolve(t: &IconFor) -> Art {
     } else if let Some(provider) = t.cloud {
         Some(by_cloud(provider))
     } else if t.kind == Kind::Folder {
-        Some(t.name).filter(|_| t.named_folders).and_then(|n| by_folder_name(n).or_else(|| by_word(n, by_folder_name))).or(Some((g::FOLDER, AMBER)))
+        Some(t.name).filter(|_| t.named_folders).and_then(folder_by_name).or(Some((g::FOLDER, AMBER)))
     } else {
         by_file_name(t.name).or_else(|| by_extension(t.ext)).or_else(|| by_extension(stand_in(t.ext)?))
     };

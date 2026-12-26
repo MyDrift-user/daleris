@@ -105,6 +105,8 @@
       <string id="AppIconTempo">Tempo</string>
       <string id="AppIconTabs">Zwei Reiter</string>
       <string id="IconGaps">Dateien ohne Windows-Symbol</string>
+      <string id="FolderIconsWindows">Symbole für bekannte Ordner mit den Windows-Symbolen</string>
+      <string id="FolderIconsWindowsOff">Einfacher Ordner von Windows</string>
       <string id="IconGapsOff">Leeres Blatt von Windows</string>
       <string id="IconGapsObjects">Symbol aus Objekte</string>
       <string id="IconGapsSheets">Symbol aus Blätter</string>
@@ -226,6 +228,7 @@
       <presentation id="Theme"><dropdownList refId="Theme" noSort="true" /></presentation>
       <presentation id="AppIcon"><dropdownList refId="AppIcon" noSort="true" /></presentation>
       <presentation id="IconGaps"><dropdownList refId="IconGaps" noSort="true" /></presentation>
+      <presentation id="FolderIconsWindows"><dropdownList refId="FolderIconsWindows" noSort="true" /></presentation>
       <presentation id="TopicBadges"><dropdownList refId="TopicBadges" noSort="true" /></presentation>
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>
