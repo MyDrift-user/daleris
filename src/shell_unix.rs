@@ -36,6 +36,7 @@ fn has(tool: &str) -> bool {
 
 // ---------------------------------------------------------------- images
 
+#[derive(Clone)]
 pub struct RawImg {
     pub w: usize,
     pub h: usize,
@@ -610,6 +611,7 @@ pub fn native_menu(_items: &[PathBuf], _dir: &Path) -> MenuOutcome {
     MenuOutcome::Nothing
 }
 
+#[derive(Clone)]
 pub struct ShellEntry {
     pub id: u32,
     pub label: String,
@@ -630,6 +632,12 @@ pub struct ShellMenu {
 impl ShellMenu {
     pub fn build(_items: Vec<PathBuf>, _dir: PathBuf, _extended: bool, done: impl FnOnce(Option<ShellMenu>)) {
         done(None);
+    }
+    pub fn remembered(items: Vec<PathBuf>, entries: Vec<ShellEntry>) -> ShellMenu {
+        ShellMenu { items, entries, built: std::time::Instant::now() }
+    }
+    pub fn is_live(&self) -> bool {
+        false
     }
     pub fn late_icons(&self) -> Vec<(u32, RawImg)> {
         Vec::new()

@@ -365,6 +365,7 @@ pub fn test_never_activate() {
 
 // ---------------------------------------------------------------- images
 
+#[derive(Clone)]
 pub struct RawImg {
     pub w: usize,
     pub h: usize,
@@ -1686,6 +1687,7 @@ unsafe fn native_menu_inner(items: &[PathBuf], dir: &Path) -> windows::core::Res
 }}
 
 /// One item of the Windows menu, read out so we can draw it in our own menu.
+#[derive(Clone)]
 pub struct ShellEntry {
     /// command id (offset + 1); 0 for separators and submenus
     pub id: u32,
@@ -1740,6 +1742,15 @@ impl ShellMenu {
         });
     }
 
+    /// One with what's remembered from the last time, which can't carry anything out itself.
+    pub fn remembered(items: Vec<PathBuf>, entries: Vec<ShellEntry>) -> ShellMenu {
+        ShellMenu { items, entries, built: std::time::Instant::now(), late: std::sync::mpsc::channel().1, ask: None, thread: 0 }
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.ask.is_some()
+    }
+
     /// Icons Windows attached a moment after the menu was built, as (command id, image).
     pub fn late_icons(&self) -> Vec<(u32, RawImg)> {
         self.late.try_iter().collect()
@@ -1759,8 +1770,9 @@ impl ShellMenu {
 
 impl Drop for ShellMenu {
     fn drop(&mut self) {
-        self.ask = None;
-        self.wake();
+        if self.ask.take().is_some() {
+            self.wake();
+        }
     }
 }
 

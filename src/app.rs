@@ -32,6 +32,7 @@ mod downloads_page;
 mod history_page;
 mod list;
 mod menu;
+mod menu_memory;
 mod miniatures;
 mod picker;
 mod openers;
@@ -1875,6 +1876,11 @@ pub struct App {
     started: Instant,
     /// the Windows menu behind the right-click menu that's open now
     shell_menu: Option<shell::ShellMenu>,
+    /// what Windows added to menus before, and the kind of the open one
+    menu_memory: menu_memory::MenuMemory,
+    menu_kind: String,
+    /// the menu and the key of an item chosen in it before Windows could be asked for it
+    shell_waits: Option<(u64, String)>,
     /// a right-click menu that opens as soon as Windows has said what goes into it
     popup_wanted: Option<menu::PopupWanted>,
     shell_tex: HashMap<u32, TextureHandle>,
@@ -2135,6 +2141,9 @@ impl App {
             acts: Vec::new(),
             started: Instant::now(),
             shell_menu: None,
+            menu_memory: Default::default(),
+            menu_kind: String::new(),
+            shell_waits: None,
             popup_wanted: None,
             shell_tex: HashMap::new(),
             seen_shell: Default::default(),
@@ -2201,6 +2210,7 @@ impl App {
         app.refresh_drives();
         app.refresh_clouds();
         app.watch_drives();
+        app.load_menu_memory();
         #[cfg(windows)]
         {
             app.tab_requests = crate::integration::serve_window_requests(cc.egui_ctx.clone());
