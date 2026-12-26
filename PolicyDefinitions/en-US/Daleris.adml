@@ -105,6 +105,8 @@
       <string id="AppIconTempo">Tempo</string>
       <string id="AppIconTabs">Two tabs</string>
       <string id="IconGaps">Files Windows has no icon for</string>
+      <string id="FolderIconsWindows">Icons for well-known folders with the Windows icons</string>
+      <string id="FolderIconsWindowsOff">Windows's plain folder</string>
       <string id="IconGapsOff">Windows's blank page</string>
       <string id="IconGapsObjects">Icon from Objects</string>
       <string id="IconGapsSheets">Icon from Sheets</string>
@@ -226,6 +228,7 @@
       <presentation id="Theme"><dropdownList refId="Theme" noSort="true" /></presentation>
       <presentation id="AppIcon"><dropdownList refId="AppIcon" noSort="true" /></presentation>
       <presentation id="IconGaps"><dropdownList refId="IconGaps" noSort="true" /></presentation>
+      <presentation id="FolderIconsWindows"><dropdownList refId="FolderIconsWindows" noSort="true" /></presentation>
       <presentation id="TopicBadges"><dropdownList refId="TopicBadges" noSort="true" /></presentation>
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>

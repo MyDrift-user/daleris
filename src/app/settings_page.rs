@@ -1093,13 +1093,23 @@ impl App {
             });
         });
         group(ui, |ui| {
-            // Windows's icons are Windows's: it has none for these
+            // Windows's own icons have none for some of these
             let own = self.settings.pack() != "system";
             let pack_name = packs.iter().find(|(id, _)| id == self.settings.pack()).map_or(String::new(), |(_, n)| n.clone());
             let by_pack = [(tr("Icon pack"), pack_name.as_str())];
-            let tip = tr("Folders with a well-known name, such as AppData, Games, Templates, .git or node_modules, have an icon of their own. Documents, Downloads and the other personal folders always do. Not with the Windows icons.");
-            if switch_row_if(ui, 0.0, Forced::off(!own, &by_pack), &mut self.settings.named_folders, "folder_icons", tr("Icons for well-known folders"), tip, None) {
-                self.save_settings();
+            let tip = tr("Folders with a well-known name, such as AppData, Games, Templates, .git or node_modules, have an icon of their own. Documents, Downloads and the other personal folders always do.");
+            if own {
+                if switch_row(ui, 0.0, &mut self.settings.named_folders, "folder_icons", tr("Icons for well-known folders"), tip, None) {
+                    self.save_settings();
+                }
+            } else {
+                // Windows has the same folder for all of them; one of Daleris's packs can step in
+                let items: Vec<(String, bool)> = [tr("Windows's plain folder"), tr("Icon from Objects"), tr("Icon from Sheets"), tr("Icon from Phosphor")].iter().map(|l| (l.to_string(), true)).collect();
+                let at = policy::GAPS.iter().position(|g| *g == self.settings.folder_pack).unwrap_or(0);
+                if let Some(i) = dropdown_row(ui, 0.0, "folder_pack", tr("Icons for well-known folders"), tip, &items[at].0.clone(), &items, Some(at)) {
+                    self.settings.folder_pack = policy::GAPS[i].into();
+                    self.save_settings();
+                }
             }
             if !prefers_bundled_icons() {
                 let items: Vec<(String, bool)> = items_of_gaps().iter().map(|l| (l.to_string(), true)).collect();

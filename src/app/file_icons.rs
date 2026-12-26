@@ -240,6 +240,15 @@ fn by_cloud(provider: &str) -> &'static str {
     }
 }
 
+/// Whether a folder's name, in lower case, has an icon of its own.
+pub(super) fn knows_folder(name: &str) -> bool {
+    folder_by_name(name).is_some()
+}
+
+fn folder_by_name(name: &str) -> Option<&'static str> {
+    FOLDERS.get(name).copied().or_else(|| by_word(name, |w| FOLDERS.get(w).copied()))
+}
+
 pub(super) fn resolve(t: &IconFor) -> Art {
     let id = if let Some(kind) = t.drive {
         by_drive(kind, t.is_system)
@@ -250,7 +259,7 @@ pub(super) fn resolve(t: &IconFor) -> Art {
     } else if let Some(provider) = t.cloud {
         by_cloud(provider)
     } else if t.kind == Kind::Folder {
-        Some(t.name).filter(|_| t.named_folders).and_then(|n| FOLDERS.get(n).copied().or_else(|| by_word(n, |w| FOLDERS.get(w).copied()))).unwrap_or("folder")
+        Some(t.name).filter(|_| t.named_folders).and_then(folder_by_name).unwrap_or("folder")
     } else if let Some(id) = by_file_name(t.name) {
         id
     } else {

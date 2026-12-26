@@ -105,6 +105,8 @@
       <string id="AppIconTempo">Tempo</string>
       <string id="AppIconTabs">Due schede</string>
       <string id="IconGaps">File senza icona di Windows</string>
+      <string id="FolderIconsWindows">Icone per cartelle note con le icone di Windows</string>
+      <string id="FolderIconsWindowsOff">Cartella semplice di Windows</string>
       <string id="IconGapsOff">Foglio vuoto di Windows</string>
       <string id="IconGapsObjects">Icona di Oggetti</string>
       <string id="IconGapsSheets">Icona di Fogli</string>
@@ -226,6 +228,7 @@
       <presentation id="Theme"><dropdownList refId="Theme" noSort="true" /></presentation>
       <presentation id="AppIcon"><dropdownList refId="AppIcon" noSort="true" /></presentation>
       <presentation id="IconGaps"><dropdownList refId="IconGaps" noSort="true" /></presentation>
+      <presentation id="FolderIconsWindows"><dropdownList refId="FolderIconsWindows" noSort="true" /></presentation>
       <presentation id="TopicBadges"><dropdownList refId="TopicBadges" noSort="true" /></presentation>
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>

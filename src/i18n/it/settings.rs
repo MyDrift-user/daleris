@@ -58,7 +58,6 @@ pub const T: &[(&str, &str)] = &[
     ("Icon from Phosphor", "Icona di Phosphor"),
     ("With the Windows icons: what files show whose type Windows doesn't know, as no program on this PC has an icon for it.", "Con le icone di Windows: cosa mostrano i file il cui tipo Windows non conosce, perché nessun programma su questo PC ha un'icona per esso."),
     ("A small badge on a file for what it's about, by the words in its name: a log, an invoice, a backup. Not with the Windows icons or Phosphor.", "Un piccolo simbolo su un file per il suo argomento, in base alle parole nel nome: un registro, una fattura, un backup. Non con le icone di Windows o Phosphor."),
-    ("Folders with a well-known name, such as AppData, Games, Templates, .git or node_modules, have an icon of their own. Documents, Downloads and the other personal folders always do. Not with the Windows icons.", "Le cartelle con un nome noto, come AppData, Games, Templates, .git o node_modules, hanno un'icona propria. Documenti, Download e le altre cartelle personali l'hanno sempre. Non con le icone di Windows."),
     ("Show the settings button", "Mostra il pulsante delle impostazioni"),
     ("Settings also opens with Ctrl+,", "Le Impostazioni si aprono anche con Ctrl+,"),
     ("Click them to open Settings", "Un clic apre le Impostazioni"),
@@ -318,4 +317,6 @@ pub const T: &[(&str, &str)] = &[
     ("None", "Nessuno"),
     ("Minimize, maximize and close. By itself Daleris has the ones, and on the side, that the desktop gives its other windows. A tiling desktop often needs only Close.", "Riduci a icona, ingrandisci e chiudi. Di suo Daleris ha i pulsanti che il desktop dà alle altre finestre, e dallo stesso lato. A un desktop a riquadri spesso basta Chiudi."),
     ("How large files are drawn. Over the files, Ctrl with the mouse wheel does the same.", "Quanto grandi vengono mostrati i file. Sopra i file, Ctrl con la rotellina del mouse fa lo stesso."),
+    ("Windows's plain folder", "Cartella semplice di Windows"),
+    ("Folders with a well-known name, such as AppData, Games, Templates, .git or node_modules, have an icon of their own. Documents, Downloads and the other personal folders always do.", "Le cartelle con un nome noto, come AppData, Giochi, Modelli, .git o node_modules, hanno un'icona propria. Documenti, Download e le altre cartelle personali ce l'hanno sempre."),
 ];

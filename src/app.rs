@@ -744,6 +744,8 @@ pub struct Settings {
     app_icon: String,
     /// folders with a well-known name, such as AppData, Games or .git, have an icon of their own. Not with Windows's icons
     named_folders: bool,
+    /// with the Windows icons, whose icon a folder with a well-known name has, one of `policy::GAPS`
+    folder_pack: String,
     /// one of `policy::BADGES`
     badges: String,
     /// with the Windows icons: whose icon files get that Windows has only a blank page for, one of `policy::GAPS`
@@ -971,6 +973,7 @@ impl Settings {
             accent: ACCENTS.len(),
             icon_pack: if prefers_bundled_icons() { "flat" } else { "system" }.into(),
             named_folders: true,
+            folder_pack: policy::GAPS[0].into(),
             badges: policy::BADGES[0].into(),
             icon_gaps: policy::GAPS[0].into(),
             app_icon: LOGOS[0].0.into(),
@@ -1305,6 +1308,7 @@ impl Settings {
             "rhide" => self.ribbon_hidden = list().collect(),
             "ribbon_colours" => self.ribbon_colours = on,
             "folder_icons" => self.named_folders = on,
+            "folder_pack" => self.folder_pack = if policy::GAPS.contains(&v) { v.to_string() } else { policy::GAPS[0].into() },
             "icon_gaps" => self.icon_gaps = if policy::GAPS.contains(&v) { v.to_string() } else { policy::GAPS[0].into() },
             "badges" => self.badges = if policy::BADGES.contains(&v) { v.to_string() } else { policy::BADGES[0].into() },
             "app_icon" => self.app_icon = if LOGOS.iter().any(|(l, _)| *l == v) { v.to_string() } else { LOGOS[0].0.into() },
@@ -1368,6 +1372,7 @@ impl Settings {
             ("accent2", self.accent.to_string()),
             ("iconpack", self.icon_pack.clone()),
             ("folder_icons", b(self.named_folders)),
+            ("folder_pack", self.folder_pack.clone()),
             ("badges", self.badges.clone()),
             ("icon_gaps", self.icon_gaps.clone()),
             ("app_icon", self.app_icon.clone()),
@@ -3318,6 +3323,11 @@ impl App {
     /// An icon of the built-in pack. Pictures are drawn once per size and kept, so they stay sharp and cheap.
     fn draw_builtin(&mut self, ui: &Ui, rect: Rect, target: &IconFor) {
         let pack = self.settings.gap_pack().unwrap_or(self.settings.pack()).to_string();
+        self.draw_from(ui, rect, target, &pack);
+    }
+
+    /// `target`'s icon from one of Daleris's packs.
+    fn draw_from(&mut self, ui: &Ui, rect: Rect, target: &IconFor, pack: &str) {
         let art = if pack == "phosphor" { phosphor_icons::resolve(target) } else { file_icons::resolve(target) };
         let Art::Picture { id, label, badge } = &art else {
             file_icons::paint_font_art(ui.painter(), rect, &art, target.dim);
@@ -3448,6 +3458,15 @@ impl App {
                         return;
                     }
                 }
+            }
+        }
+        // with the Windows icons, folders with a well-known name can have the icon one of Daleris's packs has for them
+        if self.settings.pack() == "system" && is_dir && self.settings.folder_pack != policy::GAPS[0] && place.is_none() && cloud.is_none() && !is_drive {
+            let pack = self.settings.folder_pack.clone();
+            let known = if pack == "phosphor" { phosphor_icons::knows_folder(&name) } else { file_icons::knows_folder(&name) };
+            if known {
+                self.draw_from(ui, rect, &IconFor { named_folders: true, badge: false, ..target }, &pack);
+                return;
             }
         }
         // Only Windows has system icons to ask for; a custom pack's gaps get the built-in ones.
