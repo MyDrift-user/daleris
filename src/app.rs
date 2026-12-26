@@ -1799,6 +1799,8 @@ pub struct App {
     settings_page: settings_page::Page,
     /// how far Ctrl and the wheel have come towards the next zoom step
     zoom_way: f32,
+    /// someone asked for a check for updates: 1 until it's under way, 2 until there's an answer
+    update_asked: u8,
     /// every setting there is, while the search box looks for one
     settings_index: Vec<settings_page::Hit>,
     /// sidebar section being renamed inline: (section id, text)
@@ -2033,6 +2035,7 @@ impl App {
             settings_page: settings_page::Page::General,
             zoom_way: 0.0,
             settings_index: Vec::new(),
+            update_asked: 0,
             renaming_section: None,
             skip_new: Default::default(),
             maximized: false,

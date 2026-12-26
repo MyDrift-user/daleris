@@ -204,6 +204,11 @@ impl App {
                 field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Section name")));
                 if !field.has_focus() && !field.lost_focus() {
                     field.request_focus();
+                    // all of it, to type a name right over it
+                    let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()));
+                    let mut state = egui::TextEdit::load_state(ui.ctx(), field.id).unwrap_or_default();
+                    state.cursor.set_char_range(Some(all));
+                    state.store(ui.ctx(), field.id);
                 }
                 if field.lost_focus() {
                     let (id, text) = drag.renaming.take().unwrap_or_default();

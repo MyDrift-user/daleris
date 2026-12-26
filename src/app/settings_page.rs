@@ -926,7 +926,7 @@ impl App {
             if cfg!(windows) && switch_row(ui, 0.0, &mut self.settings.explorer_colours, "explorer_colours", tr("Explorer's colours"), tr("Explorer's colours, following Windows's light or dark mode and accent"), None) {
                 self.apply_theme();
             }
-            self.accent_row(ui, explorer, &why);
+            self.accent_row(ui, explorer);
             if cfg!(windows) {
                 self.window_rows(ui);
             }
@@ -976,7 +976,7 @@ impl App {
     }
 
     /// The accent colours, the system's own first.
-    fn accent_row(&mut self, ui: &mut Ui, explorer: bool, why: &str) {
+    fn accent_row(&mut self, ui: &mut Ui, explorer: bool) {
         let fixed = policy::is_fixed("accent2");
         // the system's own first: it's the default
         let mut opts: Vec<(usize, String, Color32)> = vec![(ACCENTS.len(), if cfg!(windows) { tr("Windows accent colour (follows your Windows settings)") } else { tr("System accent colour") }.into(), system_accent().unwrap_or(ACCENTS[0].1))];
@@ -985,9 +985,10 @@ impl App {
         let slot = ((ui.available_width() - 150.0) / opts.len() as f32).clamp(20.0, 34.0);
         let k = slot / 34.0;
         let mut picked = None;
-        row(ui, 0.0, tr("Accent colour"), None, if explorer || fixed { why } else { "" }, |ui| {
+        let why = because(&[(tr("Explorer's colours"), tr("On"))]);
+        decided(ui, explorer.then_some(why.as_str()), "", |ui, tip| row(ui, 0.0, tr("Accent colour"), None, tip, |ui| {
             let resp = ui
-                .add_enabled_ui(!fixed && !explorer, |ui| {
+                .add_enabled_ui(!fixed, |ui| {
                     let (area, resp) = ui.allocate_exact_size(vec2(slot * opts.len() as f32, slot), Sense::hover());
                     for (n, (i, name, c)) in opts.iter().enumerate() {
                         let r = Rect::from_min_size(area.min + vec2(slot * n as f32, 0.0), vec2(slot, slot));
@@ -1022,7 +1023,7 @@ impl App {
                 managed_note(ui);
             }
             resp
-        });
+        }));
         if let Some(i) = picked {
             self.settings.accent = i;
             self.apply_theme();
@@ -1062,7 +1063,7 @@ impl App {
                 self.save_settings();
             }
             if !prefers_bundled_icons() {
-                let items: Vec<(String, bool)> = [tr("Windows's blank page"), tr("Icon from Objects"), tr("Icon from Sheets"), tr("Icon from Phosphor")].iter().map(|l| (l.to_string(), true)).collect();
+                let items: Vec<(String, bool)> = items_of_gaps().iter().map(|l| (l.to_string(), true)).collect();
                 let at = policy::GAPS.iter().position(|g| *g == self.settings.icon_gaps).unwrap_or(0);
                 let tip = tr("With the Windows icons: what files show whose type Windows doesn't know, as no program on this PC has an icon for it.");
                 // with a pack of its own they have that one's icon
@@ -1073,13 +1074,17 @@ impl App {
                     self.save_settings();
                 }
             }
-            // neither Windows's icons nor Phosphor's have them
-            let own = !["system", "phosphor"].contains(&self.settings.gap_pack().unwrap_or(self.settings.pack()));
+            // neither Windows's icons nor Phosphor's have them, but what fills Windows's gaps can
+            let drawn = self.settings.gap_pack().unwrap_or(self.settings.pack());
+            let own = !matches!(drawn, "system" | "phosphor");
+            let gap_name = items_of_gaps()[policy::GAPS.iter().position(|g| *g == self.settings.icon_gaps).unwrap_or(0)];
+            let by_both = [(tr("Icon pack"), pack_name.as_str()), (tr("Files Windows has no icon for"), gap_name)];
+            let by_pack = if self.settings.pack() == "system" { &by_both[..] } else { &by_both[..1] };
             let items: Vec<(String, bool)> = [tr("Always"), tr("Not when pointed at or selected"), tr("Never")].iter().map(|l| (l.to_string(), true)).collect();
             let at = policy::BADGES.iter().position(|b| *b == self.settings.badges).unwrap_or(0);
             let tip = tr("A small badge on a file for what it's about, by the words in its name: a log, an invoice, a backup. Not with the Windows icons or Phosphor.");
             let at = if own { at } else { 2 };
-            let picked = decided(ui, (!own).then(|| because(&by_pack)).as_deref(), tip, |ui, tip| dropdown_row(ui, 0.0, "badges", tr("Badges for what a file is about"), tip, &items[at].0.clone(), &items, Some(at)));
+            let picked = decided(ui, (!own).then(|| because(by_pack)).as_deref(), tip, |ui, tip| dropdown_row(ui, 0.0, "badges", tr("Badges for what a file is about"), tip, &items[at].0.clone(), &items, Some(at)));
             if let Some(i) = picked {
                 self.settings.badges = policy::BADGES[i].into();
                 self.save_settings();
@@ -1175,6 +1180,16 @@ impl App {
         use crate::update::{Install, Status};
         let status = self.updater.as_ref().map_or(Status::Idle, |u| u.status());
         let install = self.updater.as_ref().map_or(Install::Unmanaged, |u| u.install.clone());
+        // nothing on the page changes when there's no newer version, so the one who asked is told
+        self.update_asked = match (self.update_asked, &status) {
+            (1 | 2, Status::Checking) => 2,
+            (2, Status::UpToDate) => {
+                self.toast(tr("Daleris is up to date."), false);
+                0
+            }
+            (2, _) => 0,
+            (n, _) => n,
+        };
         let mut clicked_check = false;
         let mut clicked_install = false;
         let machine = matches!(install, Install::Machine { .. });
@@ -1250,6 +1265,7 @@ impl App {
         });
         if let Some(updater) = &self.updater {
             if clicked_check {
+                self.update_asked = 1;
                 updater.check_now(self.settings.auto_update);
             }
             if clicked_install {
@@ -1606,6 +1622,11 @@ impl App {
             }
         });
     }
+}
+
+/// What files show that Windows has no icon for, in the order of `policy::GAPS`.
+fn items_of_gaps() -> [&'static str; 4] {
+    [tr("Windows's blank page"), tr("Icon from Objects"), tr("Icon from Sheets"), tr("Icon from Phosphor")]
 }
 
 /// The person's own list in "Never found in search" for a settings file key.
