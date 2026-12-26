@@ -262,14 +262,22 @@ pub(super) fn resolve(t: &IconFor) -> Art {
 
 // ---------------------------------------------------------------- drawing
 
-/// Puts a badge into the lower right corner of an icon, with a clear line around it so the two stay apart.
-pub(super) fn add_badge(icon: &mut egui::ColorImage, badge: &egui::ColorImage) {
-    let ([w, h], [bw, bh]) = (icon.size, badge.size);
-    let line = (w / 20).max(1);
+/// Puts a badge at the lower right corner of an icon, with a clear line around it so the two stay apart. It hangs out by
+/// `out` pixels to the right and below, so it leaves the icon readable; the picture grows by as much on every side, which
+/// keeps the icon in its middle.
+pub(super) fn add_badge(icon: &egui::ColorImage, badge: &egui::ColorImage, out: [usize; 2]) -> egui::ColorImage {
+    let ([iw, ih], [bw, bh]) = (icon.size, badge.size);
+    let [w, h] = [iw + 2 * out[0], ih + 2 * out[1]];
+    let mut both = egui::ColorImage::filled([w, h], Color32::TRANSPARENT);
+    for y in 0..ih {
+        let at = (y + out[1]) * w + out[0];
+        both.pixels[at..at + iw].copy_from_slice(&icon.pixels[y * iw..(y + 1) * iw]);
+    }
+    let line = (iw / 20).max(1);
     let (left, top) = (w.saturating_sub(bw), h.saturating_sub(bh));
     for y in top.saturating_sub(line)..h {
         for x in left.saturating_sub(line)..w {
-            let under = &mut icon.pixels[y * w + x];
+            let under = &mut both.pixels[y * w + x];
             // how much of the badge is within the line's width of here
             let near = (y.saturating_sub(line)..=y + line).flat_map(|v| (x.saturating_sub(line)..=x + line).map(move |u| (u, v)));
             let near = near.filter(|&(u, v)| u >= left && v >= top && u < left + bw && v < top + bh).map(|(u, v)| badge.pixels[(v - top) * bw + u - left].a()).max().unwrap_or(0);
@@ -279,6 +287,7 @@ pub(super) fn add_badge(icon: &mut egui::ColorImage, badge: &egui::ColorImage) {
             }
         }
     }
+    both
 }
 
 /// Text on an icon, once it's big enough to read.
@@ -431,10 +440,12 @@ mod tests {
 
     #[test]
     fn a_badge_covers_only_its_corner() {
-        let mut icon = egui::ColorImage::filled([18, 18], Color32::RED);
-        add_badge(&mut icon, &egui::ColorImage::filled([10, 10], Color32::BLUE));
-        assert_eq!((icon.pixels[0], icon.pixels[17 * 18 + 17]), (Color32::RED, Color32::BLUE));
-        assert_eq!((icon.pixels[8 * 18 + 7], icon.pixels[6 * 18 + 6]), (Color32::TRANSPARENT, Color32::RED));
+        let icon = egui::ColorImage::filled([18, 18], Color32::RED);
+        let both = add_badge(&icon, &egui::ColorImage::filled([10, 10], Color32::BLUE), [6, 2]);
+        assert_eq!(both.size, [30, 22]);
+        let at = |x: usize, y: usize| both.pixels[y * 30 + x];
+        assert_eq!((at(6, 2), at(29, 21), at(20, 12)), (Color32::RED, Color32::BLUE, Color32::BLUE));
+        assert_eq!((at(19, 12), at(18, 12), at(0, 0)), (Color32::TRANSPARENT, Color32::RED, Color32::TRANSPARENT));
     }
 
     #[test]

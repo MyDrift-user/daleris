@@ -3207,18 +3207,20 @@ impl App {
         // at exactly the size it's shown, so it's never resampled
         let side = (rect.height() * ui.ctx().pixels_per_point()).round().clamp(8.0, 256.0) as u32;
         let pack = if self.settings.pack() == file_icons::SHEETS_PACK { file_icons::SHEETS_PACK } else { "objects" };
-        // in a list there's no room for both the badge and the letters code files are told apart by
-        let badge = badge.filter(|_| side > file_icons::SMALL || !id.starts_with("code-"));
         let key = format!("own:{pack}:{id}{}:{side}", badge.unwrap_or(""));
         if !self.icons.contains_key(&key) {
             let slot = match file_icons::picture(pack, id, side).and_then(|svg| file_icons::render_svg(svg, side)) {
-                Some(mut img) => Slot::Ready({
-                    let corner = (side as f32 * if side <= file_icons::SMALL { 0.56 } else { 0.46 }).round() as u32;
+                Some(mut img) => {
+                    // in a list the badge hangs out into the gap before the name, as the letters of code and PDF files
+                    // fill the whole icon there
+                    let small = side <= file_icons::SMALL;
+                    let corner = (side as f32 * if small { 0.56 } else { 0.46 }).round() as u32;
+                    let out = if small { [side / 3, side / 9] } else if side < 256 { [side / 10, side / 16] } else { [0, 0] };
                     if let Some(b) = badge.and_then(|b| file_icons::picture(pack, b, corner)).and_then(|svg| file_icons::render_svg(svg, corner)) {
-                        file_icons::add_badge(&mut img, &b);
+                        img = file_icons::add_badge(&img, &b, out.map(|n| n as usize));
                     }
-                    self.ctx.load_texture(&key, img, egui::TextureOptions::LINEAR)
-                }),
+                    Slot::Ready(self.ctx.load_texture(&key, img, egui::TextureOptions::LINEAR))
+                }
                 None => {
                     log::warn!("couldn't draw the icon {id}");
                     Slot::Failed
