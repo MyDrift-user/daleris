@@ -98,6 +98,42 @@ pub(super) fn window(p: &egui::Painter, r: Rect, m: Mini) {
     p.rect_stroke(r, round(6.0), Stroke::new(1.0_f32, c.line), StrokeKind::Inside);
 }
 
+/// A screen with Daleris on it, and the window for file transfers at `place`, one of `policy::PLACES`; with `bar`,
+/// Daleris's status bar shows them too.
+pub(super) fn screen(p: &egui::Painter, r: Rect, place: &str, bar: bool) {
+    let s = r.width() / 178.0;
+    let c = pal();
+    p.rect_filled(r, CornerRadius::same(5), RAISED());
+    p.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, FAINT()), StrokeKind::Inside);
+    let own = Rect::from_center_size(r.center(), r.size() * vec2(0.62, 0.66));
+    p.rect_filled(own, CornerRadius::same(3), c.bg);
+    p.rect_filled(Rect::from_min_size(own.min, vec2(own.width(), 9.0 * s)), CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, c.top.to_opaque());
+    let status = Rect::from_min_max(pos2(own.left(), own.bottom() - 9.0 * s), own.max);
+    p.rect_filled(status, CornerRadius { nw: 0, ne: 0, sw: 3, se: 3 }, c.status.to_opaque());
+    if bar {
+        let line = Rect::from_min_size(pos2(status.left() + 5.0 * s, status.center().y - 1.5 * s), vec2(34.0 * s, 3.0 * s));
+        p.rect_filled(line, CornerRadius::same(2), LINE());
+        p.rect_filled(line.with_max_x(line.left() + line.width() * 0.6), CornerRadius::same(2), ACCENT());
+    }
+    p.rect_stroke(own, CornerRadius::same(3), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+    let (size, gap) = (vec2(52.0, 24.0) * s, 6.0 * s);
+    let min = match place {
+        "top_left" => r.min + vec2(gap, gap),
+        "top_right" => pos2(r.right() - gap - size.x, r.top() + gap),
+        "bottom_left" => pos2(r.left() + gap, r.bottom() - gap - size.y),
+        "bottom_right" => r.max - vec2(gap, gap) - size,
+        "float" => r.center() - size / 2.0,
+        _ => return,
+    };
+    let w = Rect::from_min_size(min, size);
+    p.rect_filled(w, CornerRadius::same(3), PANEL());
+    p.rect_stroke(w, CornerRadius::same(3), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+    p.rect_filled(Rect::from_min_size(w.min + vec2(5.0, 6.0) * s, vec2(26.0, 3.0) * s), CornerRadius::same(1), DIM());
+    let line = Rect::from_min_size(w.min + vec2(5.0, 14.0) * s, vec2(42.0, 4.0) * s);
+    p.rect_filled(line, CornerRadius::same(1), LINE());
+    p.rect_filled(line.with_max_x(line.left() + line.width() * 0.6), CornerRadius::same(1), ACCENT());
+}
+
 impl App {
     /// The top of the window as the switches below have it: the system's title bar or Daleris's, with what's in it.
     pub(super) fn title_preview(&self, ui: &mut Ui) {

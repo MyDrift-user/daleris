@@ -957,6 +957,12 @@ pub fn keep_on_screen(hwnd: isize) {
     }
 }
 
+/// The part of the window's screen that no taskbar takes: left, top, right, bottom.
+pub fn work_area(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    let mut m = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(MonitorFromWindow(HWND(hwnd as *mut _), MONITOR_DEFAULTTONEAREST), &mut m) }.as_bool().then_some((m.rcWork.left, m.rcWork.top, m.rcWork.right, m.rcWork.bottom))
+}
+
 /// Up from the taskbar without taking the keyboard from the window in front. From any thread.
 pub fn unminimize(hwnd: isize) {
     let _ = unsafe { ShowWindowAsync(HWND(hwnd as *mut _), SW_SHOWNOACTIVATE) };

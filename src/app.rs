@@ -707,6 +707,10 @@ pub struct Settings {
     start_new_window: bool,
     /// on network shares, leave a note while copying or moving, so other people's Daleris shows it
     share_marks: bool,
+    /// where the window for file transfers comes up, one of `policy::PLACES`
+    transfer_window: String,
+    /// file transfers show in the status bar, whichever window started them
+    transfer_bar: bool,
     /// how large the list and the large icons are drawn, in percent
     zoom_details: u16,
     zoom_icons: u16,
@@ -945,6 +949,8 @@ impl Settings {
             open_new_drives: true,
             start_new_window: true,
             share_marks: false,
+            transfer_window: policy::PLACES[0].into(),
+            transfer_bar: true,
             zoom_details: 100,
             zoom_icons: 100,
             sort_key: SortKey::Name,
@@ -1257,6 +1263,8 @@ impl Settings {
             "open_new_drives" => self.open_new_drives = on,
             "start_new_window" => self.start_new_window = on,
             "share_marks" => self.share_marks = on,
+            "transfer_window" => self.transfer_window = if policy::PLACES.contains(&v) { v.to_string() } else { policy::PLACES[0].into() },
+            "transfer_bar" => self.transfer_bar = on,
             "sort_key" => self.sort_key = SortKey::from_word(v).unwrap_or(SortKey::Name),
             "sort_asc" => self.sort_asc = on,
             "dirs_first" => self.dirs_first = on,
@@ -1337,6 +1345,8 @@ impl Settings {
             ("open_new_drives", b(self.open_new_drives)),
             ("start_new_window", b(self.start_new_window)),
             ("share_marks", b(self.share_marks)),
+            ("transfer_window", self.transfer_window.clone()),
+            ("transfer_bar", b(self.transfer_bar)),
             ("sort_key", self.sort_key.word().to_string()),
             ("sort_asc", b(self.sort_asc)),
             ("dirs_first", b(self.dirs_first)),
@@ -1802,6 +1812,8 @@ pub struct App {
     /// what's being dragged in the editors in Settings
     arrange: arrange::Dragging,
     settings_page: settings_page::Page,
+    /// the file transfers of every window, see `transfers::follow_board`
+    board: Arc<std::sync::Mutex<Vec<transfers::Running>>>,
     /// how far Ctrl and the wheel have come towards the next zoom step
     zoom_way: f32,
     /// someone asked for a check for updates: 1 until it's under way, 2 until there's an answer
@@ -2038,6 +2050,7 @@ impl App {
             customizer: menu::Customizer::default(),
             arrange: Default::default(),
             settings_page: settings_page::Page::General,
+            board: Default::default(),
             zoom_way: 0.0,
             settings_index: Vec::new(),
             update_asked: 0,
@@ -2104,6 +2117,9 @@ impl App {
             if !p.is_empty() {
                 app.open_props(vec![PathBuf::from(p)]);
             }
+        }
+        if app.picker.is_none() {
+            transfers::follow_board(app.board.clone(), app.ctx.clone());
         }
         // test hook: DALERIS_PAGE=general|appearance|icons|files|search|sidebar|ribbon|menu|explorer|about opens Settings on that page
         if let Ok(p) = std::env::var("DALERIS_PAGE") {

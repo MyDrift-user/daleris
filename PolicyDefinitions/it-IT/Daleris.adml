@@ -19,6 +19,14 @@
       <string id="OpenNewDrives">Apri una scheda per un'unità quando viene collegata (Windows)</string>
       <string id="StartNewWindow">Avviare di nuovo Daleris apre una nuova finestra (Windows)</string>
       <string id="ShareTransferNotes">Mostra agli altri sulle condivisioni di rete cosa copi, sposti, elimini e hai aperto</string>
+      <string id="TransferWindow">Finestra dei trasferimenti di file</string>
+      <string id="TransferStatusBar">Trasferimenti di file nella barra inferiore</string>
+      <string id="PlaceFloat">Mobile</string>
+      <string id="PlaceTopLeft">In alto a sinistra</string>
+      <string id="PlaceTopRight">In alto a destra</string>
+      <string id="PlaceBottomLeft">In basso a sinistra</string>
+      <string id="PlaceBottomRight">In basso a destra</string>
+      <string id="PlaceNone">Nessuna finestra</string>
       <string id="DefaultSort">Ordinamento predefinito</string>
       <string id="DefaultSortAscending">L'ordinamento predefinito parte da A, dal più vecchio o dal più piccolo</string>
       <string id="FoldersFirst">Mantieni per impostazione predefinita le cartelle sopra i file</string>
@@ -222,6 +230,7 @@
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>
       <presentation id="RowHeight"><dropdownList refId="RowHeight" noSort="true" /></presentation>
+      <presentation id="TransferWindow"><dropdownList refId="TransferWindow" noSort="true" /></presentation>
       <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Percentuale, da 60 a 300</decimalTextBox></presentation>
       <presentation id="ZoomLargeIcons"><decimalTextBox refId="ZoomLargeIcons" defaultValue="100" spinStep="10">Percentuale, da 60 a 300</decimalTextBox></presentation>

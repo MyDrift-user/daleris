@@ -157,6 +157,133 @@ impl Told {
     }
 }
 
+// ---------------------------------------------------------------- what every window can see
+
+/// A transfer as any window sees it, also one it didn't start: the process that does it writes them down.
+#[derive(Clone, PartialEq, Debug)]
+pub(super) struct Running {
+    pub pid: u32,
+    pub frac: Option<f32>,
+    /// bytes a second
+    pub speed: u64,
+    pub title: String,
+}
+
+/// How often what's running is written down at the least, and when nobody can be writing it any more.
+const FRESH: Duration = Duration::from_secs(2);
+const STALE: Duration = Duration::from_secs(6);
+
+/// Where the processes that move files write down what they're at, each in a file named by its number.
+fn board() -> Option<PathBuf> {
+    Some(crate::util::log_dir()?.join("transfers"))
+}
+
+fn board_lines(jobs: &[Running]) -> String {
+    jobs.iter().map(|r| format!("{}\t{}\t{}\n", r.frac.map(|f| f.to_string()).unwrap_or_default(), r.speed, esc(Path::new(&r.title)))).collect()
+}
+
+fn read_board_lines(pid: u32, text: &str) -> Vec<Running> {
+    let line = |l: &str| {
+        let mut f = l.split('\t');
+        let (frac, speed, title) = (f.next()?, f.next()?, f.next()?);
+        Some(Running { pid, frac: frac.parse().ok(), speed: speed.parse().ok()?, title: unesc(title).to_string_lossy().into_owned() })
+    };
+    text.lines().filter_map(line).collect()
+}
+
+/// Everything that's running, whoever started it.
+fn read_board(dir: &Path) -> Vec<Running> {
+    let Ok(files) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut out: Vec<Running> = files
+        .flatten()
+        .filter_map(|e| {
+            let pid = e.file_name().to_str()?.parse().ok()?;
+            // left behind by one that was ended from outside
+            let age = e.metadata().ok()?.modified().ok()?.elapsed().unwrap_or_default();
+            (age < STALE).then(|| read_board_lines(pid, &std::fs::read_to_string(e.path()).unwrap_or_default()))
+        })
+        .flatten()
+        .collect();
+    out.sort_by_key(|r| r.pid);
+    out
+}
+
+/// Keeps `into` at what's running, for as long as the program runs. A look at the folder's time once a second is all it
+/// takes while nothing is.
+pub(super) fn follow_board(into: Arc<Mutex<Vec<Running>>>, ctx: egui::Context) {
+    let Some(dir) = board() else { return };
+    bg::spawn("transfers-board", move || {
+        let mut before = None;
+        loop {
+            let now = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
+            let any = !into.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty();
+            if any || now != before {
+                before = now;
+                let list = read_board(&dir);
+                let mut to = into.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if *to != list {
+                    *to = list;
+                    drop(to);
+                    ctx.request_repaint();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(if any { 400 } else { 1000 }));
+        }
+    });
+}
+
+/// Asks the process `pid`, another window's, to show its window.
+fn ask_to_show(pid: u32) {
+    #[cfg(windows)]
+    shell::may_come_to_front(pid);
+    if let Some(d) = board() {
+        let _ = std::fs::write(d.join(format!("{pid}.show")), "");
+    }
+}
+
+/// This process's own entry on the board.
+struct Note {
+    file: PathBuf,
+    show: PathBuf,
+    said: String,
+    at: Instant,
+}
+
+impl Note {
+    fn new() -> Option<Note> {
+        let dir = board()?;
+        std::fs::create_dir_all(&dir).ok()?;
+        // what was left behind long ago
+        for e in std::fs::read_dir(&dir).ok()?.flatten() {
+            if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() > STALE * 10) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        let pid = std::process::id();
+        Some(Note { file: dir.join(pid.to_string()), show: dir.join(format!("{pid}.show")), said: String::new(), at: Instant::now() })
+    }
+
+    /// Writes down what's going on, in one step so nobody reads half of it; nothing any more once nothing is.
+    fn say(&mut self, jobs: &[Running]) {
+        let text = board_lines(jobs);
+        if text == self.said && (text.is_empty() || self.at.elapsed() < FRESH) || (!text.is_empty() && !self.said.is_empty() && self.at.elapsed() < Duration::from_millis(400)) {
+            return;
+        }
+        if text.is_empty() {
+            let _ = std::fs::remove_file(&self.file);
+        } else {
+            let part = self.file.with_extension("part");
+            let _ = std::fs::write(&part, &text).and_then(|()| std::fs::rename(&part, &self.file));
+        }
+        (self.said, self.at) = (text, Instant::now());
+    }
+
+    /// Whether another window asked to see this one's.
+    fn asked(&self) -> bool {
+        !self.said.is_empty() && std::fs::remove_file(&self.show).is_ok()
+    }
+}
+
 // ---------------------------------------------------------------- the window that asks
 
 /// A job as the window that started it knows it.
@@ -249,22 +376,43 @@ fn myself() -> std::io::Result<PathBuf> {
 
 impl Transfers {
     /// Starts a job, and the other process if there's none yet. Its number, for `undo`.
-    pub fn start(&mut self, kind: Kind, sources: Vec<PathBuf>, dest: Option<PathBuf>, share: bool, tx: &Sender<Msg>, ctx: &egui::Context) -> std::io::Result<u64> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn start(&mut self, kind: Kind, sources: Vec<PathBuf>, dest: Option<PathBuf>, share: bool, in_corner: bool, tx: &Sender<Msg>, ctx: &egui::Context) -> std::io::Result<u64> {
         self.next += 1;
         let id = self.next;
-        self.say(&Ask::Start { id, kind, share, dest: dest.clone(), sources: sources.clone() }, tx, ctx)?;
+        self.say(&Ask::Start { id, kind, share, dest: dest.clone(), sources: sources.clone() }, in_corner, tx, ctx)?;
         self.jobs.push(Moving::new(id, kind, sources, dest));
         Ok(id)
     }
 
     /// Tells the other process the password of an archive it's about to read.
     pub fn password(&mut self, file: &Path, word: &str, tx: &Sender<Msg>, ctx: &egui::Context) {
-        let _ = self.say(&Ask::Password { file: file.to_path_buf(), word: word.to_string() }, tx, ctx);
+        let _ = self.say(&Ask::Password { file: file.to_path_buf(), word: word.to_string() }, false, tx, ctx);
     }
 
     /// Takes back what a job did. The other process knows what that was, so there's nothing to take back without it.
     pub fn undo(&mut self, id: u64) {
         self.tell(&Ask::Undo { id });
+    }
+
+    /// The number of the process that works for this window.
+    fn pid(&self) -> Option<u32> {
+        self.to.as_ref().map(|(c, _)| c.id())
+    }
+
+    /// Everything there is to show in the status bar: this window's own, which it hears about sooner, and all others.
+    pub fn everywhere(&self, board: &[Running]) -> Vec<Running> {
+        let me = self.pid().unwrap_or(0);
+        let own = self.jobs.iter().filter(|j| j.started.elapsed() > QUIET);
+        let own = own.map(|j| Running { pid: me, frac: j.frac, speed: j.speed.unwrap_or(0), title: title_of(j.kind, &j.sources, j.dest.as_deref()) });
+        own.chain(board.iter().filter(|r| r.pid != me).cloned()).collect()
+    }
+
+    /// Shows the window of each process in `pids`.
+    pub fn show_all(&mut self, pids: impl Iterator<Item = u32>) {
+        for pid in pids {
+            if self.pid() == Some(pid) { self.show() } else { ask_to_show(pid) }
+        }
     }
 
     pub fn show(&mut self) {
@@ -281,11 +429,18 @@ impl Transfers {
         to.write_all((a.line() + "\n").as_bytes()).and_then(|()| to.flush()).is_ok()
     }
 
-    fn say(&mut self, a: &Ask, tx: &Sender<Msg>, ctx: &egui::Context) -> std::io::Result<()> {
+    fn say(&mut self, a: &Ask, in_corner: bool, tx: &Sender<Msg>, ctx: &egui::Context) -> std::io::Result<()> {
         if self.tell(a) {
             return Ok(());
         }
         let mut c = Command::new(myself()?);
+        // Wayland lets no program say where its window goes, X11 does, which nearly every Wayland desktop runs too
+        #[cfg(target_os = "linux")]
+        if in_corner && std::env::var_os("DISPLAY").is_some() {
+            c.env_remove("WAYLAND_DISPLAY").env_remove("WAYLAND_SOCKET");
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = in_corner;
         c.arg("--transfers").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         // Ctrl+C in the terminal this window was started from isn't meant for it
         #[cfg(unix)]
@@ -357,6 +512,8 @@ struct Work {
     /// asked for, or closed although something is going on
     show: bool,
     away: bool,
+    /// where the window comes up, one of `policy::PLACES`
+    place: String,
     ctx: Option<egui::Context>,
     hwnd: isize,
     /// brought up unseen, only to close
@@ -378,7 +535,7 @@ impl Work {
     }
 
     fn wants_window(&self) -> bool {
-        self.asking() || (!self.away && self.jobs.iter().any(Work::seen)) || (self.show && self.busy())
+        self.asking() || (!self.away && self.place != "none" && self.jobs.iter().any(Work::seen)) || (self.show && self.busy())
     }
 }
 
@@ -396,8 +553,10 @@ fn tell(t: &Told) {
 
 fn begin(id: Option<u64>, job: Job, share: bool) {
     let job = Arc::new(job);
+    let place = Settings::load().transfer_window;
     work(|w| {
         w.away = false;
+        w.place = place;
         w.jobs.push(Entry { id, job: job.clone(), ended: false, kept: false });
     });
     // on a share, a note in each folder it touches tells other people's Daleris what's going on
@@ -465,16 +624,7 @@ pub fn serve() -> eframe::Result<()> {
                     }
                 }
                 Some(Ask::Password { file, word }) => crate::archive::set_password(&file, &word),
-                Some(Ask::Show) => work(|w| {
-                    (w.show, w.away) = (true, false);
-                    if let Some(ctx) = &w.ctx {
-                        #[cfg(windows)]
-                        shell::unminimize(w.hwnd);
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                        ctx.request_repaint();
-                    }
-                }),
+                Some(Ask::Show) => come_up(),
                 None => log::warn!("transfers: something was asked that makes no sense"),
             }
         }
@@ -491,8 +641,23 @@ pub fn serve() -> eframe::Result<()> {
     }
 }
 
-/// Tells the asking window how far everything is, and shows it on the taskbar button.
+/// Someone wants to see the window.
+fn come_up() {
+    work(|w| {
+        (w.show, w.away) = (true, false);
+        if let Some(ctx) = &w.ctx {
+            #[cfg(windows)]
+            shell::unminimize(w.hwnd);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.request_repaint();
+        }
+    });
+}
+
+/// Tells the asking window how far everything is, writes it down for all others, and shows it on the taskbar button.
 fn report() {
+    let mut board = Note::new();
     #[cfg(windows)]
     let (mut shown, mut asking) = ((0, shell::TaskbarState::Off), 0);
     let mut over: HashMap<u64, usize> = HashMap::new();
@@ -508,6 +673,14 @@ fn report() {
             if items.len() != *before {
                 *before = items.len();
                 tell(&Told::Over { id: *id, items });
+            }
+        }
+        if let Some(b) = &mut board {
+            let seen: Vec<Arc<Job>> = work(|w| w.jobs.iter().filter(|e| !e.ended && Work::seen(e)).map(|e| e.job.clone()).collect());
+            let pid = std::process::id();
+            b.say(&seen.iter().map(|j| Running { pid, frac: readout(j.kind, &j.progress()).frac, speed: j.speed().map_or(0, |s| s.0 as u64), title: job_title(j) }).collect::<Vec<_>>());
+            if b.asked() {
+                come_up();
             }
         }
         #[cfg(windows)]
@@ -589,7 +762,7 @@ fn window() -> eframe::Result<()> {
             install(&cc.egui_ctx);
             apply(&cc.egui_ctx, settings.palette());
             work(|w| w.ctx = Some(cc.egui_ctx.clone()));
-            Ok(Box::new(Window { height: 0.0, grown: 0, title: String::new() }))
+            Ok(Box::new(Window { height: 0.0, grown: 5, title: String::new(), put: None }))
         }),
     );
     // its own end is a message to this thread, which nobody may be reading any more
@@ -606,6 +779,8 @@ struct Window {
     /// frames left in which it may still be growing
     grown: u8,
     title: String,
+    /// where it was put in its corner, to tell whether the person moved it since
+    put: Option<(i32, i32)>,
 }
 
 impl eframe::App for Window {
@@ -620,12 +795,11 @@ impl eframe::App for Window {
                 }
             }
         }
-        let _ = frame;
         let ctx = ui.ctx().clone();
         let cards: Vec<(Arc<Job>, bool)> = work(|w| w.jobs.iter().filter(|e| Work::seen(e)).map(|e| (e.job.clone(), e.kept)).collect());
         if ctx.input(|i| i.viewport().close_requested()) {
             self.closing(&ctx, &cards);
-        } else if cards.is_empty() {
+        } else if cards.is_empty() || !work(|w| w.wants_window()) {
             // off the screen at once: it takes a moment to go, with nothing in it
             #[cfg(windows)]
             if !work(|w| std::mem::replace(&mut w.unseen, true)) {
@@ -675,8 +849,7 @@ impl eframe::App for Window {
         // the new size is there a frame or two later
         if self.grown > 0 {
             self.grown -= 1;
-            #[cfg(windows)]
-            shell::keep_on_screen(work(|w| w.hwnd));
+            self.to_its_place(frame);
             ctx.request_repaint();
         }
         ctx.request_repaint_after(Duration::from_millis(150));
@@ -684,6 +857,43 @@ impl eframe::App for Window {
 }
 
 impl Window {
+    /// Into its corner, when it has one and the person hasn't moved it away from there; on the screen as it grows, else.
+    fn to_its_place(&mut self, frame: &eframe::Frame) {
+        let place = work(|w| w.place.clone());
+        let corner = match place.as_str() {
+            "top_left" => Some((false, false)),
+            "top_right" => Some((true, false)),
+            "bottom_left" => Some((false, true)),
+            "bottom_right" => Some((true, true)),
+            _ => None,
+        };
+        let window = frame.winit_window();
+        let moved = self.put.is_some() && window.and_then(|w| w.outer_position().ok()).map(|p| (p.x, p.y)) != self.put;
+        let (Some((right, bottom)), Some(w), false) = (corner, window, moved) else {
+            #[cfg(windows)]
+            shell::keep_on_screen(work(|w| w.hwnd));
+            return;
+        };
+        #[cfg(windows)]
+        let area = shell::work_area(work(|w| w.hwnd));
+        // ponytail: the whole screen, less what a bar at its edges usually takes. Asking each desktop for its bars if
+        // that's ever not enough
+        #[cfg(not(windows))]
+        let area = w.current_monitor().or_else(|| w.primary_monitor()).map(|m| {
+            let (p, s, bar) = (m.position(), m.size(), (36.0 * m.scale_factor()) as i32);
+            (p.x, p.y + bar, p.x + s.width as i32, p.y + s.height as i32 - bar)
+        });
+        let Some((l, t, r, b)) = area else { return };
+        let (size, gap) = (w.outer_size(), (12.0 * w.scale_factor()) as i32);
+        let x = if right { r - size.width as i32 - gap } else { l + gap };
+        let y = if bottom { b - size.height as i32 - gap } else { t + gap };
+        // Wayland doesn't say where a window is, and doesn't take a place for it either
+        let Ok(mut to) = w.outer_position() else { return };
+        (to.x, to.y) = (x, y);
+        w.set_outer_position(to);
+        self.put = Some((x, y));
+    }
+
     /// Closing it stops nothing. What was stopped already is put away; with something still going on it's out of the
     /// way until it needs an answer: on the taskbar on Windows, and elsewhere, where a desktop may have no such place,
     /// gone until the status bar brings it back.
@@ -700,8 +910,12 @@ impl Window {
 }
 
 fn job_title(j: &Job) -> String {
-    let to = j.dest.as_deref().map(file_name).unwrap_or_default();
-    match (j.kind, j.sources.as_slice()) {
+    title_of(j.kind, &j.sources, j.dest.as_deref())
+}
+
+fn title_of(kind: Kind, sources: &[PathBuf], dest: Option<&Path>) -> String {
+    let to = dest.map(file_name).unwrap_or_default();
+    match (kind, sources) {
         (Kind::Copy, [one]) => trf!("Copying \"{name}\" to {folder}", name = file_name(one), folder = to),
         (Kind::Copy, more) => trf!("Copying {count} items to {folder}", count = more.len(), folder = to),
         (Kind::Move, [one]) => trf!("Moving \"{name}\" to {folder}", name = file_name(one), folder = to),
@@ -948,6 +1162,32 @@ fn side_row(ui: &mut Ui, label: &str, s: &Side, newer: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_running_is_read_back_as_written() {
+        let jobs = vec![
+            Running { pid: 7, frac: Some(0.25), speed: 3_000_000, title: "Copying \"a\tb\nc ü\" to X".into() },
+            Running { pid: 7, frac: None, speed: 0, title: "Deleting 3 items".into() },
+        ];
+        assert_eq!(read_board_lines(7, &board_lines(&jobs)), jobs);
+        // half a line, or something else altogether, is nobody's transfer
+        assert!(read_board_lines(7, "0.5\t12\nrubbish\n").is_empty());
+    }
+
+    #[test]
+    fn everyones_transfers_are_read_but_not_those_of_a_dead_process() {
+        let dir = std::env::temp_dir().join(format!("daleris-board-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let one = |pid| Running { pid, frac: Some(0.5), speed: 1, title: "x".into() };
+        for pid in [12, 5, 9] {
+            std::fs::write(dir.join(pid.to_string()), board_lines(&[one(pid)])).unwrap();
+        }
+        std::fs::write(dir.join("12.show"), "").unwrap();
+        std::fs::File::options().write(true).open(dir.join("9")).unwrap().set_modified(std::time::SystemTime::now() - STALE * 2).unwrap();
+        assert_eq!(read_board(&dir), [one(5), one(12)]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn what_is_said_reads_back() {
