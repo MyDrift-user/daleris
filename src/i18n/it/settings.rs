@@ -8,7 +8,6 @@ pub const T: &[(&str, &str)] = &[
     ("Windows Explorer", "Esplora file"),
     ("About & updates", "Informazioni e aggiornamenti"),
     ("Managed by your organization", "Gestito dalla tua organizzazione"),
-    ("Explorer's colours decide this.", "Lo decidono i colori di Esplora file."),
     ("Look", "Stile"),
     ("What your organization manages stays as it is.", "Ciò che gestisce la tua organizzazione resta com'è."),
     ("Language", "Lingua"),
@@ -64,7 +63,6 @@ pub const T: &[(&str, &str)] = &[
     ("Settings also opens with Ctrl+,", "Le Impostazioni si aprono anche con Ctrl+,"),
     ("Click them to open Settings", "Un clic apre le Impostazioni"),
     ("Daleris title bar", "Barra del titolo di Daleris"),
-    ("The logo and name are the settings button.", "Il logo e il nome fanno da pulsante delle impostazioni."),
     ("Icon pack", "Pacchetto di icone"),
     ("How files and folders are drawn everywhere in the app.", "Come vengono disegnati file e cartelle in tutta l'app."),
     ("Add your own pack: make a folder in the icon packs folder and put PNG files in it named folder.png, file.png, drive.png, thispc.png, desktop.png, documents.png, downloads.png…, or by file type (pdf.png, jpg.png) or kind (image.png, video.png, audio.png, code.png, archive.png). Anything missing falls back to the standard icon.", "Aggiungi un tuo pacchetto: crea una cartella nella cartella dei pacchetti di icone e mettici file PNG chiamati folder.png, file.png, drive.png, thispc.png, desktop.png, documents.png, downloads.png…, oppure per tipo di file (pdf.png, jpg.png) o genere (image.png, video.png, audio.png, code.png, archive.png). Per ciò che manca si usa l'icona standard."),
@@ -293,4 +291,7 @@ pub const T: &[(&str, &str)] = &[
     ("No setting has that in its name or description.", "Nessuna impostazione lo contiene nel nome o nella descrizione."),
     ("Basics", "Di base"),
     ("Layout", "Disposizione"),
+    ("Decided by", "Deciso da"),
+    ("On", "Attivato"),
+    ("Off", "Disattivato"),
 ];

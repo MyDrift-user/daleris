@@ -3,7 +3,7 @@
 
 use daleris_integration::deny;
 
-use super::settings_page::{self, managed_note, switch_row, warn_icon, SUB};
+use super::settings_page::{self, managed_note, switch_row_if, warn_icon, Forced, SUB};
 use super::*;
 use crate::integration::{self, Feature, Live};
 
@@ -256,24 +256,21 @@ impl App {
             Some(w) => format!("{plain}\n\n{w}"),
             None => plain.to_string(),
         };
-        // the ready window does nothing without a Win + E switch: shown off and disabled then, its own choice kept
-        // and there's no window to share without tabs
-        let parent_off = match f {
-            Feature::ReadyWindow => !(self.settings.exp_win_e || self.settings.exp_win_e_hook),
-            Feature::SingleWindow => self.settings.no_tabs,
-            _ => false,
+        // each of these does nothing without the ones named: shown off then, its own choice kept
+        let set = &self.settings;
+        let off = tr("Off");
+        let forced = match f {
+            Feature::ReadyWindow => Forced::off(!(set.exp_win_e || set.exp_win_e_hook), &[(tr("Win + E opens Daleris"), off), (tr("Even when Windows ignores the setting"), off)]),
+            Feature::SingleWindow => Forced::off(set.no_tabs, &[(tr("Tabs and windows"), tr("No tabs"))]),
+            Feature::Select => Forced::off(!set.exp_folders, &[(tr("Open folders in Daleris"), off)]),
+            Feature::DialogLog => Forced::off(!set.exp_dialogs, &[(tr("Open and Save dialogs use Daleris"), off)]),
+            _ => None,
         };
-        let mut on = *self.settings.switch_mut(f) && !parent_off;
         let problem = match &live {
             Live::Problem(text) => Some(text.as_str()),
             _ => None,
         };
-        // the policy's lock comes from switch_row; these two are only greyed out
-        let changed = ui.add_enabled_ui(!parent_off, |ui| switch_row(ui, indent, &mut on, key, title, &tip, problem)).inner;
-        if changed {
-            *self.settings.switch_mut(f) = on;
-        }
-        changed
+        switch_row_if(ui, indent, forced, self.settings.switch_mut(f), key, title, &tip, problem)
     }
 
     fn exclusions_card(&mut self, ui: &mut Ui) -> bool {
