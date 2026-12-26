@@ -20,11 +20,14 @@ enum Kind {
     OneOf(&'static [&'static str]),
 }
 
+/// With the Windows icons: whose icon a file gets that Windows has only a blank page for. Nobody's, or one of Daleris's packs.
+pub const GAPS: &[&str] = &["off", "flat", "sheets", "phosphor"];
+
 /// When files show the badge for their topic: always, not on the item that's selected or pointed at, or never.
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 77] = [
+const VALUES: [(&str, &str, Kind); 78] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -46,6 +49,7 @@ const VALUES: [(&str, &str, Kind); 77] = [
     ("Language", "language", Kind::OneOf(&["system", "en", "de", "it"])), // i18n-ignore: registry value name
     ("IconPack", "iconpack", Kind::Text),
     ("FolderIcons", "folder_icons", Kind::Bool),
+    ("IconGaps", "icon_gaps", Kind::OneOf(GAPS)),
     ("TopicBadges", "badges", Kind::OneOf(BADGES)),
     ("AppIcon", "app_icon", Kind::OneOf(&["tempo", "tabs"])),
     ("RowHeight", "density", Kind::Max(2)),

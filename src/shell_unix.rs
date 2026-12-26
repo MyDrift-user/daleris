@@ -64,6 +64,8 @@ pub struct ImgResult {
     pub key: String,
     pub img: Option<RawImg>,
     pub type_name: Option<String>,
+    /// only Windows has icons of its own, and with them types it doesn't know
+    pub nobody_knows: Option<String>,
 }
 
 type Queue = Arc<(Mutex<Vec<ImgReq>>, Condvar)>;
@@ -115,8 +117,8 @@ fn spawn_worker(i: usize, q: Queue, tx: Sender<ImgResult>, ctx: eframe::egui::Co
                 v.pop().unwrap()
             };
             let res = match &req {
-                ImgReq::Thumb { key, path, size, icon_only, .. } => ImgResult { key: key.clone(), img: if *icon_only { None } else { thumbnail(path, *size as u32) }, type_name: None },
-                other => ImgResult { key: other.key().to_string(), img: None, type_name: None },
+                ImgReq::Thumb { key, path, size, icon_only, .. } => ImgResult { key: key.clone(), img: if *icon_only { None } else { thumbnail(path, *size as u32) }, type_name: None, nobody_knows: None },
+                other => ImgResult { key: other.key().to_string(), img: None, type_name: None, nobody_knows: None },
             };
             if tx.send(res).is_err() {
                 return;

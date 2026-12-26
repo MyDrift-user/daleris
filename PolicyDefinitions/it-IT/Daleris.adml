@@ -96,6 +96,11 @@
       <string id="AppIcon">Icona dell'app</string>
       <string id="AppIconTempo">Tempo</string>
       <string id="AppIconTabs">Due schede</string>
+      <string id="IconGaps">File senza icona di Windows</string>
+      <string id="IconGapsOff">Foglio vuoto di Windows</string>
+      <string id="IconGapsObjects">Icona di Oggetti</string>
+      <string id="IconGapsSheets">Icona di Fogli</string>
+      <string id="IconGapsPhosphor">Icona di Phosphor</string>
       <string id="TopicBadges">Simboli per l'argomento di un file</string>
       <string id="TopicBadgesAlways">Sempre</string>
       <string id="TopicBadgesRest">Non sull'elemento selezionato o sotto il puntatore</string>
@@ -205,6 +210,7 @@
       <presentation id="DefaultView"><dropdownList refId="DefaultView" noSort="true" /></presentation>
       <presentation id="Theme"><dropdownList refId="Theme" noSort="true" /></presentation>
       <presentation id="AppIcon"><dropdownList refId="AppIcon" noSort="true" /></presentation>
+      <presentation id="IconGaps"><dropdownList refId="IconGaps" noSort="true" /></presentation>
       <presentation id="TopicBadges"><dropdownList refId="TopicBadges" noSort="true" /></presentation>
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>
