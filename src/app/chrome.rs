@@ -9,6 +9,18 @@ const TAB_OPENS_AFTER: Duration = Duration::from_millis(600);
 /// How wide a button of the window is.
 const WINDOW_BUTTON: f32 = 46.0;
 
+/// A button in the title bar, as tall as it; `close` turns red under the pointer.
+fn title_button(ui: &mut Ui, glyph: &'static str, size: f32, tip: &str, close: bool) -> Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(WINDOW_BUTTON, 40.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    if resp.hovered() {
+        ui.painter().rect_filled(r, CornerRadius::ZERO, if close { Color32::from_rgb(0xc4, 0x2b, 0x1c) } else { HOVER() });
+    }
+    let col = if close && resp.hovered() { Color32::WHITE } else { TEXT() };
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(size), col);
+    resp.on_hover_text(tip)
+}
+
 impl App {
     pub(super) fn tab_bar(&mut self, root: &mut Ui, t: &mut Tab) {
         let ctx = &root.ctx().clone();
@@ -89,7 +101,7 @@ impl App {
                     }
                     left_w = r.width();
                 }
-                let right_w = if custom { WINDOW_BUTTON * buttons.1.len() as f32 } else { 0.0 } + if self.settings.shows_gear() { 40.0 } else { 0.0 };
+                let right_w = if custom { WINDOW_BUTTON * buttons.1.len() as f32 } else { 0.0 } + if !self.settings.shows_gear() { 0.0 } else if custom { WINDOW_BUTTON } else { 40.0 };
                 let tab_y = if custom { 8.0 } else { 0.0 };
                 let count = self.tabs.len();
                 let settings_tab = (0..count).find(|&i| (if i == self.active { &t.loc } else { &self.tabs[i].loc }) == &Loc::Settings);
@@ -209,13 +221,16 @@ impl App {
                     self.acts.push(Act::NewTab { same: false });
                 }
                 if self.settings.shows_gear() {
-                    ui.vertical(|ui| {
-                        ui.add_space(if custom { 5.0 } else { 1.0 });
-                        if icon_button(ui, I_SETTINGS, tr("Settings"), true).clicked() {
-                            self.acts.push(Act::OpenSettings(None));
-                        }
-                    });
-                    ui.add_space(6.0);
+                    // beside the window's buttons it's one of them: as large, and its icon on their line
+                    let clicked = if custom {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        title_button(ui, I_SETTINGS, 14.0, tr("Settings (Ctrl+,)"), false).clicked()
+                    } else {
+                        icon_button(ui, I_SETTINGS, tr("Settings (Ctrl+,)"), true).clicked()
+                    };
+                    if clicked {
+                        self.acts.push(Act::OpenSettings(None));
+                    }
                 }
                 if custom {
                     self.window_buttons(ui, &buttons.1);
@@ -239,18 +254,10 @@ impl App {
                 B::Maximize => (I_MAX, tr("Maximize"), egui::ViewportCommand::Maximized(true)),
                 B::Close => (I_WCLOSE, tr("Close"), egui::ViewportCommand::Close),
             };
-            let close = *b == B::Close;
-            let (r, resp) = ui.allocate_exact_size(vec2(WINDOW_BUTTON, 40.0), Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
-            if resp.hovered() {
-                ui.painter().rect_filled(r, CornerRadius::ZERO, if close { Color32::from_rgb(0xc4, 0x2b, 0x1c) } else { HOVER() });
-            }
-            let col = if close && resp.hovered() { Color32::WHITE } else { TEXT() };
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(10.0), col);
+            let resp = title_button(ui, glyph, 10.0, tip, *b == B::Close);
             if resp.clicked() {
                 ui.ctx().send_viewport_cmd(command);
             }
-            let _ = resp.on_hover_text(tip);
         }
     }
 

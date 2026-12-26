@@ -596,6 +596,27 @@ pub const I_NAVPANE: &str = "\u{E700}";
 pub const I_EXPLORER: &str = "\u{EC50}";
 pub const I_FOLDER: &str = "\u{E8B7}";
 
+/// How far down a font's letters go, as a part of their size, so that capitals are in the middle of their line, and with
+/// `icon`, one that's as high as it's wide, so that icons are. A line leaves room for accents above and tails below,
+/// each font its own, so text beside an icon was up to a pixel or two off, and by another amount in every font.
+fn middle_offset(font: &[u8], index: u32, icon: Option<&str>) -> Option<f32> {
+    use skrifa::instance::{LocationRef, Size};
+    use skrifa::MetadataProvider;
+    let f = skrifa::FontRef::from_index(font, index).ok()?;
+    let (size, at) = (Size::unscaled(), LocationRef::default());
+    let m = f.metrics(size, at);
+    // above the baseline: the middle of what's drawn, and of the line
+    let drawn = match icon {
+        Some(i) => {
+            let b = f.glyph_metrics(size, at).bounds(f.charmap().map(i.chars().next()?)?)?;
+            (b.y_min + b.y_max) / 2.0
+        }
+        None => m.cap_height.filter(|c| *c > 0.0).unwrap_or(m.units_per_em as f32 * 0.7) / 2.0,
+    };
+    let line = (m.ascent + m.descent - m.leading) / 2.0;
+    Some((drawn - line) / m.units_per_em as f32)
+}
+
 pub fn install(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     // the system's own UI fonts: Segoe (Windows), SF/Helvetica (macOS), Noto/Cantarell/Ubuntu/DejaVu (Linux)
@@ -662,6 +683,13 @@ pub fn install(ctx: &egui::Context) {
     fonts.families.insert(icon_family(), fam.clone());
     fam[at] = "file-icons".to_string();
     fonts.families.insert(FontFamily::Name("file-icons".into()), fam);
+    for (name, data) in &mut fonts.font_data {
+        let icon = matches!(name.as_str(), "icons" | "file-icons").then_some(ic(I_SETTINGS));
+        if let Some(by) = middle_offset((*data.font).as_ref(), data.index, icon) {
+            let data = Arc::make_mut(data);
+            data.tweak.y_offset_factor = by;
+        }
+    }
     ctx.set_fonts(fonts);
     // two clicks make a double-click as Windows has it set, which also decides when a click on a selected name renames it
     #[cfg(windows)]
@@ -774,6 +802,34 @@ mod logo_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_and_icons_are_in_the_middle_of_their_line() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        // fine enough that rounding to pixels doesn't hide it
+        ctx.set_pixels_per_point(8.0);
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        let mut off = Vec::new();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            for size in [12.0, 13.5, 14.0, 20.0, 40.0] {
+                // on their own, and an icon and a word in one line as buttons have them
+                for (font, text) in [(FontId::proportional(size), "H".to_string()), (icon_font(size), ic(I_SETTINGS).to_string()), (icon_font(size), format!("{}  H", ic(I_SETTINGS)))] {
+                    let g = ui.fonts_mut(|f| f.layout_no_wrap(text.clone(), font, Color32::WHITE));
+                    let row = &g.rows[0];
+                    for c in row.glyphs.iter().filter(|c| c.uv_rect.size.y > 0.0) {
+                        let middle = c.pos.y + c.uv_rect.offset.y + c.uv_rect.size.y / 2.0;
+                        let by = middle - row.size.y / 2.0;
+                        if by.abs() > 0.02 * size + 0.1 {
+                            off.push(format!("{:?} at {size} in {text:?}: {by:.2}", c.chr));
+                        }
+                    }
+                }
+            }
+        });
+        out.textures_delta.clear();
+        assert!(off.is_empty(), "off the middle: {off:#?}");
+    }
 
     #[test]
     fn the_desktops_buttons_are_read_with_their_side_and_order() {
