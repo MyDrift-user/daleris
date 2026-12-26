@@ -50,12 +50,14 @@ pub enum ImgReq {
     Thumb { key: String, path: PathBuf, size: i32, icon_only: bool, #[allow(dead_code)] preview_only: bool },
     #[allow(dead_code)]
     KnownFolder { key: String, id: KfId, px: u32 },
+    #[allow(dead_code)]
+    Own { key: String, path: String, by_app: bool, px: u32 },
 }
 
 impl ImgReq {
     fn key(&self) -> &str {
         match self {
-            ImgReq::Icon { key, .. } | ImgReq::Thumb { key, .. } | ImgReq::KnownFolder { key, .. } => key,
+            ImgReq::Icon { key, .. } | ImgReq::Thumb { key, .. } | ImgReq::KnownFolder { key, .. } | ImgReq::Own { key, .. } => key,
         }
     }
 }

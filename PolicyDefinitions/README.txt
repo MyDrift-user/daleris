@@ -76,6 +76,11 @@ VALUES
                                       their own. Not with the Windows icons
   FolderIconsWindows        SZ        with the Windows icons, what folders with a well-known name show: off (Windows's plain
                                       folder, the default), flat (Objects), sheets or phosphor
+  SystemPlaceIcons          DWORD     1 on, 0 off (the default): with another icon pack than Windows's, personal folders,
+                                      This PC, drives and cloud drives keep Windows's icons
+  FileIcons                 SZ        with another icon pack than Windows's, which files keep their own icon: pack (none, the
+                                      default), own (those that bring one, such as programs and shortcuts) or apps (also those
+                                      an installed app has one for)
   IconGaps                  SZ        with the Windows icons, what files show whose type Windows doesn't know: off (its blank
                                       page, the default), flat (Objects), sheets or phosphor
   TopicBadges               SZ        always (the default), rest (not on the selected item or the one pointed at) or

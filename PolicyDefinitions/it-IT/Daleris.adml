@@ -109,6 +109,11 @@
       <string id="IconGaps">File senza icona di Windows</string>
       <string id="FolderIconsWindows">Icone per cartelle note con le icone di Windows</string>
       <string id="FolderIconsWindowsOff">Cartella semplice di Windows</string>
+      <string id="SystemPlaceIcons">Icone di Windows per cartelle personali e unità</string>
+      <string id="FileIcons">File con un'icona propria</string>
+      <string id="FileIconsPack">Icona del pacchetto</string>
+      <string id="FileIconsOwn">La loro icona</string>
+      <string id="FileIconsApps">La loro icona o quella dell'app</string>
       <string id="IconGapsOff">Foglio vuoto di Windows</string>
       <string id="IconGapsObjects">Icona di Oggetti</string>
       <string id="IconGapsSheets">Icona di Fogli</string>
@@ -231,6 +236,7 @@
       <presentation id="AppIcon"><dropdownList refId="AppIcon" noSort="true" /></presentation>
       <presentation id="IconGaps"><dropdownList refId="IconGaps" noSort="true" /></presentation>
       <presentation id="FolderIconsWindows"><dropdownList refId="FolderIconsWindows" noSort="true" /></presentation>
+      <presentation id="FileIcons"><dropdownList refId="FileIcons" noSort="true" /></presentation>
       <presentation id="TopicBadges"><dropdownList refId="TopicBadges" noSort="true" /></presentation>
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>

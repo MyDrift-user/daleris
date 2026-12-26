@@ -109,6 +109,11 @@
       <string id="IconGaps">Dateien ohne Windows-Symbol</string>
       <string id="FolderIconsWindows">Symbole für bekannte Ordner mit den Windows-Symbolen</string>
       <string id="FolderIconsWindowsOff">Einfacher Ordner von Windows</string>
+      <string id="SystemPlaceIcons">Windows-Symbole für persönliche Ordner und Laufwerke</string>
+      <string id="FileIcons">Dateien mit eigenem Symbol</string>
+      <string id="FileIconsPack">Symbol aus dem Paket</string>
+      <string id="FileIconsOwn">Ihr eigenes Symbol</string>
+      <string id="FileIconsApps">Ihr eigenes oder das ihrer App</string>
       <string id="IconGapsOff">Leeres Blatt von Windows</string>
       <string id="IconGapsObjects">Symbol aus Objekte</string>
       <string id="IconGapsSheets">Symbol aus Blätter</string>
@@ -231,6 +236,7 @@
       <presentation id="AppIcon"><dropdownList refId="AppIcon" noSort="true" /></presentation>
       <presentation id="IconGaps"><dropdownList refId="IconGaps" noSort="true" /></presentation>
       <presentation id="FolderIconsWindows"><dropdownList refId="FolderIconsWindows" noSort="true" /></presentation>
+      <presentation id="FileIcons"><dropdownList refId="FileIcons" noSort="true" /></presentation>
       <presentation id="TopicBadges"><dropdownList refId="TopicBadges" noSort="true" /></presentation>
       <presentation id="Language"><dropdownList refId="Language" noSort="true" /></presentation>
       <presentation id="AccentColor"><dropdownList refId="AccentColor" noSort="true" /></presentation>
