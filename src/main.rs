@@ -6,6 +6,7 @@ mod i18n;
 mod app;
 mod archive;
 mod bg;
+mod browser;
 mod dirsize;
 mod download;
 mod eject;
@@ -53,6 +54,10 @@ use daleris_integration::target::{self, Target};
 
 fn main() -> eframe::Result<()> {
     logging::init();
+    // The extension hands over a download: one message in, one answer out, no window.
+    if browser::started_by_one() {
+        std::process::exit(browser::serve());
+    }
     // Copying for another window of this program, see src/app/transfers.rs
     if std::env::args_os().nth(1).is_some_and(|a| a == "--transfers") {
         #[cfg(windows)]
@@ -73,7 +78,7 @@ fn main() -> eframe::Result<()> {
     } else {
         util::adopt_old_settings();
         update::clean_after_update();
-        if let Some(code) = update::handle_command_line().or_else(app::handle_integration_command) {
+        if let Some(code) = update::handle_command_line().or_else(browser::handle_command_line).or_else(app::handle_integration_command) {
             std::process::exit(code);
         }
         None
@@ -159,6 +164,9 @@ fn main() -> eframe::Result<()> {
     }
     let _ = new_window;
     let is_picker = picker.is_some();
+    if !is_picker && screenshot.is_none() {
+        std::thread::spawn(browser::repair);
+    }
     let window_title = picker.as_ref().map_or("Daleris".to_string(), app::Picker::window_title); // i18n-ignore: the app's name as window title
     if is_picker {
         app::end_pick_with_parent();

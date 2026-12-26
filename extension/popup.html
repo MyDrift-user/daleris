@@ -1,0 +1,16 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <label><span data-text="on"></span><input type="checkbox" role="switch" id="on"></label>
+    <label id="site"><span data-text="notHere"></span><input type="checkbox" role="switch" id="notHere"></label>
+    <label><span data-text="smallest"></span><span class="size"><input type="text" inputmode="decimal" id="smallest" maxlength="6"> MB</span></label>
+    <p id="away" data-text="away" hidden></p>
+    <button id="access" data-text="access" hidden></button>
+    <script src="common.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,29 @@
+{
+  "name": {
+    "message": "Daleris downloads"
+  },
+  "description": {
+    "message": "Downloads you start in the browser are done by Daleris, the file explorer, with the sign-in of the site."
+  },
+  "menu": {
+    "message": "Download with Daleris"
+  },
+  "on": {
+    "message": "Download with Daleris"
+  },
+  "notHere": {
+    "message": "Not on this site"
+  },
+  "smallest": {
+    "message": "Smallest size"
+  },
+  "away": {
+    "message": "Daleris doesn't answer"
+  },
+  "awayTip": {
+    "message": "It isn't installed, or not connected to this browser. The browser does the downloads until it is."
+  },
+  "access": {
+    "message": "Allow on all sites"
+  }
+}

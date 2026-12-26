@@ -1,0 +1,29 @@
+{
+  "name": {
+    "message": "Daleris-Downloads"
+  },
+  "description": {
+    "message": "Downloads aus dem Browser übernimmt Daleris, der Datei-Explorer, mit der Anmeldung der Website."
+  },
+  "menu": {
+    "message": "Mit Daleris herunterladen"
+  },
+  "on": {
+    "message": "Mit Daleris herunterladen"
+  },
+  "notHere": {
+    "message": "Nicht auf dieser Website"
+  },
+  "smallest": {
+    "message": "Mindestgröße"
+  },
+  "away": {
+    "message": "Daleris antwortet nicht"
+  },
+  "awayTip": {
+    "message": "Es ist nicht installiert oder nicht mit diesem Browser verbunden. Bis dahin lädt der Browser selbst herunter."
+  },
+  "access": {
+    "message": "Auf allen Websites zulassen"
+  }
+}
