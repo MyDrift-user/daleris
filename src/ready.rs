@@ -2,7 +2,8 @@
 //! window and loading the graphics driver, so with the switch on one copy of Daleris waits from sign-in with its window
 //! made and drawn, but cloaked: it's on no screen, in no taskbar and in no Alt + Tab. Win + E hands it the place to
 //! show through a pipe of its own (`pipe::ready_pipe_name`), it draws that, and comes out of its cloak a frame later.
-//! From then on it's an ordinary window, and a few seconds later it starts the next one to wait.
+//! From then on it's an ordinary window, and a few seconds later it starts the next one to wait. Starting Daleris any
+//! other way asks for it too, see `took`.
 //!
 //! While it waits it draws nothing and asks for nothing: no frames, no update check, no settings written. It goes away
 //! by itself when it's no longer wanted (a switch turned off) or no longer current (Daleris updated or moved).
@@ -91,6 +92,23 @@ pub fn claim() -> bool {
         });
     }
     true
+}
+
+/// Hands a start to the window kept ready, which is on screen a few times sooner than a new one. False if there's none,
+/// and then the next one is started, for the time after. Only for the Daleris that's set up here, not for another copy
+/// of it, and not with administrator rights, which the waiting one doesn't have.
+pub fn took(request: &Request) -> bool {
+    let hive = Hive::real();
+    if !ready_window_wanted(&hive) || crate::integration::is_elevated() || hive.program_path() != std::env::current_exe().ok() {
+        return false;
+    }
+    let taken = daleris_integration::pipe::send_to_ready(request);
+    if taken {
+        log::info!("handed to the window kept ready {} ms after start", crate::logging::since_start().as_millis());
+    } else {
+        start_next();
+    }
+    taken
 }
 
 /// This program file and when it was written, to notice an update.
@@ -263,9 +281,9 @@ fn show(hwnd: isize, asked_at: Option<Instant>) {
     daleris_integration::front::stay_quick(false);
     let ms = asked_at.map_or(0, |t| t.elapsed().as_millis());
     if how == daleris_integration::front::Front::Behind {
-        log::warn!("Win + E: shown {ms} ms after the ask, but Windows kept it behind the window in front");
+        log::warn!("shown {ms} ms after the ask, but Windows kept it behind the window in front");
     } else {
-        log::info!("Win + E: shown in front {ms} ms after the ask ({how:?})");
+        log::info!("shown in front {ms} ms after the ask ({how:?})");
     }
 }
 
