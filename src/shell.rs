@@ -915,6 +915,21 @@ pub fn may_come_to_front(process: u32) {
     let _ = unsafe { AllowSetForegroundWindow(process) };
 }
 
+/// Reads this thread's messages until its window `hwnd` is gone, half a second at most. The one that ends it is posted
+/// when the window is dropped, and an event loop that has just finished doesn't read it.
+pub fn see_off(hwnd: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, IsWindow, PeekMessageW, MSG, PM_REMOVE};
+    let window = HWND(hwnd as *mut _);
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let mut m = MSG::default();
+    while hwnd != 0 && unsafe { IsWindow(Some(window)) }.as_bool() && std::time::Instant::now() < until {
+        while unsafe { PeekMessageW(&mut m, None, 0, 0, PM_REMOVE) }.as_bool() {
+            unsafe { DispatchMessageW(&m) };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 pub fn minimized(hwnd: isize) -> bool {
     unsafe { IsIconic(HWND(hwnd as *mut _)) }.as_bool()
 }
