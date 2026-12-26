@@ -1,28 +1,34 @@
-//! The Settings page (opens as its own tab): appearance (theme, accent, icon pack,
-//! density, title bar), file options, and About & updates. The editors are in `editors` and `menu`.
+//! The Settings page (opens as its own tab): the list of pages, what they're built from, and the pages themselves. The editors are in `editors` and `menu`.
 
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
+    General,
     Appearance,
+    Icons,
+    Files,
+    Search,
     Sidebar,
     Ribbon,
     ContextMenu,
-    Files,
     Explorer,
     About,
 }
 
-const PAGES: [(Page, &str, &str); 7] = [
-    (Page::Appearance, I_PALETTE, tx("Appearance")),
-    (Page::Sidebar, I_NAVPANE, tx("Sidebar")),
-    (Page::Ribbon, I_GRID, tx("Ribbon bar")),
-    (Page::ContextMenu, I_MORE, tx("Right-click menu")),
-    (Page::Files, I_FOLDER, tx("Files & folders")),
-    (Page::Explorer, I_EXPLORER, tx("Windows Explorer")),
-    (Page::About, I_INFO, tx("About & updates")),
+/// The pages in the order they're listed, with a little room between the groups: Daleris itself, files, the parts to
+/// arrange, and the PC.
+const PAGES: [&[(Page, &str, &str)]; 4] = [
+    &[(Page::General, I_SETTINGS, tx("General")), (Page::Appearance, I_PALETTE, tx("Appearance")), (Page::Icons, I_PICTURE, tx("Icons"))],
+    &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search"))],
+    &[(Page::Sidebar, I_NAVPANE, tx("Sidebar")), (Page::Ribbon, I_GRID, tx("Ribbon bar")), (Page::ContextMenu, I_MORE, tx("Right-click menu"))],
+    &[(Page::Explorer, I_EXPLORER, tx("Windows Explorer")), (Page::About, I_INFO, tx("About & updates"))],
 ];
+
+/// Every page there is here: standing in for File Explorer only means something on Windows.
+pub(super) fn pages() -> impl Iterator<Item = (usize, Page, &'static str, &'static str)> {
+    PAGES.iter().enumerate().flat_map(|(n, g)| g.iter().map(move |(p, glyph, name)| (n, *p, *glyph, *name))).filter(|(_, p, ..)| *p != Page::Explorer || cfg!(windows))
+}
 
 /// `icon packs` in the settings folder: each sub-folder is an icon pack of PNGs.
 pub fn icon_pack_dir() -> PathBuf {
@@ -57,20 +63,64 @@ pub fn load_png(path: &Path) -> Option<egui::ColorImage> {
     (rgba.len() == w * h * 4).then(|| egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba))
 }
 
-/// A group of settings: corners and padding as in Windows 11 Settings.
-fn card() -> egui::Frame {
-    egui::Frame::new().fill(PANEL()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(8).inner_margin(egui::Margin::same(16))
-}
-
-/// A card as wide as the page, with what `add` puts in it.
+/// A card as wide as the page, with what `add` puts in it: rows, or pictures with `inset`.
 pub(super) fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    card()
+    egui::Frame::new()
+        .fill(PANEL())
+        .stroke(Stroke::new(1.0_f32, LINE()))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(16, 5))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
             something_above(ui, false);
             add(ui)
         })
         .inner
+}
+
+/// The room between a section and the next one's title.
+const BETWEEN: f32 = 22.0;
+
+/// A section's title, what it's about in its tooltip, and the lock when a policy fixes all of it.
+pub(super) fn section_title(ui: &mut Ui, title: &str, tip: &str, fixed: bool) {
+    ui.horizontal(|ui| {
+        let r = ui.label(egui::RichText::new(title).size(15.0).strong());
+        if !tip.is_empty() {
+            r.on_hover_text(tip);
+        }
+        if fixed {
+            managed_note(ui);
+        }
+    });
+    ui.add_space(6.0);
+}
+
+/// A section: its title, and its rows in a card under it.
+pub(super) fn section<R>(ui: &mut Ui, title: &str, tip: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    section_title(ui, title, tip, false);
+    let r = group(ui, add);
+    ui.add_space(BETWEEN);
+    r
+}
+
+/// Pictures to choose from side by side, `n` of them, each as wide as its share up to `most`; more lines when they'd be
+/// narrower than `least`. `draw` gets the size to make each.
+fn tiles(ui: &mut Ui, n: usize, least: f32, most: f32, draw: impl FnMut(&mut Ui, usize, f32)) {
+    let gap = 12.0;
+    let room = ui.available_width();
+    let cols = (((room + gap) / (least + gap)).floor() as usize).clamp(1, n);
+    let w = ((room - gap * (cols - 1) as f32) / cols as f32).floor().min(most);
+    let mut draw = draw;
+    for line in (0..n).collect::<Vec<_>>().chunks(cols) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for i in line {
+                draw(ui, *i, w);
+            }
+        });
+        ui.add_space(gap - ui.spacing().item_spacing.y);
+    }
 }
 
 /// Whether a title or a row is above in the card being drawn, so the next row draws the line between them; and
@@ -94,16 +144,6 @@ pub(super) fn page_title(ui: &mut Ui, title: &str, sub: &str, locked: bool) {
         }
     });
     ui.add_space(12.0);
-}
-
-/// A section's title, with what it's about in its tooltip.
-fn heading(ui: &mut Ui, title: &str, sub: &str) {
-    let r = ui.label(egui::RichText::new(title).size(15.0).strong());
-    if !sub.is_empty() {
-        r.on_hover_text(sub);
-    }
-    ui.add_space(8.0);
-    something_above(ui, true);
 }
 
 /// How tall a settings row is, and how far in a sub-option's name starts.
@@ -269,19 +309,62 @@ pub(super) fn warn_icon(ui: &mut Ui, tip: &str) {
     ui.label(egui::RichText::new(ic(I_INFO)).font(icon_font(13.0)).color(CAUTION())).on_hover_text(tip);
 }
 
-/// A section title for one settings value, with the note when a policy fixes it.
-fn managed_heading(ui: &mut Ui, title: &str, sub: &str, key: &str) {
-    ui.horizontal(|ui| {
-        let r = ui.label(egui::RichText::new(title).size(15.0).strong());
-        if !sub.is_empty() {
-            r.on_hover_text(sub);
-        }
-        if policy::is_fixed(key) {
+/// A row with a few choices side by side, for one settings value: a dropdown where they don't fit. Gives back the choice.
+fn choice_row(ui: &mut Ui, key: &str, label: &str, tip: &str, options: &[&str], at: usize) -> Option<usize> {
+    let font = FontId::proportional(13.0);
+    let widths: Vec<f32> = options.iter().map(|o| ui.fonts_mut(|f| f.layout_no_wrap(o.to_string(), font.clone(), TEXT()).size().x) + 26.0).collect();
+    let total: f32 = widths.iter().sum::<f32>() + 4.0;
+    let name_w = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), FontId::proportional(14.0), TEXT()).size().x);
+    if total + name_w + 50.0 > ui.available_width() {
+        let items: Vec<(String, bool)> = options.iter().map(|o| (o.to_string(), true)).collect();
+        return dropdown_row(ui, 0.0, key, label, tip, options[at], &items, Some(at));
+    }
+    let fixed = policy::is_fixed(key);
+    let mut picked = None;
+    row(ui, 0.0, label, None, tip, |ui| {
+        let resp = ui
+            .add_enabled_ui(!fixed, |ui| {
+                let (r, resp) = ui.allocate_exact_size(vec2(total, 30.0), Sense::hover());
+                ui.painter().rect_filled(r, CornerRadius::same(7), BG());
+                ui.painter().rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+                let mut x = r.left() + 2.0;
+                for (i, (o, w)) in options.iter().zip(&widths).enumerate() {
+                    let part = Rect::from_min_size(pos2(x, r.top() + 2.0), vec2(*w, 26.0));
+                    x += w;
+                    let one = ui.interact(part, resp.id.with(i), Sense::click());
+                    one.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, !fixed, i == at, *o));
+                    if i == at {
+                        ui.painter().rect_filled(part, CornerRadius::same(5), RAISED());
+                        ui.painter().rect_stroke(part, CornerRadius::same(5), Stroke::new(1.0_f32, FAINT()), StrokeKind::Inside);
+                    } else if one.hovered() {
+                        ui.painter().rect_filled(part, CornerRadius::same(5), HOVER());
+                    }
+                    if one.has_focus() {
+                        ui.painter().rect_stroke(part.expand(1.0), CornerRadius::same(6), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
+                    }
+                    ui.painter().text(part.center(), Align2::CENTER_CENTER, o, font.clone(), if i == at { TEXT() } else { DIM() });
+                    if one.clicked() && i != at {
+                        picked = Some(i);
+                    }
+                }
+                resp
+            })
+            .inner;
+        if fixed {
             managed_note(ui);
         }
+        resp
     });
-    ui.add_space(8.0);
-    something_above(ui, true);
+    picked
+}
+
+/// A choice shown as a small window: `w` wide, with `name` under it.
+fn window_tile(ui: &mut Ui, w: f32, name: &str, selected: bool, draw: impl FnOnce(&egui::Painter, Rect)) -> Response {
+    let pic = vec2(w - 20.0, ((w - 20.0) * 0.52).round());
+    let (r, resp) = choice_tile(ui, vec2(w, pic.y + 42.0), name, selected);
+    // greyed out with everything else that can't be used
+    draw(ui.painter(), Rect::from_min_size(r.min + vec2(10.0, 10.0), pic));
+    resp
 }
 
 impl App {
@@ -314,81 +397,68 @@ impl App {
         }
     }
 
-    /// When Explorer's colours decide the theme and accent, says so; true then.
-    fn explorer_decides(&mut self, ui: &mut Ui) -> bool {
-        if !self.settings.explorer_colours() {
-            return false;
-        }
-        let _ = ui;
-        true
-    }
-
-    /// The two looks, each applied in one go: they set the settings on this page and the search box's switches as if
-    /// changed by hand, and nothing remembers which was applied. Windows only, where there's an Explorer to look like.
-    fn looks_card(&mut self, ui: &mut Ui) {
-        group(ui, |ui| {
-            let what = tr("Set the colours, lines, Mica, row height and icons below, and the search box's switches under Files & folders, the way Windows Explorer has them or the way Daleris looks on its own. Each stays yours to change afterwards.");
-            heading(ui, tr("Look"), what);
-            let managed = super::LOOKS.iter().any(|(k, ..)| policy::is_fixed(k));
-            let mut chosen = None;
-            for (explorer, label) in [(true, tr("Look like Windows Explorer")), (false, tr("Daleris's own look"))] {
-                let (_, b) = row(ui, 0.0, label, None, what, |ui| {
-                    let b = button(ui, None, tr("Apply"), true);
-                    if managed {
-                        ui.label(egui::RichText::new(ic(I_LOCK)).font(icon_font(11.0)).color(DIM())).on_hover_text(format!("{}\n{}", tr(MANAGED), tr("What your organization manages stays as it is.")));
-                    }
-                    b
-                });
-                if b.clicked() {
-                    chosen = Some(explorer);
-                }
-            }
-            if let Some(explorer) = chosen {
-                self.settings.apply_look(explorer);
-                self.settings.regex_off_if_hidden();
-                self.refilter_tabs();
-                self.apply_theme();
+    /// The two looks, each applied in one go: they set the settings on these pages and the search box's buttons as if
+    /// changed by hand, and nothing remembers which was applied. The one everything matches now is marked. Windows only,
+    /// where there's an Explorer to look like.
+    fn looks(&mut self, ui: &mut Ui) {
+        let what = tr("Sets the colours, lines, Mica, row height, icons and the search box's buttons the way Windows Explorer has them, or the way Daleris looks on its own. Each stays yours to change afterwards.");
+        section_title(ui, tr("Look"), what, false);
+        let managed = super::LOOKS.iter().any(|(k, ..)| policy::is_fixed(k));
+        let tip = if managed { format!("{what}\n\n{}\n{}", tr(MANAGED), tr("What your organization manages stays as it is.")) } else { what.to_string() };
+        let p = pal();
+        let accent = system_accent().unwrap_or(ACCENTS[0].1);
+        let mut chosen = None;
+        tiles(ui, 2, 180.0, 260.0, |ui, i, w| {
+            let explorer = i == 0;
+            let mut palette = if explorer { Palette::explorer(system_dark(), accent) } else { Palette::new(p.dark, p.accent) };
+            palette.explorer = explorer;
+            let name = if explorer { tr("Windows Explorer") } else { "Daleris" }; // i18n-ignore: the app's name
+            let r = window_tile(ui, w, name, self.settings.has_look(explorer), |p, r| miniatures::window(p, r, miniatures::Mini { palette, tabs: true, dots: false }));
+            if r.on_hover_text(&tip).clicked() {
+                chosen = Some(explorer);
             }
         });
+        ui.add_space(BETWEEN - 12.0);
+        if let Some(explorer) = chosen {
+            self.settings.apply_look(explorer);
+            self.settings.regex_off_if_hidden();
+            self.refilter_tabs();
+            self.apply_theme();
+        }
     }
 
     /// Which language Daleris shows its text in. Each language is named in itself, so anyone can find their own.
-    fn language_card(&mut self, ui: &mut Ui) {
-        group(ui, |ui| {
-            let system = crate::i18n::CHOICES.iter().find(|(c, _)| *c == crate::i18n::system().code()).map_or("", |(_, n)| *n);
-            let name = |code: &str| match crate::i18n::CHOICES.iter().find(|(c, _)| *c == code) {
-                Some(("system", _)) | None => format!("{} ({system})", if cfg!(windows) { tr("Same as Windows") } else { tr("Same as the system") }),
-                Some((_, n)) => n.to_string(),
-            };
-            let items: Vec<(String, bool)> = crate::i18n::CHOICES.iter().map(|(code, _)| (name(code), true)).collect();
-            let at = crate::i18n::CHOICES.iter().position(|(c, _)| *c == self.settings.language);
-            let tip = tr("The language Daleris shows its text in. What Windows shows in it, such as the menus apps add, stays in Windows's language.");
-            if let Some(i) = dropdown_row(ui, 0.0, "language", tr("Language"), tip, &name(&self.settings.language), &items, at) {
-                self.settings.language = crate::i18n::CHOICES[i].0.into();
-                self.save_settings();
-            }
-        });
+    fn language_row(&mut self, ui: &mut Ui) {
+        let system = crate::i18n::CHOICES.iter().find(|(c, _)| *c == crate::i18n::system().code()).map_or("", |(_, n)| *n);
+        let name = |code: &str| match crate::i18n::CHOICES.iter().find(|(c, _)| *c == code) {
+            Some(("system", _)) | None => format!("{} ({system})", if cfg!(windows) { tr("Same as Windows") } else { tr("Same as the system") }),
+            Some((_, n)) => n.to_string(),
+        };
+        let items: Vec<(String, bool)> = crate::i18n::CHOICES.iter().map(|(code, _)| (name(code), true)).collect();
+        let at = crate::i18n::CHOICES.iter().position(|(c, _)| *c == self.settings.language);
+        let tip = tr("The language Daleris shows its text in. What Windows shows in it, such as the menus apps add, stays in Windows's language.");
+        if let Some(i) = dropdown_row(ui, 0.0, "language", tr("Language"), tip, &name(&self.settings.language), &items, at) {
+            self.settings.language = crate::i18n::CHOICES[i].0.into();
+            self.save_settings();
+        }
     }
 
     /// Explorer's lines and Mica. Windows only.
-    fn window_card(&mut self, ui: &mut Ui) {
-        group(ui, |ui| {
-            heading(ui, tr("Window"), tr("How the panes and the tab bar are drawn."));
-            let s = &mut self.settings;
-            let mut changed = switch_row(ui, 0.0, &mut s.explorer_lines, "explorer_lines", tr("Explorer's lines"), tr("Explorer's lines between the panes and around the tab in front"), None);
-            // Mica: Windows 11 only, and the window has to be made for it when it opens
-            if shell::has_mica() {
-                let late = s.wants_mica() && !crate::theme::mica_window();
-                changed |= switch_row(ui, 0.0, &mut s.explorer_mica, "explorer_mica", tr("Mica behind the tab bar"), "", late.then(|| tr("Mica takes effect when Daleris starts again.")));
-                let mica = s.explorer_mica;
-                ui.add_enabled_ui(mica, |ui| {
-                    changed |= switch_row(ui, SUB, &mut s.explorer_mica_bar, "explorer_mica_bar", tr("Through the tab in front too"), tr("A little of it through the tab in front and the address bar"), None);
-                });
-            }
-            if changed {
-                self.apply_theme();
-            }
-        });
+    fn window_rows(&mut self, ui: &mut Ui) {
+        let s = &mut self.settings;
+        let mut changed = switch_row(ui, 0.0, &mut s.explorer_lines, "explorer_lines", tr("Explorer's lines"), tr("Explorer's lines between the panes and around the tab in front"), None);
+        // Mica: Windows 11 only, and the window has to be made for it when it opens
+        if shell::has_mica() {
+            let late = s.wants_mica() && !crate::theme::mica_window();
+            changed |= switch_row(ui, 0.0, &mut s.explorer_mica, "explorer_mica", tr("Mica behind the tab bar"), "", late.then(|| tr("Mica takes effect when Daleris starts again.")));
+            let mica = s.explorer_mica;
+            ui.add_enabled_ui(mica, |ui| {
+                changed |= switch_row(ui, SUB, &mut s.explorer_mica_bar, "explorer_mica_bar", tr("Through the tab in front too"), tr("A little of it through the tab in front and the address bar"), None);
+            });
+        }
+        if changed {
+            self.apply_theme();
+        }
     }
 
     /// Windows draws some of its icons for the light or the dark theme: when that changes, they're fetched again.
@@ -419,42 +489,42 @@ impl App {
 
     pub(super) fn settings_ui(&mut self, ui: &mut Ui) {
         // as wide as the longest page name in the language shown, and no narrower than it was
-        let longest = PAGES.iter().map(|(_, _, l)| ui.fonts_mut(|f| f.layout_no_wrap(tr(l).to_string(), FontId::proportional(14.0), TEXT()).size().x)).fold(0.0, f32::max);
-        let full = (longest + 38.0 + 16.0 + 8.0 + 14.0).max(210.0);
+        let longest = pages().map(|(_, _, _, l)| ui.fonts_mut(|f| f.layout_no_wrap(tr(l).to_string(), FontId::proportional(14.0), TEXT()).size().x)).fold(0.0, f32::max);
+        let full = (longest + 38.0 + 16.0 + 8.0 + 14.0).max(224.0);
         // too little room for the pages beside it: the list shows only its icons, each named in its tooltip
-        let icons_only = ui.available_width() - full < 560.0;
+        let icons_only = ui.available_width() - full < 520.0;
         egui::Panel::left("settings_nav")
             .resizable(false)
             .exact_size(if icons_only { 60.0 } else { full })
             .frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin { left: if icons_only { 8 } else { 16 }, right: 8, top: 18, bottom: 12 }))
             .show_separator_line(false)
             .show(ui, |ui| {
-                if icons_only {
-                    // the title's line, kept so the pages start where they always do
-                    ui.add_space(26.0);
-                } else {
-                    ui.label(egui::RichText::new(tr("Settings")).size(20.0).strong());
-                }
-                ui.add_space(12.0);
-                for (p, g, label) in PAGES {
-                    // standing in for File Explorer only means something on Windows
-                    if p == Page::Explorer && !cfg!(windows) {
-                        continue;
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let mut group = 0;
+                for (n, p, g, label) in pages() {
+                    if n != group {
+                        ui.add_space(14.0);
+                        group = n;
                     }
                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
                     let active = self.settings_page == p;
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, tr(label)));
                     if active {
-                        ui.painter().rect_filled(r, CornerRadius::same(6), SEL());
+                        ui.painter().rect_filled(r, CornerRadius::same(6), HOVER());
                         ui.painter().rect_filled(Rect::from_min_size(r.left_top() + vec2(0.0, 9.0), vec2(3.0, 16.0)), CornerRadius::same(2), ACCENT());
                     } else if resp.hovered() {
-                        ui.painter().rect_filled(r, CornerRadius::same(6), HOVER());
+                        ui.painter().rect_filled(r, CornerRadius::same(6), HOVER().gamma_multiply(0.6));
                     }
+                    if resp.has_focus() {
+                        ui.painter().rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+                    }
+                    let col = if active { TEXT() } else { DIM() };
                     let resp = if icons_only {
-                        ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(g), icon_font(15.0), if active { ACCENT() } else { DIM() });
+                        ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(g), icon_font(15.0), col);
                         resp.on_hover_text(tr(label))
                     } else {
-                        ui.painter().text(r.left_center() + vec2(18.0, 0.0), Align2::CENTER_CENTER, ic(g), icon_font(14.0), if active { ACCENT() } else { DIM() });
-                        ui.painter().text(r.left_center() + vec2(38.0, 0.0), Align2::LEFT_CENTER, tr(label), FontId::proportional(14.0), TEXT());
+                        ui.painter().text(r.left_center() + vec2(20.0, 0.0), Align2::CENTER_CENTER, ic(g), icon_font(14.5), col);
+                        ui.painter().text(r.left_center() + vec2(40.0, 0.0), Align2::LEFT_CENTER, tr(label), FontId::proportional(14.0), TEXT());
                         resp
                     };
                     if resp.clicked() {
@@ -462,11 +532,12 @@ impl App {
                     }
                 }
             });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin { left: 24, right: 24, top: 18, bottom: 12 })).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin { left: 24, right: 12, top: 14, bottom: 0 })).show(ui, |ui| {
+            // each page scrolls on its own, and opens where it was left
+            egui::ScrollArea::vertical().id_salt(self.settings_page as u8).auto_shrink([false, false]).show(ui, |ui| {
                 // cap the width on very wide windows; never wider than what's visible, with room kept for the scroll
                 // bar, which floats over the right edge
-                let w = (ui.available_width() - 8.0).min(1040.0);
+                let w = (ui.available_width() - 14.0).min(860.0);
                 ui.set_max_width(w);
                 // in a narrow window long labels take a second line rather than push the page past the edge
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
@@ -475,132 +546,195 @@ impl App {
                 v.extreme_bg_color = RAISED();
                 v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, FAINT());
                 v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, DIM());
-                // what a policy fixes has its lock beside it, which says so when pointed at
-                let title = PAGES.iter().find(|(p, ..)| *p == self.settings_page).map_or("", |(_, _, l)| tr(l));
-                match self.settings_page {
-                    Page::Appearance => {
-                        page_title(ui, title, "", false);
-                        self.page_appearance(ui);
-                    }
-                    Page::Sidebar => self.page_sidebar(ui, title),
-                    Page::Ribbon => self.page_ribbon(ui, title),
-                    Page::ContextMenu => {
-                        page_title(ui, title, tr("Your menu as it will look. Drag items to where you want them, into \"Show more options\" or to \"Not shown\". What Windows and installed apps add (7-Zip, Git, VS Code, Photos…) is here too. With the keyboard, Ctrl with the up and down arrows moves what has the focus, and Delete hides it."), policy::current().menu_locked());
-                        self.menu_editor(ui);
-                    }
-                    Page::Files => {
-                        page_title(ui, title, "", false);
-                        self.page_files(ui);
-                    }
-                    Page::Explorer => self.page_explorer(ui, title),
-                    Page::About => {
-                        page_title(ui, title, "", false);
-                        self.about_card(ui);
-                        ui.add_space(14.0);
-                        self.updates_card(ui);
-                        ui.add_space(14.0);
-                        self.storage_card(ui);
-                    }
-                }
+                self.settings_page_ui(ui, self.settings_page);
                 ui.add_space(20.0);
             });
         });
     }
 
+    fn settings_page_ui(&mut self, ui: &mut Ui, page: Page) {
+        let title = pages().find(|(_, p, ..)| *p == page).map_or("", |(_, _, _, l)| tr(l));
+        // what a policy fixes has its lock beside it, which says so when pointed at
+        match page {
+            Page::Sidebar => self.page_sidebar(ui, title),
+            Page::Ribbon => self.page_ribbon(ui, title),
+            Page::Explorer => self.page_explorer(ui, title),
+            Page::ContextMenu => {
+                page_title(ui, title, tr("Your menu as it will look. Drag items to where you want them, into \"Show more options\" or to \"Not shown\". What Windows and installed apps add (7-Zip, Git, VS Code, Photos…) is here too. With the keyboard, Ctrl with the up and down arrows moves what has the focus, and Delete hides it."), policy::current().menu_locked());
+                self.menu_editor(ui);
+            }
+            _ => {
+                page_title(ui, title, "", false);
+                match page {
+                    Page::General => self.page_general(ui),
+                    Page::Appearance => self.page_appearance(ui),
+                    Page::Icons => self.page_icons(ui),
+                    Page::Files => self.page_files(ui),
+                    Page::Search => self.page_search(ui),
+                    _ => {
+                        self.about_card(ui);
+                        ui.add_space(BETWEEN);
+                        self.updates_card(ui);
+                        ui.add_space(BETWEEN);
+                        self.storage_card(ui);
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ general
+
+    /// The language, tabs or windows, what a start and a new tab open, and what opens in what.
+    fn page_general(&mut self, ui: &mut Ui) {
+        group(ui, |ui| self.language_row(ui));
+        ui.add_space(BETWEEN);
+
+        let mut ch = false;
+        section_title(ui, tr("Tabs and windows"), "", policy::is_fixed("no_tabs"));
+        let was = self.settings.no_tabs;
+        let dots = miniatures::mac_buttons(self.settings.title_custom);
+        ui.add_enabled_ui(!policy::is_fixed("no_tabs"), |ui| {
+            tiles(ui, 2, 180.0, 260.0, |ui, i, w| {
+                let none = i == 1;
+                let (name, tip) = if none { (tr("No tabs"), tr("Every folder opens in a window of its own, and the title bar shows its name where the tabs were.")) } else { (tr("Tabs"), "") };
+                let r = window_tile(ui, w, name, was == none, |p, r| {
+                    let look = |tabs| miniatures::Mini { palette: pal(), tabs, dots };
+                    if none {
+                        // two windows, one over the other
+                        let part = r.size() * 0.8;
+                        miniatures::window(p, Rect::from_min_size(r.max - part, part), look(false));
+                        miniatures::window(p, Rect::from_min_size(r.min, part), look(false));
+                    } else {
+                        miniatures::window(p, r, look(true));
+                    }
+                });
+                let r = if tip.is_empty() { r } else { r.on_hover_text(tip) };
+                if r.clicked() {
+                    self.settings.no_tabs = none;
+                }
+            });
+        });
+        if was != self.settings.no_tabs {
+            ch = true;
+            if self.settings.no_tabs {
+                self.acts.push(Act::TabsToWindows);
+            }
+        }
+        let tabs = !self.settings.no_tabs;
+        group(ui, |ui| {
+            let reopen = if tabs { tr("Reopen my tabs when Daleris starts") } else { tr("Reopen the last folder when Daleris starts") };
+            ch |= switch_row(ui, 0.0, &mut self.settings.restore_tabs, "restore_tabs2", reopen, "", None);
+            // a chosen folder by its name, its whole path in the tooltip, so a long one still fits; choosing that
+            // last item always asks for a folder
+            let now = self.settings.new_tab.clone();
+            let kinds = ["thispc", "home", "same"];
+            let folder = !kinds.contains(&now.as_str());
+            let folder_name = if folder { Path::new(&now).file_name().map_or(now.clone(), |n| n.to_string_lossy().into_owned()) } else { tr("A folder…").into() };
+            let mut items: Vec<(String, bool)> = [tr("This PC"), tr("Home"), tr("The current tab's folder")].iter().map(|l| (l.to_string(), true)).collect();
+            items.push((folder_name, true));
+            let at = kinds.iter().position(|k| *k == now).unwrap_or(3);
+            let mut tip = tr("With Shift, the + button and Ctrl+Shift+T open the same folder as the tab in front, whatever is set here.").to_string();
+            if folder {
+                tip = format!("{now}\n\n{tip}");
+            }
+            let picked = ui.add_enabled_ui(tabs, |ui| dropdown_row(ui, 0.0, "new_tab", tr("New tabs open"), &tip, &items[at].0.clone(), &items, Some(at))).inner;
+            if let Some(i) = picked {
+                if let Some(k) = kinds.get(i) {
+                    self.settings.new_tab = k.to_string();
+                    ch = true;
+                } else {
+                    self.pick_folder(|app, p| {
+                        app.settings.new_tab = p.to_string_lossy().into_owned();
+                        app.save_settings();
+                    });
+                }
+            }
+            // Windows opens a drive that was just connected as a folder, which comes here with "Open folders in Daleris"
+            if cfg!(windows) {
+                // without tabs it always does
+                let mut always = true;
+                let start = if tabs { &mut self.settings.start_new_window } else { &mut always };
+                ch |= ui.add_enabled_ui(tabs, |ui| switch_row(ui, 0.0, start, "start_new_window", tr("Open a new window on each start"), tr("Starting Daleris again opens a new window (off: a new tab in the open window)"), None)).inner;
+                let (drives, drives_tip) = if tabs {
+                    (tr("Open new drives in a tab"), tr("Open a tab for a drive when it's connected, such as a USB stick"))
+                } else {
+                    (tr("Open new drives in a window"), tr("Open a window for a drive when it's connected, such as a USB stick"))
+                };
+                ch |= switch_row(ui, 0.0, &mut self.settings.open_new_drives, "open_new_drives", drives, drives_tip, None);
+            }
+        });
+        ui.add_space(BETWEEN);
+
+        section(ui, tr("Opening files"), "", |ui| {
+            ch |= switch_row(ui, 0.0, &mut self.settings.open_archives, "open_archives", tr("Open archives like folders"), tr("ZIP, 7z, RAR and tar files show what's in them here, without being extracted."), None);
+            if shell::HAS_NATIVE_PROPERTIES {
+                ch |= switch_row(ui, 0.0, &mut self.settings.native_props, "native_props", tr("Windows Properties dialog"), tr("Use the Windows Properties dialog instead of Daleris's"), None);
+            }
+        });
+        section(ui, tr("Network"), "", |ui| {
+            let share_tip = format!(
+                "{}\n\n{}",
+                tr("On network shares, let other people's Daleris see what you copy, move, delete and have open"),
+                tr("Daleris leaves a small hidden note in the folder, with your name and your Windows account picture, and removes it when it's done. Notes from others show the same way.")
+            );
+            ch |= switch_row(ui, 0.0, &mut self.settings.share_marks, "share_marks", tr("Show your activity on network shares"), &share_tip, None);
+        });
+        if ch {
+            self.save_settings();
+        }
+    }
+
     // ------------------------------------------------------------------ appearance
 
     fn page_appearance(&mut self, ui: &mut Ui) {
-        self.language_card(ui);
-        ui.add_space(14.0);
         if cfg!(windows) {
-            self.looks_card(ui);
-            ui.add_space(14.0);
+            self.looks(ui);
         }
+        // Explorer's colours follow Windows, so there's nothing to choose while they're on
+        let explorer = self.settings.explorer_colours();
+        let why = if explorer { tr("Explorer's colours decide this.") } else { tr(MANAGED) };
+        section_title(ui, tr("Theme"), "", policy::is_fixed("theme"));
+        let accent = self.settings.palette().accent;
+        let dots = miniatures::mac_buttons(self.settings.title_custom);
+        ui.add_enabled_ui(!policy::is_fixed("theme") && !explorer, |ui| {
+            tiles(ui, 3, 130.0, 300.0, |ui, i, w| {
+                let name = [if cfg!(windows) { tr("Follow Windows") } else { tr("Follow system") }, tr("Dark"), tr("Light")][i];
+                let chosen = if explorer { 0 } else { self.settings.theme as usize };
+                let r = window_tile(ui, w, name, chosen == i, |p, r| {
+                    let mini = |dark| miniatures::Mini { palette: Palette::new(dark, accent), tabs: true, dots };
+                    if i == 0 {
+                        // half of each, as it can be either
+                        miniatures::window(p, r, mini(false));
+                        let half = Rect::from_min_max(pos2(r.center().x, r.top()), r.max);
+                        miniatures::window(&p.with_clip_rect(half.intersect(p.clip_rect())), r, mini(true));
+                    } else {
+                        miniatures::window(p, r, mini(i == 1));
+                    }
+                });
+                if r.clicked() {
+                    self.settings.theme = i as u8;
+                    self.apply_theme();
+                }
+            });
+        })
+        .response
+        .on_disabled_hover_text(why);
         group(ui, |ui| {
-            managed_heading(ui, tr("Theme"), "", "theme");
             if cfg!(windows) && switch_row(ui, 0.0, &mut self.settings.explorer_colours, "explorer_colours", tr("Explorer's colours"), tr("Explorer's colours, following Windows's light or dark mode and accent"), None) {
                 self.apply_theme();
             }
+            self.accent_row(ui, explorer, why);
             if cfg!(windows) {
-                ui.add_space(8.0);
+                self.window_rows(ui);
             }
-            let explorer = self.explorer_decides(ui);
-            ui.add_enabled_ui(!policy::is_fixed("theme") && !explorer, |ui| ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
-                // all three on one line, smaller in a narrow window
-                let card_w = ((ui.available_width() - 24.0) / 3.0 - 2.0).floor().clamp(80.0, 178.0);
-                let accent = self.settings.palette().accent;
-                for (i, name) in [(0u8, if cfg!(windows) { tr("Follow Windows") } else { tr("Follow system") }), (1, tr("Dark")), (2, tr("Light"))] {
-                    let dark = match i {
-                        0 => system_dark(),
-                        1 => true,
-                        _ => false,
-                    };
-                    // what's in effect: Explorer's look follows Windows
-                    let chosen = if explorer { 0 } else { self.settings.theme };
-                    if theme_card(ui, card_w, name, Palette::new(dark, accent), chosen == i) {
-                        self.settings.theme = i;
-                        self.apply_theme();
-                    }
-                }
-            })).response.on_disabled_hover_text(if explorer { tr("Explorer's colours decide this.") } else { tr(MANAGED) });
-            ui.add_space(16.0);
-            managed_heading(ui, tr("Accent colour"), "", "accent2");
-            let explorer = self.explorer_decides(ui);
-            ui.add_enabled_ui(!policy::is_fixed("accent2") && !explorer, |ui| ui.horizontal_wrapped(|ui| {
-                let dark = pal().dark;
-                // Windows' own accent first: it's the default
-                let mut opts: Vec<(usize, String, Color32)> = vec![(ACCENTS.len(), if cfg!(windows) { tr("Windows accent colour (follows your Windows settings)") } else { tr("System accent colour") }.into(), system_accent().unwrap_or(ACCENTS[0].1))];
-                opts.extend(ACCENTS.iter().enumerate().map(|(i, a)| (i, tr(a.0).to_string(), if dark { a.1 } else { a.2 })));
-                // all of them on one line: closer together, then smaller, in a narrow window
-                let count = opts.len() as f32;
-                let room = ui.available_width();
-                let gap = if count * 34.0 + (count - 1.0) * 10.0 <= room { 10.0 } else { 4.0 };
-                let slot = ((room - (count - 1.0) * gap) / count).clamp(24.0, 34.0);
-                let k = slot / 34.0;
-                ui.spacing_mut().item_spacing = vec2(gap, 10.0);
-                for (n, (i, name, c)) in opts.into_iter().enumerate() {
-                    let (r, resp) = ui.allocate_exact_size(vec2(slot, slot), Sense::click());
-                    let chosen = if explorer { n == 0 } else { self.settings.accent == i };
-                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), chosen, &name));
-                    ui.painter().circle_filled(r.center(), 13.0 * k, c);
-                    if n == 0 {
-                        // mark the Windows option with the Windows logo squares
-                        for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                            let q = Rect::from_center_size(r.center() + vec2(dx * 2.6, dy * 2.6) * k, vec2(4.2, 4.2) * k);
-                            ui.painter().rect_filled(q, CornerRadius::ZERO, Color32::from_white_alpha(230));
-                        }
-                    }
-                    if chosen {
-                        ui.painter().circle_stroke(r.center(), 16.0 * k, Stroke::new(2.0_f32, TEXT()));
-                    } else if resp.hovered() || resp.has_focus() {
-                        ui.painter().circle_stroke(r.center(), 16.0 * k, Stroke::new(1.0_f32, FAINT()));
-                    }
-                    if resp.on_hover_text(name).clicked() {
-                        self.settings.accent = i;
-                        self.apply_theme();
-                    }
-                }
-            })).response.on_disabled_hover_text(if explorer { tr("Explorer's colours decide this.") } else { tr(MANAGED) });
-            ui.add_space(16.0);
-            managed_heading(ui, tr("Row height"), tr("How tall each row in the file list is."), "density");
-            ui.add_enabled_ui(!policy::is_fixed("density"), |ui| ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
-                for (i, l) in [tr("Compact"), tr("Normal"), tr("Comfortable")].iter().enumerate() {
-                    if self.density_card(ui, i as u8, l) {
-                        self.settings.density = i as u8;
-                        self.save_settings();
-                    }
-                }
-            }));
         });
-        ui.add_space(14.0);
-        if cfg!(windows) {
-            self.window_card(ui);
-            ui.add_space(14.0);
-        }
+        ui.add_space(BETWEEN);
+
+        section_title(ui, tr("Title bar"), tr("The bar with the tabs at the top of the window."), false);
+        self.title_preview(ui);
+        ui.add_space(12.0);
         group(ui, |ui| {
-            heading(ui, tr("Title bar"), tr("The bar with the tabs at the top of the window."));
             let own_tip = if cfg!(windows) { tr("Use the Daleris title bar (off = standard Windows title bar)") } else { tr("Use the Daleris title bar (off = the system's own title bar)") };
             if switch_row(ui, 0.0, &mut self.settings.title_custom, "title_custom", tr("Daleris title bar"), own_tip, None) {
                 self.set_titlebar();
@@ -625,59 +759,100 @@ impl App {
                 }
             });
         });
-        ui.add_space(14.0);
-        group(ui, |ui| {
-            managed_heading(ui, tr("App icon"), tr("Daleris's icon in the title bar, on the taskbar and on your own shortcuts to it."), "app_icon");
-            ui.add_enabled_ui(!policy::is_fixed("app_icon"), |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    for (i, (id, name)) in LOGOS.iter().enumerate() {
-                        if logo_card(ui, i, tr(name), logo() == i) && logo() != i {
-                            self.settings.app_icon = id.to_string();
-                            self.save_settings();
-                        }
-                    }
-                });
+        ui.add_space(BETWEEN);
+
+        section_title(ui, tr("App icon"), tr("Daleris's icon in the title bar, on the taskbar and on your own shortcuts to it."), policy::is_fixed("app_icon"));
+        ui.add_enabled_ui(!policy::is_fixed("app_icon"), |ui| {
+            tiles(ui, LOGOS.len(), 120.0, 150.0, |ui, i, w| {
+                let (id, name) = LOGOS[i];
+                let (r, resp) = choice_tile(ui, vec2(w, 112.0), tr(name), logo() == i);
+                paint_one_logo(ui.painter(), Rect::from_center_size(pos2(r.center().x, r.top() + 46.0), vec2(56.0, 56.0)), i);
+                if resp.clicked() && logo() != i {
+                    self.settings.app_icon = id.to_string();
+                    self.save_settings();
+                }
             });
         });
-        ui.add_space(14.0);
-        group(ui, |ui| {
-            managed_heading(ui, tr("Icon pack"), tr("How files and folders are drawn everywhere in the app."), "iconpack");
-            let mut packs: Vec<(String, String)> = vec![("flat".into(), tr("Objects").into()), (file_icons::SHEETS_PACK.into(), tr("Sheets").into()), ("phosphor".into(), "Phosphor".into())]; // i18n-ignore: names of icon packs
-            if !prefers_bundled_icons() {
-                packs.insert(0, ("system".into(), tr("Windows (system icons)").into()));
-            }
+    }
 
-            packs.extend(list_icon_packs().into_iter().map(|p| (p.clone(), p)));
-            let pack_free = !policy::is_fixed("iconpack");
-            for (id, name) in packs {
+    /// The accent colours, the system's own first.
+    fn accent_row(&mut self, ui: &mut Ui, explorer: bool, why: &str) {
+        let fixed = policy::is_fixed("accent2");
+        // the system's own first: it's the default
+        let mut opts: Vec<(usize, String, Color32)> = vec![(ACCENTS.len(), if cfg!(windows) { tr("Windows accent colour (follows your Windows settings)") } else { tr("System accent colour") }.into(), system_accent().unwrap_or(ACCENTS[0].1))];
+        opts.extend(ACCENTS.iter().enumerate().map(|(i, a)| (i, tr(a.0).to_string(), if pal().dark { a.1 } else { a.2 })));
+        // all of them on one line, smaller in a narrow window
+        let slot = ((ui.available_width() - 150.0) / opts.len() as f32).clamp(20.0, 34.0);
+        let k = slot / 34.0;
+        let mut picked = None;
+        row(ui, 0.0, tr("Accent colour"), None, if explorer || fixed { why } else { "" }, |ui| {
+            let resp = ui
+                .add_enabled_ui(!fixed && !explorer, |ui| {
+                    let (area, resp) = ui.allocate_exact_size(vec2(slot * opts.len() as f32, slot), Sense::hover());
+                    for (n, (i, name, c)) in opts.iter().enumerate() {
+                        let r = Rect::from_min_size(area.min + vec2(slot * n as f32, 0.0), vec2(slot, slot));
+                        let one = ui.interact(r, resp.id.with(n), Sense::click());
+                        let chosen = if explorer { n == 0 } else { self.settings.accent == *i };
+                        one.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), chosen, name));
+                        ui.painter().circle_filled(r.center(), 11.0 * k, *c);
+                        if n == 0 {
+                            // the system's own is marked: Windows's squares, or a monitor's halves elsewhere
+                            if cfg!(windows) {
+                                for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                                    let q = Rect::from_center_size(r.center() + vec2(dx * 2.4, dy * 2.4) * k, vec2(3.8, 3.8) * k);
+                                    ui.painter().rect_filled(q, CornerRadius::ZERO, Color32::from_white_alpha(230));
+                                }
+                            } else {
+                                ui.painter().text(r.center(), Align2::CENTER_CENTER, "A", FontId::proportional(12.0 * k), Color32::from_white_alpha(230)); // i18n-ignore: A for automatic
+                            }
+                        }
+                        if chosen {
+                            ui.painter().circle_stroke(r.center(), 14.0 * k, Stroke::new(2.0_f32, TEXT()));
+                        } else if one.hovered() || one.has_focus() {
+                            ui.painter().circle_stroke(r.center(), 14.0 * k, Stroke::new(1.0_f32, DIM()));
+                        }
+                        if one.on_hover_text(name).clicked() {
+                            picked = Some(*i);
+                        }
+                    }
+                    resp
+                })
+                .inner;
+            if fixed {
+                managed_note(ui);
+            }
+            resp
+        });
+        if let Some(i) = picked {
+            self.settings.accent = i;
+            self.apply_theme();
+        }
+    }
+
+    // ------------------------------------------------------------------ icons
+
+    fn page_icons(&mut self, ui: &mut Ui) {
+        section_title(ui, tr("Icon pack"), tr("How files and folders are drawn everywhere in the app."), policy::is_fixed("iconpack"));
+        let mut packs: Vec<(String, String)> = vec![("flat".into(), tr("Objects").into()), (file_icons::SHEETS_PACK.into(), tr("Sheets").into()), ("phosphor".into(), "Phosphor".into())]; // i18n-ignore: names of icon packs
+        if !prefers_bundled_icons() {
+            packs.insert(0, ("system".into(), "Windows".into())); // i18n-ignore: the system's name
+        }
+        packs.extend(list_icon_packs().into_iter().map(|p| (p.clone(), p)));
+        ui.add_enabled_ui(!policy::is_fixed("iconpack"), |ui| {
+            // two or three side by side; four go two by two
+            let least = if packs.len() % 2 == 0 && ui.available_width() < 1000.0 { 230.0_f32.max(ui.available_width() / 3.0) } else { 180.0 };
+            tiles(ui, packs.len(), least, 440.0, |ui, i, w| {
+                let (id, name) = &packs[i];
                 let selected = self.settings.pack() == id;
-                let fill = if selected { SEL() } else { RAISED() };
-                let resp = ui
-                    .add_enabled_ui(pack_free, |ui| {
-                        egui::Frame::new()
-                            .fill(fill)
-                            .stroke(Stroke::new(1.0_f32, if selected { ACCENT() } else { LINE() }))
-                            .corner_radius(8)
-                            .inner_margin(egui::Margin::symmetric(12, 8))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    let name_w = (ui.available_width() * 0.4).min(190.0);
-                                    ui.add_sized(vec2(name_w, 28.0), egui::Label::new(egui::RichText::new(&name).strong()).selectable(false).truncate()).on_hover_text(&name);
-                                    self.pack_preview(ui, &id);
-                                });
-                            })
-                            .response
-                            .interact(Sense::click())
-                    })
-                    .inner;
-                if resp.clicked() && !selected && pack_free {
+                let (r, resp) = choice_tile(ui, vec2(w, 132.0), name, selected);
+                self.pack_preview(ui, Rect::from_min_max(r.min + vec2(12.0, 14.0), r.max - vec2(12.0, 36.0)), id);
+                if resp.clicked() && !selected {
                     self.settings.icon_pack = id.clone();
                     self.save_settings();
                 }
-                ui.add_space(6.0);
-            }
+            });
+        });
+        group(ui, |ui| {
             // Windows's icons are Windows's: it has none for these
             let own = self.settings.pack() != "system";
             let mut off = false;
@@ -706,7 +881,6 @@ impl App {
                 self.settings.badges = policy::BADGES[i].into();
                 self.save_settings();
             }
-            ui.add_space(4.0);
             let how = tr(
                 "Add your own pack: make a folder in the icon packs folder and put PNG files in it named folder.png, file.png, drive.png, \
                  thispc.png, desktop.png, documents.png, downloads.png…, or by file type (pdf.png, jpg.png) or kind (image.png, video.png, audio.png, code.png, archive.png). \
@@ -730,61 +904,26 @@ impl App {
         });
     }
 
-    /// A miniature file list drawn at one row height, so the choice is visible.
-    fn density_card(&mut self, ui: &mut Ui, density: u8, label: &str) -> bool {
-        let row_h = [24.0, 28.0, 34.0][density as usize];
-        let rows = 4;
-        let (r, resp) = ui.allocate_exact_size(vec2(230.0, rows as f32 * row_h + 34.0), Sense::click());
-        let selected = self.settings.density() == density;
-        let list = Rect::from_min_size(r.min, vec2(r.width(), rows as f32 * row_h + 8.0));
-        ui.painter().rect_filled(list, CornerRadius::same(8), BG());
-        let samples = [(tr("Documents"), "", true), (tr("Holiday.jpg"), "jpg", false), (tr("Report.pdf"), "pdf", false), (tr("notes.txt"), "txt", false)];
-        let docs = self.places.iter().find(|p| p.name == "Documents").map(|p| p.path.clone()).unwrap_or_default(); // i18n-ignore: a place name the code compares
-        for (k, (name, ext, dir)) in samples.iter().enumerate() {
-            let rr = Rect::from_min_size(list.min + vec2(4.0, 4.0 + k as f32 * row_h), vec2(list.width() - 8.0, row_h));
-            if k == 1 {
-                ui.painter().rect_filled(rr.shrink2(vec2(0.0, 1.0)), CornerRadius::same(4), SEL());
-            }
-            let ic_r = Rect::from_center_size(pos2(rr.left() + 14.0, rr.center().y), vec2(16.0, 16.0));
-            let p = if *dir { docs.clone() } else { PathBuf::from(format!("x.{ext}")) };
-            self.draw_icon(ui, ic_r, &p, ext, *dir, if *dir { fsx::A_READONLY } else { 0 });
-            ui.painter().text(pos2(rr.left() + 30.0, rr.center().y), Align2::LEFT_CENTER, *name, FontId::proportional(12.5), TEXT());
-            ui.painter().text(pos2(rr.right() - 6.0, rr.center().y), Align2::RIGHT_CENTER, "2026-11-02", FontId::proportional(11.0), FAINT());
-        }
-        let stroke = if selected { Stroke::new(2.0_f32, ACCENT()) } else if resp.hovered() { Stroke::new(1.0_f32, DIM()) } else { Stroke::new(1.0_f32, LINE()) };
-        ui.painter().rect_stroke(list, CornerRadius::same(8), stroke, StrokeKind::Outside);
-        ui.painter().text(pos2(r.left() + 2.0, r.bottom() - 12.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), if selected { TEXT() } else { DIM() });
-        resp.clicked()
-    }
-
-    /// A row of sample icons drawn with icon pack `id`.
-    fn pack_preview(&mut self, ui: &mut Ui, id: &str) {
+    /// Sample icons drawn with icon pack `id`, filling `r`: the drive and folders in one line, files in the other.
+    fn pack_preview(&mut self, ui: &mut Ui, r: Rect, id: &str) {
         let saved = std::mem::replace(&mut self.settings.icon_pack, id.to_string());
-        let docs = self.places.iter().find(|p| p.name == "Documents").map(|p| p.path.clone()); // i18n-ignore: a place name the code compares
-        let desk = self.places.iter().find(|p| p.name == "Desktop").map(|p| p.path.clone()); // i18n-ignore: a place name the code compares
-        let mut samples: Vec<(PathBuf, String, bool)> = Vec::new();
-        samples.push((PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" }), String::new(), true));
-        if let Some(d) = desk {
-            samples.push((d, String::new(), true));
-        }
-        if let Some(d) = docs {
-            samples.push((d, String::new(), true));
-        }
+        let place = |app: &App, name: &str| app.places.iter().find(|p| p.name == name).map(|p| p.path.clone());
+        let mut folders: Vec<PathBuf> = vec![PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" })];
+        folders.extend(["Documents", "Downloads", "Pictures", "Music"].iter().filter_map(|n| place(self, n))); // i18n-ignore: place names the code compares
         // a name without a word in it, which has the plain folder
-        samples.push((PathBuf::from("/_sample/_"), String::new(), true));
-        samples.push((PathBuf::from(if cfg!(windows) { r"C:\_sample\Games" } else { "/_sample/games" }), String::new(), true));
-        for e in ["txt", "pdf", "jpg", "mp3", "mp4", "zip", "rs", "exe"] {
-            samples.push((PathBuf::from(format!("x.{e}")), e.into(), false));
-        }
-        for (p, ext, dir) in samples {
-            // as many as there's room for
-            if ui.available_width() < 26.0 {
-                break;
+        folders.push(PathBuf::from("/_sample/_"));
+        folders.push(PathBuf::from(if cfg!(windows) { r"C:\_sample\Games" } else { "/_sample/games" }));
+        let lines: [Vec<(PathBuf, &str)>; 2] = [folders.into_iter().map(|p| (p, "")).collect(), ["txt", "pdf", "jpg", "mp3", "mp4", "zip", "rs", "exe"].map(|e| (PathBuf::from(if e == "exe" { r"C:\Windows\explorer.exe".into() } else { format!("x.{e}") }), e)).to_vec()];
+        // as many as there's room for, the same number in both lines and spread over the width
+        let n = ((r.width() / 38.0) as usize).clamp(1, 7);
+        let step = r.width() / n as f32;
+        for (y, line) in lines.into_iter().enumerate() {
+            for (x, (path, ext)) in line.into_iter().take(n).enumerate() {
+                let at = r.min + vec2(step * (x as f32 + 0.5), r.height() * (0.25 + 0.5 * y as f32));
+                let dir = ext.is_empty();
+                let attrs = if dir && path.to_string_lossy().contains("_sample") { 0 } else { fsx::A_READONLY };
+                self.draw_icon(ui, Rect::from_center_size(at, vec2(28.0, 28.0)), &path, ext, dir, attrs);
             }
-            let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-            let attrs = if dir && p.to_string_lossy().contains("_sample") { 0 } else { fsx::A_READONLY };
-            let path = if ext == "exe" { PathBuf::from(r"C:\Windows\explorer.exe") } else { p };
-            self.draw_icon(ui, r.shrink(2.0), &path, &ext, dir, attrs);
         }
         self.settings.icon_pack = saved;
     }
@@ -794,13 +933,16 @@ impl App {
     /// What this is, which version, and where it comes from.
     fn about_card(&mut self, ui: &mut Ui) {
         group(ui, |ui| {
+            ui.add_space(12.0);
             ui.horizontal_top(|ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
                 paint_logo(ui.painter(), r);
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
                     ui.label(egui::RichText::new("Daleris").size(20.0).strong()); // i18n-ignore: the app's name
+                    ui.add_space(2.0);
                     ui.label(trf!("Version {version}", version = crate::update::CURRENT));
+                    ui.add_space(4.0);
                     ui.label(egui::RichText::new(tr("A file explorer built for speed. Free software under the GPL-3.0 licence.")).color(DIM()));
                     ui.add_space(8.0);
                     // links, in the accent colour, underlined under the pointer, which turns into a hand; in a
@@ -821,6 +963,7 @@ impl App {
                     });
                 });
             });
+            ui.add_space(12.0);
         });
     }
 
@@ -916,8 +1059,7 @@ impl App {
     fn storage_card(&mut self, ui: &mut Ui) {
         let settings = config_dir().map(|d| d.join("settings.txt"));
         let log = crate::logging::path().cloned();
-        group(ui, |ui| {
-            heading(ui, tr("Settings file & log"), tr("Settings are a plain text file. If Daleris crashes, the details are in the log."));
+        section(ui, tr("Settings file & log"), tr("Settings are a plain text file. If Daleris crashes, the details are in the log."), |ui| {
             // each a row like any other: the name with its file under it, and the button at the right edge
             for (label, file) in [(tr("Settings"), settings), (tr("Log"), log)] {
                 let shown = file.as_ref().map_or(tr("Not available").to_string(), |f| f.display().to_string());
@@ -931,10 +1073,26 @@ impl App {
         });
     }
 
+    /// How files are shown: a few of them, as the switches under them have it.
     fn page_files(&mut self, ui: &mut Ui) {
         let mut ch = false;
+        self.list_preview(ui);
+        ui.add_space(12.0);
         group(ui, |ui| {
-            let (hidden_label, hidden_tip) = if cfg!(windows) { (tr("Show hidden and system items"), String::new()) } else { (tr("Show hidden items"), format!("{}\n{}", tr("Names starting with a dot."), tr("Ctrl+Shift+. switches it for now."))) };
+            let views = [View::Details, View::Icons];
+            let at = views.iter().position(|v| *v == self.settings.view).unwrap_or(0);
+            if let Some(i) = choice_row(ui, "view", tr("Default view"), "", &[tr("Details"), tr("Large icons")], at) {
+                self.settings.view = views[i];
+                ch = true;
+            }
+            let at = self.settings.density().min(2) as usize;
+            if let Some(i) = choice_row(ui, "density", tr("Row height"), tr("How tall each row in the file list is."), &[tr("Compact"), tr("Normal"), tr("Comfortable")], at) {
+                self.settings.density = i as u8;
+                ch = true;
+            }
+            ch |= switch_row(ui, 0.0, &mut self.settings.show_preview, "preview", tr("Preview pane"), "", None);
+            ch |= switch_row(ui, 0.0, &mut self.settings.show_ext, "ext", tr("File name extensions"), "", None);
+            let (hidden_label, hidden_tip) = if cfg!(windows) { (tr("Hidden and system items"), String::new()) } else { (tr("Hidden items"), format!("{}\n{}", tr("Names starting with a dot."), tr("Ctrl+Shift+. switches it for now."))) };
             if switch_row(ui, 0.0, &mut self.settings.show_hidden, "hidden", hidden_label, &hidden_tip, None) {
                 self.refilter_tabs();
                 ch = true;
@@ -944,9 +1102,7 @@ impl App {
                 self.refilter_tabs();
                 ch = true;
             }
-            ch |= switch_row(ui, 0.0, &mut self.settings.show_ext, "ext", tr("Show file name extensions"), "", None);
-            ch |= switch_row(ui, 0.0, &mut self.settings.show_preview, "preview", tr("Show the preview pane"), "", None);
-            if switch_row(ui, 0.0, &mut self.settings.folder_sizes, "folder_sizes", tr("Show folder sizes"), tr("Everything inside each folder, counted in the background."), None) {
+            if switch_row(ui, 0.0, &mut self.settings.folder_sizes, "folder_sizes", tr("Folder sizes"), tr("Everything inside each folder, counted in the background."), None) {
                 self.tabs.iter_mut().for_each(|t| t.dirty = true);
                 ch = true;
             }
@@ -954,74 +1110,19 @@ impl App {
                 self.tabs.iter_mut().for_each(|t| t.dirty = true);
                 ch = true;
             }
-            ch |= switch_row(ui, 0.0, &mut self.settings.open_archives, "open_archives", tr("Open archives like folders"), tr("ZIP, 7z, RAR and tar files show what's in them here, without being extracted."), None);
-            if switch_row(ui, 0.0, &mut self.settings.no_tabs, "no_tabs", tr("No tabs"), tr("Every folder opens in a window of its own, and the title bar shows its name where the tabs were."), None) {
-                ch = true;
-                if self.settings.no_tabs {
-                    self.acts.push(Act::TabsToWindows);
-                }
-            }
-            let tabs = !self.settings.no_tabs;
-            let reopen = if tabs { tr("Reopen my tabs when Daleris starts") } else { tr("Reopen the last folder when Daleris starts") };
-            ch |= switch_row(ui, 0.0, &mut self.settings.restore_tabs, "restore_tabs2", reopen, "", None);
-            // a chosen folder by its name, its whole path in the tooltip, so a long one still fits; choosing that
-            // last item always asks for a folder
-            let now = self.settings.new_tab.clone();
-            let kinds = ["thispc", "home", "same"];
-            let folder = !kinds.contains(&now.as_str());
-            let folder_name = if folder { Path::new(&now).file_name().map_or(now.clone(), |n| n.to_string_lossy().into_owned()) } else { tr("A folder…").into() };
-            let mut items: Vec<(String, bool)> = [tr("This PC"), tr("Home"), tr("The current tab's folder")].iter().map(|l| (l.to_string(), true)).collect();
-            items.push((folder_name, true));
-            let at = kinds.iter().position(|k| *k == now).unwrap_or(3);
-            let mut tip = tr("With Shift, the + button and Ctrl+Shift+T open the same folder as the tab in front, whatever is set here.").to_string();
-            if folder {
-                tip = format!("{now}\n\n{tip}");
-            }
-            let picked = ui.add_enabled_ui(tabs, |ui| dropdown_row(ui, 0.0, "new_tab", tr("New tabs open"), &tip, &items[at].0.clone(), &items, Some(at))).inner;
-            if let Some(i) = picked {
-                if let Some(k) = kinds.get(i) {
-                    self.settings.new_tab = k.to_string();
-                    ch = true;
-                } else {
-                    self.pick_folder(|app, p| {
-                        app.settings.new_tab = p.to_string_lossy().into_owned();
-                        app.save_settings();
-                    });
-                }
-            }
-            let views = [(View::Details, tr("Details")), (View::Icons, tr("Large icons"))];
-            let items: Vec<(String, bool)> = views.iter().map(|(_, l)| (l.to_string(), true)).collect();
-            let at = views.iter().position(|(v, _)| *v == self.settings.view);
-            if let Some(i) = dropdown_row(ui, 0.0, "view", tr("Default view"), "", at.map_or("", |a| views[a].1), &items, at) {
-                self.settings.view = views[i].0;
-                ch = true;
-            }
-            if shell::HAS_NATIVE_PROPERTIES {
-                ch |= switch_row(ui, 0.0, &mut self.settings.native_props, "native_props", tr("Windows Properties dialog"), tr("Use the Windows Properties dialog instead of Daleris's"), None);
-            }
-            // Windows opens a drive that was just connected as a folder, which comes here with "Open folders in Daleris"
-            if cfg!(windows) {
-                let (drives, drives_tip) = if tabs {
-                    (tr("Open new drives in a tab"), tr("Open a tab for a drive when it's connected, such as a USB stick"))
-                } else {
-                    (tr("Open new drives in a window"), tr("Open a window for a drive when it's connected, such as a USB stick"))
-                };
-                ch |= switch_row(ui, 0.0, &mut self.settings.open_new_drives, "open_new_drives", drives, drives_tip, None);
-                // without tabs it always does
-                let mut always = true;
-                let start = if tabs { &mut self.settings.start_new_window } else { &mut always };
-                ch |= ui.add_enabled_ui(tabs, |ui| switch_row(ui, 0.0, start, "start_new_window", tr("Open a new window on each start"), tr("Starting Daleris again opens a new window (off: a new tab in the open window)"), None)).inner;
-            }
-            let share_tip = format!(
-                "{}\n\n{}",
-                tr("On network shares, let other people's Daleris see what you copy, move, delete and have open"),
-                tr("Daleris leaves a small hidden note in the folder, with your name and your Windows account picture, and removes it when it's done. Notes from others show the same way.")
-            );
-            ch |= switch_row(ui, 0.0, &mut self.settings.share_marks, "share_marks", tr("Show your activity on network shares"), &share_tip, None);
         });
-        ui.add_space(12.0);
-        group(ui, |ui| {
-            heading(ui, tr("Search"), "");
+        ui.add_space(BETWEEN);
+        if ch {
+            self.save_settings();
+        }
+        self.sort_card(ui);
+    }
+
+    // ------------------------------------------------------------------ search
+
+    fn page_search(&mut self, ui: &mut Ui) {
+        let mut ch = false;
+        section(ui, tr("Searching"), "", |ui| {
             let mut sub = self.settings.nested_search;
             if switch_row(ui, 0.0, &mut sub, "nested_search", tr("Search subfolders too"), "", None) {
                 self.settings.nested_search = sub;
@@ -1036,37 +1137,47 @@ impl App {
                 self.refilter_tabs();
                 ch = true;
             }
-            ch |= switch_row(ui, SUB, &mut self.settings.search_hide_sub, "search_hide_sub", tr("Hide its switch in the search box"), "", None);
             if switch_row(ui, 0.0, &mut self.settings.regex_search, "regex_search", tr("Regular expressions"), tr("Treat searches as regular expressions"), None) {
                 self.refilter_tabs();
                 ch = true;
             }
-            if switch_row(ui, SUB, &mut self.settings.search_hide_regex, "search_hide_regex", tr("Hide its switch in the search box"), tr("Hiding it turns regular expressions off."), None) {
+        });
+        section_title(ui, tr("Buttons in the search box"), "", false);
+        self.search_preview(ui);
+        group(ui, |ui| {
+            // the settings say what's hidden, the switches what's shown
+            let mut shown = |ui: &mut Ui, hide: &mut bool, key: &str, label: &str, tip: &str| {
+                let mut on = !*hide;
+                let hit = switch_row(ui, 0.0, &mut on, key, label, tip, None);
+                *hide = !on;
+                ch |= hit;
+                hit
+            };
+            shown(ui, &mut self.settings.search_hide_sub, "search_hide_sub", tr("Subfolders"), "");
+            let regex = shown(ui, &mut self.settings.search_hide_regex, "search_hide_regex", tr("Regular expressions"), tr("Without its button, regular expressions are turned off."));
+            shown(ui, &mut self.settings.search_hide_help, "search_hide_help", tr("Help"), tr("It has the search syntax, Search all drives and Rescan the index."));
+            if regex {
                 let was = self.settings.regex_search;
                 self.settings.regex_off_if_hidden();
                 if was != self.settings.regex_search {
                     self.refilter_tabs();
                 }
-                ch = true;
             }
-            let help_tip = format!("{}\n{}", tr("Hide the help button (?) in the search box"), tr("It has the search syntax, Search all drives and Rescan the index."));
-            ch |= switch_row(ui, 0.0, &mut self.settings.search_hide_help, "search_hide_help", tr("Hide the help button"), &help_tip, None);
         });
+        ui.add_space(BETWEEN);
         if ch {
             self.save_settings();
         }
-        ui.add_space(12.0);
         self.search_skip_card(ui);
-        ui.add_space(12.0);
-        self.sort_card(ui);
     }
 
     /// What search never finds: ready-made groups, hidden and system items, and lists of the person's own.
     fn search_skip_card(&mut self, ui: &mut Ui) {
-        group(ui, |ui| {
-            heading(ui, tr("Leave out of search"), tr("Search never finds what's switched on here, and doesn't look inside those folders, which also makes it faster. A search started in one of them does look there."));
+        section(ui, tr("Leave out of search"), tr("Search never finds what's switched on here, and doesn't look inside those folders, which also makes it faster. A search started in one of them does look there."), |ui| {
             let mut ch = false;
-            for (g, (key, name, _, _)) in search::SKIP_GROUPS.iter().enumerate() {
+            // off Windows, what's only on a Windows disk comes last
+            let order = if cfg!(windows) { [0, 1, 2, 3, 4, 5] } else { [2, 3, 4, 5, 0, 1] };
+            for (g, (key, name, _, _)) in order.map(|g| (g, &search::SKIP_GROUPS[g])) {
                 let fixed = policy::is_fixed(key);
                 let items = search::group_items(g);
                 let ticks = &mut self.settings.skip_groups[g];
@@ -1203,8 +1314,7 @@ impl App {
 
     /// How folders are sorted until someone chooses otherwise, in plain words.
     fn sort_card(&mut self, ui: &mut Ui) {
-        group(ui, |ui| {
-            heading(ui, tr("Sorting"), tr("A folder keeps the sort you choose for it, wherever it opens. Every other folder starts like this:"));
+        section(ui, tr("Sorting"), tr("A folder keeps the sort you choose for it, wherever it opens. Every other folder starts like this:"), |ui| {
             let mut ch = false;
             let items: Vec<(String, bool)> = SortKey::ALL.iter().map(|k| (tr(k.label()).to_string(), true)).collect();
             let at = SortKey::ALL.iter().position(|k| *k == self.settings.sort_key);
@@ -1343,48 +1453,4 @@ pub(super) fn choice_tile(ui: &mut Ui, size: egui::Vec2, name: &str, selected: b
     let cut = gal.elided;
     ui.painter().galley(pos2(r.center().x - gal.size().x / 2.0, r.bottom() - 16.0 - gal.size().y / 2.0), gal, col);
     (r, if cut { resp.on_hover_text(name) } else { resp })
-}
-
-/// One of the logos to choose from, large, on what's behind it.
-fn logo_card(ui: &mut Ui, which: usize, name: &str, selected: bool) -> bool {
-    let (r, resp) = ui.allocate_exact_size(vec2(132.0, 122.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, name));
-    let card = Rect::from_min_size(r.min, vec2(132.0, 92.0));
-    ui.painter().rect_filled(card, CornerRadius::same(8), if resp.hovered() { HOVER() } else { RAISED() });
-    ui.painter().rect_stroke(card, CornerRadius::same(8), Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, if selected { ACCENT() } else { LINE() }), StrokeKind::Outside);
-    if resp.has_focus() {
-        ui.painter().rect_stroke(card.expand(3.0), CornerRadius::same(10), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
-    }
-    paint_one_logo(ui.painter(), Rect::from_center_size(card.center(), vec2(60.0, 60.0)), which);
-    let gal = truncated(ui, name, FontId::proportional(13.5), if selected { TEXT() } else { DIM() }, 130.0);
-    ui.painter().galley(pos2(r.left() + 2.0, r.bottom() - 12.0 - gal.size().y / 2.0), gal, TEXT());
-    resp.clicked()
-}
-
-fn theme_card(ui: &mut Ui, w: f32, name: &str, p: Palette, selected: bool) -> bool {
-    let s = w / 178.0;
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 96.0 * s + 32.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, name));
-    let painter = ui.painter();
-    let shot = Rect::from_min_size(r.min, vec2(w, 96.0 * s));
-    painter.rect_filled(shot, CornerRadius::same(8), p.bg);
-    painter.rect_filled(Rect::from_min_size(shot.min, vec2(w, 16.0 * s)), CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, p.chrome);
-    painter.rect_filled(Rect::from_min_size(shot.min + vec2(0.0, 16.0 * s), vec2(46.0 * s, 80.0 * s)), CornerRadius { nw: 0, ne: 0, sw: 8, se: 0 }, p.panel);
-    for i in 0..4 {
-        let y = shot.top() + (26.0 + i as f32 * 16.0) * s;
-        let row = Rect::from_min_size(pos2(shot.left() + 54.0 * s, y), vec2(w - 64.0 * s, 10.0 * s));
-        painter.rect_filled(row, CornerRadius::same(3), if i == 1 { p.sel_strong } else { p.raised });
-        painter.rect_filled(Rect::from_min_size(pos2(shot.left() + 8.0 * s, y), vec2(30.0 * s, 6.0 * s)), CornerRadius::same(3), if i == 0 { p.accent } else { p.line });
-    }
-    painter.rect_stroke(shot, CornerRadius::same(8), Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, if selected { ACCENT() } else { LINE() }), StrokeKind::Outside);
-    if resp.has_focus() {
-        painter.rect_stroke(shot.expand(3.0), CornerRadius::same(10), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
-    }
-    // a long name is cut short, the whole of it in the tooltip
-    let col = if selected { TEXT() } else { DIM() };
-    let gal = truncated(ui, name, FontId::proportional(13.5), col, w - 2.0);
-    let cut = gal.size().x >= w - 3.0;
-    painter.galley(pos2(r.left() + 2.0, r.bottom() - 12.0 - gal.size().y / 2.0), gal, col);
-    let resp = if cut { resp.on_hover_text(name) } else { resp };
-    resp.clicked()
 }

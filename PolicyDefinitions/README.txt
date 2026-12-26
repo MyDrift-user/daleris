@@ -187,7 +187,7 @@ MENU ITEMS
 SEARCH
   What search never finds isn't a result, and search doesn't look inside a folder it leaves out. A search
   started in such a folder, or in one below it, does look there. Browsing still
-  shows everything. People tick the same groups and fill the same lists under Settings > Files & folders >
+  shows everything. People tick the same groups and fill the same lists under Settings > Search >
   Leave out of search.
   A fixed list is added to people's own rules: they can't remove its items, but they can still add their own.
   A default list is the list people start with. The group switches work like any other value and cover the whole

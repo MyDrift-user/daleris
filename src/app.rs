@@ -30,6 +30,7 @@ mod phosphor_icons;
 mod integration_page;
 mod list;
 mod menu;
+mod miniatures;
 mod picker;
 mod openers;
 mod media_view;
@@ -1093,6 +1094,12 @@ impl Settings {
         }
     }
 
+    /// Whether everything a look sets is as it sets it.
+    fn has_look(&self, explorer: bool) -> bool {
+        let now = self.value_lines();
+        LOOKS.iter().all(|(k, look, own)| now.iter().any(|(n, v)| n == k && v == look_value(k, if explorer { look } else { own })))
+    }
+
     /// Hiding the regular expression switch turns regular expressions off, so a search never quietly stays one. Called
     /// where a person hides it in Settings: a policy hiding it leaves "Treat searches as regular expressions" theirs.
     fn regex_off_if_hidden(&mut self) {
@@ -1980,7 +1987,7 @@ impl App {
             seen_shell: Default::default(),
             customizer: menu::Customizer::default(),
             arrange: Default::default(),
-            settings_page: settings_page::Page::Appearance,
+            settings_page: settings_page::Page::General,
             renaming_section: None,
             skip_new: Default::default(),
             maximized: false,
@@ -2045,9 +2052,12 @@ impl App {
                 app.open_props(vec![PathBuf::from(p)]);
             }
         }
-        // test hook: DALERIS_PAGE=appearance|sidebar|menu|files|about opens Settings on that page
+        // test hook: DALERIS_PAGE=general|appearance|icons|files|search|sidebar|ribbon|menu|explorer|about opens Settings on that page
         if let Ok(p) = std::env::var("DALERIS_PAGE") {
             app.settings_page = match p.as_str() {
+                "general" => settings_page::Page::General,
+                "icons" => settings_page::Page::Icons,
+                "search" => settings_page::Page::Search,
                 "sidebar" => settings_page::Page::Sidebar,
                 "ribbon" => settings_page::Page::Ribbon,
                 "menu" => settings_page::Page::ContextMenu,
@@ -3644,12 +3654,17 @@ impl App {
             if !in_settings {
                 self.command_bar(root, &mut t);
             }
-            self.status_bar(root, &t);
+            // Settings has the window to itself: its own list of pages is where the sidebar is
+            if !in_settings {
+                self.status_bar(root, &t);
+            }
             if std::mem::take(&mut self.net_deep_asked) {
                 t.net_deep_for = t.dir().map(Path::to_path_buf);
                 self.query_changed(&mut t);
             }
-            self.sidebar(root, &t);
+            if !in_settings {
+                self.sidebar(root, &t);
+            }
             // two lists and a preview beside them need the room
             let room = other.is_none() || ctx.content_rect().width() >= 1000.0;
             if self.settings.show_preview && !in_settings && room {
