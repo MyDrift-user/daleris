@@ -698,10 +698,22 @@ unsafe fn known_folder_icon(id: &windows::core::GUID, px: u32) -> Option<RawImg>
 
 /// The standard Windows "choose a folder" dialog.
 pub fn pick_folder() -> Option<PathBuf> {
+    pick(true)
+}
+
+/// The same for a .torrent file.
+pub fn pick_torrent() -> Option<PathBuf> {
+    pick(false)
+}
+
+fn pick(folder: bool) -> Option<PathBuf> {
     unsafe {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let opts = d.GetOptions().ok()?;
-        d.SetOptions(FILEOPENDIALOGOPTIONS(opts.0 | FOS_PICKFOLDERS.0 | FOS_FORCEFILESYSTEM.0)).ok()?;
+        d.SetOptions(FILEOPENDIALOGOPTIONS(opts.0 | if folder { FOS_PICKFOLDERS.0 } else { 0 } | FOS_FORCEFILESYSTEM.0)).ok()?;
+        if !folder {
+            d.SetFileTypes(&[windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC { pszName: w!("*.torrent"), pszSpec: w!("*.torrent") }]).ok()?;
+        }
         d.Show(Some(main_hwnd())).ok()?;
         let item = d.GetResult().ok()?;
         let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;

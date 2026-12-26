@@ -6,14 +6,15 @@ use super::history_page::filetime;
 use super::ops::{dialog_frame, file_name, time_left};
 use super::settings_page::{self, button, small_btn};
 use super::*;
-use crate::download::{self, Go, Now, State, Want};
+use crate::download::{self, is_torrent, Go, Now, State, Want};
+use crate::torrent::{self, Details};
 
 /// What the list shows, one kind at a time or all.
 const KINDS: [(&str, &[State]); 5] = [
     (tx("Everything"), &[]),
     (tx("Under way"), &[State::Queued, State::Running, State::Checking]),
     (tx("Paused"), &[State::Paused]),
-    (tx("Finished"), &[State::Done]),
+    (tx("Finished"), &[State::Done, State::Sharing]),
     (tx("Failed"), &[State::Failed]),
 ];
 
@@ -38,6 +39,21 @@ pub(super) struct DownloadsView {
     /// an unfinished one that's about to be removed, once the person says so
     sure: Option<String>,
     adding: Option<Adding>,
+    choosing: Option<Choosing>,
+    /// what the system was last told about magnet links and .torrent files
+    linked: Option<bool>,
+}
+
+/// The dialog that shows what's in a torrent, to choose from.
+struct Choosing {
+    want: Want,
+    /// None until it's known, which takes a while for a magnet link
+    what: Option<Details>,
+    /// one for each file in it
+    on: Vec<bool>,
+    /// it's being read
+    reading: bool,
+    error: String,
 }
 
 /// The dialog that adds downloads.
@@ -70,6 +86,7 @@ enum Do {
 fn state(w: &Want, n: &Now) -> State {
     match (w.go, n.state) {
         (Go::Pause, State::Queued | State::Running) => State::Paused,
+        (Go::Pause, State::Sharing) => State::Done,
         (Go::Run, State::Paused) => State::Queued,
         (Go::Run, State::Failed) if w.tries > n.tries => State::Queued,
         (_, s) => s,
@@ -83,6 +100,9 @@ fn title(w: &Want, n: &Now) -> String {
     }
     if !w.name.is_empty() {
         return w.name.clone();
+    }
+    if let Some(m) = torrent::magnet(&w.url) {
+        return if m.name.is_empty() { tr("Torrent").into() } else { crate::fetch::clean_name(&m.name) };
     }
     let address = shown_address(&w.url);
     let path = address.split_once("://").and_then(|(_, a)| a.split_once('/')).map_or("", |a| a.1);
@@ -101,11 +121,44 @@ fn shown_address(url: &str) -> String {
     format!("{scheme}://{host}{}", path.map(|p| format!("/{p}")).unwrap_or_default())
 }
 
+/// Whether torrents are offered at all.
+fn torrents_on() -> bool {
+    !policy::current().no_torrents
+}
+
+/// Whether an address is that of a torrent, whose files can be chosen from.
+fn has_files(url: &str) -> bool {
+    torrents_on() && (torrent::leads_to_one(url) || !download::is_web(url))
+}
+
+/// What's in a .torrent file, with its bytes.
+fn read_torrent(file: &Path) -> Option<(Vec<u8>, Details)> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let f = std::fs::File::open(file).ok().filter(|f| f.metadata().is_ok_and(|m| m.is_file()))?;
+    f.take(torrent::MOST_DETAILS as u64 + 1).read_to_end(&mut bytes).ok()?;
+    let d = torrent::details(&bytes)?;
+    Some((bytes, d))
+}
+
+/// One wanted for all that's in it.
+fn whole_torrent((bytes, d): (Vec<u8>, Details)) -> (Want, Details) {
+    (Want { id: download::new_id(), url: torrent::bare(&d.hash, &d.name), torrent: Some(Arc::new(bytes)), ..Default::default() }, d)
+}
+
+/// The path in what the desktop hands over, which can be written as an address.
+fn local_path(s: &str) -> PathBuf {
+    match s.strip_prefix("file://") {
+        Some(p) => PathBuf::from(String::from_utf8_lossy(&crate::fetch::percent(p)).into_owned()),
+        None => PathBuf::from(s),
+    }
+}
+
 /// The addresses in a text that's nothing but addresses, each once.
 fn addresses(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
-        if !download::is_web(word) {
+        if !download::is_web(word) && !(torrents_on() && download::is_address(word)) {
             return Vec::new();
         }
         if !out.iter().any(|a| a == word) {
@@ -122,7 +175,10 @@ fn part(n: &Now) -> Option<f32> {
 
 /// The line under the name.
 fn detail(w: &Want, n: &Now) -> String {
-    let site = crate::history::site(&w.url).to_string();
+    let torrent = is_torrent(w, n);
+    // with how many others it's exchanged, in place of the one site others come from
+    let others = || trn!(n.connections as usize, "connected to {n} other", "connected to {n} others");
+    let site = if torrent { String::new() } else { crate::history::site(&w.url).to_string() };
     let got = if n.size > 0 { trf!("{done} of {total}", done = fmt_size(n.got), total = fmt_size(n.size)) } else { fmt_size(n.got) };
     let parts = match state(w, n) {
         State::Running => {
@@ -136,7 +192,7 @@ fn detail(w: &Want, n: &Now) -> String {
                     v.push(time_left(secs));
                 }
             }
-            v.push(site);
+            v.push(if torrent { others() } else { site });
             v
         }
         s @ (State::Queued | State::Paused) => {
@@ -147,7 +203,8 @@ fn detail(w: &Want, n: &Now) -> String {
             v.push(site);
             v
         }
-        State::Checking => vec![tr("Checking the checksum").to_string(), site],
+        State::Checking => vec![if torrent { tr("Checking what's there") } else { tr("Checking the checksum") }.to_string(), site],
+        State::Sharing => vec![tr("Sharing").to_string(), fmt_size(n.size), others()],
         State::Done => {
             let mut v = vec![fmt_size(n.size.max(n.got)), site];
             if n.ended > 0 {
@@ -157,7 +214,12 @@ fn detail(w: &Want, n: &Now) -> String {
         }
         State::Failed => vec![if n.error.is_empty() { tr("Failed").to_string() } else { n.error.clone() }],
     };
-    parts.join(", ")
+    parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ")
+}
+
+/// Whether it's in the list: not once it's to go, nor while it's only looked into.
+fn listed(w: &Want) -> bool {
+    !matches!(w.go, Go::Remove | Go::Look)
 }
 
 /// Puts what's asked for into the list, over what it says there.
@@ -203,10 +265,19 @@ pub(super) fn follow(tx: Sender<Msg>, ctx: egui::Context) {
     bg::spawn("downloads-list", move || {
         let (mut before, mut going) = (None, false);
         let mut seen_to: Option<Instant> = None;
+        let mut takes = None;
         loop {
+            // from when it's one somebody sees, this window takes what another start was given
+            if takes.is_none() && !waits_for_win_e() {
+                takes = crate::links::takes();
+            }
             let now = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
             if going || now != before {
                 before = now;
+                let brought = if takes.is_some() { crate::links::handed() } else { Vec::new() };
+                if !brought.is_empty() && tx.send(Msg::Then(Box::new(move |app| app.handed(brought)))).is_err() {
+                    return;
+                }
                 // ponytail: reads all of them each time, two small files each. `download` could keep the finished ones
                 // apart once lists of thousands turn up
                 let list = download::list();
@@ -242,7 +313,7 @@ impl DownloadsView {
         let words: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_string).collect();
         let kinds = KINDS[self.kind].1;
         let fits = |(w, n): &(Want, Now)| {
-            w.go != Go::Remove && (kinds.is_empty() || kinds.contains(&state(w, n))) && {
+            listed(w) && (kinds.is_empty() || kinds.contains(&state(w, n))) && {
                 let about = if words.is_empty() { String::new() } else { format!("{}\n{}\n{}", title(w, n), shown_address(&w.url), n.file.display()).to_lowercase() };
                 words.iter().all(|x| about.contains(x.as_str()))
             }
@@ -251,11 +322,11 @@ impl DownloadsView {
     }
 
     pub fn count(&self) -> usize {
-        self.all.iter().filter(|(w, _)| w.go != Go::Remove).count()
+        self.all.iter().filter(|(w, _)| listed(w)).count()
     }
 
     fn any(&self, of: &[State]) -> bool {
-        self.all.iter().any(|(w, n)| w.go != Go::Remove && of.contains(&state(w, n)))
+        self.all.iter().any(|(w, n)| listed(w) && of.contains(&state(w, n)))
     }
 
     fn get(&self, id: &str) -> Option<&(Want, Now)> {
@@ -263,7 +334,7 @@ impl DownloadsView {
     }
 
     pub fn dialog_open(&self) -> bool {
-        self.adding.is_some() || self.sure.is_some()
+        self.adding.is_some() || self.choosing.is_some() || self.sure.is_some()
     }
 }
 
@@ -302,7 +373,7 @@ impl App {
     }
 
     fn all_of(&mut self, of: &[State], change: impl Fn(&mut Want)) {
-        let mut changes: Vec<Want> = self.downloads.all.iter().filter(|(w, n)| w.go != Go::Remove && of.contains(&state(w, n))).map(|d| d.0.clone()).collect();
+        let mut changes: Vec<Want> = self.downloads.all.iter().filter(|(w, n)| listed(w) && of.contains(&state(w, n))).map(|d| d.0.clone()).collect();
         changes.iter_mut().for_each(change);
         self.want(changes);
     }
@@ -310,11 +381,14 @@ impl App {
     fn download_do(&mut self, what: Do, id: &str) {
         let Some((mut w, n)) = self.downloads.get(id).cloned() else { return };
         let s = state(&w, &n);
+        let whole = matches!(s, State::Done | State::Sharing);
         match what {
-            Do::Open if s == State::Done => {
+            Do::Open if whole => {
                 let file = n.file.clone();
                 self.away(&n.file.clone(), "look", move || file.exists(), move |app, there| {
-                    if there {
+                    if there && n.folder {
+                        app.acts.push(Act::OpenAt(n.file, None));
+                    } else if there {
                         app.acts.push(Act::Open(n.file));
                     } else {
                         app.toast(tr("The file isn't there any more. It was moved, renamed or deleted."), true);
@@ -323,21 +397,22 @@ impl App {
             }
             Do::Open => {}
             Do::ShowInFolder => {
-                let done = s == State::Done;
+                let done = whole;
                 let dir = n.file.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or(if w.folder.as_os_str().is_empty() { self.downloads_folder() } else { w.folder });
                 self.acts.push(Act::OpenAt(dir, done.then(|| file_name(&n.file))));
             }
             Do::Toggle => {
                 match s {
-                    State::Queued | State::Running => w.go = Go::Pause,
+                    State::Queued | State::Running | State::Sharing => w.go = Go::Pause,
                     State::Paused => w.go = Go::Run,
                     State::Failed => (w.go, w.tries) = (Go::Run, w.tries.max(n.tries) + 1),
                     State::Checking | State::Done => return,
                 }
                 self.want(vec![w]);
             }
-            Do::CopyAddress => shell::clipboard_set_text(&w.url),
-            Do::Remove if s != State::Done && n.got >= WORTH_ASKING => self.downloads.sure = Some(id.to_string()),
+            // a magnet link without its trackers, whose addresses can hold a key
+            Do::CopyAddress => shell::clipboard_set_text(&torrent::magnet(&w.url).map_or(w.url, |m| torrent::bare(&m.hash, &m.name))),
+            Do::Remove if !whole && n.got >= WORTH_ASKING => self.downloads.sure = Some(id.to_string()),
             Do::Remove | Do::Erase => {
                 w.go = Go::Remove;
                 self.want(vec![w]);
@@ -391,6 +466,12 @@ impl App {
         #[cfg(windows)]
         if let Some(urls) = shell::take_link().map(|t| addresses(&t)).filter(|u| !u.is_empty()) {
             return self.add_download(Some(urls));
+        }
+        if torrents_on() {
+            let files: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("torrent"))).collect());
+            if !files.is_empty() {
+                return self.add_torrent_files(files, None, String::new());
+            }
         }
         // a link that was saved as a file, as browsers and desktops do
         let links: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("url") || x.eq_ignore_ascii_case("desktop"))).collect());
@@ -532,9 +613,9 @@ impl App {
             ui.painter().rect_filled(lit, CornerRadius::same(6), ROW_HOVER());
         }
         // until it's whole, the icon of its type: there's no file yet to ask for its own
-        let whole = s == State::Done;
+        let whole = matches!(s, State::Done | State::Sharing);
         let path = if n.file.as_os_str().is_empty() { PathBuf::from(&name) } else { n.file.clone() };
-        self.draw_icon(ui, Rect::from_center_size(pos2(r.left() + 24.0, r.center().y), vec2(24.0, 24.0)), &path, &ext_of(&name, false), false, if whole { 0 } else { fsx::A_OFFLINE });
+        self.draw_icon(ui, Rect::from_center_size(pos2(r.left() + 24.0, r.center().y), vec2(24.0, 24.0)), &path, &ext_of(&name, n.folder), n.folder, if whole { 0 } else { fsx::A_OFFLINE });
 
         let (left, right) = (r.left() + 52.0, r.right() - 98.0);
         let t = truncated(ui, &name, FontId::proportional(13.5), TEXT(), right - left);
@@ -564,6 +645,7 @@ impl App {
             State::Queued | State::Running => Some((I_PAUSE, tr("Pause"))),
             State::Paused => Some((I_PLAY, tr("Continue"))),
             State::Failed => Some((I_REFRESH, tr("Try again"))),
+            State::Sharing => Some((I_STOP, tr("Stop sharing"))),
             State::Checking | State::Done => None,
         };
         if let Some((glyph, tip)) = toggle {
@@ -596,12 +678,12 @@ impl App {
             item(ui, I_COPY, tr("Copy the download address"), Do::CopyAddress);
             ui.separator();
             item(ui, I_CLOSE, tr("Remove from the list"), Do::Remove);
-            if whole {
+            if s == State::Done {
                 item(ui, I_DELETE, tr("Delete the file too"), Do::Erase);
             }
         });
         let place = if n.file.as_os_str().is_empty() { if w.folder.as_os_str().is_empty() { self.downloads_folder() } else { w.folder.clone() } } else { n.file.clone() };
-        let mut tip = format!("{}\n{}", shown_address(&w.url), place.display());
+        let mut tip = if is_torrent(w, n) { format!("{}\n{}", trf!("{size} given to others", size = fmt_size(n.up)), place.display()) } else { format!("{}\n{}", shown_address(&w.url), place.display()) };
         if s == State::Failed && !n.error.is_empty() {
             tip = format!("{}\n\n{tip}", n.error);
         }
@@ -624,6 +706,223 @@ impl App {
     pub(super) fn downloads_dialogs(&mut self, ctx: &egui::Context) {
         self.remove_check(ctx);
         self.add_dialog(ctx);
+        self.choose_dialog(ctx);
+        self.keep_links();
+    }
+
+    /// Tells the system once, and again whenever the switch or a policy changes, who opens magnet links.
+    fn keep_links(&mut self) {
+        let on = self.settings.torrents_links && torrents_on();
+        if !crate::links::WORKS || self.picker.is_some() || !self.writes_settings() || self.downloads.linked == Some(on) {
+            return;
+        }
+        self.downloads.linked = Some(on);
+        self.aside("links", move || crate::links::set(on), move |app, done| {
+            if let Err(e) = done {
+                log::warn!("magnet links: {}", crate::logging::private(&e));
+                if on && !policy::is_fixed("torrents_links") {
+                    app.settings.torrents_links = false;
+                    app.save_settings();
+                }
+                app.toast(e, true);
+            }
+        });
+    }
+
+    /// Magnet links and .torrent files that came with the start of this window, or of another.
+    pub(super) fn open_torrents(&mut self, what: Vec<String>) {
+        if what.is_empty() || self.picker.is_some() || !torrents_on() {
+            return;
+        }
+        self.acts.push(Act::Downloads);
+        let (links, files): (Vec<String>, Vec<String>) = what.into_iter().partition(|w| download::is_address(w));
+        if files.is_empty() && links.len() == 1 {
+            return self.choose(links.into_iter().next().unwrap_or_default(), None, String::new());
+        }
+        if !links.is_empty() {
+            self.add_download(Some(links));
+        }
+        if !files.is_empty() {
+            self.add_torrent_files(files.iter().map(|f| local_path(f)).collect(), None, String::new());
+        }
+    }
+
+    fn handed(&mut self, what: Vec<String>) {
+        self.open_torrents(what);
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        #[cfg(windows)]
+        daleris_integration::front::bring_to_front(self.hwnd);
+    }
+
+    /// One is shown to choose from, of several all that's in them is taken.
+    fn add_torrent_files(&mut self, files: Vec<PathBuf>, folder: Option<PathBuf>, name: String) {
+        let one = files.len() == 1;
+        let read = move || files.iter().map(|f| read_torrent(f)).collect::<Vec<_>>();
+        self.aside("read-torrents", read, move |app, read| {
+            let bad = read.iter().any(Option::is_none);
+            let all: Vec<_> = read.into_iter().flatten().map(whole_torrent).collect();
+            if bad {
+                app.toast(tr("This torrent can't be read"), true);
+            }
+            if one {
+                if let Some((w, d)) = all.into_iter().next() {
+                    let on = vec![true; d.files.len()];
+                    app.downloads.choosing = Some(Choosing { want: Want { folder: folder.unwrap_or_default(), name, ..w }, what: Some(d), on, reading: false, error: String::new() });
+                }
+            } else {
+                app.want(all.into_iter().map(|a| a.0).collect());
+            }
+        });
+    }
+
+    /// Shows what's in the torrent at an address before it starts.
+    fn choose(&mut self, url: String, folder: Option<PathBuf>, name: String) {
+        let want = Want { id: download::new_id(), url, folder: folder.unwrap_or_default(), name, go: Go::Look, ..Default::default() };
+        self.want(vec![want.clone()]);
+        self.downloads.choosing = Some(Choosing { want, what: None, on: Vec::new(), reading: false, error: String::new() });
+    }
+
+    fn choose_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut c) = self.downloads.choosing.take() else { return };
+        // what the process that looked into it found
+        if c.what.is_none() && !c.reading && c.error.is_empty() {
+            if let Some((_, n)) = self.downloads.get(&c.want.id) {
+                if n.state == State::Failed {
+                    c.error = if n.error.is_empty() { tr("This torrent can't be read").into() } else { n.error.clone() };
+                } else if n.torrent && n.size > 0 {
+                    c.reading = true;
+                    let (id, file) = (c.want.id.clone(), download::list_dir().unwrap_or_default().join(format!("{}.torrent", c.want.id)));
+                    self.aside("read-torrents", move || read_torrent(&file), move |app, read| {
+                        if let Some(c) = app.downloads.choosing.as_mut().filter(|c| c.want.id == id) {
+                            match read {
+                                Some((_, d)) => (c.on, c.what) = (vec![true; d.files.len()], Some(d)),
+                                None => c.error = tr("This torrent can't be read").into(),
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        const LIST: f32 = 208.0;
+        const ROW: f32 = 26.0;
+        let usual = self.downloads_folder();
+        let (mut go, mut cancel, mut pick) = (false, false, false);
+        let modal = egui::Modal::new(egui::Id::unique("choose_files")).frame(dialog_frame(ctx)).show(ctx, |ui| {
+            let width = (ctx.content_rect().width() - 100.0).clamp(360.0, 560.0);
+            ui.set_width(width);
+            ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE());
+            let name = match &c.what {
+                Some(d) if c.want.name.is_empty() => d.name.clone(),
+                _ => title(&c.want, &Now::default()),
+            };
+            let shown = truncated(ui, &name, FontId::proportional(16.0), TEXT(), width);
+            let (r, resp) = ui.allocate_exact_size(vec2(width, 22.0), Sense::hover());
+            resp.on_hover_text(&name);
+            ui.painter().galley(r.left_top(), shown, TEXT());
+            ui.add_space(12.0);
+            let folder = if c.want.folder.as_os_str().is_empty() { &usual } else { &c.want.folder };
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let label = tr("Folder");
+                let (r, _) = ui.allocate_exact_size(vec2(text_w(ui, label, 13.5) + 8.0, 30.0), Sense::hover());
+                ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT());
+                let name = truncated(ui, &file_name(folder), FontId::proportional(13.5), TEXT(), ui.available_width() - 60.0);
+                let name = name.rows.first().map(|r| r.text()).unwrap_or_default();
+                pick = button(ui, Some(I_FOLDER), &name, true).on_hover_text(folder.display().to_string()).clicked();
+            });
+            ui.add_space(8.0);
+            let rows: Vec<usize> = c.what.iter().flat_map(|d| d.files.iter().enumerate().filter(|(_, f)| f.real).map(|(i, _)| i)).collect();
+            let size: u64 = c.what.iter().flat_map(|d| rows.iter().filter(|i| c.on[**i]).map(|i| d.files[*i].size)).sum();
+            let some = rows.iter().any(|i| c.on[*i]);
+            let all = rows.iter().all(|i| c.on[*i]);
+            // a line of the list: its box, its name and its size
+            let line = |ui: &mut Ui, on: &mut bool, partly: bool, text: &str, size: &str, enabled: bool| -> bool {
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width() - 12.0, ROW), if enabled { Sense::click() } else { Sense::hover() });
+                if enabled && resp.hovered() {
+                    ui.painter().rect_filled(r, CornerRadius::same(5), ROW_HOVER());
+                }
+                let sized = ui.painter().layout_no_wrap(size.to_string(), FontId::proportional(12.0), DIM());
+                let sx = r.right() - 8.0 - sized.size().x;
+                ui.painter().galley(pos2(sx, r.center().y - sized.size().y / 2.0), sized, DIM());
+                let room = Rect::from_min_max(pos2(r.left() + 6.0, r.top()), pos2(r.left() + 28.0, r.bottom()));
+                let mut inner = ui.new_child(egui::UiBuilder::new().id_salt(("choose", text)).max_rect(room).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                // an empty one is seen too
+                let looks = &mut inner.visuals_mut().widgets;
+                [&mut looks.inactive, &mut looks.hovered, &mut looks.active].into_iter().for_each(|w| w.bg_stroke = Stroke::new(1.0_f32, FAINT()));
+                let boxed = inner.add_enabled(enabled, egui::Checkbox::without_text(on).indeterminate(partly));
+                boxed.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *on, text));
+                let colour = if enabled { TEXT() } else { DIM() };
+                let t = truncated(ui, text, FontId::proportional(13.5), colour, sx - 12.0 - room.right());
+                let whole = !t.elided;
+                ui.painter().galley(pos2(room.right() + 2.0, r.center().y - t.size().y / 2.0), t, colour);
+                let flip = resp.clicked();
+                if flip {
+                    *on = !*on;
+                }
+                if !whole {
+                    resp.on_hover_text(text);
+                }
+                flip || boxed.changed()
+            };
+            let mut every = all;
+            if line(ui, &mut every, some && !all, tr("All files"), &if rows.is_empty() { String::new() } else { fmt_size(size) }, !rows.is_empty()) {
+                rows.iter().for_each(|i| c.on[*i] = every);
+            }
+            ui.painter().hline(ui.min_rect().x_range(), ui.cursor().top(), Stroke::new(1.0_f32, LINE()));
+            let area = Rect::from_min_size(ui.cursor().min, vec2(width, LIST));
+            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            ui.allocate_rect(area, Sense::hover());
+            match &c.what {
+                Some(d) => {
+                    inner.spacing_mut().item_spacing.y = 0.0;
+                    egui::ScrollArea::vertical().id_salt("choose-files").auto_shrink([false, false]).show_rows(&mut inner, ROW, rows.len(), |ui, range| {
+                        for i in &rows[range] {
+                            let f = &d.files[*i];
+                            line(ui, &mut c.on[*i], false, &f.path.to_string_lossy(), &fmt_size(f.size), true);
+                        }
+                    });
+                }
+                None => {
+                    let (text, colour) = if c.error.is_empty() { (tr("Looking for what's in it"), DIM()) } else { (c.error.as_str(), WARN()) };
+                    let t = truncated(ui, text, FontId::proportional(13.5), colour, width - 20.0);
+                    inner.painter().galley(area.center() - t.size() / 2.0, t, colour);
+                    if c.error.is_empty() {
+                        chrome::shimmer(&inner, Rect::from_center_size(area.center() + vec2(0.0, 24.0), vec2(160.0, 3.0)));
+                    }
+                }
+            }
+            ui.add_space(14.0);
+            let ready = c.error.is_empty() && (c.what.is_none() || some);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                cancel = ui.add(secondary_button(tr("Cancel"))).clicked();
+                go = ui.add_enabled(ready, primary_button(tr("Download"), ready)).clicked() || (ready && ui.input(|i| i.key_pressed(Key::Enter)));
+            });
+        });
+        if go {
+            let mut w = c.want;
+            (w.go, w.pick) = (Go::Run, torrent::pick_text(&c.on));
+            let v = &mut self.downloads;
+            (v.kind, v.at, v.scroll) = (0, Some(w.id.clone()), true);
+            return self.want(vec![w]);
+        }
+        if cancel || modal.should_close() {
+            // one from a file was never asked for
+            if c.want.go == Go::Look {
+                c.want.go = Go::Remove;
+                self.want(vec![c.want]);
+            }
+            return;
+        }
+        self.downloads.choosing = Some(c);
+        if pick {
+            self.pick_folder(|app, p| {
+                if let Some(c) = &mut app.downloads.choosing {
+                    c.want.folder = p;
+                }
+            });
+        }
     }
 
     fn add_dialog(&mut self, ctx: &egui::Context) {
@@ -644,7 +943,7 @@ impl App {
             }
         }
         let usual = self.downloads_folder();
-        let (mut go, mut cancel, mut pick) = (false, false, false);
+        let (mut go, mut cancel, mut pick, mut file) = (false, false, false, false);
         let modal = egui::Modal::new(egui::Id::unique("add_download")).frame(dialog_frame(ctx)).show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 100.0).clamp(360.0, 560.0));
             ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE());
@@ -682,7 +981,7 @@ impl App {
                     }
                     in_urls = r.has_focus();
                     if bad {
-                        r.on_hover_text(tr("Only addresses that start with http:// or https://"));
+                        r.on_hover_text(if torrents_on() { tr("Only addresses that start with http:// or https://, and magnet links") } else { tr("Only addresses that start with http:// or https://") });
                     }
                 });
             });
@@ -697,21 +996,23 @@ impl App {
             let several = tr("Only for a single address");
             let bad_name = one && a.name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']);
             let sum = a.sum.trim().to_ascii_lowercase();
-            let bad_sum = one && !sum.is_empty() && !is_sum(&sum);
-            let field = |ui: &mut Ui, text: &mut String, hint: &str, name: &str, bad: Option<&str>| {
+            // each piece of a torrent has its own
+            let files = one && urls.first().is_some_and(|u| has_files(u));
+            let bad_sum = one && !files && !sum.is_empty() && !is_sum(&sum);
+            let field = |ui: &mut Ui, one: bool, text: &mut String, hint: &str, name: &str, bad: Option<&str>| {
                 let mut edit = egui::TextEdit::singleline(text).hint_text(hint).desired_width(ui.available_width()).min_size(vec2(0.0, 30.0)).align(Align2::LEFT_CENTER);
                 if bad.is_some() {
                     edit = edit.text_color(WARN());
                 }
                 let r = ui.add_enabled(one, edit);
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, one, name));
-                let r = r.on_disabled_hover_text(several);
+                let r = r.on_disabled_hover_text(if files { tr("Not for a torrent, where every piece has one") } else { several });
                 if let Some(why) = bad {
                     r.on_hover_text(why);
                 }
             };
-            line(ui, tr("Name"), tr("What the server calls it, unless something else is here"), &mut |ui| field(ui, &mut a.name, tr("optional"), tr("Name"), bad_name.then_some(tr("A file name can't contain any of these characters: \\ / : * ? \" < > |"))));
-            line(ui, tr("Checksum"), tr("What the site says the file's SHA-256 or SHA-512 is. It's checked once everything is there."), &mut |ui| field(ui, &mut a.sum, tr("optional"), tr("Checksum"), bad_sum.then_some(tr("A SHA-256 has 64 digits from 0 to 9 and a to f, a SHA-512 has 128"))));
+            line(ui, tr("Name"), tr("What the server calls it, unless something else is here"), &mut |ui| field(ui, one, &mut a.name, tr("optional"), tr("Name"), bad_name.then_some(tr("A file name can't contain any of these characters: \\ / : * ? \" < > |"))));
+            line(ui, tr("Checksum"), tr("What the site says the file's SHA-256 or SHA-512 is. It's checked once everything is there."), &mut |ui| field(ui, one && !files, &mut a.sum, tr("optional"), tr("Checksum"), bad_sum.then_some(tr("A SHA-256 has 64 digits from 0 to 9 and a to f, a SHA-512 has 128"))));
             ui.add_space(10.0);
             let ready = !urls.is_empty() && !bad_name && !bad_sum;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -720,11 +1021,26 @@ impl App {
                 // among the addresses, Enter starts another line, unless Ctrl is held
                 let enter = ui.input(|i| i.key_pressed(Key::Enter) && (!in_urls || i.modifiers.command));
                 go = ui.add_enabled(ready, primary_button(tr("Add"), ready)).clicked() || (ready && enter);
+                if torrents_on() {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| file = button(ui, None, tr("Open .torrent file…"), true).clicked());
+                }
             });
         });
+        if file {
+            let (folder, name) = (a.folder.clone(), a.name.trim().to_string());
+            self.aside("pick-torrent", shell::pick_torrent, |app, p| {
+                if let Some(p) = p {
+                    app.downloads.adding = None;
+                    app.add_torrent_files(vec![p], folder, name);
+                }
+            });
+        }
         if go {
             let one = addresses(&a.urls);
             let single = one.len() == 1;
+            if single && has_files(&one[0]) {
+                return self.choose(one[0].clone(), a.folder, a.name.trim().to_string());
+            }
             let wants: Vec<Want> = one
                 .into_iter()
                 .map(|url| Want {
@@ -784,7 +1100,7 @@ impl App {
 
     /// Every download that's going on, as one.
     pub(super) fn download_status(&mut self, ui: &mut Ui) {
-        let going: Vec<&(Want, Now)> = self.downloads.all.iter().filter(|(w, n)| w.go != Go::Remove && matches!(state(w, n), State::Running | State::Checking)).collect();
+        let going: Vec<&(Want, Now)> = self.downloads.all.iter().filter(|(w, n)| listed(w) && matches!(state(w, n), State::Running | State::Checking)).collect();
         if going.is_empty() || !self.settings.transfer_bar {
             return;
         }
@@ -844,48 +1160,68 @@ impl App {
                     ch = true;
                 }
             }
-            ch |= self.limit_row(ui);
+            ch |= limit_row(ui, "downloads_limit", tr("Speed limit"), tr("For all downloads together, so there's something left for everything else. Empty for no limit."), &mut self.settings.downloads_limit);
         });
+        self.browsers_card(ui);
+        if torrents_on() {
+            ui.add_space(22.0);
+            settings_page::section(ui, tr("Torrents"), "", |ui| {
+                let s = &mut self.settings;
+                let items: Vec<(String, bool)> = [tr("Off"), tr("Until as much was given as taken"), tr("Always")].iter().map(|l| (l.to_string(), true)).collect();
+                let at = policy::SHARES.iter().position(|w| *w == s.torrents_share).unwrap_or(0);
+                if let Some(i) = settings_page::dropdown_row(ui, 0.0, "torrents_share", tr("Share after finishing"), tr("Torrents come from people who have them already. While one is fetched, what's there is given to others too, and with this also afterwards."), &items[at].0, &items, Some(at)) {
+                    s.torrents_share = policy::SHARES[i].into();
+                    ch = true;
+                }
+                ch |= limit_row(ui, "torrents_limit", tr("Upload limit"), tr("How fast others get something, for all torrents together. Empty for no limit."), &mut s.torrents_limit);
+                ch |= settings_page::switch_row(ui, 0.0, &mut s.torrents_upnp, "torrents_upnp", tr("Open a port in the router (UPnP)"), tr("Lets others reach this PC by themselves, which can be faster. Only while a torrent is on, and only where the router allows it."), None);
+                if crate::links::WORKS {
+                    let tip = if cfg!(windows) { tr("For your account only. Where another program has them already, Windows asks which one to use, or it's chosen under Default apps in Windows's settings.") } else { tr("For your account only. Turning it off gives them back to the program that had them.") };
+                    ch |= settings_page::switch_row(ui, 0.0, &mut s.torrents_links, "torrents_links", tr("Open magnet links and .torrent files with Daleris"), tip, None);
+                }
+            });
+        }
         if ch {
             self.save_settings();
         }
-        self.browsers_card(ui);
     }
+}
 
-    /// The speed limit: a number of MB/s, or nothing for none.
-    fn limit_row(&mut self, ui: &mut Ui) -> bool {
-        let fixed = policy::is_fixed("downloads_limit");
-        let now = self.settings.downloads_limit;
-        let mut set = None;
-        settings_page::row(ui, 0.0, tr("Speed limit"), None, tr("For all downloads together, so there's something left for everything else. Empty for no limit."), |ui| {
-            ui.label("MB/s");
-            // what's being typed, until it's done
-            let id = egui::Id::unique("downloads-limit");
-            let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| limit_text(now));
-            let bad = limit_from(&text).is_none();
-            let mut edit = egui::TextEdit::singleline(&mut text).hint_text(tr("No limit")).desired_width(82.0).min_size(vec2(0.0, 30.0)).align(Align2::LEFT_CENTER);
-            if bad {
-                edit = edit.text_color(WARN());
-            }
-            let r = ui.add_enabled(!fixed, edit);
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, !fixed, tr("Speed limit")));
-            if r.has_focus() {
-                ui.data_mut(|d| d.insert_temp(id, text));
-            } else if r.lost_focus() {
-                ui.data_mut(|d| d.remove::<String>(id));
-                set = limit_from(&text).filter(|l| *l != now);
-            }
-            if fixed {
-                settings_page::managed_note(ui);
-            }
-            r
-        });
-        if let Some(l) = set {
-            self.settings.downloads_limit = l;
+/// A speed limit: a number of MB/s, or nothing for none.
+fn limit_row(ui: &mut Ui, key: &'static str, label: &str, tip: &str, value: &mut u32) -> bool {
+    let fixed = policy::is_fixed(key);
+    let now = *value;
+    let mut set = None;
+    settings_page::row(ui, 0.0, label, None, tip, |ui| {
+        ui.label("MB/s");
+        // what's being typed, until it's done
+        let id = egui::Id::unique(("limit", key));
+        let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| limit_text(now));
+        let bad = limit_from(&text).is_none();
+        let mut edit = egui::TextEdit::singleline(&mut text).hint_text(tr("No limit")).desired_width(82.0).min_size(vec2(0.0, 30.0)).align(Align2::LEFT_CENTER);
+        if bad {
+            edit = edit.text_color(WARN());
         }
-        set.is_some()
+        let r = ui.add_enabled(!fixed, edit);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, !fixed, label));
+        if r.has_focus() {
+            ui.data_mut(|d| d.insert_temp(id, text));
+        } else if r.lost_focus() {
+            ui.data_mut(|d| d.remove::<String>(id));
+            set = limit_from(&text).filter(|l| *l != now);
+        }
+        if fixed {
+            settings_page::managed_note(ui);
+        }
+        r
+    });
+    if let Some(l) = set {
+        *value = l;
     }
+    set.is_some()
+}
 
+impl App {
     /// Where the browsers' extension is connected.
     fn browsers_card(&mut self, ui: &mut Ui) {
         // the disk is asked beside the window, now and then, as one can be installed meanwhile

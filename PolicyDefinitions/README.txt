@@ -61,6 +61,13 @@ VALUES
   DownloadsAtOnce           DWORD     1 to 10: how many downloads run at the same time, 3 by default. The others wait
   DownloadsConnections      DWORD     1 to 16: in how many pieces at once a large file comes, 6 by default
   DownloadsLimit            DWORD     the most KB a second for all downloads together, 0 (the default) for no limit
+  TorrentsShare             SZ        how long a finished torrent is given to others: off (the default), ratio (until as much
+                                      was given as taken) or always. While it's fetched it's always shared
+  TorrentsUploadLimit       DWORD     the most KB a second given to others by all torrents together, 0 (the default) for no
+                                      limit
+  TorrentsOpenPort          DWORD     1 on, 0 off (the default): asks the router for a port (UPnP) while a torrent is on
+  TorrentsOpenLinks         DWORD     1 on, 0 off (the default): magnet links and .torrent files open with Daleris, for each
+                                      person on their own. Windows and Linux
   TransferWindow            SZ        where the window for file transfers comes up: float (the middle of the screen, the
                                       default), top_left, top_right, bottom_left, bottom_right or none. It always comes up
                                       when something needs an answer
@@ -190,6 +197,8 @@ LOCKS (under the fixed keys only: DWORD, 1 turns it on)
   LockContextMenu           The right-click menu cannot be customized.
   DisableCustomCommands     Commands people added are not shown or run, and none can be added.
   DisableUpdates            Daleris does not look for updates or install them, not even from Settings.
+  DisableTorrents           Daleris takes no magnet links and .torrent files, shows nothing about them, and connects to nobody
+                            for them. A .torrent file on a website is downloaded like any other file.
 
 UPDATES ON A PC-WIDE INSTALL
   A task, "Daleris Updater", installs them as SYSTEM, which can't see anyone's user policies or settings.

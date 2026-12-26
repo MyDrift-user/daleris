@@ -535,6 +535,7 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_HISTORY => ph::CLOCK_COUNTER_CLOCKWISE,
         I_SAVE => ph::FLOPPY_DISK,
         I_DOWNLOAD => ph::DOWNLOAD_SIMPLE,
+        I_STOP => ph::STOP,
         I_CLEAR => ph::BROOM,
         I_WCLOSE => ph::X,
         I_PALETTE => ph::PALETTE,
@@ -611,6 +612,7 @@ pub const I_MAX: &str = "\u{E922}";
 pub const I_HISTORY: &str = "\u{E81C}";
 pub const I_SAVE: &str = "\u{E74E}";
 pub const I_DOWNLOAD: &str = "\u{E896}";
+pub const I_STOP: &str = "\u{E71A}";
 /// a broom: what's over with goes from a list
 pub const I_CLEAR: &str = "\u{EA99}";
 /// back to how it was

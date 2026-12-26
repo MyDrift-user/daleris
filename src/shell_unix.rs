@@ -289,6 +289,21 @@ pub fn pick_folder() -> Option<PathBuf> {
     (out.status.success() && !s.is_empty()).then(|| PathBuf::from(s))
 }
 
+/// The same for a .torrent file.
+pub fn pick_torrent() -> Option<PathBuf> {
+    let out = if cfg!(target_os = "macos") {
+        Command::new("osascript").arg("-e").arg("POSIX path of (choose file of type {\"torrent\"})").output().ok()? // i18n-ignore: AppleScript
+    } else if has("zenity") {
+        Command::new("zenity").args(["--file-selection", "--file-filter=*.torrent"]).output().ok()?
+    } else if has("kdialog") {
+        Command::new("kdialog").arg("--getopenfilename").arg(std::env::var("HOME").unwrap_or_default()).arg("*.torrent").output().ok()?
+    } else {
+        return None;
+    };
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !s.is_empty()).then(|| PathBuf::from(s))
+}
+
 /// Symbolic links point somewhere else; resolve them.
 pub fn shortcut_target(lnk: &Path) -> Option<PathBuf> {
     std::fs::read_link(lnk).ok().map(|t| if t.is_relative() { lnk.parent().unwrap_or(Path::new("/")).join(t) } else { t })

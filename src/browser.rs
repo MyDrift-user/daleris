@@ -324,7 +324,7 @@ fn manifest(firefox: bool, program: &str) -> String {
 }
 
 /// Where this program is for somebody who starts it later.
-fn program() -> Option<String> {
+pub(crate) fn program() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     // An AppImage runs from a folder that's only there while it does. The variables also reach what another AppImage
     // starts, so only when this program really is in that folder.

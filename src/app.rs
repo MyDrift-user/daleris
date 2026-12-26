@@ -731,6 +731,13 @@ pub struct Settings {
     downloads_connections: u32,
     /// in KB a second for all together, 0 for none
     downloads_limit: u32,
+    /// how long finished torrents are shared, one of `policy::SHARES`; how fast, in KB a second, 0 for no limit; and
+    /// whether the router is asked for a port
+    torrents_share: String,
+    torrents_limit: u32,
+    torrents_upnp: bool,
+    /// the system opens magnet links and .torrent files with Daleris, see `links`
+    torrents_links: bool,
     /// where the window for file transfers comes up, one of `policy::PLACES`
     transfer_window: String,
     /// file transfers show in the status bar, whichever window started them
@@ -987,6 +994,10 @@ impl Settings {
             downloads_at_once: 3,
             downloads_connections: 6,
             downloads_limit: 0,
+            torrents_share: "off".into(),
+            torrents_limit: 0,
+            torrents_upnp: false,
+            torrents_links: false,
             transfer_window: policy::PLACES[0].into(),
             transfer_bar: true,
             zoom_details: 100,
@@ -1321,6 +1332,10 @@ impl Settings {
             "downloads_at_once" => self.downloads_at_once = v.parse().unwrap_or(3).clamp(1, downloads_page::MOST_AT_ONCE),
             "downloads_connections" => self.downloads_connections = v.parse().unwrap_or(6).clamp(1, downloads_page::MOST_CONNECTIONS),
             "downloads_limit" => self.downloads_limit = v.parse().unwrap_or(0).min(downloads_page::MOST_LIMIT),
+            "torrents_share" => self.torrents_share = policy::SHARES.iter().find(|s| **s == v).unwrap_or(&"off").to_string(),
+            "torrents_limit" => self.torrents_limit = v.parse().unwrap_or(0).min(downloads_page::MOST_LIMIT),
+            "torrents_upnp" => self.torrents_upnp = on,
+            "torrents_links" => self.torrents_links = on,
             "transfer_window" => self.transfer_window = if policy::PLACES.contains(&v) { v.to_string() } else { policy::PLACES[0].into() },
             "transfer_bar" => self.transfer_bar = on,
             "sort_key" => self.sort_key = SortKey::from_word(v).unwrap_or(SortKey::Name),
@@ -1413,6 +1428,10 @@ impl Settings {
             ("downloads_at_once", self.downloads_at_once.to_string()),
             ("downloads_connections", self.downloads_connections.to_string()),
             ("downloads_limit", self.downloads_limit.to_string()),
+            ("torrents_share", self.torrents_share.clone()),
+            ("torrents_limit", self.torrents_limit.to_string()),
+            ("torrents_upnp", b(self.torrents_upnp)),
+            ("torrents_links", b(self.torrents_links)),
             ("transfer_window", self.transfer_window.clone()),
             ("transfer_bar", b(self.transfer_bar)),
             ("sort_key", self.sort_key.word().to_string()),
@@ -2036,16 +2055,19 @@ const PER_FILE_ICON: [&str; 11] = ["exe", "lnk", "ico", "url", "cur", "ani", "sc
 pub fn serve_downloads() {
     let theirs = fsx::known_folders().into_iter().find(|p| p.name == "Downloads").map(|p| p.path); // i18n-ignore: a place name the code compares
     crate::fetch::serve(move || {
+        crate::policy::look_again();
         let s = Settings::load();
         crate::i18n::set(crate::i18n::Lang::from_setting(&s.language));
         crate::history::keep(s.history);
         let folder = if s.downloads_folder.is_empty() { theirs.clone().unwrap_or_else(std::env::temp_dir) } else { PathBuf::from(s.downloads_folder) };
-        crate::fetch::Rules { folder, by_type: s.downloads_by_type, at_once: s.downloads_at_once as usize, connections: s.downloads_connections as usize, limit: u64::from(s.downloads_limit) * 1024 }
+        let share = crate::torrent::SHARES.iter().find(|w| w.1 == s.torrents_share).map_or(Default::default(), |w| w.0);
+        let torrents = (!policy::current().no_torrents).then_some(crate::torrent::Set { share, up: u64::from(s.torrents_limit) * 1024, upnp: s.torrents_upnp });
+        crate::fetch::Rules { folder, by_type: s.downloads_by_type, at_once: s.downloads_at_once as usize, connections: s.downloads_connections as usize, limit: u64::from(s.downloads_limit) * 1024, torrents }
     });
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext, wanted: Wanted, query: Option<String>, screenshot: Option<PathBuf>, picker: Option<Picker>) -> App {
+    pub fn new(cc: &eframe::CreationContext, mut wanted: Wanted, query: Option<String>, screenshot: Option<PathBuf>, picker: Option<Picker>) -> App {
         log::debug!("window and graphics ready {} ms after start", crate::logging::since_start().as_millis());
         shell::init_com();
         if let Some(gl) = &cc.gl {
@@ -2216,7 +2238,9 @@ impl App {
             app.tab_requests = crate::integration::serve_window_requests(cc.egui_ctx.clone());
         }
 
+        let torrents = std::mem::take(&mut wanted.torrents);
         app.first_tabs(wanted, home);
+        app.open_torrents(torrents);
         // test hook: DALERIS_TEST_PROPS=<path> opens the Properties window
         if let Ok(p) = std::env::var("DALERIS_TEST_PROPS") {
             if !p.is_empty() {
