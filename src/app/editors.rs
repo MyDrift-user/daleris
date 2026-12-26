@@ -397,8 +397,13 @@ impl App {
         settings_page::page_title(ui, title, tr("Drag commands along the bar, to its other end, or to \"Not shown\". Right-click one for the same. With the keyboard, Ctrl with the left and right arrows moves what has the focus, and Delete hides it."), locked);
         ui.add_enabled_ui(!locked, |ui| self.ribbon_editor(ui));
         ui.add_space(14.0);
+        self.colours_card(ui);
+    }
+
+    /// On the ribbon bar's page and on the right-click menu's, as it's one switch for both.
+    pub(super) fn colours_card(&mut self, ui: &mut Ui) {
         settings_page::group(ui, |ui| {
-            if settings_page::switch_row(ui, 0.0, &mut self.settings.ribbon_colours, "ribbon_colours", tr("Commands in colour"), tr("Commands in colour, as in Explorer"), None) {
+            if settings_page::switch_row(ui, 0.0, &mut self.settings.ribbon_colours, "ribbon_colours", tr("Commands in colour"), tr("Cut, copy, paste, rename and delete in colour, in the ribbon bar and in the right-click menu"), None) {
                 self.save_settings();
             }
         });

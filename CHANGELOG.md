@@ -6,6 +6,8 @@ What changed for people using Daleris, compared with the version before. A relea
 
 - Showing others your activity on network shares, and the button for regular expressions in the search box, are off until you switch them on, in Settings > General and Settings > Search. A Daleris that has been used before keeps what it has
 - "Check for updates" says so when there's nothing newer
+- Cut, copy, paste, rename and delete are in colour in the right-click menu too, as in the ribbon bar. One switch for both, in Settings > Ribbon bar and Settings > Right-click menu
+- Menus are as wide as what's in them. Some were far wider
 - Previews of pictures, films and documents have a shadow, as in File Explorer, and a thin edge, so a white one on a white window no longer looks like nothing's there
 - Lists to choose from light up over their whole width
 - Settings: one that another setting decides about shows what's in force while it's greyed out, and its tooltip says which settings decide and what they're set to. The choice made for it stays, and counts again afterwards

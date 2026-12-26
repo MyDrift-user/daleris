@@ -3699,7 +3699,9 @@ fn icon_button_in(ui: &mut Ui, glyph: &'static str, size: egui::Vec2, tip: &str,
 }
 
 fn menu_item(ui: &mut Ui, glyph: &'static str, label: &str, shortcut: &str) -> bool {
-    let w = ui.available_width().max(230.0);
+    // the menu is measured before it's shown, and is as wide as its longest line
+    let need = 32.0 + text_w(ui, label, 13.5) + if shortcut.is_empty() { 14.0 } else { 34.0 + text_w(ui, shortcut, 12.0) };
+    let w = if ui.is_sizing_pass() { need.max(140.0) } else { ui.available_width().max(need) };
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
     if resp.hovered() {
         ui.painter().rect_filled(rect, CornerRadius::same(4), HOVER());

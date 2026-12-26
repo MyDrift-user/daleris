@@ -82,7 +82,6 @@ pub const T: &[(&str, &str)] = &[
     ("New section", "Neuer Abschnitt"),
     ("Reset sidebar", "Seitenleiste zurücksetzen"),
     ("Reset ribbon bar", "Befehlsleiste zurücksetzen"),
-    ("Commands in colour, as in Explorer", "Befehle farbig, wie im Explorer"),
     ("New", "Neu"),
     ("Sort: Name", "Sortieren: Name"),
     ("View", "Anzeigen"),
@@ -376,4 +375,5 @@ pub const T: &[(&str, &str)] = &[
     ("Open its folder", "Ordner öffnen"),
     ("Copy the download address", "Download-Adresse kopieren"),
     ("and {n} more", "und {n} weitere"),
+    ("Cut, copy, paste, rename and delete in colour, in the ribbon bar and in the right-click menu", "Ausschneiden, Kopieren, Einfügen, Umbenennen und Löschen farbig, in der Befehlsleiste und im Kontextmenü"),
 ];
