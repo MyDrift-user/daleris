@@ -651,9 +651,13 @@ impl App {
             pos2(x, y)
         };
         let id = egui::Id::unique(("ctxpop", pp.serial, key.clone()));
-        // wide enough for the longest label next to the longest shortcut, in the language shown
-        let need = entries.iter().map(|e| 44.0 + text_width(ctx, &e.label, 13.5)).fold(0.0, f32::max) + entries.iter().map(|e| shortcut_room(ctx, e.shortcut)).fold(0.0, f32::max) + 24.0;
-        let width = need.clamp(if depth == 0 { 310.0 } else { 280.0 }, 520.0);
+        // as wide as its widest row, with its shortcut or the arrow of a submenu in the language shown
+        let row = |e: &MEntry| match e.kind {
+            MKind::Quick(_) => 5.0 * 34.0,
+            MKind::Sub(_) => 44.0 + text_width(ctx, &e.label, 13.5) + 28.0,
+            _ => 44.0 + text_width(ctx, &e.label, 13.5) + shortcut_room(ctx, e.shortcut).max(10.0) + 4.0,
+        };
+        let width = entries.iter().map(row).fold(150.0, f32::max).min(520.0);
         let shown = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).constrain(false).show(ctx, |ui| {
             egui::Frame::menu(ui.style()).show(ui, |ui| {
                 ui.set_width(width);
@@ -691,21 +695,23 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let mut clicked: Option<Act> = None;
-                    if icon_button(ui, I_CUT, tr("Cut (Ctrl+X)"), q.cut).clicked() {
+                    let colours = self.settings.ribbon_colours;
+                    let command = |ui: &mut Ui, id: &str, glyph: &'static str, tip: &str, enabled: bool| icon_button_in(ui, glyph, vec2(32.0, 30.0), tip, enabled, command_colour(id).filter(|_| colours));
+                    if command(ui, "cut", I_CUT, tr("Cut (Ctrl+X)"), q.cut).clicked() {
                         clicked = Some(Act::Cut);
                     }
-                    if icon_button(ui, I_COPY, tr("Copy (Ctrl+C)"), true).clicked() {
+                    if command(ui, "copy", I_COPY, tr("Copy (Ctrl+C)"), true).clicked() {
                         clicked = Some(Act::Copy);
                     }
                     if let Some(dest) = &q.paste_into {
-                        if icon_button(ui, I_PASTE, tr("Paste into this folder"), true).clicked() {
+                        if command(ui, "paste", I_PASTE, tr("Paste into this folder"), true).clicked() {
                             clicked = Some(Act::PasteInto(dest.clone()));
                         }
                     }
-                    if icon_button(ui, I_RENAME, tr("Rename (F2)"), q.rename).clicked() {
+                    if command(ui, "rename", I_RENAME, tr("Rename (F2)"), q.rename).clicked() {
                         clicked = Some(Act::StartRename);
                     }
-                    if icon_button(ui, I_DELETE, tr("Delete (Del)"), q.delete).clicked() {
+                    if command(ui, "delete", I_DELETE, tr("Delete (Del)"), q.delete).clicked() {
                         clicked = Some(Act::Delete(false));
                     }
                     if let Some(a) = clicked {
@@ -858,7 +864,7 @@ impl App {
         let held = drag.held().and_then(|h| find_entry(&list, &h.key));
         let dropped = drag.finish(ui, |ui, r| {
             if let Some(e) = &held {
-                entry_look(ui, r, e, None, 0.0, 1.0);
+                entry_look(ui, r, e, None, 0.0, 1.0, self.settings.ribbon_colours);
             }
         });
         self.arrange = drag;
@@ -927,6 +933,8 @@ impl App {
     /// The page: the menu and its zones, your own commands, and the Windows items seen so far, each a card.
     pub(super) fn menu_editor(&mut self, ui: &mut Ui) {
         self.menu_zones(ui);
+        ui.add_space(14.0);
+        self.colours_card(ui);
         ui.add_space(22.0);
         let pol = policy::current();
         let menu_enabled = !pol.menu_locked();
@@ -1056,7 +1064,7 @@ impl App {
         arrange::grabbable(ui, &row, rect);
         let label = parent.map(|p| trf!("{item}   (in {submenu})", item = e.label, submenu = p));
         let open = self.customizer.expanded.contains(&e.key);
-        entry_look(ui, rect, e, label.as_deref(), 30.0, if zone == MenuMode::Hide { 0.75 } else { 1.0 });
+        entry_look(ui, rect, e, label.as_deref(), 30.0, if zone == MenuMode::Hide { 0.75 } else { 1.0 }, self.settings.ribbon_colours);
         if matches!(e.kind, MKind::Sub(_)) {
             ui.painter().text(rect.right_center() - vec2(42.0, 0.0), Align2::CENTER_CENTER, ic(if open { I_CHEV_D } else { I_CHEV_R }), icon_font(10.0), DIM());
         }
@@ -1240,11 +1248,12 @@ fn find_entry(list: &[(MEntry, MenuMode)], key: &str) -> Option<MEntry> {
 }
 
 /// An entry as the menu draws it, `keep` free at its right end, `fade` for one that isn't shown.
-fn entry_look(ui: &mut Ui, rect: Rect, e: &MEntry, label: Option<&str>, keep: f32, fade: f32) {
+fn entry_look(ui: &mut Ui, rect: Rect, e: &MEntry, label: Option<&str>, keep: f32, fade: f32, colours: bool) {
     let mid = rect.center().y;
     if let (MKind::Quick(_), None) = (&e.kind, label) {
-        for (n, g) in [I_CUT, I_COPY, I_PASTE, I_RENAME, I_DELETE].into_iter().enumerate() {
-            ui.painter().text(pos2(rect.left() + 18.0 + 34.0 * n as f32, mid), Align2::CENTER_CENTER, ic(g), icon_font(15.0), TEXT().gamma_multiply(fade));
+        for (n, (id, g)) in [("cut", I_CUT), ("copy", I_COPY), ("paste", I_PASTE), ("rename", I_RENAME), ("delete", I_DELETE)].into_iter().enumerate() {
+            let col = command_colour(id).filter(|_| colours).unwrap_or(TEXT());
+            ui.painter().text(pos2(rect.left() + 18.0 + 34.0 * n as f32, mid), Align2::CENTER_CENTER, ic(g), icon_font(15.0), col.gamma_multiply(fade));
         }
         return;
     }
