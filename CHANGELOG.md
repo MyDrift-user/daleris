@@ -6,6 +6,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 - Showing others your activity on network shares, and the button for regular expressions in the search box, are off until you switch them on, in Settings > General and Settings > Search. A Daleris that has been used before keeps what it has
 - "Check for updates" says so when there's nothing newer
+- Previews of pictures, films and documents have a shadow, as in File Explorer, and a thin edge, so a white one on a white window no longer looks like nothing's there
 - Lists to choose from light up over their whole width
 - Settings: one that another setting decides about shows what's in force while it's greyed out, and its tooltip says which settings decide and what they're set to. The choice made for it stays, and counts again afterwards
 - Ctrl with the mouse wheel over the files, or two fingers on a touchpad, makes them larger or smaller, from 60 to 300 %. Only the files, not the rest of the window. The list and the large icons each keep their own zoom, which is in Settings > Files & folders too, and in the ZoomDetails and ZoomLargeIcons policies. The bottom bar has a slider for it while it isn't 100 %, and for a moment after each zoom, with a button back to 100 %
