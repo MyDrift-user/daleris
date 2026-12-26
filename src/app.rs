@@ -736,6 +736,8 @@ pub struct Settings {
     named_folders: bool,
     /// one of `policy::BADGES`
     badges: String,
+    /// with the Windows icons: whose icon files get that Windows has only a blank page for, one of `policy::GAPS`
+    icon_gaps: String,
     /// 0 compact, 1 normal, 2 comfortable
     density: u8,
     title_custom: bool,
@@ -946,6 +948,7 @@ impl Settings {
             icon_pack: if prefers_bundled_icons() { "flat" } else { "system" }.into(),
             named_folders: true,
             badges: policy::BADGES[0].into(),
+            icon_gaps: policy::GAPS[0].into(),
             app_icon: LOGOS[0].0.into(),
             density: if cfg!(windows) { 0 } else { 1 },
             title_custom: true,
@@ -1100,6 +1103,11 @@ impl Settings {
         &self.icon_pack
     }
 
+    /// Daleris's pack for the files Windows has no icon for, when the Windows icons are in use and that's wanted.
+    fn gap_pack(&self) -> Option<&str> {
+        (self.pack() == "system" && self.icon_gaps != policy::GAPS[0]).then_some(self.icon_gaps.as_str())
+    }
+
     fn shows_logo(&self) -> bool {
         self.title_logo
     }
@@ -1233,6 +1241,7 @@ impl Settings {
             "rhide" => self.ribbon_hidden = list().collect(),
             "ribbon_colours" => self.ribbon_colours = on,
             "folder_icons" => self.named_folders = on,
+            "icon_gaps" => self.icon_gaps = if policy::GAPS.contains(&v) { v.to_string() } else { policy::GAPS[0].into() },
             "badges" => self.badges = if policy::BADGES.contains(&v) { v.to_string() } else { policy::BADGES[0].into() },
             "app_icon" => self.app_icon = if LOGOS.iter().any(|(l, _)| *l == v) { v.to_string() } else { LOGOS[0].0.into() },
             "iconpack" => self.icon_pack = if v == "system" && prefers_bundled_icons() { "flat".to_string() } else { v.to_string() },
@@ -1291,6 +1300,7 @@ impl Settings {
             ("iconpack", self.icon_pack.clone()),
             ("folder_icons", b(self.named_folders)),
             ("badges", self.badges.clone()),
+            ("icon_gaps", self.icon_gaps.clone()),
             ("app_icon", self.app_icon.clone()),
             ("density", self.density.to_string()),
             ("title_custom", b(self.title_custom)),
@@ -1812,6 +1822,8 @@ pub struct App {
     jump_told: Option<Option<PathBuf>>,
     /// the row being drawn is selected or pointed at
     in_hand: bool,
+    /// endings Windows has only its blank page for
+    nobody_knows: HashSet<String>,
     pace: Pace,
 }
 
@@ -2008,6 +2020,7 @@ impl App {
             serving: Arc::new(AtomicBool::new(false)),
             jump_told: None,
             in_hand: false,
+            nobody_knows: HashSet::new(),
             pace: Pace::default(),
         };
         app.follow_language();
@@ -2773,6 +2786,7 @@ impl App {
                 // a type has one name, whatever size its icon was fetched at
                 self.type_names.insert(r.key.split('|').next().unwrap_or(&r.key).to_string(), tn);
             }
+            self.nobody_knows.extend(r.nobody_knows);
             let slot = match r.img {
                 Some(img) => {
                     let ci = if img.premultiplied {
@@ -3207,14 +3221,15 @@ impl App {
 
     /// An icon of the built-in pack. Pictures are drawn once per size and kept, so they stay sharp and cheap.
     fn draw_builtin(&mut self, ui: &Ui, rect: Rect, target: &IconFor) {
-        let art = if self.settings.pack() == "phosphor" { phosphor_icons::resolve(target) } else { file_icons::resolve(target) };
+        let pack = self.settings.gap_pack().unwrap_or(self.settings.pack()).to_string();
+        let art = if pack == "phosphor" { phosphor_icons::resolve(target) } else { file_icons::resolve(target) };
         let Art::Picture { id, label, badge } = &art else {
             file_icons::paint_font_art(ui.painter(), rect, &art, target.dim);
             return;
         };
         // at exactly the size it's shown, so it's never resampled
         let side = (rect.height() * ui.ctx().pixels_per_point()).round().clamp(8.0, 256.0) as u32;
-        let pack = if self.settings.pack() == file_icons::SHEETS_PACK { file_icons::SHEETS_PACK } else { "objects" };
+        let pack = if pack == file_icons::SHEETS_PACK { file_icons::SHEETS_PACK } else { "objects" };
         let key = format!("own:{pack}:{id}{}:{side}", badge.unwrap_or(""));
         if !self.icons.contains_key(&key) {
             let slot = match file_icons::picture(pack, id, side).and_then(|svg| file_icons::render_svg(svg, side)) {
@@ -3299,7 +3314,8 @@ impl App {
         let place_name = place.as_ref().map(|p| p.0.clone());
 
         let kind = kind_of(ext, is_dir);
-        let badge = match self.settings.badges.as_str() {
+        // what stands in for a Windows icon that's still on its way has none
+        let badge = (self.settings.pack() != "system" || self.fills_gap(ext, is_dir)) && match self.settings.badges.as_str() {
             "never" => false,
             "rest" => !self.in_hand,
             _ => true,
@@ -3343,6 +3359,10 @@ impl App {
             self.draw_builtin(ui, rect, &target);
             return;
         }
+        if self.fills_gap(ext, is_dir) {
+            self.draw_builtin(ui, rect, &target);
+            return;
+        }
         // the size it's drawn at, in pixels, so Windows's icon is fetched for it rather than stretched
         let px = icon_px(ui, rect);
         // Known folders use the icon Explorer shows (their shell identity), not the disk folder's.
@@ -3370,6 +3390,11 @@ impl App {
         Rect::from_min_size(pos2((min.x * ppp).round() / ppp, (min.y * ppp).round() / ppp), size)
     }
 
+    /// Whether a file gets Daleris's icon although the Windows icons are in use, as Windows doesn't know its type.
+    fn fills_gap(&self, ext: &str, is_dir: bool) -> bool {
+        !is_dir && self.settings.gap_pack().is_some() && self.nobody_knows.contains(ext)
+    }
+
     fn draw_thumb(&mut self, ui: &Ui, rect: Rect, path: &Path, row_ext: &str, is_dir: bool, attrs: u32, mtime: u64) {
         let px = (rect.width().max(rect.height()) * ui.ctx().pixels_per_point()).round().clamp(32.0, 512.0) as i32;
         let online_only = attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) != 0;
@@ -3380,7 +3405,7 @@ impl App {
             self.draw_icon(ui, Rect::from_center_size(rect.center(), vec2(side, side)), path, row_ext, is_dir, attrs);
             return;
         }
-        let own_icons = self.settings.pack() != "system";
+        let own_icons = self.settings.pack() != "system" || self.fills_gap(row_ext, is_dir);
         // with an icon pack, a picture or video only replaces its icon when it has a real preview
         let packed = own_icons && (online_only || !matches!(kind, Kind::Image | Kind::Video));
         if packed || (is_dir && self.place_of(path).is_some()) {

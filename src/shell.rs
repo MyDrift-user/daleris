@@ -395,6 +395,8 @@ pub struct ImgResult {
     pub key: String,
     pub img: Option<RawImg>,
     pub type_name: Option<String>,
+    /// the file's ending, when Windows has only its blank page for it
+    pub nobody_knows: Option<String>,
 }
 
 type Queue = Arc<(Mutex<Vec<ImgReq>>, Condvar)>;
@@ -497,15 +499,15 @@ impl Loader {
                     busy.lock().unwrap()[i] = Some(std::time::Instant::now());                    let res = match &req {
                         ImgReq::Icon { key, path, by_attrs, is_dir, px } => {
                             let (img, tn) = unsafe { file_icon(path, *by_attrs, *is_dir, *px) };
-                            ImgResult { key: key.clone(), img, type_name: tn }
+                            ImgResult { key: key.clone(), img, type_name: tn, nobody_knows: if *is_dir { None } else { unknown_ending(Path::new(path)) } }
                         }
                         ImgReq::Thumb { key, path, size, icon_only, preview_only } => {
                             let img = unsafe { thumbnail(path, *size, *icon_only, *preview_only) };
-                            ImgResult { key: key.clone(), img, type_name: None }
+                            ImgResult { key: key.clone(), img, type_name: None, nobody_knows: if key.ends_with(":true") { None } else { unknown_ending(path) } }
                         }
                         ImgReq::KnownFolder { key, id, px } => {
                             let img = unsafe { known_folder_icon(id, *px) };
-                            ImgResult { key: key.clone(), img, type_name: None }
+                            ImgResult { key: key.clone(), img, type_name: None, nobody_knows: None }
                         }
                     };
                     busy.lock().unwrap()[i] = None;
@@ -517,6 +519,18 @@ impl Loader {
             })
             .ok();
     }
+}
+
+/// The ending of a file whose type Windows doesn't know, if that's so. It has one icon for all of those, the same as for
+/// an ending nobody has. Asked by name only: the file isn't touched.
+fn unknown_ending(path: &Path) -> Option<String> {
+    let icon = |name: &str| {
+        let (w, mut sfi) = (wide(name), SHFILEINFOW::default());
+        let r = unsafe { SHGetFileInfoW(PCWSTR(w.as_ptr()), FILE_ATTRIBUTE_NORMAL, Some(&mut sfi), std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES) };
+        (r != 0).then_some(sfi.iIcon)
+    };
+    let ext = crate::util::ext_of(&path.file_name()?.to_string_lossy(), false);
+    (icon(&format!("x.{ext}"))? == icon("x.daleris-nobody-has-this")?).then_some(ext)
 }
 
 /// The icon for a file or folder at `px` pixels, from the smallest of Windows's icon sets at least that big, and its type

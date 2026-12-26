@@ -687,8 +687,18 @@ impl App {
             if ui.add_enabled_ui(own, |ui| switch_row(ui, 0.0, shown, "folder_icons", tr("Icons for well-known folders"), tip, None)).inner {
                 self.save_settings();
             }
+            if !prefers_bundled_icons() {
+                let items: Vec<(String, bool)> = [tr("Windows's blank page"), tr("Icon from Objects"), tr("Icon from Sheets"), tr("Icon from Phosphor")].iter().map(|l| (l.to_string(), true)).collect();
+                let at = policy::GAPS.iter().position(|g| *g == self.settings.icon_gaps).unwrap_or(0);
+                let tip = tr("With the Windows icons: what files show whose type Windows doesn't know, as no program on this PC has an icon for it.");
+                let picked = ui.add_enabled_ui(!own, |ui| dropdown_row(ui, 0.0, "icon_gaps", tr("Files Windows has no icon for"), tip, &items[at].0.clone(), &items, Some(at))).inner;
+                if let Some(i) = picked {
+                    self.settings.icon_gaps = policy::GAPS[i].into();
+                    self.save_settings();
+                }
+            }
             // neither Windows's icons nor Phosphor's have them
-            let own = own && self.settings.pack() != "phosphor";
+            let own = !["system", "phosphor"].contains(&self.settings.gap_pack().unwrap_or(self.settings.pack()));
             let items: Vec<(String, bool)> = [tr("Always"), tr("Not when pointed at or selected"), tr("Never")].iter().map(|l| (l.to_string(), true)).collect();
             let at = policy::BADGES.iter().position(|b| *b == self.settings.badges).unwrap_or(0);
             let tip = tr("A small badge on a file for what it's about, by the words in its name: a log, an invoice, a backup. Not with the Windows icons or Phosphor.");

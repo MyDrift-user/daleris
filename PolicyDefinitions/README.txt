@@ -67,6 +67,8 @@ VALUES
   AppIcon                   SZ        tempo (the default) or tabs: Daleris's own icon
   FolderIcons               DWORD     1 on, 0 off: folders with a well-known name, such as AppData or .git, have an icon of
                                       their own. Not with the Windows icons
+  IconGaps                  SZ        with the Windows icons, what files show whose type Windows doesn't know: off (its blank
+                                      page, the default), flat (Objects), sheets or phosphor
   TopicBadges               SZ        always (the default), rest (not on the selected item or the one pointed at) or
                                       never: the small badge for what a file is about, such as an invoice
   RowHeight                 DWORD     0 compact, 1 normal, 2 comfortable
