@@ -35,6 +35,10 @@ regex = "1.11"
 resvg = { version = "0.49", default-features = false }
 sha2 = "0.11"
 daleris-integration = { path = "crates/integration" }
+# torrents, see src/torrent.rs. The other two are what it's called with: its threads, and its errors
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }
+anyhow = "1"
 
 
 [dev-dependencies]

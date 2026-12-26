@@ -26,6 +26,15 @@
       <string id="DownloadsAtOnce">Downloads at the same time</string>
       <string id="DownloadsConnections">Connections for each download</string>
       <string id="DownloadsLimit">Speed limit for downloads</string>
+      <string id="TorrentsShare">Share torrents after finishing</string>
+      <string id="ShareOff">Off</string>
+      <string id="ShareRatio">Until as much was given as taken</string>
+      <string id="ShareAlways">Always</string>
+      <string id="TorrentsUploadLimit">Upload limit for torrents</string>
+      <string id="TorrentsOpenPort">Open a port in the router for torrents (UPnP)</string>
+      <string id="TorrentsOpenLinks">Open magnet links and .torrent files with Daleris</string>
+      <string id="DisableTorrents">Turn off torrents</string>
+      <string id="DisableTorrentsExplain">Daleris takes no magnet links and .torrent files and shows nothing about them. Torrents that are in the list already stop, and come back once this is off again. A .torrent file on a website is downloaded like any other file.</string>
       <string id="TransferWindow">Window for file transfers</string>
       <string id="TransferStatusBar">File transfers in the bottom bar</string>
       <string id="PlaceFloat">Floating</string>
@@ -254,6 +263,8 @@
       <presentation id="DownloadsAtOnce"><decimalTextBox refId="DownloadsAtOnce" defaultValue="3" spinStep="1">From 1 to 10</decimalTextBox></presentation>
       <presentation id="DownloadsConnections"><decimalTextBox refId="DownloadsConnections" defaultValue="6" spinStep="1">From 1 to 16</decimalTextBox></presentation>
       <presentation id="DownloadsLimit"><decimalTextBox refId="DownloadsLimit" defaultValue="0" spinStep="1024">KB a second, 0 for none</decimalTextBox></presentation>
+      <presentation id="TorrentsShare"><dropdownList refId="TorrentsShare" noSort="true" /></presentation>
+      <presentation id="TorrentsUploadLimit"><decimalTextBox refId="TorrentsUploadLimit" defaultValue="0" spinStep="1024">KB a second, 0 for none</decimalTextBox></presentation>
       <presentation id="ZoomLargeIcons"><decimalTextBox refId="ZoomLargeIcons" defaultValue="100" spinStep="10">Percent, from 60 to 300</decimalTextBox></presentation>
       <presentation id="IconPack"><textBox refId="IconPack"><label>Icon pack</label></textBox></presentation>
       <presentation id="NewTabOpens"><textBox refId="NewTabOpens"><label>Where a new tab opens</label></textBox></presentation>

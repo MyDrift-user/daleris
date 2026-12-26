@@ -29,6 +29,10 @@ pub fn since_start() -> std::time::Duration {
 /// `/` or `\` is no path and stays as it is, so icon keys such as `e:pdf|32` keep saying which icon.
 pub fn private(path: impl AsRef<std::ffi::OsStr>) -> String {
     let text = path.as_ref().to_string_lossy();
+    // it names what somebody downloads, and the addresses in it can hold a key
+    if text.get(..7).is_some_and(|t| t.eq_ignore_ascii_case("magnet:")) {
+        return "magnet:...".into();
+    }
     if log::log_enabled!(log::Level::Debug) || !text.contains(['/', '\\']) {
         return text.into_owned();
     }
@@ -76,7 +80,8 @@ struct Logger;
 
 impl log::Log for Logger {
     fn enabled(&self, m: &log::Metadata) -> bool {
-        m.level() <= log::max_level()
+        // what the library for torrents says has their names and the addresses of trackers in it
+        m.level() <= log::max_level() && !["librqbit", "tracing::", "reqwest", "hyper"].iter().any(|t| m.target().starts_with(t))
     }
     fn log(&self, r: &log::Record) {
         if self.enabled(r.metadata()) {
@@ -248,5 +253,6 @@ mod tests {
         assert_eq!(super::private("/home/anna/Taxes"), "/home/...");
         assert_eq!(super::private("p:c:\\users\\anna\\desktop\\taxes.lnk|32"), "p:c:\\...");
         assert_eq!(super::private("e:pdf|32"), "e:pdf|32", "no path");
+        assert_eq!(super::private("magnet:?xt=urn:btih:a6&tr=https%3A%2F%2Fa.example%2Fkey"), "magnet:...");
     }
 }

@@ -14,6 +14,8 @@ pub struct Wanted {
     /// the name in `dir` to select
     pub select: Option<String>,
     pub this_pc: bool,
+    /// magnet links and paths of .torrent files
+    pub torrents: Vec<String>,
 }
 
 impl Settings {
@@ -309,8 +311,12 @@ pub fn handle_integration_command() -> Option<i32> {
         // Used by the installers, and for anyone whose folders got stuck. Removes what's ours, and only that.
         Some("--restore-explorer") => {
             let mut s = Settings::load();
-            let any_on = s.explorer_switches().iter().any(|(_, on)| *on);
+            let any_on = s.explorer_switches().iter().any(|(_, on)| *on) || s.torrents_links;
             integration::restore();
+            if let Err(e) = crate::links::set(false) {
+                log::warn!("couldn't take back what opens torrents: {}", crate::logging::private(e));
+            }
+            s.torrents_links = false;
             // Otherwise the next start would put it all back. No settings file needs making for this.
             if any_on {
                 for f in Feature::ALL.into_iter().filter(|f| *f != Feature::ReadyWindow) {

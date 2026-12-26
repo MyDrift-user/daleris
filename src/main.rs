@@ -20,6 +20,7 @@ mod fsx;
 mod fsx;
 mod history;
 mod integration;
+mod links;
 mod listing;
 mod logging;
 mod marks;
@@ -44,6 +45,7 @@ mod shell;
 mod shellns;
 mod shellpath;
 mod theme;
+mod torrent;
 mod update;
 mod util;
 
@@ -127,6 +129,11 @@ fn main() -> eframe::Result<()> {
             "--at" => at = lossy(args.next()).and_then(|v| v.split_once(',').and_then(|(x, y)| Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?)))),
             "--pick" => {}
             "--query" => query = lossy(args.next()),
+            // a magnet link or a .torrent file, from the system: nothing after it counts, as a website made it up
+            "--torrent" => {
+                wanted.torrents.extend(lossy(args.next()));
+                break;
+            }
             // FIXME: Audit that the environment access only happens in single-threaded code.
             "--icons" => unsafe { std::env::set_var("DALERIS_VIEW", "icons") },
             // FIXME: Audit that the environment access only happens in single-threaded code.
@@ -144,9 +151,15 @@ fn main() -> eframe::Result<()> {
             std::process::exit(code);
         }
     }
+    if picker.is_none() && screenshot.is_none() && !wanted.torrents.is_empty() && links::hand_over(&wanted.torrents) {
+        std::process::exit(0);
+    }
     // started again with nothing to open: a window of its own, unless the person prefers a tab in the open one
     #[cfg(windows)]
     let plain = wanted.dir.is_none() && !wanted.this_pc;
+    // the others who could take this only know folders
+    #[cfg(windows)]
+    let new_window = new_window || !wanted.torrents.is_empty();
     #[cfg(windows)]
     if picker.is_none() && screenshot.is_none() && !new_window && !(plain && app::starts_in_new_window()) && single_window_took(&wanted) {
         std::process::exit(0);
@@ -159,7 +172,7 @@ fn main() -> eframe::Result<()> {
     // The window kept ready for Win + E is there for every other start too: from Start, the taskbar, another program
     // or Ctrl + N. Not for one that has to be somewhere or look for something, and not when the launcher just asked it.
     #[cfg(windows)]
-    if picker.is_none() && screenshot.is_none() && query.is_none() && at.is_none() && !waits_ready && !ready::FRONT_ON_START.load(std::sync::atomic::Ordering::SeqCst) && ready::took(&request_for(&wanted)) {
+    if picker.is_none() && screenshot.is_none() && query.is_none() && at.is_none() && wanted.torrents.is_empty() && !waits_ready && !ready::FRONT_ON_START.load(std::sync::atomic::Ordering::SeqCst) && ready::took(&request_for(&wanted)) {
         std::process::exit(0);
     }
     let _ = new_window;

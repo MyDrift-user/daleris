@@ -3,6 +3,8 @@
 //! The system's curl does the fetching, one for each connection, as it knows the PC's proxy and certificates. A file is
 //! cut into pieces, one for each connection; one that's through takes half of the largest piece that's left, so no slow
 //! one is waited for at the end. What's still missing is written down only once the rest is safely on the disk.
+//!
+//! Torrents are in the same list and done by the same process, see `torrent`.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -13,7 +15,7 @@ use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::download::{list_dir, write, Go, Now, State, Want};
+use crate::download::{is_torrent, list_dir, write, Go, Now, State, Want};
 use crate::i18n::tr;
 use crate::util::Kind;
 
@@ -27,6 +29,8 @@ pub struct Rules {
     pub connections: usize,
     /// bytes a second for all together, 0 for no limit
     pub limit: u64,
+    /// None where torrents are switched off
+    pub torrents: Option<crate::torrent::Set>,
 }
 
 /// A piece isn't cut in two below this: starting a connection takes longer than fetching the rest.
@@ -74,16 +78,27 @@ pub fn see_to_it() -> std::io::Result<()> {
 
 /// Whether there's a download nobody is at although there should be, as after a restart of the PC.
 pub fn waiting(all: &[(Want, Now)]) -> bool {
-    all.iter().any(|(w, n)| w.go == Go::Remove || w.go == Go::Run && open(w, n) || w.go == Go::Pause && matches!(n.state, State::Queued | State::Running))
+    all.iter().any(|(w, n)| match w.go {
+        Go::Remove => true,
+        Go::Run | Go::Look => open(w, n),
+        Go::Pause => matches!(n.state, State::Queued | State::Running | State::Sharing),
+    })
 }
 
-/// Whether there's still something to fetch.
+/// Whether there's still something to do.
 fn open(w: &Want, n: &Now) -> bool {
     match n.state {
         State::Done => false,
         State::Failed => w.tries > n.tries,
-        _ => true,
+        // how much there is in it is known once it was looked into
+        _ => w.go != Go::Look || n.size == 0,
     }
+}
+
+/// Whether nobody chooses from it any more: the window that asked what's in it is gone.
+fn left(w: &Want) -> bool {
+    let since = w.id.split('-').next().and_then(|t| t.parse().ok()).unwrap_or(0u64);
+    w.go == Go::Look && crate::history::now().saturating_sub(since) > 3_600_000
 }
 
 /// `daleris --downloads`: does what's in the list, and ends once there's nothing left to do.
@@ -99,6 +114,8 @@ pub fn serve(rules: impl Fn() -> Rules) {
     let mut idle = Instant::now();
     let mut now_rules = rules();
     let mut looked = Instant::now();
+    let torrents = dir.join("torrents");
+    let mut swarm: Option<Arc<Result<crate::torrent::Swarm, String>>> = None;
     loop {
         if looked.elapsed() > Duration::from_secs(2) {
             (now_rules, looked) = (rules(), Instant::now());
@@ -108,39 +125,89 @@ pub fn serve(rules: impl Fn() -> Rules) {
         // the oldest first
         let mut all = crate::download::list();
         all.reverse();
+        if swarm.is_none() && doing.is_empty() {
+            crate::torrent::tidy(&dir, &all.iter().map(|d| d.0.id.as_str()).collect());
+        }
         for (w, n) in &all {
             let at = dir.join(format!("{}.now", w.id));
+            let torrent = is_torrent(w, n);
             match w.go {
-                Go::Run => {
+                _ if w.go == Go::Remove || left(w) => {
                     if let Some((h, _)) = doing.get(&w.id) {
-                        h.keep.store(now_rules.connections as u64, Relaxed);
-                    } else if open(w, n) && doing.len() < now_rules.at_once.max(1) {
+                        h.halt();
+                        continue;
+                    }
+                    if torrent {
+                        crate::torrent::remove(w, n, &at, &torrents, swarm.as_ref().and_then(|s| s.as_ref().as_ref().ok()));
+                    } else if n.state != State::Done && !n.part.as_os_str().is_empty() {
+                        let _ = std::fs::remove_file(&n.part);
+                    }
+                    let _ = std::fs::remove_file(&at);
+                    let _ = std::fs::remove_file(at.with_extension("want"));
+                }
+                Go::Run | Go::Look => {
+                    if let Some((h, _)) = doing.get(&w.id) {
+                        h.follow(&now_rules);
+                        continue;
+                    }
+                    // one for the old router setting is about to go, see below
+                    let stale = swarm.as_ref().and_then(|s| s.as_ref().as_ref().ok()).is_some_and(|s| now_rules.torrents.is_none_or(|t| t.upnp != s.upnp));
+                    if !open(w, n) || torrent && stale {
+                        continue;
+                    }
+                    // only those that fetch count: somebody waits for what's in a torrent, and sharing goes on beside
+                    let aside = w.go == Go::Look || n.state == State::Sharing;
+                    if aside || doing.values().filter(|(h, _)| !h.sharing.load(Relaxed)).count() < now_rules.at_once.max(1) {
                         let hold = Arc::new(Hold::default());
-                        hold.keep.store(now_rules.connections as u64, Relaxed);
+                        hold.follow(&now_rules);
+                        hold.sharing.store(aside, Relaxed);
+                        hold.torrent.store(torrent, Relaxed);
                         let id = w.id.clone();
                         let (w, n, h, l, r) = (w.clone(), n.clone(), hold.clone(), limit.clone(), now_rules.clone());
-                        let job = std::thread::Builder::new().name("download".into()).spawn(move || one(&w, n, &at, &h, &l, &r));
+                        let job = std::thread::Builder::new().name("download".into());
+                        let job = if torrent {
+                            let set = now_rules.torrents.unwrap_or_default();
+                            let s = swarm.get_or_insert_with(|| Arc::new(crate::torrent::Swarm::new(torrents.clone(), set.upnp))).clone();
+                            job.spawn(move || crate::torrent::one(&w, n, &at, &h, &l, &r, &s))
+                        } else {
+                            job.spawn(move || one(&w, n, &at, &h, &l, &r))
+                        };
                         if let Ok(job) = job {
                             doing.insert(id, (hold, job));
                         }
-                    } else if open(w, n) && n.state != State::Queued {
-                        let _ = write(&at, &Now { state: State::Queued, speed: 0, connections: 0, ..n.clone() }.lines());
+                    } else if n.state != State::Queued {
+                        let _ = write(&at, Now { state: State::Queued, speed: 0, connections: 0, ..n.clone() }.lines());
                     }
                 }
                 Go::Pause | Go::Remove => {
                     if let Some((h, _)) = doing.get(&w.id) {
                         h.halt();
-                    } else if w.go == Go::Remove {
-                        if n.state != State::Done && !n.part.as_os_str().is_empty() {
-                            let _ = std::fs::remove_file(&n.part);
-                        }
-                        let _ = std::fs::remove_file(&at);
-                        let _ = std::fs::remove_file(at.with_extension("want"));
+                    } else if n.state == State::Sharing {
+                        // stopped for good: the file is there and stays, and only what was for the exchange goes
+                        crate::torrent::remove(w, n, &at, &torrents, swarm.as_ref().and_then(|s| s.as_ref().as_ref().ok()));
+                        let _ = write(&at, Now { state: State::Done, connections: 0, tag: String::new(), ..n.clone() }.lines());
                     } else if matches!(n.state, State::Queued | State::Running) {
-                        let _ = write(&at, &Now { state: State::Paused, speed: 0, connections: 0, ..n.clone() }.lines());
+                        let _ = write(&at, Now { state: State::Paused, speed: 0, connections: 0, ..n.clone() }.lines());
                     }
                 }
             }
+        }
+        let on = |torrent: bool| doing.values().filter(|(h, _)| h.torrent.load(Relaxed) == torrent && !h.sharing.load(Relaxed)).count() as u64;
+        let used = doing.values().any(|(h, _)| h.torrent.load(Relaxed));
+        if let (Some(s), true) = (&swarm, used) {
+            let set = now_rules.torrents;
+            if let Ok(s) = s.as_ref() {
+                // Each has its share: what torrents take is spent from what there is for all, and the web has the rest.
+                // ponytail: by how many there are of each, so a slow server's share isn't given to the torrents
+                let (web, theirs) = (on(false), on(true).max(1));
+                s.limit(if now_rules.limit == 0 { 0 } else { (now_rules.limit * theirs / (theirs + web)).max(1) }, set.map_or(0, |t| t.up));
+                // the port is opened when the library starts, so it starts again; and it's gone where a policy says so
+                if set.is_none_or(|t| t.upnp != s.upnp) {
+                    doing.values().filter(|(h, _)| h.torrent.load(Relaxed)).for_each(|(h, _)| h.halt());
+                }
+            }
+        } else if !used {
+            swarm = None;
         }
         if !doing.is_empty() || waiting(&all) {
             idle = Instant::now();
@@ -160,14 +227,25 @@ pub fn serve(rules: impl Fn() -> Rules) {
 
 /// What the process tells the threads of one download.
 #[derive(Default)]
-struct Hold {
-    stop: AtomicBool,
+pub(crate) struct Hold {
+    pub(crate) stop: AtomicBool,
     /// how many connections it may have
     keep: AtomicU64,
     kids: Mutex<Vec<Arc<Mutex<Child>>>>,
+    torrent: AtomicBool,
+    /// it fetches nothing, or nothing any more: it takes no other's turn
+    pub(crate) sharing: AtomicBool,
+    /// how long it's shared
+    pub(crate) share: Mutex<crate::torrent::Share>,
 }
 
 impl Hold {
+    /// What the person changed meanwhile.
+    fn follow(&self, r: &Rules) {
+        self.keep.store(r.connections as u64, Relaxed);
+        *self.share.lock().unwrap_or_else(PoisonError::into_inner) = r.torrents.unwrap_or_default().share;
+    }
+
     /// A connection can wait a long time for a server that says nothing, so it's ended rather than asked.
     fn halt(&self) {
         self.stop.store(true, Relaxed);
@@ -183,12 +261,17 @@ fn kill(k: &Mutex<Child>) {
 
 /// How fast all downloads together may be.
 #[derive(Default)]
-struct Limit {
+pub(crate) struct Limit {
     rate: AtomicU64,
     left: Mutex<Option<(Instant, f64)>>,
 }
 
 impl Limit {
+    #[cfg(test)]
+    pub(crate) fn set(&self, rate: u64) {
+        self.rate.store(rate, Relaxed);
+    }
+
     fn chunk(&self) -> usize {
         match self.rate.load(Relaxed) {
             0 => 128 << 10,
@@ -196,8 +279,19 @@ impl Limit {
         }
     }
 
+    /// What came some other way, and counts all the same.
+    pub(crate) fn spend(&self, n: usize) {
+        let rate = self.rate.load(Relaxed) as f64;
+        if rate > 0.0 {
+            let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+            let (at, had) = left.unwrap_or((Instant::now(), 0.0));
+            // a whole piece at once isn't waited for longer than a few seconds
+            *left = Some((Instant::now(), ((had + at.elapsed().as_secs_f64() * rate).min(rate / 4.0) - n as f64).max(-4.0 * rate)));
+        }
+    }
+
     /// Waits until `n` more bytes are within the limit.
-    fn take(&self, n: usize, hold: &Hold) {
+    pub(crate) fn take(&self, n: usize, hold: &Hold) {
         loop {
             let rate = self.rate.load(Relaxed) as f64;
             if rate == 0.0 || hold.stop.load(Relaxed) {
@@ -233,10 +327,12 @@ enum Fault {
 }
 
 /// Why a download did.
-enum End {
+pub(crate) enum End {
     Stopped,
     Failed(String),
     Afresh,
+    /// what came is a torrent, which is a download of its own kind
+    Torrent,
 }
 
 /// What a server says before the file.
@@ -252,6 +348,7 @@ struct Head {
     /// where it led to
     url: String,
     page: bool,
+    torrent: bool,
     /// seconds to leave it alone
     wait: u64,
 }
@@ -292,6 +389,7 @@ fn one(w: &Want, mut now: Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<Limit>, 
     (now.speed, now.connections) = (0, 0);
     match end {
         End::Stopped => now.state = State::Paused,
+        End::Torrent => now.state = State::Queued,
         End::Failed(why) => (now.state, now.error, now.tries, now.ended) = (State::Failed, why, w.tries, crate::history::now()),
         End::Afresh => (now.state, now.error, now.tries, now.ended) = (State::Failed, tr("The file on the server keeps changing").into(), w.tries, crate::history::now()),
     }
@@ -341,6 +439,14 @@ fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<L
         };
         let name = clean_name(&[w.name.as_str(), &head.name, &name_in(&head.url), &name_in(&w.url)].into_iter().find(|n| !n.trim().is_empty()).map_or_else(String::new, str::to_string));
         let ext = crate::util::ext_of(&name, false);
+        if rules.torrents.is_some() && !head.page && (head.torrent || ext == "torrent") || w.go == Go::Look {
+            let mut bytes = Vec::new();
+            let most = crate::torrent::MOST_DETAILS as u64;
+            let _ = body.take(most + 1).read_to_end(&mut bytes);
+            kill(&kid);
+            crate::torrent::keep(&bytes, now, at)?;
+            return Err(End::Torrent);
+        }
         if head.page && !ext.is_empty() && !matches!(ext.as_str(), "html" | "htm" | "xhtml" | "mhtml" | "php" | "asp" | "aspx") && !w.name.is_empty() {
             kill(&kid);
             return Err(End::Failed(tr("The site sent a page instead of the file. It may want a login first").into()));
@@ -521,7 +627,7 @@ fn pause(n: u32) -> Duration {
     if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(1 << n.min(5)) }
 }
 
-fn rest_a_while(d: Duration, hold: &Hold) -> Result<(), End> {
+pub(crate) fn rest_a_while(d: Duration, hold: &Hold) -> Result<(), End> {
     let until = Instant::now() + d;
     while Instant::now() < until {
         if hold.stop.load(Relaxed) {
@@ -698,7 +804,7 @@ fn read_head(body: &mut impl BufRead) -> Option<Head> {
                 "etag" => h.tag = v.into(),
                 "last-modified" if h.tag.is_empty() => h.tag = v.into(),
                 "content-disposition" => h.name = name_said(v),
-                "content-type" => h.page = v.to_ascii_lowercase().starts_with("text/html"),
+                "content-type" => (h.page, h.torrent) = (v.to_ascii_lowercase().starts_with("text/html"), v.to_ascii_lowercase().starts_with("application/x-bittorrent")),
                 "location" => moved = v.into(),
                 "retry-after" => h.wait = v.parse().unwrap_or(0),
                 _ => {}
@@ -720,7 +826,7 @@ fn read_head(body: &mut impl BufRead) -> Option<Head> {
 
 // ---------------------------------------------------------------- names and places
 
-fn percent(s: &str) -> Vec<u8> {
+pub(crate) fn percent(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -786,7 +892,7 @@ fn name_in(url: &str) -> String {
 }
 
 /// A name any system takes, and that can't lead out of the folder or hide there. What a server says isn't to be trusted.
-fn clean_name(said: &str) -> String {
+pub(crate) fn clean_name(said: &str) -> String {
     let last = said.rsplit(['/', '\\']).next().unwrap_or_default();
     // the letters that turn the reading direction around make an exe look like a picture
     let turns = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
@@ -810,7 +916,7 @@ fn clean_name(said: &str) -> String {
 }
 
 /// The folder for a kind of file when they're sorted.
-fn folder_for(ext: &str) -> &'static str {
+pub(crate) fn folder_for(ext: &str) -> &'static str {
     match crate::util::kind_of(ext, false) {
         Kind::Image => tr("Pictures"),
         Kind::Video => tr("Videos"),
@@ -823,7 +929,7 @@ fn folder_for(ext: &str) -> &'static str {
 }
 
 /// `name`, or with a number where there's one already.
-fn numbered(folder: &Path, name: &str, n: usize) -> PathBuf {
+pub(crate) fn numbered(folder: &Path, name: &str, n: usize) -> PathBuf {
     if n == 0 {
         return folder.join(name);
     }
@@ -834,7 +940,7 @@ fn numbered(folder: &Path, name: &str, n: usize) -> PathBuf {
 }
 
 /// A free name in the folder and the file that's written until everything is there.
-fn claim(folder: &Path, name: &str) -> std::io::Result<(PathBuf, PathBuf, std::fs::File)> {
+pub(crate) fn claim(folder: &Path, name: &str) -> std::io::Result<(PathBuf, PathBuf, std::fs::File)> {
     for n in 0..10_000 {
         let file = numbered(folder, name, n);
         if file.symlink_metadata().is_ok() {
@@ -852,7 +958,7 @@ fn claim(folder: &Path, name: &str) -> std::io::Result<(PathBuf, PathBuf, std::f
 }
 
 /// Without this Windows writes zeros up to where the last piece begins before it takes its first byte.
-fn sparse(_f: &std::fs::File) {
+pub(crate) fn sparse(_f: &std::fs::File) {
     #[cfg(windows)]
     unsafe {
         use std::os::windows::io::AsRawHandle;
@@ -927,7 +1033,7 @@ fn without_login(url: &str) -> String {
 
 /// Marks a file as one from the internet, as browsers do: the system then asks before it runs a program from there, and
 /// the history knows the site.
-fn mark(file: &Path, w: &Want) {
+pub(crate) fn mark(file: &Path, w: &Want) {
     let (url, from) = (without_login(&w.url), if crate::download::is_web(&w.referrer) { without_login(&w.referrer) } else { String::new() });
     #[cfg(windows)]
     {
@@ -1070,7 +1176,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let hold = Arc::new(Hold::default());
         hold.keep.store(6, Relaxed);
-        let rules = Rules { folder: dir.join("to"), by_type: false, at_once: 3, connections: 6, limit: 0 };
+        let rules = Rules { folder: dir.join("to"), by_type: false, at_once: 3, connections: 6, limit: 0, torrents: Some(Default::default()) };
         Try { at: dir.join("1.now"), want: Want { id: "1".into(), url: url.into(), ..Default::default() }, hold, limit: Default::default(), rules, dir }
     }
 
@@ -1189,6 +1295,27 @@ mod tests {
         use sha2::{Digest, Sha256};
         t.want.sum = Sha256::digest(&data).iter().map(|b| format!("{b:02X}")).collect();
         t.all_there(&data, "b.zip");
+    }
+
+    #[test]
+    fn an_address_can_lead_to_a_torrent() {
+        let file = b"d4:infod6:lengthi10e4:name5:a.txt12:piece lengthi64e6:pieces20:xxxxxxxxxxxxxxxxxxxxee".to_vec();
+        let s = serve_it(file.clone(), Site { extra: "Content-Type: application/x-bittorrent\r\n", ..Default::default() });
+        let mut t = new("torrent", &s.url);
+        let n = t.run();
+        assert_eq!((n.state, n.torrent, n.size, n.error.as_str()), (State::Queued, true, 10, ""));
+        assert!(std::fs::read(t.at.with_extension("torrent")).unwrap() == file && !t.dir.join("to").join("a file.bin").exists());
+        // switched off it's a file like any other
+        let _ = std::fs::remove_file(&t.at);
+        t.rules.torrents = None;
+        assert_eq!(t.run().state, State::Done);
+        // and what isn't one says so rather than being saved under a name somebody chose from
+        let s = serve_it(bytes(50_000), Site::default());
+        let mut t = new("no-torrent", &s.url);
+        t.want.go = Go::Look;
+        let n = t.run();
+        assert!(n.state == State::Failed && !n.torrent && !n.error.is_empty());
+        std::fs::remove_dir_all(&t.dir).unwrap();
     }
 
     #[test]

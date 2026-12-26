@@ -73,6 +73,9 @@ fn sentence(e: &Entry) -> String {
         (Deed::Undo, _) => trn!(n, "{n} item: taken back", "{n} items: taken back"),
         (Deed::Restore, 1) => trf!("{name} restored", name = name),
         (Deed::Restore, _) => trn!(n, "{n} item restored", "{n} items restored"),
+        // a torrent has a name rather than a site, mostly the one the file has now
+        (Deed::Download, _) if e.by == name => trf!("{name} downloaded", name = name),
+        (Deed::Download, _) if !e.by.contains("://") => trf!("{name} downloaded from {site}", name = name, site = e.by),
         (Deed::Download, _) => trf!("{name} downloaded from {site}", name = name, site = history::site(&e.by)),
     }
 }
@@ -305,7 +308,7 @@ impl App {
                         open = Some((f, false));
                     }
                 }
-                if e.deed == Deed::Download && menu_item(ui, I_COPY, tr("Copy the download address"), "") {
+                if e.deed == Deed::Download && e.by.contains("://") && menu_item(ui, I_COPY, tr("Copy the download address"), "") {
                     shell::clipboard_set_text(&e.by);
                 }
                 if back && menu_item(ui, I_UNDO, tr("Take it back"), "") {

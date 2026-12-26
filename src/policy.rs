@@ -32,11 +32,14 @@ pub const PLACES: &[&str] = &["float", "top_left", "top_right", "bottom_left", "
 /// The buttons of Daleris's own title bar on Linux: the ones the desktop's windows have, all three, only Close, or none.
 pub const BUTTONS: &[&str] = &["auto", "all", "close", "none"];
 
+/// How long a finished torrent is given to others: not at all, until as much was given as taken, or always.
+pub const SHARES: &[&str] = &["off", "ratio", "always"];
+
 /// When files show the badge for their topic: always, not on the item that's selected or pointed at, or never.
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 93] = [
+const VALUES: [(&str, &str, Kind); 97] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -53,6 +56,10 @@ const VALUES: [(&str, &str, Kind); 93] = [
     ("DownloadsAtOnce", "downloads_at_once", Kind::Max(10)),
     ("DownloadsConnections", "downloads_connections", Kind::Max(16)),
     ("DownloadsLimit", "downloads_limit", Kind::Max(104857600)),
+    ("TorrentsShare", "torrents_share", Kind::OneOf(SHARES)),
+    ("TorrentsUploadLimit", "torrents_limit", Kind::Max(104857600)),
+    ("TorrentsOpenPort", "torrents_upnp", Kind::Bool),
+    ("TorrentsOpenLinks", "torrents_links", Kind::Bool),
     ("TransferWindow", "transfer_window", Kind::OneOf(PLACES)),
     ("TransferStatusBar", "transfer_bar", Kind::Bool),
     ("DefaultSort", "sort_key", Kind::Text),
@@ -170,6 +177,8 @@ pub struct Policy {
     pub no_custom_commands: bool,
     /// no looking for updates at all: the administrator deploys new versions
     pub no_updates: bool,
+    /// no torrents at all: none runs, and nothing offers one
+    pub no_torrents: bool,
 }
 
 impl Policy {
@@ -188,7 +197,7 @@ impl Policy {
 
     /// Is anything in the app managed?
     pub fn any_fixed(&self) -> bool {
-        !self.fixed.is_empty() || self.lock_ribbon || self.lock_sidebar || self.lock_menu || self.no_custom_commands || self.no_updates
+        !self.fixed.is_empty() || self.lock_ribbon || self.lock_sidebar || self.lock_menu || self.no_custom_commands || self.no_updates || self.no_torrents
     }
 
     /// The value a policy fixes for this settings file key.
@@ -271,13 +280,21 @@ pub fn watch(ctx: eframe::egui::Context) {
     let every = std::env::var("DALERIS_TEST_POLICY_POLL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(30_000);
     let _ = std::thread::Builder::new().name("policy".into()).spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(every));
-        let new = read();
-        if *current() != new {
-            *slot().write().unwrap() = Arc::new(new);
-            CHANGED.store(true, Ordering::Release);
+        if look_again() {
             ctx.request_repaint();
         }
     });
+}
+
+/// Reads it again. Whether it's another one now.
+pub fn look_again() -> bool {
+    let new = read();
+    if *current() == new {
+        return false;
+    }
+    *slot().write().unwrap() = Arc::new(new);
+    CHANGED.store(true, Ordering::Release);
+    true
 }
 
 /// Builds the policy from where it's kept: what's fixed under a value name, and what's a default.
@@ -297,6 +314,7 @@ fn build(fixed: impl Fn(&str) -> Option<String>, default: impl Fn(&str) -> Optio
     p.lock_menu = on("LockContextMenu");
     p.no_custom_commands = on("DisableCustomCommands");
     p.no_updates = on("DisableUpdates");
+    p.no_torrents = on("DisableTorrents");
     p
 }
 
@@ -523,7 +541,7 @@ mod tests {
     use super::*;
 
     const ADMX: &str = include_str!("../PolicyDefinitions/Daleris.admx");
-    const LOCKS: [&str; 5] = ["LockRibbon", "LockSidebar", "LockContextMenu", "DisableCustomCommands", "DisableUpdates"];
+    const LOCKS: [&str; 6] = ["LockRibbon", "LockSidebar", "LockContextMenu", "DisableCustomCommands", "DisableUpdates", "DisableTorrents"];
 
     #[test]
     fn the_templates_offer_every_value_as_fixed_and_as_default() {

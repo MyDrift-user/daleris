@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crate::util::{esc, unesc};
 
@@ -13,6 +14,7 @@ use crate::util::{esc, unesc};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Want {
     pub id: String,
+    /// a web address, or a magnet link
     pub url: String,
     /// the page it was on
     pub referrer: String,
@@ -31,6 +33,10 @@ pub struct Want {
     pub go: Go,
     /// raised to try again after a failure
     pub tries: u32,
+    /// of a torrent, the files wanted by their place in it, as "0,3,5-9"; all of them when empty
+    pub pick: String,
+    /// a .torrent file that was given: `put` lays it beside the rest as `<id>.torrent`
+    pub torrent: Option<Arc<Vec<u8>>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -40,6 +46,8 @@ pub enum Go {
     Pause,
     /// out of the list; what was fetched so far is deleted, a finished file stays
     Remove,
+    /// only find out what's in a torrent, for the person who's about to choose from it. Not in the list yet
+    Look,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,6 +61,8 @@ pub enum State {
     Checking,
     Done,
     Failed,
+    /// a torrent that's finished and goes on giving to others
+    Sharing,
 }
 
 /// How it stands.
@@ -81,10 +91,16 @@ pub struct Now {
     pub rest: Vec<(u64, u64)>,
     /// what the server calls this version of the file, so a changed one is never glued to an old piece
     pub tag: String,
+    /// it's a torrent, also where a web address led to one
+    pub torrent: bool,
+    /// bytes given to others
+    pub up: u64,
+    /// `file` is a folder with several in it
+    pub folder: bool,
 }
 
-const GO: [(Go, &str); 3] = [(Go::Run, "run"), (Go::Pause, "pause"), (Go::Remove, "remove")];
-const STATES: [(State, &str); 6] = [(State::Queued, "queued"), (State::Running, "running"), (State::Paused, "paused"), (State::Checking, "checking"), (State::Done, "done"), (State::Failed, "failed")];
+const GO: [(Go, &str); 4] = [(Go::Run, "run"), (Go::Pause, "pause"), (Go::Remove, "remove"), (Go::Look, "look")];
+const STATES: [(State, &str); 7] = [(State::Queued, "queued"), (State::Running, "running"), (State::Paused, "paused"), (State::Checking, "checking"), (State::Done, "done"), (State::Failed, "failed"), (State::Sharing, "sharing")];
 
 fn text(s: &str) -> String {
     esc(Path::new(s))
@@ -98,8 +114,8 @@ impl Want {
     fn lines(&self) -> String {
         let go = GO.iter().find(|g| g.0 == self.go).map_or("run", |g| g.1);
         format!(
-            "url={}\nreferrer={}\ncookies={}\nagent={}\nfolder={}\nname={}\nsum={}\nprivate={}\ngo={go}\ntries={}\n",
-            text(&self.url), text(&self.referrer), text(&self.cookies), text(&self.agent), esc(&self.folder), text(&self.name), text(&self.sum), u8::from(self.private), self.tries
+            "url={}\nreferrer={}\ncookies={}\nagent={}\nfolder={}\nname={}\nsum={}\nprivate={}\ngo={go}\ntries={}\npick={}\n",
+            text(&self.url), text(&self.referrer), text(&self.cookies), text(&self.agent), esc(&self.folder), text(&self.name), text(&self.sum), u8::from(self.private), self.tries, self.pick
         )
     }
 
@@ -117,10 +133,11 @@ impl Want {
                 "private" => w.private = v == "1",
                 "go" => w.go = GO.iter().find(|g| g.1 == v)?.0,
                 "tries" => w.tries = v.parse().ok()?,
+                "pick" => w.pick = v.into(),
                 _ => {}
             }
         }
-        is_web(&w.url).then_some(w)
+        is_address(&w.url).then_some(w)
     }
 }
 
@@ -129,8 +146,8 @@ impl Now {
         let state = STATES.iter().find(|s| s.0 == self.state).map_or("queued", |s| s.1);
         let rest: Vec<String> = self.rest.iter().map(|(a, b)| format!("{a}-{b}")).collect();
         format!(
-            "state={state}\nfile={}\npart={}\nsize={}\ngot={}\nspeed={}\nconnections={}\nresumes={}\nerror={}\ntries={}\nended={}\nrest={}\ntag={}\n",
-            esc(&self.file), esc(&self.part), self.size, self.got, self.speed, self.connections, u8::from(self.resumes), text(&self.error), self.tries, self.ended, rest.join(","), text(&self.tag)
+            "state={state}\nfile={}\npart={}\nsize={}\ngot={}\nspeed={}\nconnections={}\nresumes={}\nerror={}\ntries={}\nended={}\nrest={}\ntag={}\ntorrent={}\nup={}\nfolder={}\n",
+            esc(&self.file), esc(&self.part), self.size, self.got, self.speed, self.connections, u8::from(self.resumes), text(&self.error), self.tries, self.ended, rest.join(","), text(&self.tag), u8::from(self.torrent), self.up, u8::from(self.folder)
         )
     }
 
@@ -151,6 +168,9 @@ impl Now {
                 "ended" => n.ended = v.parse().ok()?,
                 "rest" => n.rest = v.split(',').filter(|r| !r.is_empty()).map(|r| r.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).collect::<Option<_>>()?,
                 "tag" => n.tag = plain(v),
+                "torrent" => n.torrent = v == "1",
+                "up" => n.up = v.parse().ok()?,
+                "folder" => n.folder = v == "1",
                 _ => {}
             }
         }
@@ -165,6 +185,15 @@ pub fn is_web(url: &str) -> bool {
     host.is_some_and(|h| !h.is_empty() && !h.starts_with('/')) && !url.chars().any(|c| c.is_control() || c == ' ')
 }
 
+/// Whether it's an address this can do something with: a web one, or a magnet link.
+pub fn is_address(url: &str) -> bool {
+    is_web(url) || crate::torrent::magnet(url).is_some()
+}
+
+pub fn is_torrent(w: &Want, n: &Now) -> bool {
+    n.torrent || !is_web(&w.url)
+}
+
 /// Where the list is. DALERIS_TEST_DOWNLOADS_DIR is a test hook.
 pub fn list_dir() -> Option<PathBuf> {
     match std::env::var_os("DALERIS_TEST_DOWNLOADS_DIR") {
@@ -175,7 +204,7 @@ pub fn list_dir() -> Option<PathBuf> {
 
 /// Written whole and only then given its name, so nobody ever reads half of it. Only for the person's own eyes, as
 /// there can be cookies in it.
-pub(crate) fn write(file: &Path, lines: &str) -> std::io::Result<()> {
+pub(crate) fn write(file: &Path, lines: impl AsRef<[u8]>) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(d) = file.parent() {
         std::fs::create_dir_all(d)?;
@@ -187,7 +216,7 @@ pub(crate) fn write(file: &Path, lines: &str) -> std::io::Result<()> {
     o.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    o.open(&part)?.write_all(lines.as_bytes())?;
+    o.open(&part)?.write_all(lines.as_ref())?;
     std::fs::rename(&part, file)
 }
 
@@ -195,10 +224,14 @@ pub(crate) fn write(file: &Path, lines: &str) -> std::io::Result<()> {
 /// disk, so not for the window's own thread.
 pub fn put(w: &Want) -> std::io::Result<()> {
     let refused = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
-    if !is_web(&w.url) || w.id.is_empty() || !w.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+    if !is_address(&w.url) || w.id.is_empty() || !w.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return Err(refused());
     }
-    write(&list_dir().ok_or_else(refused)?.join(format!("{}.want", w.id)), &w.lines())?;
+    let file = list_dir().ok_or_else(refused)?.join(format!("{}.want", w.id));
+    if let Some(t) = &w.torrent {
+        write(&file.with_extension("torrent"), &t[..])?;
+    }
+    write(&file, w.lines())?;
     crate::fetch::see_to_it()
 }
 
@@ -208,8 +241,9 @@ pub fn new_id() -> String {
     format!("{:013}-{}-{}", crate::history::now(), std::process::id(), N.fetch_add(1, Ordering::Relaxed))
 }
 
-/// All downloads, the newest first. Touches the disk.
+/// All downloads, the newest first, without the torrents where those are switched off. Touches the disk.
 pub fn list() -> Vec<(Want, Now)> {
+    let torrents = !crate::policy::current().no_torrents;
     let Some(files) = list_dir().and_then(|d| std::fs::read_dir(d).ok()) else { return Vec::new() };
     let mut all: Vec<(Want, Now)> = files
         .flatten()
@@ -218,7 +252,7 @@ pub fn list() -> Vec<(Want, Now)> {
             let id = p.file_name()?.to_str()?.strip_suffix(".want")?.to_string();
             let w = Want::read(&id, &std::fs::read_to_string(&p).ok()?)?;
             let n = std::fs::read_to_string(p.with_extension("now")).ok().and_then(|s| Now::read(&s)).unwrap_or_default();
-            Some((w, n))
+            (torrents || !is_torrent(&w, &n)).then_some((w, n))
         })
         .collect();
     all.sort_by(|a, b| b.0.id.cmp(&a.0.id));
@@ -231,10 +265,24 @@ mod tests {
 
     #[test]
     fn what_is_wanted_and_how_it_stands_are_read_back() {
-        let w = Want { id: "1-2".into(), url: "https://example.org/a%20b?x=1&y=2".into(), cookies: "a=b; c=\"d\"\\".into(), folder: "/tmp/ä b".into(), name: "x\ty.zip".into(), private: true, go: Go::Pause, tries: 3, ..Default::default() };
+        let w = Want { id: "1-2".into(), url: "https://example.org/a%20b?x=1&y=2".into(), cookies: "a=b; c=\"d\"\\".into(), folder: "/tmp/ä b".into(), name: "x\ty.zip".into(), private: true, go: Go::Pause, tries: 3, pick: "0,2-4".into(), ..Default::default() };
         assert_eq!(Want::read("1-2", &w.lines()), Some(w));
         let n = Now { state: State::Failed, file: "/tmp/a=b.zip".into(), size: 10, got: 4, resumes: true, error: "no\nanswer".into(), rest: vec![(4, 7), (9, 10)], tag: "\"abc\"".into(), ..Default::default() };
         assert_eq!(Now::read(&n.lines()), Some(n));
+        let n = Now { state: State::Sharing, torrent: true, up: 7, ..Default::default() };
+        assert_eq!(Now::read(&n.lines()), Some(n));
+    }
+
+    #[test]
+    fn files_from_before_torrents_are_read_and_keys_from_later_skipped() {
+        let w = Want::read("1", "url=https://example.org/a.zip\nreferrer=\ncookies=\nagent=\nfolder=/tmp\nname=a.zip\nsum=\nprivate=0\ngo=pause\ntries=2\n").unwrap();
+        assert_eq!(w, Want { id: "1".into(), url: "https://example.org/a.zip".into(), folder: "/tmp".into(), name: "a.zip".into(), go: Go::Pause, tries: 2, ..Default::default() });
+        let old = "state=paused\nfile=/tmp/a.zip\npart=/tmp/a.zip.part\nsize=10\ngot=4\nspeed=0\nconnections=0\nresumes=1\nerror=\ntries=0\nended=0\nrest=4-10\ntag=x\n";
+        let n = Now::read(old).unwrap();
+        assert!(!is_torrent(&w, &n) && n.up == 0 && n.rest == [(4, 10)]);
+        assert_eq!(Now::read(&format!("{old}colour=blue\n")), Some(n));
+        let magnet = "url=magnet:?xt=urn:btih:a621779b5e3d486e127c3efbca9b6f8d135f52e5\ngo=look\n";
+        assert!(Want::read("1", magnet).is_some_and(|w| w.go == Go::Look && is_torrent(&w, &Now::default())));
     }
 
     #[test]

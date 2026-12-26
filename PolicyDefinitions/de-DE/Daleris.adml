@@ -26,6 +26,15 @@
       <string id="DownloadsAtOnce">Gleichzeitige Downloads</string>
       <string id="DownloadsConnections">Verbindungen pro Download</string>
       <string id="DownloadsLimit">Geschwindigkeitslimit für Downloads</string>
+      <string id="TorrentsShare">Torrents nach Abschluss teilen</string>
+      <string id="ShareOff">Aus</string>
+      <string id="ShareRatio">Bis so viel gegeben wie genommen wurde</string>
+      <string id="ShareAlways">Immer</string>
+      <string id="TorrentsUploadLimit">Upload-Limit für Torrents</string>
+      <string id="TorrentsOpenPort">Einen Port im Router für Torrents öffnen (UPnP)</string>
+      <string id="TorrentsOpenLinks">Magnet-Links und .torrent-Dateien mit Daleris öffnen</string>
+      <string id="DisableTorrents">Torrents deaktivieren</string>
+      <string id="DisableTorrentsExplain">Daleris nimmt keine Magnet-Links und .torrent-Dateien an und zeigt nichts davon. Torrents, die schon in der Liste sind, halten an und kommen zurück, sobald dies wieder aus ist. Eine .torrent-Datei auf einer Website wird wie jede andere Datei heruntergeladen.</string>
       <string id="TransferWindow">Fenster für Dateiübertragungen</string>
       <string id="TransferStatusBar">Dateiübertragungen in der unteren Leiste</string>
       <string id="PlaceFloat">Schwebend</string>
@@ -254,6 +263,8 @@
       <presentation id="DownloadsAtOnce"><decimalTextBox refId="DownloadsAtOnce" defaultValue="3" spinStep="1">Von 1 bis 10</decimalTextBox></presentation>
       <presentation id="DownloadsConnections"><decimalTextBox refId="DownloadsConnections" defaultValue="6" spinStep="1">Von 1 bis 16</decimalTextBox></presentation>
       <presentation id="DownloadsLimit"><decimalTextBox refId="DownloadsLimit" defaultValue="0" spinStep="1024">KB pro Sekunde, 0 für keines</decimalTextBox></presentation>
+      <presentation id="TorrentsShare"><dropdownList refId="TorrentsShare" noSort="true" /></presentation>
+      <presentation id="TorrentsUploadLimit"><decimalTextBox refId="TorrentsUploadLimit" defaultValue="0" spinStep="1024">KB pro Sekunde, 0 für keines</decimalTextBox></presentation>
       <presentation id="ZoomLargeIcons"><decimalTextBox refId="ZoomLargeIcons" defaultValue="100" spinStep="10">Prozent, von 60 bis 300</decimalTextBox></presentation>
       <presentation id="IconPack"><textBox refId="IconPack"><label>Symbolpaket</label></textBox></presentation>
       <presentation id="NewTabOpens"><textBox refId="NewTabOpens"><label>Wo eine neue Registerkarte geöffnet wird</label></textBox></presentation>
