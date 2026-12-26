@@ -9,6 +9,22 @@ const TAB_OPENS_AFTER: Duration = Duration::from_millis(600);
 /// How wide a button of the window is.
 const WINDOW_BUTTON: f32 = 46.0;
 
+/// Where on the zoom slider `percent` is, from 0 to 1: 100 % in the middle, as there's far more room above it than below.
+fn slider_place(percent: u16, (min, max): (u16, u16)) -> f32 {
+    let (z, min, max) = (f32::from(percent), f32::from(min), f32::from(max));
+    if z <= 100.0 { (z - min) / (100.0 - min) * 0.5 } else { 0.5 + (z - 100.0) / (max - 100.0) * 0.5 }
+}
+
+/// The percent at a place on the slider, in steps of five; near the middle it's 100 %.
+fn slider_value(at: f32, (min, max): (u16, u16)) -> u16 {
+    let (at, lo, hi) = (at.clamp(0.0, 1.0), f32::from(min), f32::from(max));
+    if (at - 0.5).abs() < 0.04 {
+        return 100;
+    }
+    let z = if at < 0.5 { lo + at * 2.0 * (100.0 - lo) } else { 100.0 + (at - 0.5) * 2.0 * (hi - 100.0) };
+    ((z / 5.0).round() * 5.0) as u16
+}
+
 impl App {
     pub(super) fn tab_bar(&mut self, root: &mut Ui, t: &mut Tab) {
         let ctx = &root.ctx().clone();
@@ -1211,6 +1227,69 @@ impl App {
         }
     }
 
+    /// How large the files are drawn, to see and to set: while they aren't as they come, and for a moment after a zoom.
+    /// Laid out from the right.
+    fn zoom_slider(&mut self, ui: &mut Ui, t: &Tab) {
+        /// how long it stays once the zoom is back at 100 %
+        const STAYS: Duration = Duration::from_secs(4);
+        let now = (self.settings.zoom() * 100.0).round() as u16;
+        let left = self.zoomed_at.map_or(Duration::ZERO, |at| STAYS.saturating_sub(at.elapsed()));
+        // This PC and Settings have no files to zoom
+        if (t.loc == Loc::ThisPc && !t.searching()) || (now == 100 && left.is_zero()) {
+            return;
+        }
+        if now == 100 {
+            ui.ctx().request_repaint_after(left + Duration::from_millis(50));
+        }
+        let free = !policy::is_fixed(self.settings.zoom_key());
+        let mut to = None;
+        ui.spacing_mut().item_spacing.x = 0.0;
+        // the number, and the way back
+        let (r, resp) = ui.allocate_exact_size(vec2(24.0, 18.0), if free && now != 100 { Sense::click() } else { Sense::hover() });
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, free, tr("Back to 100 %")));
+        if now != 100 && free {
+            if resp.hovered() || resp.has_focus() {
+                ui.painter().rect_filled(r, CornerRadius::same(4), HOVER());
+            }
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_UNDO), icon_font(11.0), if resp.hovered() { TEXT() } else { DIM() });
+            if resp.on_hover_text(tr("Back to 100 %")).clicked() {
+                to = Some(100);
+            }
+        }
+        let (r, _) = ui.allocate_exact_size(vec2(44.0, 18.0), Sense::hover());
+        ui.painter().text(r.right_center() - vec2(6.0, 0.0), Align2::RIGHT_CENTER, format!("{now} %"), FontId::proportional(12.0), DIM());
+        // smaller on the left half, larger on the right one, 100 % in the middle, where it holds
+        let (r, resp) = ui.allocate_exact_size(vec2(112.0, 18.0), if free { Sense::click_and_drag() } else { Sense::hover() });
+        resp.widget_info(|| egui::WidgetInfo::slider(free, f64::from(now), tr("Zoom")));
+        let line = r.shrink2(vec2(6.0, 0.0));
+        let (y, mid) = (r.center().y, r.center().x);
+        let p = ui.painter();
+        p.rect_filled(Rect::from_x_y_ranges(line.x_range(), y - 1.0..=y + 1.0), CornerRadius::same(1), FAINT());
+        p.rect_filled(Rect::from_center_size(pos2(mid, y), vec2(1.0, 8.0)), CornerRadius::ZERO, FAINT());
+        let at = slider_place(now, ZOOM);
+        let x = line.left() + line.width() * at;
+        p.circle_filled(pos2(x, y), if resp.hovered() || resp.dragged() { 6.0 } else { 5.0 }, if free { ACCENT() } else { FAINT() });
+        if resp.has_focus() {
+            p.rect_stroke(r, CornerRadius::same(4), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+            let by = ui.input(|i| i.num_presses(Key::ArrowRight) as i32 - i.num_presses(Key::ArrowLeft) as i32);
+            if by != 0 {
+                to = Some((i32::from(now) + 10 * by).clamp(i32::from(ZOOM.0), i32::from(ZOOM.1)) as u16);
+            }
+        }
+        if resp.double_clicked() {
+            to = Some(100);
+        } else if let (true, Some(m)) = (resp.dragged() || resp.clicked(), resp.interact_pointer_pos()) {
+            to = Some(slider_value((m.x - line.left()) / line.width(), ZOOM));
+        }
+        let _ = resp.on_hover_text(tr("How large files are drawn. Over the files, Ctrl with the mouse wheel does the same."));
+        if let Some(z) = to {
+            self.zoomed_at = Some(Instant::now());
+            if self.settings.zoom_to(z) {
+                self.save_settings();
+            }
+        }
+    }
+
     /// Every copy, move and delete that's going on, whichever window started it, and also when that one is gone.
     fn transfer_status(&mut self, ui: &mut Ui) {
         if !self.settings.transfer_bar {
@@ -1321,6 +1400,8 @@ impl App {
                     if let Some(d) = drive.filter(|d| d.ready) {
                         ui.label(small(trf!("{drive}, {free} free of {total}", drive = d.title(), free = fmt_size(d.free), total = fmt_size(d.total))));
                     }
+                    ui.add_space(14.0);
+                    self.zoom_slider(ui, t);
                 });
             });
         });
@@ -1741,4 +1822,17 @@ pub(super) fn text_menu(ui: &Ui, r: &egui::Response, buf: &mut String) -> bool {
     ctx.data_mut(|d| d.insert_temp(at_id, open.then_some(pos)));
     // a press outside closes it and goes where it was aimed, as with any menu
     open || chosen.is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_zoom_slider_finds_back_to_where_it_is() {
+        for z in (ZOOM.0..=ZOOM.1).step_by(20) {
+            assert_eq!(slider_value(slider_place(z, ZOOM), ZOOM), z);
+        }
+        assert_eq!((slider_value(-1.0, ZOOM), slider_value(0.52, ZOOM), slider_value(9.0, ZOOM)), (ZOOM.0, 100, ZOOM.1));
+    }
 }

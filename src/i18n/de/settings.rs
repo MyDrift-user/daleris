@@ -317,4 +317,5 @@ pub const T: &[(&str, &str)] = &[
     ("Only Close", "Nur Schließen"),
     ("None", "Keine"),
     ("Minimize, maximize and close. By itself Daleris has the ones, and on the side, that the desktop gives its other windows. A tiling desktop often needs only Close.", "Minimieren, Maximieren und Schließen. Von sich aus hat Daleris die Schaltflächen, die der Desktop seinen anderen Fenstern gibt, und auf derselben Seite. Ein Tiling-Desktop braucht oft nur Schließen."),
+    ("How large files are drawn. Over the files, Ctrl with the mouse wheel does the same.", "Wie groß Dateien dargestellt werden. Über den Dateien bewirkt Strg mit dem Mausrad dasselbe."),
 ];
