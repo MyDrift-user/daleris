@@ -588,18 +588,18 @@ impl App {
         // `Some(None)` is the button for one more
         let asked = self.recording.as_ref().filter(|r| r.id == s.id).map(|r| r.slot);
         let clash = self.recording.as_ref().is_some_and(|r| r.taken.is_some());
-        let (mut begin, mut at) = (None, None);
+        let (mut begin, mut at, mut remove) = (None, None, None);
         let (_, undo) = row(ui, 0.0, tr(s.name), None, "", |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             // what the name and the buttons leave: with too little for all of the keys, each has the same share
             let room = ui.available_width() - 2.0 * (BUTTON.x + 4.0) - 16.0 - text_w(ui, tr(s.name), 14.0).min(200.0);
-            let want: f32 = keys.iter().map(|c| text_w(ui, &c.text(), 12.5) + 22.0).sum();
+            let want: f32 = keys.iter().map(|c| text_w(ui, &c.text(), 12.5) + 22.0 + if fixed { 0.0 } else { CROSS }).sum();
             let most = if want <= room { f32::INFINITY } else { room / keys.len() as f32 - 4.0 };
             if fixed {
                 let (_, none) = ui.allocate_exact_size(BUTTON, Sense::hover());
                 ui.allocate_ui_with_layout(BUTTON, egui::Layout::centered_and_justified(egui::Direction::LeftToRight), managed_lock);
                 keys.iter().rev().for_each(|c| {
-                    key_chip(ui, *c, most, false, false, false).on_hover_text(tr(MANAGED));
+                    key_chip(ui, *c, most, false, false, false).0.on_hover_text(tr(MANAGED));
                 });
                 return none;
             }
@@ -620,14 +620,23 @@ impl App {
                 }
             };
             slot(add, None);
-            let chips: Vec<Response> = keys.iter().enumerate().rev().map(|(n, c)| key_chip(ui, *c, most, true, asked == Some(Some(n)), clash)).collect();
-            for (n, chip) in chips.into_iter().rev().enumerate() {
+            let chips: Vec<(Response, bool)> = keys.iter().enumerate().rev().map(|(n, c)| key_chip(ui, *c, most, true, asked == Some(Some(n)), clash)).collect();
+            for (n, (chip, gone)) in chips.into_iter().rev().enumerate() {
+                if gone {
+                    remove = Some(n);
+                }
                 slot(chip.on_hover_text(tr("Click it and press other keys. Esc leaves it as it was, Backspace or Delete takes it away.")), Some(n));
             }
             undo
         });
         if undo.clicked() {
             self.change_keys(|set, pol| set.reset_keys(s.id, pol));
+        }
+        if let Some(n) = remove {
+            self.recording = None;
+            let left = keys.iter().enumerate().filter(|(i, _)| *i != n).map(|(_, c)| *c).collect();
+            self.change_keys(|set, pol| set.set_keys(s.id, left, pol));
+            return;
         }
         let pass = ui.ctx().cumulative_pass_nr();
         if let Some((slot, id, mouse, _)) = begin {
@@ -673,11 +682,16 @@ impl App {
     }
 }
 
+/// The room for the cross on keys that can be changed.
+const CROSS: f32 = 18.0;
+
 /// Keys, as a small button: to press others for it with `on`, and marked while it waits for them. It keeps its size then.
-fn key_chip(ui: &mut Ui, c: Combo, most: f32, on: bool, asked: bool, clash: bool) -> Response {
+/// Also whether the cross on it was clicked, which takes them away.
+fn key_chip(ui: &mut Ui, c: Combo, most: f32, on: bool, asked: bool, clash: bool) -> (Response, bool) {
+    let cross = if on { CROSS } else { 0.0 };
     let text = c.text();
-    let g = truncated(ui, &text, FontId::proportional(12.5), if on { TEXT() } else { DIM() }, most - 18.0);
-    let (r, resp) = ui.allocate_exact_size(vec2((g.size().x + 18.0).max(30.0), 26.0), if on { Sense::click() } else { Sense::hover() });
+    let g = truncated(ui, &text, FontId::proportional(12.5), if on { TEXT() } else { DIM() }, most - 18.0 - cross);
+    let (r, resp) = ui.allocate_exact_size(vec2((g.size().x + 18.0 + cross).max(30.0), 26.0), if on { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, &text));
     let p = ui.painter();
     p.rect_filled(r, CornerRadius::same(5), RAISED());
@@ -688,14 +702,25 @@ fn key_chip(ui: &mut Ui, c: Combo, most: f32, on: bool, asked: bool, clash: bool
     p.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, line), StrokeKind::Inside);
     if asked {
         p.text(r.center(), Align2::CENTER_CENTER, "…", FontId::proportional(12.5), DIM());
-        return resp;
+        return (resp, false);
     }
     if resp.has_focus() {
         p.rect_stroke(r, CornerRadius::same(5), Stroke::new(2.0_f32, TEXT()), StrokeKind::Inside);
     }
     let cut = g.elided;
-    p.galley(r.center() - g.size() / 2.0, g, TEXT());
-    if cut { resp.on_hover_text(text) } else { resp }
+    p.galley(r.center() - vec2(cross / 2.0, 0.0) - g.size() / 2.0, g, TEXT());
+    let mut gone = false;
+    if on {
+        let at = Rect::from_min_max(pos2(r.right() - cross - 3.0, r.top()), r.max);
+        let x = ui.interact(at, resp.id.with("cross"), Sense::click());
+        x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Remove")));
+        if x.has_focus() {
+            ui.painter().rect_stroke(at.shrink(3.0), CornerRadius::same(3), Stroke::new(1.0_f32, TEXT()), StrokeKind::Inside);
+        }
+        ui.painter().text(at.center() - vec2(1.0, 0.0), Align2::CENTER_CENTER, ic(I_CLOSE), icon_font(8.5), if x.hovered() { TEXT() } else { DIM() });
+        gone = x.on_hover_text(tr("Remove")).clicked();
+    }
+    (if cut { resp.on_hover_text(text) } else { resp }, gone)
 }
 
 #[cfg(test)]
@@ -745,6 +770,18 @@ mod tests {
         s.set_keys("refresh", keys("F5,Ctrl+R"), &pol);
         s.reset_keys("undo", &pol);
         assert!(s.shortcuts.is_empty(), "back to the usual ones");
+    }
+
+    #[test]
+    fn a_command_can_be_left_without_keys_until_its_set_back() {
+        let (mut s, pol) = (Settings::defaults(), Policy::default());
+        let usual = now(&s, &pol, "refresh");
+        s.set_keys("refresh", Vec::new(), &pol);
+        assert_eq!(now(&s, &pol, "refresh"), "");
+        let mut again = Settings::load_from(Some(s.body()));
+        assert_eq!(now(&again, &pol, "refresh"), "", "also after a restart");
+        again.reset_keys("refresh", &pol);
+        assert_eq!(now(&again, &pol, "refresh"), usual);
     }
 
     #[test]

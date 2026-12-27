@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Settings > Keyboard shortcuts: a cross on each key takes it away, and the arrow at the end of the row brings the usual ones back
 - Linux and macOS can look like Windows Explorer too, in one click under Settings > Appearance: its colours, lines and row height, light or dark. Light has a stronger blue where the system names no accent colour
 - Menus can be seen through, as much and as milky as you like: Settings > Appearance > Menus
 - The same icons on Windows, Linux and macOS, also in the title bar, on the tabs of Settings and Downloads and with the commands in one colour
