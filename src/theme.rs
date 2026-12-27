@@ -348,12 +348,35 @@ pub fn own_icon(p: &egui::Painter, c: egui::Pos2, icon: &OwnIcon, plain: Color32
     }
 }
 
+/// What's written on the accent colour.
+fn on_accent(dark: bool) -> Color32 {
+    if dark { Color32::BLACK } else { Color32::WHITE }
+}
+
+/// A text field with the focus has an outline in the accent colour, where egui takes the one of selected text.
+pub struct FieldStyle;
+
+impl egui::theme::StyleProvider<egui::widget_style::TextEditStyle> for FieldStyle {
+    fn style(&mut self, a: &egui::widget_style::StyleArgs<'_>) -> egui::widget_style::TextEditStyle {
+        let mut s: egui::widget_style::TextEditStyle = egui::theme::DefaultStyle.style(a);
+        if a.state == egui::widget_style::WidgetState::Active && s.atom_layout.frame.stroke == a.style.visuals.selection.stroke {
+            s.atom_layout.frame.stroke.color = ACCENT();
+        }
+        s
+    }
+}
+
+/// A button of egui's that's chosen, in the colour of a selected row.
+pub fn chosen_look(ui: &mut egui::Ui) {
+    let s = &mut ui.visuals_mut().selection;
+    (s.bg_fill, s.stroke.color) = (SEL_STRONG(), ACCENT());
+}
+
 /// The parts of an icon over each other, each in its colour, or all in `plain` when it isn't `on`.
 fn paint_parts(p: &egui::Painter, c: egui::Pos2, parts: &[Option<egui::TextureHandle>; 3], plain: Color32, on: bool) {
     let ppp = p.ctx().pixels_per_point();
     let side = icon_side(p.ctx());
-    let on_accent = if pal().dark { Color32::BLACK } else { Color32::WHITE };
-    let colours = if on { [TEXT().gamma_multiply(0.86), ACCENT(), on_accent] } else { [plain, plain, BG()] };
+    let colours = if on { [TEXT().gamma_multiply(0.86), ACCENT(), on_accent(pal().dark)] } else { [plain, plain, BG()] };
     let half = side as f32 / ppp / 2.0;
     // on whole pixels, so that its lines are sharp
     let at = egui::pos2(((c.x - half) * ppp).round() / ppp, ((c.y - half) * ppp).round() / ppp);
@@ -569,8 +592,9 @@ pub fn apply(ctx: &egui::Context, p: Palette) {
     v.extreme_bg_color = if p.dark { Color32::from_rgb(0x14, 0x14, 0x16) } else { Color32::WHITE };
     v.faint_bg_color = if p.dark { Color32::from_rgb(0x20, 0x20, 0x23) } else { Color32::from_rgb(0xf0, 0xf0, 0xf3) };
     v.override_text_color = Some(p.text);
-    v.selection.bg_fill = p.sel_strong;
-    v.selection.stroke = egui::Stroke::new(1.0_f32, p.accent);
+    // selected text is on the accent colour, in the colour of what's behind the text
+    v.selection.bg_fill = p.accent;
+    v.selection.stroke = egui::Stroke::new(1.0_f32, on_accent(p.dark));
     v.hyperlink_color = p.accent;
     v.window_stroke = egui::Stroke::new(1.0_f32, p.line);
     v.window_corner_radius = egui::CornerRadius::same(8);
@@ -916,6 +940,7 @@ pub fn install(ctx: &egui::Context) {
         }
     }
     ctx.set_fonts(fonts);
+    ctx.add_widget_theme(FieldStyle);
     // two clicks make a double-click as Windows has it set, which also decides when a click on a selected name renames it
     #[cfg(windows)]
     ctx.options_mut(|o| o.input_options.max_double_click_delay = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() } as f64 / 1000.0);

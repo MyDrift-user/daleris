@@ -1011,7 +1011,7 @@ fn card(ui: &mut Ui, j: &Job) {
     });
     ui.add_space(6.0);
     if matches!(j.kind, Kind::Delete | Kind::Undo) {
-        ui.add(egui::ProgressBar::new(r.frac.unwrap_or(0.0)).desired_height(6.0).animate(r.frac.is_none()));
+        ui.add(egui::ProgressBar::new(r.frac.unwrap_or(0.0)).fill(SEL_STRONG()).desired_height(6.0).animate(r.frac.is_none()));
     } else {
         speed_graph(ui, &j.course(), r.frac);
     }

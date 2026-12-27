@@ -11,7 +11,7 @@ use crate::shell::{ShellEntry, ShellMenu};
 
 /// Windows items that duplicate one of ours, and what's only for some: hidden unless the person turns them on.
 const DEFAULT_HIDDEN: &[&str] = &[
-    "app:gitclone",
+    "app:gitclone", "app:deleteperm",
     "v:open", "v:opennewwindow", "v:opennewprocess", "v:opennewtab", "v:explore", "v:cut", "v:copy", "v:paste", "v:delete", "v:rename",
     "v:properties", "v:pintohome", "v:unpinfromhome", "v:copyaspath", "v:refresh", "v:find", "l:open", "l:cut", "l:copy", "l:paste",
     "l:delete", "l:rename", "l:properties", "l:copy as path", "l:pin to quick access", "l:unpin from quick access", "l:open in new window", // i18n-ignore: keys of Windows's menu items
@@ -267,13 +267,7 @@ impl App {
         let mut changed = false;
         let mut sm = sm;
         if let Some(sm) = &mut sm {
-            let old = self.menu_memory.get(kind).unwrap_or_default();
-            changed = !menu_memory::same(old, &sm.entries);
-            menu_memory::keep_icons(&mut sm.entries, old);
-            self.menu_memory.set(kind, sm.entries.clone());
-            if changed {
-                self.save_menu_memory();
-            }
+            changed = self.remember_menu(sm, kind);
             if let Some(key) = waits {
                 match menu_memory::find(&sm.entries, &|e| e.key == key).filter(|e| !e.disabled) {
                     Some(e) => self.shell_invoke(sm, e.id),
@@ -297,6 +291,61 @@ impl App {
             pp.settles = self.ctx.input(|i| i.time) + SETTLES;
         }
         self.open_wanted_popup();
+    }
+
+    /// Asks Windows what its New menu has now, as apps that are installed add to it. For the ribbon bar's button, whose
+    /// list is that one.
+    pub(super) fn look_for_new_items(&mut self, dir: &Path) {
+        if !cfg!(windows) || self.new_asked.is_some_and(|a| a.elapsed() < Duration::from_secs(5)) || fsx::is_shell(dir) {
+            return;
+        }
+        self.new_asked = Some(Instant::now());
+        self.folder_menu(dir, |_, _| {});
+    }
+
+    /// Has Windows make an item of its New menu, which is then given a name here.
+    pub(super) fn new_by_windows(&mut self, t: &mut Tab, dir: PathBuf, key: String) {
+        let ending = key.strip_prefix("v:").filter(|k| k.starts_with('.')).unwrap_or_default().to_string();
+        t.awaits_new = Some((t.entries.iter().map(|e| e.lower.to_string()).collect(), ending, Instant::now()));
+        self.folder_menu(&dir, move |app, sm| match menu_memory::find(&sm.entries, &|e| e.key == key).filter(|e| !e.disabled) {
+            Some(e) => app.shell_invoke(sm, e.id),
+            None => app.toast(tr("Windows doesn't offer this here any more"), true),
+        });
+    }
+
+    /// Windows's own menu for a folder, without showing it.
+    fn folder_menu(&mut self, dir: &Path, then: impl FnOnce(&mut App, &ShellMenu) + Send + 'static) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        ShellMenu::build(Vec::new(), dir.to_path_buf(), false, move |sm| {
+            let _ = tx.send(Msg::Then(Box::new(move |app| {
+                let Some(mut sm) = sm else { return };
+                let kind = menu_memory::kind_of_menu(&[], false, false);
+                app.remember_menu(&mut sm, &kind);
+                then(app, &sm);
+            })));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Keeps what Windows says now for the next time, and whether it's another menu than before.
+    fn remember_menu(&mut self, sm: &mut ShellMenu, kind: &str) -> bool {
+        let old = self.menu_memory.get(kind).unwrap_or_default();
+        let changed = !menu_memory::same(old, &sm.entries);
+        menu_memory::keep_icons(&mut sm.entries, old);
+        self.menu_memory.set(kind, sm.entries.clone());
+        if changed {
+            self.save_menu_memory();
+        }
+        changed
+    }
+
+    /// The items of the ribbon bar's New menu besides a folder and a text document.
+    pub(super) fn new_items(&self) -> Vec<(String, Act)> {
+        let known = menu_memory::new_menu(self.menu_memory.get(&menu_memory::kind_of_menu(&[], false, false)).unwrap_or_default());
+        if known.is_empty() {
+            return crate::newitems::templates().iter().map(|t| (t.label.clone(), Act::NewFrom(t.clone()))).collect();
+        }
+        known.iter().filter(|e| !e.separator && !matches!(e.key.as_str(), "v:newfolder" | "v:.txt" | "v:.library-ms")).map(|e| (e.label.clone(), Act::NewLikeWindows(e.key.clone()))).collect()
     }
 
     pub(super) fn shell_invoke(&self, sm: &ShellMenu, id: u32) {

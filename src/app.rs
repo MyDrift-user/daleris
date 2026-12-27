@@ -219,6 +219,8 @@ struct Tab {
     /// (extension, how many) of what's in the folder, for the filter panel to offer
     type_stats_all: Vec<(String, usize)>,
     rename: Option<Rename>,
+    /// Windows is making a new item: what there was before, its file ending, and since when
+    awaits_new: Option<(HashSet<String>, String, Instant)>,
     query: String,
     scope: Scope,
     /// the saved search it shows
@@ -302,6 +304,7 @@ impl Tab {
             filter_anchor: None,
             type_stats_all: Vec::new(),
             rename: None,
+            awaits_new: None,
             query: String::new(),
             scope: Scope::Subfolders,
             saved: None,
@@ -617,8 +620,9 @@ enum Act {
     Delete(bool),
     NewFolder,
     NewTextFile,
-    /// one of `newitems::templates()`
-    NewFrom(usize),
+    NewFrom(crate::newitems::Template),
+    /// an item of Windows's New menu, by its key there
+    NewLikeWindows(String),
     Properties(PathBuf),
     NativeMenu(bool),
     Unpin(PathBuf),
@@ -2140,6 +2144,8 @@ pub struct App {
     /// what Windows added to menus before, and the kind of the open one
     menu_memory: menu_memory::MenuMemory,
     menu_kind: String,
+    /// when Windows was last asked what its New menu has
+    new_asked: Option<Instant>,
     /// the menu and the key of an item chosen in it before Windows could be asked for it
     shell_waits: Option<(u64, String)>,
     /// a right-click menu that opens as soon as Windows has said what goes into it
@@ -2425,6 +2431,7 @@ impl App {
             menu_memory: Default::default(),
             menu_kind: String::new(),
             shell_waits: None,
+            new_asked: None,
             popup_wanted: None,
             classic_at: None,
             popup_shut: 0.0,
@@ -3469,6 +3476,17 @@ impl App {
         t.last_rebuild = Instant::now();
         if begun.elapsed() > Duration::from_millis(4) {
             log::debug!("the list of {} was put together in {} ms", t.view.len(), begun.elapsed().as_millis());
+        }
+        // what Windows made is named by the person, as one of Daleris's own
+        if t.awaits_new.as_ref().is_some_and(|(.., since)| since.elapsed() > Duration::from_secs(10)) {
+            t.awaits_new = None;
+        }
+        if let Some(name) = t.awaits_new.as_ref().and_then(|(old, ending, _)| t.entries.iter().find(|e| e.lower.ends_with(ending.as_str()) && !old.contains(&*e.lower))).map(|e| e.name.to_string()) {
+            t.awaits_new = None;
+            if let Some(path) = t.dir().map(|d| d.join(&name)) {
+                t.rename = Some(Rename { key: name.clone(), path, buf: name.clone(), focus: true });
+                t.select_after_load = Some(name);
+            }
         }
         if let Some(name) = t.select_after_load.take() {
             if let Some(pos) = t.view.iter().position(|&i| t.entries[i as usize].name.eq_ignore_ascii_case(&name)) {
