@@ -619,6 +619,7 @@ impl App {
                 v.extend(self.duplicates_entry(vec![d.clone()]));
                 v.push(self.pin_entry(d, m.pinned));
                 v.extend(self.git_entries(d, true));
+                v.extend(self.clone_entry(d));
                 v.extend(self.custom_entries(None));
             }
             if cfg!(windows) && !sealed {

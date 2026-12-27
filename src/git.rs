@@ -1,4 +1,5 @@
-//! What git says about a folder: asked of the installed `git` program, one short run at a time, never of the network.
+//! What git says about a folder: asked of the installed `git` program, one short run at a time, never of the network. What
+//! goes to a server or changes files is in `sync`, and where copies of repositories are on this PC in `copies`.
 //!
 //! A repository's own configuration can name programs that git starts by itself, already for `git status`, so one that
 //! somebody else made is not to be trusted. That's kept in check twice:
@@ -18,8 +19,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, sync_channel, RecvTimeoutError};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
+
+mod copies;
+mod sync;
+pub use copies::*;
+pub use sync::*;
 
 /// How long one run may take. After that it's ended.
 const QUICK: Duration = Duration::from_secs(10);
@@ -33,6 +39,8 @@ const MOST_CONFIG: u64 = 1 << 20;
 #[derive(Clone, Debug)]
 pub struct Git {
     exe: PathBuf,
+    /// its version, when that's too old to clone with
+    pub old: Option<String>,
     /// in tests: a file in the place of the person's own configuration
     global: Option<PathBuf>,
 }
@@ -44,14 +52,20 @@ pub fn here() -> Option<Option<Git>> {
     HERE.read().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-/// Looks for git. Asks the disk, so not on the window's thread.
-pub fn look_for_it() {
+/// Git, without asking which version it is: that takes a run of it.
+pub fn at_once() -> Option<Git> {
     // test hook: another one, or none when it isn't there
     let exe = match std::env::var_os("DALERIS_TEST_GIT") {
         Some(p) => Some(PathBuf::from(p)).filter(|p| p.is_file()),
         None => installed(),
     };
-    *HERE.write().unwrap_or_else(PoisonError::into_inner) = Some(exe.map(|exe| Git { exe, global: None }));
+    exe.map(|exe| Git { exe, old: None, global: None })
+}
+
+/// Looks for git. Asks the disk, so not on the window's thread.
+pub fn look_for_it() {
+    let git = at_once().map(|git| Git { old: git.out_of_date(), ..git });
+    *HERE.write().unwrap_or_else(PoisonError::into_inner) = Some(git);
 }
 
 /// In PATH, or where its installer puts it. By its whole path, as Windows would otherwise take a `git.exe` from the
@@ -124,7 +138,12 @@ impl Drop for Job {
 
 /// Runs it and hands on what it writes, piece by piece, until `each` has had enough. It's ended once it takes longer than
 /// `most` or `stop` is set.
-fn run(mut c: Command, input: Option<Vec<u8>>, most: Duration, stop: &AtomicBool, mut each: impl FnMut(&[u8]) -> bool) -> Result<(), Fail> {
+fn run(c: Command, input: Option<Vec<u8>>, most: Duration, stop: &AtomicBool, each: impl FnMut(&[u8]) -> bool) -> Result<(), Fail> {
+    run_heard(c, input, most, stop, each, |_| {})
+}
+
+/// The same, with what it says beside its answer, such as how far it is, going to `heard`.
+fn run_heard(mut c: Command, input: Option<Vec<u8>>, most: Duration, stop: &AtomicBool, mut each: impl FnMut(&[u8]) -> bool, mut heard: impl FnMut(&[u8]) + Send + 'static) -> Result<(), Fail> {
     if stop.load(Ordering::Relaxed) {
         return Err(Fail::Stopped);
     }
@@ -138,7 +157,8 @@ fn run(mut c: Command, input: Option<Vec<u8>>, most: Duration, stop: &AtomicBool
     #[cfg(windows)]
     let _job = Job::of(&child);
     let (tx, rx) = sync_channel::<Vec<u8>>(16);
-    let (say, said) = channel::<String>();
+    let (say, all_said) = channel::<()>();
+    let said = Arc::new(Mutex::new(Vec::new()));
     let mut started = true;
     if let (Some(mut to), Some(text)) = (child.stdin.take(), input) {
         started &= crate::bg::spawn("git-in", move || {
@@ -156,11 +176,18 @@ fn run(mut c: Command, input: Option<Vec<u8>>, most: Duration, stop: &AtomicBool
         });
     }
     if let Some(mut from) = child.stderr.take() {
+        let said = said.clone();
         started &= crate::bg::spawn("git-err", move || {
-            let mut text = Vec::new();
-            let _ = from.by_ref().take(8 << 10).read_to_end(&mut text);
-            let _ = say.send(String::from_utf8_lossy(&text).into_owned());
-            let _ = std::io::copy(&mut from, &mut std::io::sink());
+            let mut buf = vec![0; 8 << 10];
+            while let Ok(n @ 1..) = from.read(&mut buf) {
+                heard(&buf[..n]);
+                // why it failed comes last
+                let mut said = said.lock().unwrap_or_else(PoisonError::into_inner);
+                said.extend_from_slice(&buf[..n]);
+                let over = said.len().saturating_sub(8 << 10);
+                said.drain(..over);
+            }
+            let _ = say.send(());
         });
     }
     let end = |child: &mut std::process::Child| {
@@ -208,7 +235,10 @@ fn run(mut c: Command, input: Option<Vec<u8>>, most: Duration, stop: &AtomicBool
     if status.success() {
         return Ok(());
     }
-    Err(Fail::Said(said.recv_timeout(Duration::from_millis(500)).unwrap_or_default().trim().to_string()))
+    // something it started may still hold on to that pipe
+    let _ = all_said.recv_timeout(Duration::from_millis(500));
+    let said = said.lock().unwrap_or_else(PoisonError::into_inner);
+    Err(Fail::Said(String::from_utf8_lossy(&said).trim().to_string()))
 }
 
 /// The same, for all it writes.
@@ -918,10 +948,9 @@ impl Git {
         if let Some(b) = before.filter(|b| head.commit.as_ref().is_some_and(|c| b.at == At::Commit(c.clone()))) {
             return Some(b);
         }
-        let remotes: Vec<&str> = k.values.iter().filter_map(|(n, _)| n.strip_prefix("remote.")?.strip_suffix(".url")).collect();
         let branch = head.branch.as_deref();
         let of = |what: &str| branch.and_then(|b| k.value(&format!("branch.{b}.{what}")));
-        let remote = of("remote").filter(|r| remotes.contains(r)).or_else(|| remotes.iter().find(|r| **r == "origin").or(remotes.first()).copied())?;
+        let remote = k.remote(branch)?;
         let git = |args: &[&str]| {
             let mut c = self.command(&k.place.top, Some(&k.place));
             c.args(args);
@@ -1063,10 +1092,10 @@ mod tests {
     static RUN: AtomicBool = AtomicBool::new(false);
 
     /// A folder of its own for a test, gone when it's over.
-    struct Repo {
-        git: Git,
-        base: PathBuf,
-        top: PathBuf,
+    pub(super) struct Repo {
+        pub(super) git: Git,
+        pub(super) base: PathBuf,
+        pub(super) top: PathBuf,
     }
 
     impl Drop for Repo {
@@ -1077,7 +1106,7 @@ mod tests {
 
     impl Repo {
         /// None, said clearly, where there's no git to test with.
-        fn new(name: &str) -> Option<Repo> {
+        pub(super) fn new(name: &str) -> Option<Repo> {
             let Some(exe) = installed() else {
                 eprintln!("SKIPPED {name}: git isn't installed here");
                 return None;
@@ -1089,29 +1118,29 @@ mod tests {
             // Windows's long form of it, which git doesn't take
             let base = PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
             std::fs::write(base.join("global"), "[user]\n\tname = T\n\temail = t@example.org\n[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n[commit]\n\tgpgSign = false\n").unwrap();
-            let r = Repo { git: Git { exe, global: Some(base.join("global")) }, top: base.join("repo"), base };
+            let r = Repo { git: Git { exe, old: None, global: Some(base.join("global")) }, top: base.join("repo"), base };
             r.git(&["init", "-q"]);
             Some(r)
         }
 
         /// Git as in a terminal.
-        fn try_git(&self, dir: &Path, args: &[&str]) -> bool {
+        pub(super) fn try_git(&self, dir: &Path, args: &[&str]) -> bool {
             let mut c = Command::new(&self.git.exe);
             c.current_dir(dir).env("GIT_CONFIG_GLOBAL", self.base.join("global")).env("GIT_CONFIG_NOSYSTEM", "1").args(args);
             c.stdin(Stdio::null()).output().unwrap().status.success()
         }
 
-        fn git(&self, args: &[&str]) {
+        pub(super) fn git(&self, args: &[&str]) {
             assert!(self.try_git(&self.top, args), "git {args:?}");
         }
 
-        fn write(&self, name: &str, text: &str) {
+        pub(super) fn write(&self, name: &str, text: &str) {
             let p = self.top.join(name);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, text).unwrap();
         }
 
-        fn commit(&self, say: &str) {
+        pub(super) fn commit(&self, say: &str) {
             self.git(&["add", "-A"]);
             self.git(&["commit", "-q", "--allow-empty", "-m", say]);
         }
@@ -1289,7 +1318,7 @@ mod tests {
 
     /// `prog` in a repository's configuration, which would leave the file `ran` behind.
     #[cfg(unix)]
-    fn trap(r: &Repo) -> (PathBuf, String) {
+    pub(super) fn trap(r: &Repo) -> (PathBuf, String) {
         let ran = r.base.join("ran");
         let prog = r.base.join("prog");
         std::fs::write(&prog, format!("#!/bin/sh\ntouch '{}'\ncat 2>/dev/null\n", ran.display())).unwrap();

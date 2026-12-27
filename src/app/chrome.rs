@@ -536,6 +536,10 @@ impl App {
 
     pub(super) fn go_to_typed(&mut self, text: &str) {
         let lower = text.to_lowercase();
+        if let Some(a) = self.repository_at(text) {
+            self.acts.push(Act::Git(git_ui::Do::Clone(None, Some(a.url))));
+            return;
+        }
         // smb://, sftp://, ftp://, dav(s)://, nfs://, afp://: connect (Linux/macOS)
         if !cfg!(windows) && ["smb://", "sftp://", "ssh://", "ftp://", "ftps://", "dav://", "davs://", "nfs://", "afp://", "webdav://"].iter().any(|s| lower.starts_with(s)) {
             self.remember_place(text);
@@ -1089,6 +1093,11 @@ impl App {
                     self.acts.push(Act::Duplicates(folders));
                 }
             }
+            "clone" => {
+                if icon_button(ui, I_BRANCH, tr("Clone repository…"), true).clicked() {
+                    self.acts.push(Act::Git(git_ui::Do::Clone(None, None)));
+                }
+            }
             _ => {
                 // a divider shorter than the bar, centred, as a full-height one runs into the edges
                 let (r, _) = ui.allocate_exact_size(vec2(11.0, 20.0), Sense::hover());
@@ -1444,8 +1453,8 @@ impl App {
     }
 
     /// How far something is, in the bottom bar: its icon, a bar and the percent, and its speed for those that have one
-    /// there. A bar with light moving along it while nobody knows how far. True when it's clicked.
-    pub(super) fn bar_progress(ui: &mut Ui, glyph: &'static str, frac: Option<f32>, speed: Option<&str>, name: &str, about: &str) -> bool {
+    /// there. A bar with light moving along it while nobody knows how far.
+    pub(super) fn bar_progress(ui: &mut Ui, glyph: &'static str, frac: Option<f32>, speed: Option<&str>, name: &str, about: &str) -> Response {
         // as wide with a slow one as with a fast one, so nothing beside it moves
         let (r, resp) = ui.allocate_exact_size(vec2(if speed.is_some() { 206.0 } else { 138.0 }, 18.0), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
@@ -1466,9 +1475,9 @@ impl App {
         if let Some(s) = speed {
             p.text(pos2(bar.right() + if frac.is_some() { 48.0 } else { 8.0 }, y), Align2::LEFT_CENTER, s, FontId::proportional(12.0), col);
         }
-        let clicked = resp.on_hover_text(format!("{about}\n\n{name}")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+        let resp = resp.on_hover_text(format!("{about}\n\n{name}")).on_hover_cursor(egui::CursorIcon::PointingHand);
         ui.add_space(14.0);
-        clicked
+        resp
     }
 
     /// Every copy, move and delete that's going on, whichever window started it, and also when that one is gone.
@@ -1494,7 +1503,7 @@ impl App {
             s
         };
         let about = all.iter().map(line).collect::<Vec<_>>().join("\n");
-        if App::bar_progress(ui, I_COPY, (!known.is_empty()).then_some(done), None, tr("Show the file transfers"), &about) {
+        if App::bar_progress(ui, I_COPY, (!known.is_empty()).then_some(done), None, tr("Show the file transfers"), &about).clicked() {
             let mut pids: Vec<u32> = all.iter().map(|r| r.pid).collect();
             pids.dedup();
             self.transfers.show_all(pids.into_iter());
@@ -1507,6 +1516,7 @@ impl App {
             ui.horizontal_centered(|ui| {
                 self.transfer_status(ui);
                 self.download_status(ui);
+                self.git_status(ui);
                 let small = |s: String| egui::RichText::new(s).size(12.0).color(DIM());
                 if let Some(s) = &t.search {
                     let idx = &s.index;

@@ -113,6 +113,7 @@ English, German and Italian, following the language Windows is shown in, or chos
 - A history of what was done to files, by day and with search: find where something went, see which site a download is from, and take back a rename, a move or a delete days later
 - Find duplicates in one or more folders: files that are the same to the last byte, with what frees the most at the top. Keep the newest, the oldest or the ones in one folder, and the rest goes to the Recycle Bin. The last copy always stays
 - Git, when it's installed: marks on what's changed, new, staged or in conflict, the branch in the bottom bar with how far it's ahead and behind, each item's last commit in columns, and links to exactly that file on GitHub, GitLab, Forgejo or Gitea. A repository from somebody else can't run anything by being looked at
+- Clone a repository from its address, switch between branches or make one, fetch, pull and push, all from the bottom bar and the right-click menu. Git signs in as it does in your terminal. A pull only goes forward, a push never overwrites, and what doesn't fit is left for your Git client
 - Rename many files at once (`F2` with several selected): numbers, dates, find and replace, upper and lower case, with every new name shown first
 - Cut, copy, paste, rename and delete, including drag and drop onto folders, tabs, the sidebar and any part of the path
 - Select by dragging a rectangle from empty space, and rename by clicking the name of the selected item again, as in Explorer
@@ -313,7 +314,7 @@ src/
   search.rs               parallel crawler, index and query language
   listing.rs              sorting and the filter panel
   dirsize.rs              background folder sizes
-  git.rs                  what the installed git says about a folder, and what keeps it from running anything
+  git.rs, git/            what the installed git says about a folder, what it does with servers and branches, and what keeps it from running anything
   bg.rs                   background work that may hang on a server nobody answers for
   fscommon.rs             file system types every platform shares
   fsx.rs, shell.rs        Windows file system and shell integration

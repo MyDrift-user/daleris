@@ -1,7 +1,7 @@
 //! Magnet links and .torrent files opened with Daleris: telling the system so, for this person only and only while they
 //! want it, and handing what a second start brings to a window that's there.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::download::{list_dir, new_id, write};
@@ -188,6 +188,70 @@ pub fn set(on: bool) -> Result<(), String> {
 
 // ---------------------------------------------------------------- from a second start to a window
 
+/// What's handed over.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Offer {
+    /// a magnet link or the path of a .torrent file
+    Torrent(String),
+    /// the address of a repository a website has a button for
+    Clone(String),
+    /// a folder of a repository, or an item in one to be shown there, and what was looked for when it isn't there
+    Show(PathBuf, Option<crate::git::Gone>),
+    /// a server of repositories, and what runs on it
+    Server(String, String),
+}
+
+impl Offer {
+    /// In a line. The words before a tab can't come from what's escaped, so nothing given to `--torrent` is taken for
+    /// another kind.
+    pub fn line(&self) -> String {
+        let e = |s: &str| esc(Path::new(s));
+        match self {
+            Offer::Torrent(t) => e(t),
+            Offer::Clone(url) => format!("clone\t{}", e(url)),
+            Offer::Show(p, None) => format!("show\t{}", esc(p)),
+            Offer::Show(p, Some(g)) => format!("show\t{}\t{}\t{}\t{}", esc(p), e(&g.path), e(&g.wanted), e(&g.here)),
+            Offer::Server(host, kind) => format!("server\t{}\t{}", e(host), e(kind)),
+        }
+    }
+
+    pub fn read(line: &str) -> Option<Offer> {
+        let text = |s: &str| unesc(s).to_string_lossy().into_owned();
+        Some(match line.split('\t').collect::<Vec<_>>()[..] {
+            [t] => Offer::Torrent(text(t)),
+            ["clone", url] => Offer::Clone(text(url)),
+            ["show", p] => Offer::Show(unesc(p), None),
+            ["show", p, path, wanted, here] => Offer::Show(unesc(p), Some(crate::git::Gone { path: text(path), wanted: text(wanted), here: text(here) })),
+            ["server", host, kind] => Offer::Server(text(host), text(kind)),
+            _ => return None,
+        })
+    }
+}
+
+/// Gives it to a window that's there, or starts one for it. Several at the same moment wait for each other, so that they
+/// all come to the same window.
+pub fn deliver(what: Offer) -> std::io::Result<()> {
+    let all = [what];
+    let starting = list_dir().and_then(|d| {
+        std::fs::create_dir_all(&d).ok()?;
+        std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(d.join("starting")).ok()
+    });
+    let until = Instant::now() + Duration::from_secs(10);
+    while starting.as_ref().is_some_and(|f| f.try_lock().is_err()) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if hand_over(&all) {
+        return Ok(());
+    }
+    // somebody just clicked something for it, so on Windows it comes to the front, see `ready::FRONT_ON_START`
+    crate::fetch::start_apart(&[if cfg!(windows) { "--front" } else { "--new-window" }, "--offer", &all[0].line()])?;
+    let until = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < until && !a_window_is_there() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
 /// Held by every window that takes them, for as long as it's there.
 pub fn takes() -> Option<std::fs::File> {
     let f = lock()?;
@@ -200,10 +264,14 @@ fn lock() -> Option<std::fs::File> {
     std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(d.join("windows")).ok()
 }
 
+/// Whether somebody holds it.
+fn a_window_is_there() -> bool {
+    lock().is_some_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+}
+
 /// Hands what this start was given to a window that's there. Whether one took it.
-pub fn hand_over(what: &[String]) -> bool {
-    // nobody holds it: there's no window
-    if lock().is_none_or(|f| !matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock))) {
+pub fn hand_over(what: &[Offer]) -> bool {
+    if !a_window_is_there() {
         return false;
     }
     let Some(file) = list_dir().map(|d| d.join(format!("{}.offer", new_id()))) else { return false };
@@ -212,7 +280,7 @@ pub fn hand_over(what: &[String]) -> bool {
         // the one that takes it comes to the front, which this start may allow it as the person just clicked something
         let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(windows::Win32::UI::WindowsAndMessaging::ASFW_ANY);
     }
-    let text: String = what.iter().map(|w| esc(Path::new(w)) + "\n").collect();
+    let text: String = what.iter().map(|w| w.line() + "\n").collect();
     if write(&file, text).is_err() {
         return false;
     }
@@ -228,7 +296,7 @@ pub fn hand_over(what: &[String]) -> bool {
 }
 
 /// What other starts brought. Of several windows only one gets it.
-pub fn handed() -> Vec<String> {
+pub fn handed() -> Vec<Offer> {
     let files = list_dir().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|e| e.path());
     files
         .filter(|p| p.extension().is_some_and(|e| e == "offer"))
@@ -239,12 +307,21 @@ pub fn handed() -> Vec<String> {
             let _ = std::fs::remove_file(&mine);
             text
         })
-        .flat_map(|t| t.lines().map(|l| unesc(l).to_string_lossy().into_owned()).collect::<Vec<_>>())
+        .flat_map(|t| t.lines().filter_map(Offer::read).collect::<Vec<_>>())
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_is_handed_over_stays_what_it_is() {
+        use super::Offer;
+        for o in [Offer::Torrent("clone\thttps://x/y".into()), Offer::Torrent("magnet:?a|b%".into()), Offer::Clone("https://x/y\nz".into()), Offer::Show("/srv/a\tb \u{e4}".into(), None), Offer::Show("/srv".into(), Some(crate::git::Gone { path: "a\tb".into(), wanted: String::new(), here: "main".into() })), Offer::Server("a".into(), "forgejo".into())] {
+            assert_eq!(Offer::read(&o.line()), Some(o));
+        }
+        assert_eq!(Offer::read("erase\t/srv"), None);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_desktop_gets_a_file_and_the_list_loses_only_our_name() {

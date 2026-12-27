@@ -1,5 +1,6 @@
-//! Downloads from the browser. The extension in `extension/` hands over what it would have downloaded: the browser starts
-//! this program for that (native messaging), sends one message and waits for one answer. That process shows no window.
+//! Downloads from the browser, and the repositories on its pages. The extension in `extension/` hands over what it would
+//! have downloaded, or asks about a repository: the browser starts this program for that (native messaging), sends one
+//! message and waits for one answer. That process shows no window.
 //!
 //! Which programs a browser may start so, and for which extensions, it reads from a small file per person: `connect`
 //! writes it and takes it away again.
@@ -8,7 +9,9 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::download::{self, Go, Want};
+use crate::git::{self, Address, Kind};
 use crate::i18n::tr;
+use crate::links::{self, Offer};
 
 /// What browsers know this program by. Not ours to change: the extension asks for it.
 const HOST: &str = "io.github.mydrift_user.daleris";
@@ -39,16 +42,22 @@ fn is_browsers(args: &[String]) -> bool {
 /// Takes the one message and answers it. The exit code.
 pub fn serve() -> i32 {
     // Rust passes bytes on as they are, also on Windows, where C would turn line ends into two bytes
-    let done = answer(&mut std::io::stdin().lock(), |w| {
+    let put = |w: &Want| {
         download::put(w).map_err(|e| {
             log::error!("a download from the browser couldn't be started: {e}");
             // it may be written down all the same, and the browser goes on with it now
             let _ = download::put(&Want { go: Go::Remove, ..w.clone() });
             "write"
         })
+    };
+    let done = read_message(&mut std::io::stdin().lock()).and_then(|fields| {
+        if fields.iter().any(|f| f.0 == "git") {
+            return asked_git(fields).and_then(do_git);
+        }
+        answer(fields, put).map(|id| format!("\"id\":{}", quoted(&id)))
     });
     let text = match &done {
-        Ok(id) => format!("{{\"ok\":true,\"id\":{}}}", quoted(id)),
+        Ok(more) => format!("{{\"ok\":true{}{more}}}", if more.is_empty() { "" } else { "," }),
         Err(why) => format!("{{\"ok\":false,\"reason\":{}}}", quoted(why)),
     };
     // never what was in it: addresses and cookies are the person's
@@ -63,8 +72,7 @@ pub fn serve() -> i32 {
 
 /// The id of the download a message was made into, empty for one that only asks if somebody's there; or why not, in a
 /// word for the extension.
-fn answer(from: &mut impl Read, put: impl Fn(&Want) -> Result<(), &'static str>) -> Result<String, &'static str> {
-    let fields = read_message(from)?;
+fn answer(fields: Vec<(String, Value)>, put: impl Fn(&Want) -> Result<(), &'static str>) -> Result<String, &'static str> {
     if fields.iter().any(|(k, v)| k == "hello" && *v == Value::Bool(true)) {
         return Ok(String::new());
     }
@@ -135,6 +143,90 @@ fn want_of(fields: Vec<(String, Value)>) -> Result<Want, &'static str> {
         w.id = download::new_id();
     }
     Ok(w)
+}
+
+// ---------------------------------------------------------------- repositories
+
+/// What a message about Git asks for, once everything in it is what it should be.
+#[derive(Debug, PartialEq)]
+enum AskedGit {
+    Hosts,
+    Find(Address),
+    Clone(Address),
+    /// the branch the page was about, and the item in it
+    Open(Address, String, String),
+    Server(String, Kind),
+}
+
+fn asked_git(fields: Vec<(String, Value)>) -> Result<AskedGit, &'static str> {
+    let text = |name: &str| match fields.iter().find(|f| f.0 == name).map(|f| &f.1) {
+        None => Ok(""),
+        Some(Value::Text(t)) => Ok(t.as_str()),
+        Some(_) => Err("not-understood"),
+    };
+    let url = text("url")?;
+    let repository = || {
+        // a name before the server is for one's own terminal, and could be a token
+        let bare = url.split_once("://").is_none_or(|(way, rest)| !way.eq_ignore_ascii_case("https") || !rest.split('/').next().unwrap_or_default().contains('@'));
+        Address::read(url).ok().filter(|_| bare).ok_or("address")
+    };
+    match text("git")? {
+        "hosts" => Ok(AskedGit::Hosts),
+        "find" => repository().map(AskedGit::Find),
+        "clone" => repository().map(AskedGit::Clone),
+        "open" => {
+            let (branch, path) = (text("ref")?, text("path")?);
+            if [branch, path].iter().any(|t| t.len() > 4096 || t.chars().any(char::is_control)) {
+                return Err("address");
+            }
+            Ok(AskedGit::Open(repository()?, branch.to_string(), path.to_string()))
+        }
+        "server" => {
+            let host = url.strip_prefix("https://").filter(|_| url.len() <= 2048).and_then(|r| r.split('/').next()).unwrap_or_default().to_ascii_lowercase();
+            let host = host.strip_suffix(":443").unwrap_or(&host);
+            let good = !host.is_empty() && !host.starts_with(['-', '.']) && host.chars().all(|c| c.is_alphanumeric() || ".-_:[]".contains(c));
+            let kind = Kind::from_word(text("kind")?).ok_or("not-understood")?;
+            if good { Ok(AskedGit::Server(host.to_string(), kind)) } else { Err("address") }
+        }
+        _ => Err("not-understood"),
+    }
+}
+
+/// Does it, or has a window do it. What there is to say beside that it's done, as in the answer.
+fn do_git(what: AskedGit) -> Result<String, &'static str> {
+    let (program, servers, projects) = crate::app::git_for_browser().ok_or("off")?;
+    let find = |a: &Address| {
+        let (key, at) = (a.key.clone(), projects.clone());
+        crate::bg::within(&projects, std::time::Duration::from_secs(4), move || git::find(&key, &at)).flatten()
+    };
+    let give = |o: Offer| {
+        links::deliver(o).map(|()| String::new()).map_err(|e| {
+            log::error!("no window for what the browser sent: {e}");
+            "write"
+        })
+    };
+    match what {
+        AskedGit::Hosts => {
+            let all: Vec<String> = servers.iter().map(|(h, k)| format!("{h}={}", k.word())).collect();
+            Ok(format!("\"hosts\":{}", quoted(&all.join(" "))))
+        }
+        // not where: the page's script has no business with that
+        AskedGit::Find(a) => Ok(format!("\"have\":{},\"name\":{}", find(&a).is_some(), quoted(&a.name))),
+        AskedGit::Clone(a) => give(Offer::Clone(a.url)),
+        AskedGit::Open(a, branch, path) => {
+            let top = find(&a).ok_or("not-here")?;
+            let (at, gone) = if path.is_empty() { (top, None) } else { program.of_page(&top, &branch, &path) };
+            give(Offer::Show(at, gone))
+        }
+        AskedGit::Server(..) if crate::policy::is_fixed("git_servers") => Err("not-allowed"),
+        AskedGit::Server(host, kind) => {
+            // a window that's there has the settings in hand
+            if !links::hand_over(&[Offer::Server(host.clone(), kind.word().to_string())]) {
+                crate::app::add_git_server(&host, kind.word());
+            }
+            Ok(String::new())
+        }
+    }
 }
 
 // ---------------------------------------------------------------- as much JSON as that takes
@@ -559,8 +651,40 @@ mod tests {
 
     #[test]
     fn asking_if_somebody_is_there_downloads_nothing() {
-        assert_eq!(answer(&mut &framed(r#"{"hello":true}"#)[..], |_| panic!("nothing was asked for")), Ok(String::new()));
-        assert_eq!(answer(&mut &framed(r#"{"url":"https://a/b"}"#)[..], |_| Err("write")), Err("write"));
+        let fields = |s: &str| read_object(s).unwrap();
+        assert_eq!(answer(fields(r#"{"hello":true}"#), |_| panic!("nothing was asked for")), Ok(String::new()));
+        assert_eq!(answer(fields(r#"{"url":"https://a/b"}"#), |_| Err("write")), Err("write"));
+    }
+
+    #[test]
+    fn what_a_page_says_about_git_is_looked_at_again() {
+        let asked = |s: &str| asked_git(read_object(s).unwrap());
+        let a = Address::read("https://example.org/owner/repo").unwrap();
+        assert_eq!(asked(r#"{"git":"hosts"}"#), Ok(AskedGit::Hosts));
+        assert_eq!(asked(r#"{"git":"find","url":"https://example.org/owner/repo"}"#), Ok(AskedGit::Find(a.clone())));
+        assert!(matches!(asked(r#"{"git":"clone","url":"git@example.org:owner/repo.git"}"#), Ok(AskedGit::Clone(b)) if b.key == a.key));
+        assert_eq!(asked(r#"{"git":"open","url":"https://example.org/owner/repo","path":"src/main.rs","ref":"main"}"#), Ok(AskedGit::Open(a.clone(), "main".into(), "src/main.rs".into())));
+        assert_eq!(asked(r#"{"git":"open","url":"https://example.org/owner/repo"}"#), Ok(AskedGit::Open(a, String::new(), String::new())));
+        assert_eq!(asked(r#"{"git":"server","url":"https://Git.example.org:8443/","kind":"forgejo"}"#), Ok(AskedGit::Server("git.example.org:8443".into(), Kind::Forgejo)));
+        for (bad, why) in [
+            (r#"{"git":"clone","url":"http://example.org/a/b"}"#, "address"),
+            (r#"{"git":"clone","url":"ext::sh"}"#, "address"),
+            (r#"{"git":"clone","url":"https://me:secret@example.org/a/b"}"#, "address"),
+            (r#"{"git":"clone","url":"https://token@example.org/a/b"}"#, "address"),
+            (r#"{"git":"clone","url":"https://example.org/a/b\nc"}"#, "address"),
+            (r#"{"git":"clone","url":"--upload-pack=x"}"#, "address"),
+            (r#"{"git":"clone"}"#, "address"),
+            (r#"{"git":"clone","url":true}"#, "not-understood"),
+            (r#"{"git":true}"#, "not-understood"),
+            (r#"{"git":"push","url":"https://example.org/a/b"}"#, "not-understood"),
+            (r#"{"git":"open","url":"https://example.org/a/b","path":"a\u0000b"}"#, "address"),
+            (r#"{"git":"server","url":"https://me@example.org/","kind":"gitlab"}"#, "address"),
+            (r#"{"git":"server","url":"http://example.org/","kind":"gitlab"}"#, "address"),
+            (r#"{"git":"server","url":"https://example.org|x/","kind":"gitlab"}"#, "address"),
+            (r#"{"git":"server","url":"https://example.org/","kind":"x"}"#, "not-understood"),
+        ] {
+            assert_eq!(asked(bad), Err(why), "{bad}");
+        }
     }
 
     #[test]

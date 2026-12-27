@@ -61,10 +61,15 @@ pub fn see_to_it() -> std::io::Result<()> {
         Err(std::fs::TryLockError::WouldBlock) => return Ok(()),
         Err(std::fs::TryLockError::Error(e)) => return Err(e),
     }
+    start_apart(&["--downloads"])
+}
+
+/// Starts this program again, to go on after this one is gone.
+pub fn start_apart(args: &[&str]) -> std::io::Result<()> {
     let me = std::env::current_exe()?;
     let start = |_apart: bool| {
         let mut c = std::process::Command::new(&me);
-        c.arg("--downloads").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         // a browser that hands a download over ends its helper afterwards, with all that one started
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut c, if _apart { windows::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB.0 } else { 0 });

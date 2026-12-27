@@ -27,6 +27,7 @@ mod chrome;
 mod editors;
 mod file_icons;
 mod git_page;
+mod git_sync;
 mod git_ui;
 mod phosphor_icons;
 mod integration_page;
@@ -56,6 +57,7 @@ mod transfers;
 use actions::*;
 use chrome::{action_button, page_column, primary_button, secondary_button};
 use picker::field_dropdown;
+pub use git_sync::{add_git_server, git_for_browser};
 pub use integration_page::{handle_integration_command, Wanted};
 pub use transfers::serve as serve_transfers;
 pub use picker::{end_with_parent as end_pick_with_parent, read_request as read_pick_request, Picker};
@@ -786,6 +788,10 @@ pub struct Settings {
     git_col_date: bool,
     /// where repositories are cloned to, Projects in Home when empty
     git_projects: String,
+    /// a clone goes into a folder there for its server and its owner
+    git_sorted: bool,
+    /// ask the server now and then what's new
+    git_fetch: bool,
     /// the servers of repositories, and what runs there when the person said so
     git_servers: Vec<(String, Option<crate::git::Kind>)>,
     /// repositories whose settings may have programs run, and which: see `git::trust`. Both written by `esc`
@@ -917,7 +923,7 @@ pub struct Settings {
 }
 
 /// Everything the ribbon bar can show: id, icon, name in Settings.
-const RIBBON_ITEMS: [(&str, &str, &str); 19] = [
+const RIBBON_ITEMS: [(&str, &str, &str); 20] = [
     ("new", I_ADD, tx("New")),
     ("sep1", I_GRIP, tx("Divider")),
     ("cut", I_CUT, tx("Cut")),
@@ -936,10 +942,11 @@ const RIBBON_ITEMS: [(&str, &str, &str); 19] = [
     ("preview", I_PANE, tx("Preview pane")),
     ("shelf", I_SHELF, tx("Shelf")),
     ("downloads", I_DOWNLOAD, tx("Downloads")),
-    (RIBBON_EXTRA, I_SAME, tx("Find duplicates")),
+    ("duplicates", I_SAME, tx("Find duplicates")),
+    ("clone", I_BRANCH, tx("Clone repository")),
 ];
-/// Not on the bar until someone puts it there, see `fix_ribbon`.
-const RIBBON_EXTRA: &str = "duplicates";
+/// Not on the bar until someone puts them there, see `fix_ribbon`.
+const RIBBON_EXTRA: [&str; 2] = ["duplicates", "clone"];
 const RIBBON_LEFT: [&str; 11] = ["new", "sep1", "cut", "copy", "paste", "rename", "delete", "sep2", "sort", "filter", "view"];
 const RIBBON_RIGHT: [&str; 7] = ["more", "terminal", "hidden", "panes", "preview", "shelf", "downloads"];
 
@@ -1069,6 +1076,8 @@ impl Settings {
             git_col_author: false,
             git_col_date: false,
             git_projects: String::new(),
+            git_sorted: false,
+            git_fetch: false,
             git_servers: Vec::new(),
             git_trusted: BTreeMap::new(),
             transfer_window: policy::PLACES[0].into(),
@@ -1193,9 +1202,11 @@ impl Settings {
                 self.ribbon_right.push(id.to_string());
             }
         }
-        if !seen.contains(RIBBON_EXTRA) {
-            self.ribbon_right.push(RIBBON_EXTRA.into());
-            self.ribbon_hidden.insert(RIBBON_EXTRA.into());
+        for id in RIBBON_EXTRA {
+            if !seen.contains(id) {
+                self.ribbon_right.push(id.into());
+                self.ribbon_hidden.insert(id.into());
+            }
         }
     }
 
@@ -1428,6 +1439,8 @@ impl Settings {
             "git_col_author" => self.git_col_author = on,
             "git_col_date" => self.git_col_date = on,
             "git_projects" => self.git_projects = policy::expand(v.trim()),
+            "git_sorted" => self.git_sorted = on,
+            "git_fetch" => self.git_fetch = on,
             "git_servers" => self.git_servers = git_ui::servers(v),
             "transfer_window" => self.transfer_window = if policy::PLACES.contains(&v) { v.to_string() } else { policy::PLACES[0].into() },
             "transfer_bar" => self.transfer_bar = on,
@@ -1537,6 +1550,8 @@ impl Settings {
             ("git_col_author", b(self.git_col_author)),
             ("git_col_date", b(self.git_col_date)),
             ("git_projects", self.git_projects.clone()),
+            ("git_sorted", b(self.git_sorted)),
+            ("git_fetch", b(self.git_fetch)),
             ("git_servers", git_ui::servers_text(&self.git_servers)),
             ("transfer_window", self.transfer_window.clone()),
             ("transfer_bar", b(self.transfer_bar)),
@@ -2375,9 +2390,9 @@ impl App {
             app.tab_requests = crate::integration::serve_window_requests(cc.egui_ctx.clone());
         }
 
-        let torrents = std::mem::take(&mut wanted.torrents);
+        let offers = std::mem::take(&mut wanted.offers);
         app.first_tabs(wanted, home);
-        app.open_torrents(torrents);
+        app.take_offers(offers);
         // test hook: DALERIS_TEST_PROPS=<path> opens the Properties window
         if let Ok(p) = std::env::var("DALERIS_TEST_PROPS") {
             if !p.is_empty() {
@@ -4139,6 +4154,7 @@ impl App {
         self.rename_many_dialog(ctx);
         self.password_dialog(ctx);
         self.downloads_dialogs(ctx);
+        self.git_dialogs(ctx);
 
         self.tabs[self.active] = t;
         for a in std::mem::take(&mut self.acts) {
@@ -4343,6 +4359,7 @@ impl eframe::App for App {
         if self.jump_told.is_some() {
             crate::integration::clear_jump_folder();
         }
+        self.end_git();
         Settings::saved();
         self.shelf.finish();
         // nothing changed in this window: keep what another window saved, only update the tabs
@@ -4918,16 +4935,18 @@ mod tests {
     }
 
     #[test]
-    fn the_button_for_duplicates_is_on_the_bar_once_its_put_there() {
-        let shown = |s: &Settings| s.ribbon_shown(&s.ribbon_right).iter().any(|id| id == RIBBON_EXTRA);
-        let mut s = Settings::defaults();
-        // as an older Daleris left it
-        assert!(s.set_value("rright", "terminal|downloads") && s.set_value("rhide", "terminal"));
-        s.fix_ribbon();
-        assert!(!shown(&s) && s.ribbon_hidden.contains(RIBBON_EXTRA) && s.ribbon_hidden.contains("terminal"));
-        s.ribbon_hidden.remove(RIBBON_EXTRA);
-        s.fix_ribbon();
-        assert!(shown(&s), "and it stays there");
+    fn some_buttons_are_on_the_bar_once_theyre_put_there() {
+        for extra in RIBBON_EXTRA {
+            let shown = |s: &Settings| s.ribbon_shown(&s.ribbon_right).iter().any(|id| id == extra);
+            let mut s = Settings::defaults();
+            // as an older Daleris left it
+            assert!(s.set_value("rright", "terminal|downloads") && s.set_value("rhide", "terminal"));
+            s.fix_ribbon();
+            assert!(!shown(&s) && s.ribbon_hidden.contains(extra) && s.ribbon_hidden.contains("terminal"));
+            s.ribbon_hidden.remove(extra);
+            s.fix_ribbon();
+            assert!(shown(&s), "and it stays there");
+        }
     }
 
     #[test]

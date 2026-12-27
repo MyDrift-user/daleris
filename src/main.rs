@@ -137,7 +137,12 @@ fn main() -> eframe::Result<()> {
             "--search" => wanted.search = lossy(args.next()),
             // a magnet link or a .torrent file, from the system: nothing after it counts, as a website made it up
             "--torrent" => {
-                wanted.torrents.extend(lossy(args.next()));
+                wanted.offers.extend(lossy(args.next()).map(links::Offer::Torrent));
+                break;
+            }
+            // a repository a website has a button for, from the browser's helper, see `links::deliver`
+            "--offer" => {
+                wanted.offers.extend(lossy(args.next()).as_deref().and_then(links::Offer::read));
                 break;
             }
             // FIXME: Audit that the environment access only happens in single-threaded code.
@@ -157,7 +162,7 @@ fn main() -> eframe::Result<()> {
             std::process::exit(code);
         }
     }
-    if picker.is_none() && screenshot.is_none() && !wanted.torrents.is_empty() && links::hand_over(&wanted.torrents) {
+    if picker.is_none() && screenshot.is_none() && !wanted.offers.is_empty() && links::hand_over(&wanted.offers) {
         std::process::exit(0);
     }
     // started again with nothing to open: a window of its own, unless the person prefers a tab in the open one
@@ -165,7 +170,7 @@ fn main() -> eframe::Result<()> {
     let plain = wanted.dir.is_none() && !wanted.this_pc;
     // the others who could take this only know folders
     #[cfg(windows)]
-    let new_window = new_window || !wanted.torrents.is_empty();
+    let new_window = new_window || !wanted.offers.is_empty();
     #[cfg(windows)]
     if picker.is_none() && screenshot.is_none() && !new_window && !(plain && app::starts_in_new_window()) && single_window_took(&wanted) {
         std::process::exit(0);
@@ -178,7 +183,7 @@ fn main() -> eframe::Result<()> {
     // The window kept ready for Win + E is there for every other start too: from Start, the taskbar, another program
     // or Ctrl + N. Not for one that has to be somewhere or look for something, and not when the launcher just asked it.
     #[cfg(windows)]
-    if picker.is_none() && screenshot.is_none() && query.is_none() && wanted.search.is_none() && at.is_none() && wanted.torrents.is_empty() && !waits_ready && !ready::FRONT_ON_START.load(std::sync::atomic::Ordering::SeqCst) && ready::took(&request_for(&wanted)) {
+    if picker.is_none() && screenshot.is_none() && query.is_none() && wanted.search.is_none() && at.is_none() && wanted.offers.is_empty() && !waits_ready && !ready::FRONT_ON_START.load(std::sync::atomic::Ordering::SeqCst) && ready::took(&request_for(&wanted)) {
         std::process::exit(0);
     }
     let _ = new_window;
