@@ -209,6 +209,7 @@ VALUES
                                       The command can't hold | or >. As a fixed value it replaces people's own
                                       commands, which come back without it
                                       (as a default this only applies the first time the app runs)
+  KeyboardShortcuts         MULTI_SZ  keys for commands, one command per line, each command>keys. See SHORTCUTS below
 
   ExplorerOpenFolders       DWORD     0 off, 1 on. Folders from the desktop, Start and most apps open in Daleris
   ExplorerWinE              DWORD     0 off, 1 on. Win + E opens Daleris, through the setting Windows reads for it
@@ -272,7 +273,7 @@ MENU ICONS
     ContextMenuGroups  Pictures>custom:resize>v:rotate90>v:rotate270
     ContextMenuIcons   group:pictures>background
                        custom:resize><svg viewBox="0 0 16 16"><path fill="none" stroke="#00f" d="M2.5 2.5h11v11h-11z"/></svg>
-  Daleris's icons: star pin link library shelf stash folder explorer picture palette search info same menu sidebar newfolder newfile openfile openwith zip cut copy copypath paste
+  Daleris's icons: star pin link library shelf stash folder explorer picture palette search info same keyboard menu sidebar newfolder newfile openfile openwith zip cut copy copypath paste
                    rename delete add edit save print background rotateright rotateleft undo refresh history send
                    share people cast download web terminal branch settings properties shield elevated eye sort
                    filter list grid pane panes dotfile ending
@@ -283,6 +284,22 @@ MENU ICONS
   file, where it's cleaned and on one line. Keep them small, as every PC gets them with the rest of the policy.
   A fixed icon holds for the item it names, and people can still choose the others. A default one holds until the
   person chooses another.
+
+SHORTCUTS
+  KeyboardShortcuts gives commands other keys than their usual ones. Each line is command>keys, with a comma between
+  two keys, and nothing after the > for none at all:
+    KeyboardShortcuts  refresh>F5,Ctrl+Shift+R
+                       deleteperm>
+  Commands: open openapart quicklook properties menu classicmenu copy cut paste copypath rename delete deleteperm undo
+            newfolder selectall shelfput back forward up refresh address search savesearch pane shelf downloads
+            settings icons details preview dotfiles fitcolumns larger smaller usualsize newtab sametab reopentab
+            closetab nexttab previoustab tab1 to tab8 lasttab newwindow maximize
+  Keys: Ctrl, Shift and Alt, each with a + after it, then a letter, a digit, F1 to F24, Enter, Space, Backspace, Delete,
+        Insert, Tab, Left, Right, Up, Down, Home, End, PageUp, PageDown, Menu, Plus, Minus, Comma or Period. A letter, a
+        digit, Tab and the keys that move through a list need Ctrl or Alt.
+  A key belongs to one command: a fixed one is taken from any other command that has it, a default one gives way to
+  the person's. Lines that make no sense are ignored. A fixed line holds for the command it names, and people can still
+  change the others. The settings file has the same lines after shortcut=, for the commands a person changed.
 
 SEARCH
   What search never finds isn't a result, and search doesn't look inside a folder it leaves out. A search

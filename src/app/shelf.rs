@@ -506,18 +506,20 @@ impl App {
         let events = ctx.input(|i| i.events.clone());
         let last = self.shelf.items.len().checked_sub(1);
         for ev in events {
-            match ev {
-                egui::Event::Copy => self.shelf_to_clipboard(false),
-                egui::Event::Cut => {
-                    // Shift+Delete comes as one, too, and deletes nothing here
-                    #[cfg(windows)]
-                    let cut = !shell::take_shift_delete();
-                    #[cfg(not(windows))]
-                    let cut = true;
-                    if cut {
-                        self.shelf_to_clipboard(true);
+            let command = super::shortcuts::Combo::pressed(&ev).and_then(|c| self.keys.find(c)).map(|s| s.id);
+            match command {
+                Some("copy") => self.shelf_to_clipboard(false),
+                Some("cut") => self.shelf_to_clipboard(true),
+                Some("selectall") => self.shelf.sel = self.shelf.items.iter().cloned().collect(),
+                Some("delete") if !self.shelf.sel.is_empty() => self.shelf_take_off(self.shelf.chosen()),
+                Some("open") => {
+                    if let Some(p) = self.shelf.cursor.and_then(|c| self.shelf.items.get(c)).cloned() {
+                        self.shelf_open_item(t, p);
                     }
                 }
+                _ => {}
+            }
+            match ev {
                 egui::Event::Key { key, pressed: true, modifiers: m, .. } => {
                     self.shelf.ring = true;
                     let at = self.shelf.cursor;
@@ -533,15 +535,10 @@ impl App {
                         self.shelf.scroll_to = Some(to.min(last));
                     }
                     match key {
-                        Key::Enter => {
-                            if let Some(p) = at.and_then(|c| self.shelf.items.get(c)).cloned() {
-                                self.shelf_open_item(t, p);
-                            }
-                        }
-                        Key::Delete | Key::Backspace if !self.shelf.sel.is_empty() && (key == Key::Delete || cfg!(target_os = "macos")) => self.shelf_take_off(self.shelf.chosen()),
-                        Key::A if m.command => self.shelf.sel = self.shelf.items.iter().cloned().collect(),
+                        // the key a Mac calls Delete
+                        Key::Backspace if cfg!(target_os = "macos") && !m.any() && !self.shelf.sel.is_empty() => self.shelf_take_off(self.shelf.chosen()),
                         Key::Tab if !m.any() => self.shelf.to_buttons = true,
-                        Key::Escape | Key::F6 => self.shelf.keys = false,
+                        Key::Escape => self.shelf.keys = false,
                         _ => {}
                     }
                 }
@@ -749,15 +746,15 @@ impl App {
                 if menu_item(ui, I_FOLDER, tr("Show in its folder"), "") {
                     self.acts.push(if t.loc.is_page() { Act::OpenAt(p.parent().unwrap_or(&p).to_path_buf(), Some(name.clone())) } else { Act::OpenLocation(p.clone()) });
                 }
-                if menu_item(ui, I_COPY, tr("Copy"), tr("Ctrl+C")) {
+                if menu_item(ui, I_COPY, tr("Copy"), &self.keys.text("copy")) {
                     self.shelf_to_clipboard(false);
                 }
-                if menu_item(ui, I_CUT, tr("Cut"), tr("Ctrl+X")) {
+                if menu_item(ui, I_CUT, tr("Cut"), &self.keys.text("cut")) {
                     self.shelf_to_clipboard(true);
                 }
                 ui.separator();
             }
-            if menu_item(ui, I_CLOSE, tr("Take off the shelf"), tr("Del")) {
+            if menu_item(ui, I_CLOSE, tr("Take off the shelf"), &self.keys.text("delete")) {
                 self.shelf_take_off(self.shelf.chosen());
             }
         });

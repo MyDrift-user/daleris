@@ -45,6 +45,7 @@ pub const T: &[(&str, &str)] = &[
     ("Prompt copied", "Prompt kopiert"),
     ("Automatic icon", "Automatisches Symbol"),
     ("The icon of the first item in the group", "Das Symbol des ersten Eintrags in der Gruppe"),
+    ("Keyboard", "Tastatur"),
     ("Icon", "Symbol"),
     ("The icon it comes with", "Das Symbol, das er mitbringt"),
     ("The icon every command has at first", "Das Symbol, das jeder Befehl zuerst hat"),

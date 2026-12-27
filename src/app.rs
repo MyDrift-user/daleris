@@ -55,6 +55,7 @@ mod saved_searches;
 mod servers;
 mod settings_page;
 mod shelf;
+mod shortcuts;
 mod sidebar;
 mod transfers;
 
@@ -853,6 +854,8 @@ pub struct Settings {
     /// the icons they gave their commands and groups, by key: the name of one of Daleris's, the text of an SVG, or
     /// nothing for the automatic one where an administrator has set another as the default
     menu_icons: BTreeMap<String, String>,
+    /// the keys of the commands they gave others, by the command's id, see `shortcuts`
+    shortcuts: BTreeMap<&'static str, Vec<shortcuts::Combo>>,
     custom: Vec<CustomCmd>,
     /// 0 = follow Windows, 1 = dark, 2 = light
     theme: u8,
@@ -1141,6 +1144,7 @@ impl Settings {
             menu_order: Vec::new(),
             menu_groups: None,
             menu_icons: BTreeMap::new(),
+            shortcuts: BTreeMap::new(),
             custom: Vec::new(),
             theme: 0,
             language: "system".into(),
@@ -1866,6 +1870,7 @@ impl Settings {
                             s.menu_icons.insert(key, icon.trim().to_string());
                         }
                     }
+                    "shortcut" => s.shortcuts.extend(shortcuts::read_line(v)),
                     "server" => s.servers.extend(crate::remote::Place::read(v)),
                     "tab" => s.tabs.push(PathBuf::from(v)),
                     "menu" => {
@@ -2066,6 +2071,7 @@ impl Settings {
         for (key, icon) in &self.menu_icons {
             out += &format!("micon={}\t{}\n", menu_layout::write_keys(std::slice::from_ref(key)), icon.replace(['\n', '\r', '\t'], " "));
         }
+        out += &self.shortcut_lines();
         let mut rules: Vec<_> = self.menu_rules.iter().collect();
         rules.sort_by_key(|(key, _)| key.as_str());
         for (key, (mode, label)) in rules {
@@ -2157,6 +2163,15 @@ pub struct App {
     popup_shut: f64,
     /// asks whether to reset the settings
     reset_asked: bool,
+    /// the keys that count, as the settings and policies have them this frame
+    keys: shortcuts::Keys,
+    /// Settings waits for new keys for a command
+    recording: Option<shortcuts::Recording>,
+    /// the clipboard was asked for with keys other than the system's own
+    #[cfg(not(windows))]
+    paste_asked: bool,
+    /// the tab whose columns are to be as wide as what's in them
+    fit_columns: Option<u64>,
     /// below the name of the item the arrow keys are on, and when that was drawn
     cursor_at: Option<(u64, egui::Pos2)>,
     shell_tex: HashMap<u32, TextureHandle>,
@@ -2437,6 +2452,11 @@ impl App {
             classic_at: None,
             popup_shut: 0.0,
             reset_asked: false,
+            keys: Default::default(),
+            recording: None,
+            #[cfg(not(windows))]
+            paste_asked: false,
+            fit_columns: None,
             cursor_at: None,
             shell_tex: HashMap::new(),
             seen_shell: Default::default(),
@@ -2505,6 +2525,8 @@ impl App {
         };
         app.follow_language();
         app.apply_theme();
+        // those keys are commands like any other, see `shortcuts`
+        app.ctx.options_mut(|o| o.zoom_with_keyboard = false);
         app.refresh_drives();
         app.refresh_clouds();
         app.watch_drives();
@@ -2528,7 +2550,7 @@ impl App {
             downloads_page::follow(app.tx.clone(), app.ctx.clone());
             app.shelf = shelf::Shelf::begin(app.shot.is_none() || test_real_settings(), app.tx.clone(), app.ctx.clone());
         }
-        // test hook: DALERIS_PAGE=general|appearance|icons|files|search|history|downloads|git|sidebar|ribbon|menu|explorer|about opens Settings on that page
+        // test hook: DALERIS_PAGE=general|appearance|icons|files|search|history|downloads|git|sidebar|ribbon|menu|shortcuts|explorer|about opens Settings on that page
         if let Ok(p) = std::env::var("DALERIS_PAGE") {
             app.settings_page = match p.as_str() {
                 "general" => settings_page::Page::General,
@@ -2540,6 +2562,7 @@ impl App {
                 "sidebar" => settings_page::Page::Sidebar,
                 "ribbon" => settings_page::Page::Ribbon,
                 "menu" => settings_page::Page::ContextMenu,
+                "shortcuts" => settings_page::Page::Shortcuts,
                 "files" => settings_page::Page::Files,
                 "explorer" => settings_page::Page::Explorer,
                 "about" => settings_page::Page::About,
@@ -4213,6 +4236,7 @@ impl App {
         self.follow_windows_theme(ctx);
         self.sync_settings(ctx);
         self.settings.enforce(&policy::current());
+        self.keys = self.settings.keys_now(&policy::current(), true);
         self.follow_language();
         self.explorer_tick(ctx);
         #[cfg(windows)]
@@ -4435,23 +4459,21 @@ impl eframe::App for App {
         for (i, step) in spec.split(';').enumerate() {
             let Some((kind, xy)) = step.split_once(':') else { continue };
             let due = f == 60 + gap * i as u32;
-            // "key:Tab", "key:shift+Tab", "key:ctrl+shift+T", "text:abc", "nav:path", "newtab:path", "closetab:1", "tab:0"
+            // "key:Tab", "key:shift+Tab", "key:ctrl+shift+T", "key:alt+D", "text:abc", "nav:path", "newtab:path", "closetab:1", "tab:0"
             match kind {
                 "key" => {
                     if due {
                         let (ctrl, name) = xy.strip_prefix("ctrl+").map_or((false, xy), |n| (true, n));
                         let (shift, name) = name.strip_prefix("shift+").map_or((false, name), |n| (true, n));
+                        let (alt, name) = name.strip_prefix("alt+").map_or((false, name), |n| (true, n));
                         if let Some(key) = Key::from_name(name) {
-                            let modifiers = egui::Modifiers { shift, ctrl, command: ctrl, ..Default::default() };
-                            for pressed in [true, false] {
-                                raw.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
-                            }
-                            // as the real window does for these
-                            match (ctrl, key) {
+                            let modifiers = egui::Modifiers { alt, shift, ctrl, command: ctrl, ..Default::default() };
+                            // as the real window does: the keys of the clipboard have events of their own
+                            match (ctrl && !shift && !alt, key) {
                                 (true, Key::C) => raw.events.push(egui::Event::Copy),
                                 (true, Key::X) => raw.events.push(egui::Event::Cut),
                                 (true, Key::V) => raw.events.push(egui::Event::Paste(shell::clipboard_get_text().unwrap_or_default())),
-                                _ => {}
+                                _ => raw.events.extend([true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers })),
                             }
                         }
                     }
@@ -4784,6 +4806,9 @@ impl App {
     }
 
     fn keyboard(&mut self, ctx: &egui::Context, t: &mut Tab) {
+        if self.record_keys(ctx) {
+            return;
+        }
         if self.popup.is_some() || self.op_dialog_open() {
             return; // the open menu owns Enter / Escape
         }
@@ -4806,8 +4831,11 @@ impl App {
 
         // Ctrl+V with only files on the clipboard never reaches egui as an event
         #[cfg(windows)]
-        if shell::take_paste() && focused && !typing {
-            self.acts.push(Act::Paste);
+        if shell::take_paste() && focused {
+            let keys = shortcuts::Combo::pasted();
+            if let Some(s) = self.keys.find((keys, None)) {
+                self.run_shortcut(s, keys, t, typing);
+            }
         }
         #[cfg(not(windows))]
         let _ = focused;
@@ -4823,26 +4851,27 @@ impl App {
             if self.quick_look_takes(ev, typing) || (!typing && t.loc == Loc::Duplicates && self.duplicates_key(ev)) {
                 continue;
             }
+            // Linux/macOS: Ctrl/Cmd+V arrives as a paste event; it may carry paths copied in another file manager
+            #[cfg(not(windows))]
+            if let (egui::Event::Paste(text), false) = (ev, typing) {
+                shell::clipboard_offer_text(text);
+                if std::mem::take(&mut self.paste_asked) || self.keys.find((shortcuts::Combo::pasted(), None)).is_some_and(|s| s.id == "paste") {
+                    self.acts.push(Act::Paste);
+                    continue;
+                }
+            }
+            if let Some(keys) = shortcuts::Combo::pressed(ev) {
+                if let Some(s) = self.keys.find(keys) {
+                    self.run_shortcut(s, keys.0, t, typing);
+                    continue;
+                }
+            }
             match ev {
                 // the side buttons of a mouse, on letting go as in Explorer
                 egui::Event::PointerButton { button: egui::PointerButton::Extra1, pressed: false, .. } => self.acts.push(Act::Back),
                 egui::Event::PointerButton { button: egui::PointerButton::Extra2, pressed: false, .. } => self.acts.push(Act::Forward),
                 egui::Event::Key { key: Key::BrowserBack, pressed: true, .. } => self.acts.push(Act::Back),
                 egui::Event::Key { key: Key::BrowserForward, pressed: true, .. } => self.acts.push(Act::Forward),
-                egui::Event::Copy if !typing => self.acts.push(Act::Copy),
-                // Linux/macOS: Ctrl/Cmd+V arrives as a paste event; it may carry paths copied in another file manager
-                #[cfg(not(windows))]
-                egui::Event::Paste(text) if !typing => {
-                    shell::clipboard_offer_text(text);
-                    self.acts.push(Act::Paste);
-                }
-                egui::Event::Cut if !typing => {
-                    #[cfg(windows)]
-                    let delete = shell::take_shift_delete();
-                    #[cfg(not(windows))]
-                    let delete = false;
-                    self.acts.push(if delete { Act::Delete(true) } else { Act::Cut });
-                }
                 egui::Event::Text(s) if !typing && !mods.command && n > 0 && !t.searching() => {
                     // type-ahead: jump to the next name starting with what was typed
                     // (an Esc earlier in this frame can have ended a search with more rows than the folder)
@@ -4864,50 +4893,7 @@ impl App {
                         moved = Some(i);
                     }
                 }
-                egui::Event::Key { key, pressed: true, modifiers, .. } => {
-                    let (k, m) = (*key, *modifiers);
-                    match k {
-                        // as in browsers: with Shift, T brings back the last tab closed and K makes another of this one
-                        Key::T if m.command => self.acts.push(if m.shift { Act::ReopenTab } else { Act::NewTab { same: false } }),
-                        Key::K if m.command && m.shift => self.acts.push(Act::NewTab { same: true }),
-                        Key::W if m.command => self.acts.push(Act::CloseTab(self.active)),
-                        Key::Tab if m.ctrl => {
-                            let len = self.tabs.len();
-                            let next = if m.shift { (self.active + len - 1) % len } else { (self.active + 1) % len };
-                            self.acts.push(Act::SwitchTab(next));
-                        }
-                        Key::F if m.command => self.focus_search = true,
-                        Key::F3 => self.focus_search = true,
-                        Key::S if m.command && !m.shift => self.ask_search_name(t),
-                        Key::J if m.command && self.picker.is_none() => self.acts.push(Act::Downloads),
-                        Key::F6 if self.picker.is_none() && !on_shelf => self.acts.push(Act::NextPane),
-                        Key::F7 if self.picker.is_none() => self.acts.push(Act::Shelf(if m.shift { shelf::Do::Put(self.selected_paths(t)) } else { shelf::Do::Go })),
-                        Key::L if m.command => self.start_address_edit(t),
-                        Key::D if m.alt => self.start_address_edit(t),
-                        Key::F5 => self.acts.push(Act::Refresh),
-                        Key::ArrowLeft if m.alt => self.acts.push(Act::Back),
-                        Key::ArrowRight if m.alt => self.acts.push(Act::Forward),
-                        Key::ArrowUp if m.alt => self.acts.push(Act::Up),
-                        Key::N if m.command && m.shift => self.acts.push(Act::NewFolder),
-                        // as in Explorer: the folder in front, in a window of its own
-                        Key::N if m.command => {
-                            if let Some(d) = t.dir() {
-                                self.acts.push(Act::NewWindow(d.to_path_buf()));
-                            }
-                        }
-                        Key::P if m.alt && !policy::is_fixed("preview") => self.settings.show_preview = !self.settings.show_preview,
-                        _ => {}
-                    }
-                    const NUMS: [Key; 9] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
-                    if let Some(d) = NUMS.iter().position(|&x| x == k) {
-                        if m.command {
-                            let last = self.tabs.len() - 1;
-                            self.acts.push(Act::SwitchTab(if d == 8 { last } else { d.min(last) }));
-                        }
-                    }
-                    if typing {
-                        continue;
-                    }
+                egui::Event::Key { key: k, pressed: true, modifiers: m, .. } if !typing => {
                     let page = 18;
                     let cur = t.cursor;
                     let icons = self.settings.view == View::Icons;
@@ -4920,38 +4906,6 @@ impl App {
                         Key::PageUp if n > 0 => moved = Some(cur.map(|c| c.saturating_sub(page)).unwrap_or(0)),
                         Key::Home if n > 0 => moved = Some(0),
                         Key::End if n > 0 => moved = Some(n - 1),
-                        Key::Space if !m.any() && (t.typeahead.0.is_empty() || t.typeahead.1.elapsed() > Duration::from_millis(900)) => self.toggle_quick_look(t),
-                        Key::Enter if m.alt => {
-                            if let Some(p) = self.selected_paths(t).into_iter().next().or_else(|| t.dir().map(|d| d.to_path_buf())) {
-                                self.acts.push(Act::Properties(p));
-                            }
-                        }
-                        Key::Enter => {
-                            self.quick_look = None;
-                            for (p, is_dir) in self.selected_kinds(t) {
-                                if is_dir {
-                                    self.acts.push(if m.command { Act::NavigateNewTab(Loc::Dir(p)) } else { Act::Navigate(Loc::Dir(p)) });
-                                    break;
-                                }
-                                self.acts.push(Act::Open(p));
-                            }
-                        }
-                        // on Linux and macOS a leading dot is what hides a name, so this shows hidden items, as in Finder
-                        Key::Period if m.command && m.shift => self.acts.push(if cfg!(windows) { Act::ToggleDotfiles } else { Act::ToggleHidden }),
-                        // the key a Mac calls Delete: with Cmd to the Trash as in Finder, with Shift for good as with Shift+Delete
-                        Key::Backspace if cfg!(target_os = "macos") && (m.command || m.shift) => self.acts.push(Act::Delete(m.shift)),
-                        Key::Backspace => self.acts.push(Act::Up),
-                        Key::Delete => self.acts.push(Act::Delete(m.shift)),
-                        Key::F2 => self.acts.push(Act::StartRename),
-                        Key::Comma if m.command => self.acts.push(Act::OpenSettings(None)),
-                        Key::F10 if m.shift => {
-                            // not when it's scrolled out of sight
-                            let now = ctx.cumulative_pass_nr();
-                            self.classic_at = self.cursor_at.filter(|c| now.saturating_sub(c.0) < 3).map(|c| c.1);
-                            self.acts.push(Act::NativeMenu(!t.sel.is_empty()));
-                        }
-                        Key::A if m.command => self.acts.push(Act::SelectAll),
-                        Key::Z if m.command && !m.shift => self.acts.push(Act::Undo),
                         Key::Escape if self.quick_look.is_some() => self.quick_look = None,
                         Key::Escape => {
                             if t.searching() || !t.query.is_empty() {

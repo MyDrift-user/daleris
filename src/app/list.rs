@@ -192,6 +192,13 @@ impl App {
         if self.in_git(t) {
             self.git_column_menu(ui, rect);
         }
+        if self.fit_columns.take_if(|id| *id == t.id).is_some() {
+            for (id, ..) in &edges {
+                let fit = self.fit_width(ui, t, id);
+                self.settings.col_w.insert(id.to_string(), fit);
+            }
+            self.save_settings();
+        }
         // resize handles on each column's right edge (registered last, so they win over the titles)
         for (id, w, ex) in edges {
             let h = Rect::from_center_size(pos2(ex, rect.center().y), vec2(10.0, rect.height()));
