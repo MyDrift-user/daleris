@@ -121,7 +121,8 @@ impl Entry {
 
 /// Writes down that something was done. At once: for the window's thread there's `note_aside`.
 pub fn note(deed: Deed, from: &[PathBuf], to: &[PathBuf], by: &str) {
-    if !ON.load(Ordering::Relaxed) || from.is_empty() {
+    // what's on a server can't be shown or taken back from here later
+    if !ON.load(Ordering::Relaxed) || from.is_empty() || from.iter().chain(to).any(|p| crate::remote::is_remote(p) || crate::remote::opened::is_copy(p)) {
         return;
     }
     if let Some(f) = file() {

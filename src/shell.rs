@@ -698,20 +698,25 @@ unsafe fn known_folder_icon(id: &windows::core::GUID, px: u32) -> Option<RawImg>
 
 /// The standard Windows "choose a folder" dialog.
 pub fn pick_folder() -> Option<PathBuf> {
-    pick(true)
+    pick(true, false)
 }
 
 /// The same for a .torrent file.
 pub fn pick_torrent() -> Option<PathBuf> {
-    pick(false)
+    pick(false, true)
 }
 
-fn pick(folder: bool) -> Option<PathBuf> {
+/// The same for any file.
+pub fn pick_file() -> Option<PathBuf> {
+    pick(false, false)
+}
+
+fn pick(folder: bool, torrent: bool) -> Option<PathBuf> {
     unsafe {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let opts = d.GetOptions().ok()?;
         d.SetOptions(FILEOPENDIALOGOPTIONS(opts.0 | if folder { FOS_PICKFOLDERS.0 } else { 0 } | FOS_FORCEFILESYSTEM.0)).ok()?;
-        if !folder {
+        if torrent {
             d.SetFileTypes(&[windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC { pszName: w!("*.torrent"), pszSpec: w!("*.torrent") }]).ok()?;
         }
         d.Show(Some(main_hwnd())).ok()?;
@@ -943,6 +948,25 @@ pub fn map_network_drive() {
     }
 }
 
+/// Gives a share a drive letter, as Windows's own dialog does. Without a user, with the account this PC is signed in with.
+/// `keep`: again at every sign-in, with the password in Credential Manager.
+pub fn map_drive(letter: char, share: &str, user: &str, word: &str, keep: bool) -> Result<PathBuf, String> {
+    let (mut local, mut remote) = (wide(format!("{letter}:")), wide(share));
+    let (user_w, word_w) = (wide(user), wide(word));
+    let res = NETRESOURCEW { dwType: RESOURCETYPE_DISK, lpLocalName: windows::core::PWSTR(local.as_mut_ptr()), lpRemoteName: windows::core::PWSTR(remote.as_mut_ptr()), ..Default::default() };
+    let (u, w) = if user.is_empty() { (PCWSTR::null(), PCWSTR::null()) } else { (PCWSTR(user_w.as_ptr()), PCWSTR(word_w.as_ptr())) };
+    let how = if keep { CONNECT_UPDATE_PROFILE | if user.is_empty() { NET_CONNECT_FLAGS(0) } else { CONNECT_CMD_SAVECRED } } else { CONNECT_TEMPORARY };
+    let rc = unsafe { WNetAddConnection2W(&res, w, u, how) };
+    if rc == NO_ERROR {
+        return Ok(PathBuf::from(format!("{letter}:\\")));
+    }
+    Err(undash(&windows::core::Error::from_hresult(rc.to_hresult()).message()))
+}
+
+fn undash(s: &str) -> String {
+    crate::fscommon::undash_text(s.trim())
+}
+
 pub fn disconnect_drive(letter: char) -> Result<(), String> {
     let w = wide(format!("{letter}:"));
     let rc = unsafe { WNetCancelConnection2W(PCWSTR(w.as_ptr()), CONNECT_UPDATE_PROFILE, false) };
@@ -1133,6 +1157,9 @@ pub fn clipboard_set_files(paths: &[PathBuf], cut: bool) -> bool {
     if paths.iter().any(|p| crate::shellpath::is_shell(p)) {
         return crate::shellns::clipboard_set(paths, cut);
     }
+    if paths.iter().any(|p| crate::remote::is_remote(p)) {
+        return clipboard_set_servers(paths, cut);
+    }
     unsafe {
         if OpenClipboard(Some(main_hwnd())).is_err() {
             return false;
@@ -1189,6 +1216,58 @@ pub fn clipboard_set_text(text: &str) {
     }
 }
 
+/// The name files on a server Daleris speaks to itself go under on the clipboard. Other programs couldn't read them.
+fn servers_format() -> u32 {
+    unsafe { RegisterClipboardFormatW(w!("Daleris.Files")) } // i18n-ignore: a clipboard format's name
+}
+
+/// For other windows of Daleris, and as text for everybody else.
+fn clipboard_set_servers(paths: &[PathBuf], cut: bool) -> bool {
+    clipboard_set_text(&paths.iter().map(|p| crate::remote::shown(p)).collect::<Vec<_>>().join("\r\n"));
+    let list: Vec<String> = [if cut { "cut" } else { "copy" }.to_string()].into_iter().chain(paths.iter().map(|p| crate::util::esc(p))).collect();
+    let bytes = [list.join("\n").as_bytes(), &[0]].concat();
+    unsafe {
+        if OpenClipboard(Some(main_hwnd())).is_err() {
+            return false;
+        }
+        let set = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).is_ok_and(|hg| {
+            let p = GlobalLock(hg) as *mut u8;
+            if p.is_null() {
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+            let _ = GlobalUnlock(hg);
+            SetClipboardData(servers_format(), Some(HANDLE(hg.0))).is_ok()
+        });
+        let _ = CloseClipboard();
+        set
+    }
+}
+
+fn clipboard_get_servers() -> Option<(Vec<PathBuf>, bool)> {
+    unsafe {
+        IsClipboardFormatAvailable(servers_format()).ok()?;
+        OpenClipboard(Some(main_hwnd())).ok()?;
+        let text = GetClipboardData(servers_format()).ok().and_then(|h| {
+            let p = GlobalLock(HGLOBAL(h.0)) as *const u8;
+            if p.is_null() {
+                return None;
+            }
+            // SAFETY: locked until below, and as large as Windows says
+            let all = std::slice::from_raw_parts(p, GlobalSize(HGLOBAL(h.0)));
+            let s = String::from_utf8_lossy(all.split(|b| *b == 0).next().unwrap_or_default()).into_owned();
+            let _ = GlobalUnlock(HGLOBAL(h.0));
+            Some(s)
+        });
+        let _ = CloseClipboard();
+        let text = text?;
+        let mut lines = text.lines();
+        let cut = lines.next()? == "cut";
+        let paths: Vec<PathBuf> = lines.map(crate::util::unesc).filter(|p| crate::remote::is_remote(p)).collect();
+        (!paths.is_empty()).then_some((paths, cut))
+    }
+}
+
 /// Text on the clipboard, for a text field's Paste.
 pub fn clipboard_get_text() -> Option<String> {
     unsafe {
@@ -1229,6 +1308,9 @@ fn listed_files(block: &[u8]) -> Option<Vec<PathBuf>> {
 
 /// Files on the clipboard and whether they were cut.
 pub fn clipboard_get_files() -> Option<(Vec<PathBuf>, bool)> {
+    if let Some(found) = clipboard_get_servers() {
+        return Some(found);
+    }
     unsafe {
         if IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_err() {
             return crate::shellns::clipboard_get();
@@ -1270,7 +1352,7 @@ pub fn clipboard_get_files() -> Option<(Vec<PathBuf>, bool)> {
 }
 
 pub fn clipboard_has_files() -> bool {
-    (unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() }) || crate::shellns::clipboard_has_items() || clipboard_has_virtual_files()
+    (unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() || IsClipboardFormatAvailable(servers_format()).is_ok() }) ||crate::shellns::clipboard_has_items() || clipboard_has_virtual_files()
 }
 
 /// Files on the clipboard that aren't files on a disk yet: a name and size for each, and their contents to be asked

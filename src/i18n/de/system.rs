@@ -34,7 +34,6 @@ pub const T: &[(&str, &str)] = &[
     ("Connecting to servers needs GVFS (the `gio` tool), which GNOME, Cinnamon, MATE and Xfce include", "Für Verbindungen zu Servern wird GVFS benötigt (das Tool `gio`), das in GNOME, Cinnamon, MATE und Xfce enthalten ist"),
     ("Couldn't connect", "Verbindung nicht möglich"),
     ("Connected, but the share's folder wasn't found", "Verbunden, aber der Ordner der Freigabe wurde nicht gefunden"),
-    ("macOS can't mount SFTP by itself. Install macFUSE and sshfs, then mount it and it will show up here", "macOS kann SFTP nicht selbst einbinden. Installieren Sie macFUSE und sshfs und binden Sie es damit ein, dann erscheint es hier"),
     ("Couldn't disconnect {name}", "{name} konnte nicht getrennt werden"),
     ("bad path", "Ungültiger Pfad"),
     ("no destination", "Kein Ziel"),

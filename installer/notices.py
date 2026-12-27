@@ -68,7 +68,7 @@ def texts(p):
     if "MIT" in terms:
         who = ", ".join(re.sub(r"\s*<[^>]*>", "", a) for a in p["authors"]) or f"the authors of {p['name']}"
         return [f"MIT License\n\nCopyright (c) {who}\n\n{MIT}"]
-    known = {"BSL-1.0": ROOT / "installer" / "licences" / "BSL-1.0.txt"}
+    known = {t: ROOT / "installer" / "licences" / f"{t}.txt" for t in ("Apache-2.0", "BSL-1.0")}
     if terms in known:
         return [known[terms].read_text().strip()]
     sys.exit(f"{p['name']} {p['version']} ({terms}) comes without its licence: add the text here")

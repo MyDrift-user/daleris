@@ -33,7 +33,12 @@ pub struct Sent {
 /// Sends what it can. Reads the drives and what's in the folders, so not for the window's thread.
 pub fn send(paths: &[PathBuf]) -> Sent {
     let mut out = Sent::default();
-    system::send(paths, &mut out);
+    // a server Daleris speaks to itself has no bin it could know of
+    let (far, here): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|p| crate::remote::is_remote(p));
+    if !here.is_empty() {
+        system::send(&here, &mut out);
+    }
+    out.no_bin.extend(far);
     out
 }
 
@@ -59,6 +64,9 @@ pub struct Server {
 impl Server {
     /// For something on a share. Asks the server, so not for the window's thread.
     pub fn of(p: &Path) -> Option<Server> {
+        if crate::remote::is_remote(p) {
+            return None;
+        }
         Server::at(&system::share_top(p)?)
     }
 

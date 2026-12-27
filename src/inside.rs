@@ -115,6 +115,10 @@ pub fn may_open(attrs: u32) -> bool {
 /// Does the text of this file fit? None if it doesn't, or if `stop` was set meanwhile; otherwise the line where the
 /// first of the things looked for was found, when there is one.
 pub fn look(path: &Path, wants: &[Want], stop: &AtomicBool) -> Option<Option<Found>> {
+    // one on a server would have to be fetched for it
+    if crate::remote::is_remote(path) {
+        return None;
+    }
     let mut hits = vec![false; wants.len()];
     let mut first = None;
     let read = read(path, stop, &mut |text| {
@@ -558,6 +562,19 @@ mod tests {
         assert_eq!(out, "line <of> it\n".repeat(20_000));
         // no tag's end in sight: given up, not gathered in memory
         assert!(io::copy(&mut XmlText::new(io::repeat(b'x').take(1 << 30), false), &mut io::sink()).is_err());
+    }
+
+    #[test]
+    fn a_file_on_a_server_is_never_asked_for() {
+        // whoever listens there would hear of it
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let p = PathBuf::from(format!("sftp://me@{}/a.txt", l.local_addr().unwrap()));
+        let word = Find::words("x").unwrap();
+        for not in [false, true] {
+            assert!(look(&p, &[Want { find: &word, not, text_only: false }], &AtomicBool::new(false)).is_none());
+        }
+        assert!(l.accept().is_err());
     }
 
     #[test]

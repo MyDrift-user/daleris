@@ -289,6 +289,21 @@ pub fn pick_folder() -> Option<PathBuf> {
     (out.status.success() && !s.is_empty()).then(|| PathBuf::from(s))
 }
 
+/// The same for any file. `~/.ssh` is hidden on macOS, where the script says to show it.
+pub fn pick_file() -> Option<PathBuf> {
+    let out = if cfg!(target_os = "macos") {
+        Command::new("osascript").arg("-e").arg("POSIX path of (choose file with invisibles)").output().ok()? // i18n-ignore: AppleScript
+    } else if has("zenity") {
+        Command::new("zenity").arg("--file-selection").output().ok()?
+    } else if has("kdialog") {
+        Command::new("kdialog").arg("--getopenfilename").arg(std::env::var("HOME").unwrap_or_default()).output().ok()?
+    } else {
+        return None;
+    };
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !s.is_empty()).then(|| PathBuf::from(s))
+}
+
 /// The same for a .torrent file.
 pub fn pick_torrent() -> Option<PathBuf> {
     let out = if cfg!(target_os = "macos") {
@@ -348,10 +363,6 @@ fn mount_url(url: &str, user: &str, pass: &str) -> Result<PathBuf, String> {
 
 #[cfg(target_os = "macos")]
 fn mount_url(url: &str, user: &str, pass: &str) -> Result<PathBuf, String> {
-    let lower = url.to_lowercase();
-    if lower.starts_with("sftp://") || lower.starts_with("ssh://") {
-        return Err(tr("macOS can't mount SFTP by itself. Install macFUSE and sshfs, then mount it and it will show up here").into());
-    }
     let before: Vec<PathBuf> = std::fs::read_dir("/Volumes").map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default();
     let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
     let mut script = format!("mount volume \"{}\"", q(url)); // i18n-ignore: AppleScript
@@ -554,6 +565,11 @@ fn paths_from_text(text: &str) -> Option<(Vec<PathBuf>, bool)> {
             Some(rest) => PathBuf::from(percent_decode(rest)),
             None => PathBuf::from(line),
         };
+        // copied in another window of Daleris: only that writes a server's address like this
+        if crate::remote::of(&p).is_some() && crate::remote::is_remote(&p) {
+            out.push(p);
+            continue;
+        }
         if !p.is_absolute() || std::fs::symlink_metadata(&p).is_err() {
             return None;
         }

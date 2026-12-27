@@ -32,7 +32,9 @@ impl App {
                 shell::open(&p);
             }
         };
-        if archive::is_inside(&p) {
+        if fsx::is_remote(&p) {
+            self.with_file_from(p, go);
+        } else if archive::is_inside(&p) {
             self.with_copy_of(p, go);
         } else if is_archive {
             self.navigate(t, Loc::Dir(p));
@@ -140,6 +142,10 @@ impl App {
     /// What the menu has for archives, and for packing.
     pub(super) fn archive_entries(&self, paths: &[PathBuf], row: &Row) -> Vec<MEntry> {
         let mut v = Vec::new();
+        // on a server nothing is packed or taken apart
+        if fsx::is_remote(&row.path) {
+            return v;
+        }
         if archive::is_inside(&row.path) {
             v.push(MEntry::act("app:extractto", I_FOLDER, tr("Extract to…"), "", G_ORG, Act::ExtractTo(paths.to_vec())));
             return v;

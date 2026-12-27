@@ -52,6 +52,15 @@ fn read(p: &Path, e: &Entry, side: u32) -> Read {
     if e.attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) != 0 {
         return Read::Icon(Some(tr("Only online. Opening it downloads it").into()));
     }
+    // off a server it's fetched first, and then it's a file like any other
+    let fetched = match fsx::is_remote(p) && !e.is_dir {
+        true => match crate::remote::opened::peek(p, 64 << 20) {
+            Ok(c) => Some(c),
+            Err(why) => return Read::Icon(Some(why.to_string())),
+        },
+        false => None,
+    };
+    let p = fetched.as_deref().unwrap_or(p);
     let in_archive = crate::archive::is_inside(p);
     if e.is_dir || (crate::archive::is_name(&e.name) && !in_archive) {
         let mut all: Vec<Entry> = Vec::new();

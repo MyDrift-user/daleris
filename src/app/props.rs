@@ -179,7 +179,7 @@ impl App {
     fn props_footer(&mut self, ui: &mut Ui, p: &PropsState) -> PropsResult {
         let mut r = PropsResult::Keep;
         ui.horizontal(|ui| {
-            if shell::HAS_NATIVE_PROPERTIES && windows_props_button(ui) {
+            if shell::HAS_NATIVE_PROPERTIES && !fsx::is_remote(&p.paths[0]) && windows_props_button(ui) {
                 self.acts.push(Act::NativeProperties(p.paths[0].clone()));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -241,6 +241,7 @@ impl App {
         ui.add_space(14.0);
 
         let e = p.entry.clone();
+        let far = fsx::is_remote(&p.paths[0]);
         // ---- where it is and what opens it
         if let Some(e) = &e {
             prop_card(ui, |ui| {
@@ -254,13 +255,13 @@ impl App {
                         });
                     });
                 }
-                let loc = p.paths[0].parent().map(fsx::readable).unwrap_or_else(|| fsx::readable(&p.paths[0]));
+                let loc = fsx::parent_of(&p.paths[0]).map(|d| fsx::readable(&d)).unwrap_or_else(|| fsx::readable(&p.paths[0]));
                 prop_row(ui, tr("Location"), |ui| {
                     ui.add(egui::Label::new(&loc).truncate()).on_hover_text(&loc);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let b = ui.add(egui::Button::new(egui::RichText::new(ic(I_COPY)).font(icon_font(12.0))).corner_radius(5).min_size(vec2(28.0, 24.0)));
                         if b.on_hover_text(tr("Copy full path")).clicked() {
-                            shell::clipboard_set_text(&p.paths[0].display().to_string());
+                            shell::clipboard_set_text(&if far { fsx::readable(&p.paths[0]) } else { p.paths[0].display().to_string() });
                         }
                     });
                 });
@@ -303,12 +304,17 @@ impl App {
         // ---- dates and status
         if let Some(e) = &e {
             prop_card(ui, |ui| {
-                prop_row(ui, tr("Created"), |ui| {
-                    ui.label(fmt_filetime(e.ctime));
-                });
-                prop_row(ui, tr("Modified"), |ui| {
-                    ui.label(fmt_filetime(e.mtime));
-                });
+                // servers say when something was changed, if at all
+                if !far {
+                    prop_row(ui, tr("Created"), |ui| {
+                        ui.label(fmt_filetime(e.ctime));
+                    });
+                }
+                if !far || e.mtime != 0 {
+                    prop_row(ui, tr("Modified"), |ui| {
+                        ui.label(fmt_filetime(e.mtime));
+                    });
+                }
                 if e.atime != 0 {
                     prop_row(ui, tr("Accessed"), |ui| {
                         ui.label(fmt_filetime(e.atime));
@@ -322,7 +328,10 @@ impl App {
                 }
             });
             ui.add_space(10.0);
-            // ---- attributes
+            // ---- attributes, which are this PC's own idea
+            if far {
+                return PropsResult::Keep;
+            }
             prop_card(ui, |ui| {
                 prop_row(ui, tr("Attributes"), |ui| {
                     settings_page::toggle(ui, &mut p.readonly, tr("Read-only"));
@@ -435,6 +444,7 @@ impl App {
                 p.paths[0] = path;
                 p.entry = entry;
             }
+            app.reload_servers();
         });
     }
 }

@@ -191,6 +191,22 @@ mod tests {
     }
 
     #[test]
+    fn a_server_is_remembered_as_it_can_be_typed() {
+        let p = crate::remote::find("sftp://me:secret@Recent.example:2222/a b/50%").unwrap();
+        let mut r = Recent::default();
+        r.put(What::Place, &crate::remote::shown(&p), true);
+        r.put(What::Place, &crate::remote::shown(&p.join("")), true);
+        assert_eq!(r.places, ["sftp://me@recent.example:2222/a b/50%"], "once, and without the password");
+        assert_eq!(crate::remote::find(&r.places[0]), Some(p));
+        // upper and lower case are two places there
+        r.put(What::Place, "sftp://me@recent.example:2222/A b/50%", true);
+        assert_eq!(r.places.len(), 2);
+        for windows in [false, true] {
+            assert_eq!(completes(&r.places[0], windows), None, "no server is asked by itself");
+        }
+    }
+
+    #[test]
     fn only_whole_paths_are_completed_and_no_server_is_asked_for_its_shares() {
         let is = |typed: &str, windows, dir: &str, name: &str| assert_eq!(completes(typed, windows), Some((dir.into(), name.into())), "{typed}");
         is(r"C:\Us", true, r"C:\", "Us");

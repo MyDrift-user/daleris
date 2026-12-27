@@ -267,7 +267,9 @@ impl App {
         }
         let p = p.clone();
         // a phone's address is nothing to read, or to type
-        if let Some(address) = p.to_str().filter(|_| !fsx::is_shell(&p)) {
+        if fsx::is_remote(&p) {
+            self.remember_place(&crate::remote::shown(&p));
+        } else if let Some(address) = p.to_str().filter(|_| !fsx::is_shell(&p)) {
             self.remember_place(address);
         }
         self.recents.here = Some(p);

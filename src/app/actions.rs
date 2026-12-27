@@ -11,7 +11,7 @@ impl App {
     pub(super) fn apply(&mut self, a: Act) {
         let ai = self.active;
         let mut t = std::mem::replace(&mut self.tabs[ai], Tab::new(0, Loc::ThisPc));
-        if self.not_in_archives(&a, &t) {
+        if self.not_in_archives(&a, &t) || self.not_on_servers(&a, &t) {
             self.tabs[ai] = t;
             return;
         }
@@ -45,6 +45,7 @@ impl App {
                     self.open_file(&mut t, p);
                 }
             }
+            Act::OpenWith(p) if fsx::is_remote(&p) => self.with_file_from(p, |_, p| shell::open_with(&p)),
             Act::OpenWith(p) if crate::archive::is_inside(&p) => self.with_copy_of(p, |_, p| shell::open_with(&p)),
             Act::OpenWith(p) => shell::open_with(&p),
             Act::RunAdmin(p) => shell::run_as_admin(&p),
@@ -214,7 +215,7 @@ impl App {
             }
             Act::CopyPath => {
                 let paths = self.selected_paths(&t);
-                let text = paths.iter().map(|p| format!("\"{}\"", p.display())).collect::<Vec<_>>().join("\r\n");
+                let text = paths.iter().map(|p| if fsx::is_remote(p) { fsx::readable(p) } else { format!("\"{}\"", p.display()) }).collect::<Vec<_>>().join("\r\n");
                 shell::clipboard_set_text(&text);
                 self.toast(tr("Path copied"), false);
             }
@@ -224,7 +225,7 @@ impl App {
                     let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                     let key = if t.searching() { p.to_string_lossy().to_string() } else { name.clone() };
                     t.rename = Some(Rename { key, path: p.clone(), buf: name, focus: true });
-                } else if !paths.is_empty() && !paths.iter().any(|p| fsx::is_shell(p)) {
+                } else if !paths.is_empty() && !paths.iter().any(|p| fsx::is_shell(p) || fsx::is_remote(p)) {
                     self.ask_rename_many(&t, paths);
                 }
             }
@@ -265,7 +266,7 @@ impl App {
                 return;
             }
             Act::Properties(p) => {
-                if self.settings.native_props {
+                if self.settings.native_props && !fsx::is_remote(&p) {
                     shell::properties(&p);
                 } else {
                     // the whole selection when the clicked item is part of it
@@ -350,14 +351,12 @@ impl App {
                     shell::open_terminal(d);
                 }
             }
-            Act::MapDrive => {
-                #[cfg(windows)]
-                {
-                    self.aside("map-drive", shell::map_network_drive, |app, ()| app.refresh_drives());
-                }
-                #[cfg(not(windows))]
-                {
-                    self.connect = Some(("smb://".into(), String::new(), String::new()));
+            Act::AddPlace => self.add_place(None),
+            Act::PlaceAgain => self.place_again(),
+            Act::AskServer => {
+                // nothing known to ask about: another try finds out
+                if !t.dir().map(Path::to_path_buf).is_some_and(|d| self.ask_server(&d)) {
+                    self.start_load(&mut t, false);
                 }
             }
             Act::ConnectServer(url, user, pass) => {
@@ -448,7 +447,8 @@ impl App {
             Act::CopyContents(p) => {
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
                 bg::submit(&p.clone(), "read", move || {
-                    let text = std::fs::read(&p).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| e.to_string());
+                    let p = if fsx::is_remote(&p) { crate::remote::opened::peek(&p, 64 << 20) } else { Ok(p) };
+                    let text = p.and_then(std::fs::read).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| e.to_string());
                     let _ = tx.send(Msg::FileText(text));
                     ctx.request_repaint();
                 });
@@ -518,8 +518,13 @@ impl App {
                 }
             }
             Act::Retry => {
+                if let Some((site, _)) = t.dir().filter(|d| fsx::is_remote(d)).and_then(crate::remote::of) {
+                    crate::remote::again(&site);
+                }
                 t.retry_wait = FIRST_RETRY;
-                self.start_load(&mut t, false);
+                // a saved search waits for its folder, as after signing in, and a load from the start would empty the box
+                let waits = t.saved.is_some();
+                self.start_load(&mut t, waits);
             }
             Act::CredentialManager => shell::credential_manager(),
             Act::Unlock(root) => {
@@ -568,7 +573,9 @@ impl App {
             return;
         }
         let n = paths.len();
-        let text = if cut {
+        let text = if paths.iter().any(|p| fsx::is_remote(p)) {
+            if cut { trn!(n, "Cut {n} item. Paste in Daleris", "Cut {n} items. Paste in Daleris") } else { trn!(n, "Copied {n} item. Paste in Daleris", "Copied {n} items. Paste in Daleris") }
+        } else if cut {
             trn!(n, "Cut {n} item. Paste here or in any app", "Cut {n} items. Paste here or in any app")
         } else {
             trn!(n, "Copied {n} item. Paste here or in any app", "Copied {n} items. Paste here or in any app")
@@ -585,6 +592,10 @@ impl App {
         }
         #[cfg(windows)]
         if shell::clipboard_has_virtual_files() || crate::shellns::clipboard_has_items() {
+            if fsx::is_remote(&dest) {
+                self.toast(tr("What's on the clipboard has to be pasted on this PC first"), true);
+                return;
+            }
             let tx = self.tx.clone();
             let ctx = self.ctx.clone();
             shell::paste_through_shell(&dest, self.hwnd, move |r| {
@@ -710,6 +721,11 @@ impl App {
         drop(taken);
         let p = dir.join(&name);
         let how = what.map(|w| w.how);
+        let far = fsx::is_remote(dir);
+        if far && matches!(how, Some(How::Command(_) | How::Shortcut)) {
+            self.toast(tr("This can't be made on a server"), true);
+            return;
+        }
         // a program that makes it shows its own window, and the file turns up when it's done
         if let Some(How::Command(cmd)) = &how {
             let (prog, args) = crate::newitems::command_line(cmd, &p);
@@ -764,6 +780,10 @@ impl App {
             // the list can be behind the disk: a file of that name made meanwhile is never written over
             let fresh = || std::fs::OpenOptions::new().write(true).create_new(true).open(&target);
             let made = match how {
+                None if far => crate::remote::make_dir(&target),
+                Some(How::Bytes(b)) if far => crate::remote::make_file(&target, &b),
+                Some(How::CopyOf(f)) if far => std::fs::read(f).and_then(|b| crate::remote::make_file(&target, &b)),
+                Some(_) if far => crate::remote::make_file(&target, &[]),
                 None => std::fs::create_dir(&target),
                 Some(How::Bytes(b)) => fresh().and_then(|mut f| f.write_all(&b)),
                 Some(How::CopyOf(f)) => std::fs::File::open(f).and_then(|mut from| std::io::copy(&mut from, &mut fresh()?).map(|_| ())),

@@ -213,10 +213,10 @@ impl App {
         self.popup_serial += 1;
         let serial = self.popup_serial;
         let pos = self.ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default();
-        let sealed = crate::archive::of(&target.1).is_some();
+        let sealed = fsx::is_remote(&target.1) || crate::archive::of(&target.1).is_some();
         let kind = menu_memory::kind_of_menu(&target.0, m.row.as_ref().is_some_and(|r| r.is_dir), extended);
         self.popup_wanted = Some(PopupWanted { at: self.ctx.input(|i| i.time), pos, ctx: m, background, target: target.clone() });
-        // Windows knows of nothing in an archive
+        // Windows knows of nothing in an archive or on a server
         if sealed {
             return self.open_wanted_popup();
         }
@@ -459,7 +459,7 @@ impl App {
     fn opener_icon(&mut self, m: &MenuCtx) -> Option<egui::TextureId> {
         let row = m.row.as_ref().filter(|r| !r.is_dir && !r.ext.is_empty() && !prefers_bundled_icons())?;
         let px = (16.0 * self.ctx.pixels_per_point()).round() as u32;
-        let (key, req) = if PER_FILE_ICON.contains(&row.ext.as_str()) && !crate::archive::is_inside(&row.path) {
+        let (key, req) = if PER_FILE_ICON.contains(&row.ext.as_str()) && !fsx::is_remote(&row.path) && !crate::archive::is_inside(&row.path) {
             let path = row.path.to_string_lossy().into_owned();
             let key = format!("own:{}|{px}", path.to_lowercase());
             (key.clone(), ImgReq::Own { key, path, by_app: false, px })
@@ -478,6 +478,8 @@ impl App {
         let kind = kind_of(&row.ext, row.is_dir);
         let is_root = row.is_dir && row.path.parent().is_none();
         let sealed = crate::archive::is_inside(&row.path);
+        // no other program sees a server
+        let far = fsx::is_remote(&row.path);
         let paste_into = (row.is_dir && single && !sealed && shell::clipboard_has_files()).then(|| row.path.clone());
         v.push(MEntry {
             key: "app:quickrow".into(),
@@ -502,15 +504,15 @@ impl App {
                 v.push(MEntry::act("app:newtab", I_ADD, tr("Open in new tab"), tr("Ctrl+Enter"), G_OPEN, Act::NavigateNewTab(Loc::Dir(row.path.clone()))));
             }
             v.push(MEntry::act("app:newwindow", I_PANE, tr("Open in new window"), if tabs { "" } else { tr("Ctrl+Enter") }, G_OPEN, Act::NewWindow(row.path.clone())));
-            if single && !sealed {
+            if single && !sealed && !far {
                 v.push(MEntry::act("app:terminal", I_TERMINAL, tr("Open in Terminal"), "", G_OPEN, Act::TerminalAt(row.path.clone())));
             }
         }
         if !row.is_dir && single {
-            if !sealed && matches!(row.ext.as_str(), "exe" | "msi" | "bat" | "cmd" | "lnk") {
+            if !sealed && !far && matches!(row.ext.as_str(), "exe" | "msi" | "bat" | "cmd" | "lnk") {
                 v.push(MEntry::act("app:runadmin", I_SHIELDUP, tr("Run as administrator"), "", G_OPEN, Act::RunAdmin(row.path.clone())));
             }
-            if row.ext == "lnk" {
+            if row.ext == "lnk" && !far {
                 v.push(MEntry::act("app:linktarget", I_NEWFOLDER, tr("Open target location"), "", G_OPEN, Act::OpenTarget(row.path.clone())));
             }
             if is_text_ext(&row.ext) && row.size <= 4 * 1024 * 1024 && m.cloud != Cloud::OnlineOnly {
@@ -554,16 +556,16 @@ impl App {
             v.push(MEntry::act("app:shelf", I_SHELF, tr("Put on shelf"), tr("Shift+F7"), G_ORG, Act::Shelf(shelf::Do::Put(m.paths.clone()))));
         }
         v.push(MEntry::act("app:copypath", I_COPY, if single { tr("Copy as path") } else { tr("Copy as paths") }, "", G_ORG, Act::CopyPath));
-        if single && !sealed {
+        if single && !sealed && !far {
             v.extend(self.git_entries(&row.path, row.is_dir));
         }
-        if !sealed {
+        if !sealed && !far {
             v.extend(self.custom_entries(Some(row)));
         }
         if !is_root && !sealed {
             v.push(MEntry::act("app:deleteperm", I_DELETE, tr("Delete permanently"), tr("Shift+Del"), G_ORG, Act::Delete(true)));
         }
-        if cfg!(windows) && !sealed {
+        if cfg!(windows) && !sealed && !far {
             v.push(MEntry::act("app:more", I_MORE, tr("Classic Windows menu"), tr("Shift+F10"), G_TAIL, Act::NativeMenu(true)));
         }
         v.push(MEntry::act("app:properties", I_INFO, tr("Properties"), tr("Alt+Enter"), G_TAIL + 1, Act::Properties(row.path.clone())));
@@ -606,7 +608,7 @@ impl App {
             if shell.is_none() {
                 v.push(MEntry::act("app:newtext", I_RENAME, tr("New text document"), "", G_EDIT, Act::NewTextFile));
             }
-            if let Some(d) = &m.dir {
+            if let Some(d) = m.dir.as_ref().filter(|d| !fsx::is_remote(d)) {
                 v.push(MEntry::act("app:terminal", I_TERMINAL, tr("Open in Terminal"), "", G_EDIT, Act::TerminalAt(d.clone())));
             }
         }
@@ -618,11 +620,14 @@ impl App {
             if !sealed {
                 v.extend(self.duplicates_entry(vec![d.clone()]));
                 v.push(self.pin_entry(d, m.pinned));
+            }
+            let far = fsx::is_remote(d);
+            if !sealed && !far {
                 v.extend(self.git_entries(d, true));
                 v.extend(self.clone_entry(d));
                 v.extend(self.custom_entries(None));
             }
-            if cfg!(windows) && !sealed {
+            if cfg!(windows) && !sealed && !far {
                 v.push(MEntry::act("app:more", I_MORE, tr("Classic Windows menu"), tr("Shift+F10"), G_TAIL, Act::NativeMenu(false)));
             }
             v.push(MEntry::act("app:properties", I_INFO, tr("Properties"), "", G_TAIL + 1, Act::Properties(d.clone())));

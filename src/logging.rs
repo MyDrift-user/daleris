@@ -80,8 +80,9 @@ struct Logger;
 
 impl log::Log for Logger {
     fn enabled(&self, m: &log::Metadata) -> bool {
-        // what the library for torrents says has their names and the addresses of trackers in it
-        m.level() <= log::max_level() && !["librqbit", "tracing::", "reqwest", "hyper"].iter().any(|t| m.target().starts_with(t))
+        // what the library for torrents says has their names and the addresses of trackers in it, and those for servers
+        // write down what they send, sign-ins and all
+        m.level() <= log::max_level() && !["librqbit", "tracing::", "reqwest", "hyper", "suppaftp", "russh", "rustls"].iter().any(|t| m.target().starts_with(t))
     }
     fn log(&self, r: &log::Record) {
         if self.enabled(r.metadata()) {

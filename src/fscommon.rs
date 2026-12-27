@@ -96,13 +96,15 @@ pub enum NoWrite {
 pub enum FailKind {
     /// the server doesn't answer, or the network isn't there
     Unreachable,
-    /// the server answers, and has no such share
+    /// the server answers, and has no such share (Windows)
+    #[cfg_attr(not(windows), allow(dead_code))]
     ShareMissing,
     AccessDenied,
-    /// the server turned down the user name or password Windows tried. Windows only, as are the next three
-    #[cfg_attr(not(windows), allow(dead_code))]
+    /// the server turned down the user name or password that was tried, or wants one
     SignIn,
-    /// the password has expired, or has to be changed before it can be used
+    /// nobody has confirmed yet that a server is the one it says, or it isn't: see `remote::Trouble`
+    Unproven,
+    /// the password has expired, or has to be changed before it can be used. Windows only, as are the next two
     #[cfg_attr(not(windows), allow(dead_code))]
     PasswordExpired,
     /// the account is locked, after too many wrong passwords, or switched off
@@ -114,7 +116,8 @@ pub enum FailKind {
     /// a mapped drive that isn't connected
     Disconnected,
     NotFound,
-    /// a drive without a disk, or one that's locked
+    /// a drive without a disk, or one that's locked (Windows)
+    #[cfg_attr(not(windows), allow(dead_code))]
     NotReady,
     /// a drive BitLocker keeps locked (Windows)
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -160,7 +163,7 @@ pub fn network_root_of(p: &Path) -> Option<PathBuf> {
 /// Could a look at this path take as long as a server takes to not answer? Doesn't touch the disk.
 pub fn is_network_path(p: &Path) -> bool {
     let s = p.to_string_lossy();
-    (cfg!(windows) && s.starts_with(r"\\") && !s.starts_with(r"\\?\") && !s.starts_with(r"\\.\")) || network_root_of(p).is_some()
+    (cfg!(windows) && s.starts_with(r"\\") && !s.starts_with(r"\\?\") && !s.starts_with(r"\\.\")) || is_remote(p) || network_root_of(p).is_some()
 }
 
 /// One directory entry as the search crawler and size counter see it.
@@ -300,6 +303,9 @@ fn trimmed(p: &Path) -> String {
 
 /// Same file-system path (case-insensitive on Windows and macOS).
 pub fn same_path(a: &Path, b: &Path) -> bool {
+    if is_remote(a) {
+        return crate::remote::same(a, b);
+    }
     let (a, b) = (trimmed(a), trimmed(b));
     if cfg!(any(windows, target_os = "macos")) {
         a.to_lowercase() == b.to_lowercase()
@@ -310,6 +316,9 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 
 /// `p` is `root` or somewhere inside it.
 pub fn is_under(p: &Path, root: &Path) -> bool {
+    if is_remote(p) {
+        return crate::remote::is_under(p, root);
+    }
     let fold = |s: String| if cfg!(any(windows, target_os = "macos")) { s.to_lowercase() } else { s };
     let p = fold(p.to_string_lossy().to_string());
     let r = fold(trimmed(root));
@@ -361,10 +370,15 @@ impl Drop for Watcher {
     }
 }
 
+pub use crate::remote::is_remote;
 pub use crate::shellpath::{is_shell, Device};
 
-/// The folder `p` is in: for a place on a phone or camera, None at the device itself, which is in This PC.
+/// The folder `p` is in: for a place on a phone or camera or on a server Daleris speaks to itself, None at the top, which
+/// is in This PC.
 pub fn parent_of(p: &Path) -> Option<PathBuf> {
+    if is_remote(p) {
+        return crate::remote::parent_of(p);
+    }
     crate::shellpath::parent_of(p)
 }
 
@@ -379,7 +393,7 @@ pub fn devices() -> Vec<Device> {
 /// A path as a person reads it: a place on a phone or camera by its names, `This PC\Pixel 8\DCIM`.
 pub fn readable(p: &Path) -> String {
     if !is_shell(p) {
-        return p.display().to_string();
+        return if is_remote(p) { crate::remote::shown(p) } else { p.display().to_string() };
     }
     let root = crate::shellpath::root_of(p).unwrap_or_default();
     crate::shellpath::address_text(p, tr("This PC"), &crate::shellpath::title(&root, tr("Portable device")))

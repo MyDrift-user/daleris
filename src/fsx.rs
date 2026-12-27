@@ -61,6 +61,10 @@ pub fn list_dir(path: &Path, cancel: &AtomicBool, mut emit: impl FnMut(Vec<Entry
     if is_shell(path) {
         return crate::shellns::list(path, cancel, emit);
     }
+    if is_remote(path) {
+        emit(crate::remote::entries(path)?);
+        return Ok(());
+    }
     // tests see what each failure looks like without a server that fails that way
     if let Some(code) = std::env::var("DALERIS_TEST_FAIL").ok().and_then(|c| c.parse().ok()).filter(|_| is_network_path(path)) {
         return Err(classify(path, code, "(a test)".into())); // i18n-ignore: a test hook's stand-in for what Windows says
@@ -195,6 +199,9 @@ pub fn check_folder(path: &Path) -> Result<(), FolderError> {
     if is_shell(path) {
         return crate::shellns::check(path);
     }
+    if is_remote(path) {
+        return crate::remote::check_folder(path);
+    }
     let mut pattern = path.as_os_str().to_os_string();
     if !pattern.to_string_lossy().ends_with('\\') {
         pattern.push("\\");
@@ -259,6 +266,9 @@ pub fn for_each_raw(path: &Path, mut f: impl FnMut(RawEntry)) -> bool {
     if is_shell(path) {
         return false;
     }
+    if is_remote(path) {
+        return crate::remote::each(path, f);
+    }
     let mut pattern = path.as_os_str().to_os_string();
     if !pattern.to_string_lossy().ends_with('\\') {
         pattern.push("\\");
@@ -307,6 +317,9 @@ pub fn stat(path: &Path) -> Option<Entry> {
     }
     if is_shell(path) {
         return crate::shellns::stat(path);
+    }
+    if is_remote(path) {
+        return crate::remote::entry(path);
     }
     let w = long_path(path);
     let mut data = WIN32_FILE_ATTRIBUTE_DATA::default();
@@ -749,8 +762,8 @@ mod classify_tests {
 /// changing nothing. Opening the folder to find out would skip the check when Daleris runs as administrator. Can take as
 /// long as a server takes to not answer, so not on the window's thread.
 pub fn can_add_to(dir: &Path) -> Result<(), NoWrite> {
-    // a device says itself, when something is copied there, whether it takes it
-    if is_shell(dir) {
+    // a device or server says itself, when something is copied there, whether it takes it
+    if is_shell(dir) || is_remote(dir) {
         return Ok(());
     }
     use windows::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};

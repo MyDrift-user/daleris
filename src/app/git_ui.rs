@@ -120,6 +120,11 @@ impl Rows {
     }
 }
 
+/// Whether a folder is looked at. `network`: on shares too. Git couldn't go to a server Daleris speaks to itself.
+fn goes_to(dir: &Path, network: bool) -> bool {
+    !fsx::is_shell(dir) && !fsx::is_remote(dir) && (network || !fsx::is_network_path(dir))
+}
+
 impl App {
     /// Git, when it's installed and wanted. A file dialog does without.
     pub(super) fn git_program(&self) -> Option<git::Git> {
@@ -150,7 +155,7 @@ impl App {
             .flatten()
             .filter(|t| !archives::in_archive(t))
             .filter_map(|t| Some((t.dir()?.to_path_buf(), t.stamp)))
-            .filter(|(d, _)| !fsx::is_shell(d) && (self.settings.git_network || !fsx::is_network_path(d)))
+            .filter(|(d, _)| goes_to(d, self.settings.git_network))
             .collect();
         for (dir, stamp) in &shown {
             self.git_find(dir, *stamp, came);
@@ -799,6 +804,15 @@ mod tests {
         let back = Settings::load_from(Some(s.body()));
         assert_eq!((&back.git_servers, &back.git_trusted), (&s.git_servers, &s.git_trusted));
         assert_eq!(back.git_trusted.get(&esc(Path::new("/srv/a\tb"))).map(|t| unesc(t).to_string_lossy().into_owned()), Some(asks));
+    }
+
+    #[test]
+    fn a_server_is_never_looked_at() {
+        for at in ["sftp://me@example.org/home/me/repo", "davs://example.org/x", "ftp://example.org/"] {
+            let at = crate::remote::find(at).unwrap();
+            assert!(!goes_to(&at, false) && !goes_to(&at, true), "{}", at.display());
+        }
+        assert!(goes_to(&std::env::temp_dir(), true));
     }
 
     #[test]

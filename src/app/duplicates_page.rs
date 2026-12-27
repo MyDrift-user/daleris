@@ -164,9 +164,10 @@ impl DuplicatesView {
     }
 }
 
-/// Whether there's something to look through in there: a folder on a disk or a server.
+/// Whether there's something to look through in there: a folder on a disk or a share. On a server Daleris speaks to
+/// itself every file would have to be fetched for it, and what goes there is gone for good.
 pub(super) fn may_look_in(p: &Path) -> bool {
-    !fsx::is_shell(p) && crate::archive::of(p).is_none() && fsx::is_server_root(p).is_none()
+    !fsx::is_shell(p) && !fsx::is_remote(p) && crate::archive::of(p).is_none() && fsx::is_server_root(p).is_none()
 }
 
 impl App {
@@ -177,7 +178,8 @@ impl App {
     }
 
     /// Looks through these folders, or goes on showing what it found in them.
-    pub(super) fn find_duplicates(&mut self, folders: Vec<PathBuf>) {
+    pub(super) fn find_duplicates(&mut self, mut folders: Vec<PathBuf>) {
+        folders.retain(|f| may_look_in(f));
         let v = &mut self.duplicates;
         if folders.is_empty() || (folders == v.folders && v.scan.is_some()) {
             return;
@@ -670,6 +672,14 @@ fn head(ui: &Ui, r: Rect, g: &Same, line: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_on_a_server_is_not_looked_through() {
+        assert!(may_look_in(Path::new("/srv/data")));
+        for no in ["sftp://me@nas/data", "sftp://me@nas/", "davs://cloud/x", "ftpes://nas:2121/x"] {
+            assert!(!may_look_in(Path::new(no)), "{no}");
+        }
+    }
 
     /// real groups, as the search gives them
     fn view(name: &str) -> (PathBuf, DuplicatesView) {

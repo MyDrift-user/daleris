@@ -99,12 +99,19 @@ fn classify(e: &std::io::Error) -> FolderError {
 
 /// A look at the folder, enough to know whether it's still there.
 pub fn check_folder(path: &Path) -> Result<(), FolderError> {
+    if is_remote(path) {
+        return crate::remote::check_folder(path);
+    }
     std::fs::read_dir(path).map(|_| ()).map_err(|e| classify(&e))
 }
 
 pub fn list_dir(path: &Path, cancel: &AtomicBool, mut emit: impl FnMut(Vec<Entry>)) -> Result<(), FolderError> {
     if let Some((file, inside)) = crate::archive::of(path) {
         emit(crate::archive::list(&file, &inside)?);
+        return Ok(());
+    }
+    if is_remote(path) {
+        emit(crate::remote::entries(path)?);
         return Ok(());
     }
     let rd = std::fs::read_dir(path).map_err(|e| classify(&e))?;
@@ -131,6 +138,9 @@ pub fn list_dir(path: &Path, cancel: &AtomicBool, mut emit: impl FnMut(Vec<Entry
 pub fn for_each_raw(path: &Path, mut f: impl FnMut(RawEntry)) -> bool {
     if let Some((file, inside)) = crate::archive::of(path) {
         return crate::archive::each(&file, &inside, f);
+    }
+    if is_remote(path) {
+        return crate::remote::each(path, f);
     }
     let Ok(rd) = std::fs::read_dir(path) else { return false };
     let dev = std::fs::metadata(path).map(|m| m.dev()).ok();
@@ -160,6 +170,9 @@ pub fn for_each_raw(path: &Path, mut f: impl FnMut(RawEntry)) -> bool {
 pub fn stat(path: &Path) -> Option<Entry> {
     if let Some((file, inside)) = crate::archive::of(path).filter(|(_, i)| !i.is_empty()) {
         return crate::archive::stat(&file, &inside);
+    }
+    if is_remote(path) {
+        return crate::remote::entry(path);
     }
     let lmd = std::fs::symlink_metadata(path).ok()?;
     let parent = path.parent().unwrap_or(Path::new("/"));
@@ -630,6 +643,10 @@ pub fn reconnect_for(_path: &Path, _owner: isize, _ask: bool) -> Result<(), Fold
 
 /// Whether files can be added to `dir`. Can take as long as a server takes to not answer, so not on the window's thread.
 pub fn can_add_to(dir: &Path) -> Result<(), NoWrite> {
+    // a server says itself, when something is copied there, whether it takes it
+    if is_remote(dir) {
+        return Ok(());
+    }
     let Ok(c) = CString::new(dir.as_os_str().as_bytes()) else { return Err(NoWrite::Unreachable) };
     if unsafe { libc::access(c.as_ptr(), libc::W_OK | libc::X_OK) } == 0 {
         return Ok(());

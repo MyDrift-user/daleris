@@ -141,7 +141,6 @@ pub const T: &[(&str, &str)] = &[
     ("Not available right now. Click to try again.\n{remote}", "Gerade nicht verfügbar. Klicken Sie, um es erneut zu versuchen.\n{remote}"),
     ("New section", "Neuer Abschnitt"),
     ("Drag folders here to pin them", "Ordner hierher ziehen, um sie anzuheften"),
-    ("Right-click to map a network drive", "Rechtsklick, um ein Netzlaufwerk zu verbinden"),
     ("Expand", "Erweitern"),
     ("Collapse", "Reduzieren"),
     ("Rename section", "Abschnitt umbenennen"),

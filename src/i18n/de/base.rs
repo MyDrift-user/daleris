@@ -29,16 +29,7 @@ pub const T: &[(&str, &str)] = &[
     ("Available when online", "Verfügbar, wenn online"),
     ("Available on this device", "Auf diesem Gerät verfügbar"),
     ("Always available on this device", "Immer auf diesem Gerät verfügbar"),
-    ("Map network drive…", "Netzlaufwerk verbinden…"),
-    ("Connect to server…", "Mit Server verbinden…"),
-    ("Connect to server", "Mit Server verbinden"),
-    ("Server address", "Serveradresse"),
-    ("User name", "Benutzername"),
-    ("optional", "optional"),
-    ("Password", "Kennwort"),
-    ("Mounted shares (and FUSE mounts like sshfs or rclone) show under Network.", "Eingebundene Freigaben (und FUSE-Einhängepunkte wie sshfs oder rclone) erscheinen unter Netzwerk."),
     ("Cancel", "Abbrechen"),
-    ("Connect", "Verbinden"),
     // fileops.rs
     ("{name}: a folder can't go into itself", "{name}: Ein Ordner kann nicht in sich selbst abgelegt werden"),
     // theme.rs

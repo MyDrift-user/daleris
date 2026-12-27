@@ -21,6 +21,7 @@ use windows::core::PCWSTR;
 
 use crate::fsx;
 use crate::i18n::tr;
+use crate::remote;
 
 mod archives;
 
@@ -152,6 +153,9 @@ pub struct Job {
     items: Vec<Item>,
     /// what it did, for taking it back
     made: Mutex<Vec<Made>>,
+    /// what the person chose and was moved to or from a server, all of it, and can't be taken back: from where, and to
+    /// where
+    moved_far: Mutex<Vec<(PathBuf, PathBuf)>>,
     /// for an undo: what the other job did, and which kind that was
     back: Option<(Kind, Vec<Made>)>,
     files_total: AtomicU64,
@@ -184,6 +188,7 @@ impl Job {
             kind,
             items: sources.iter().map(item).collect(),
             made: Mutex::default(),
+            moved_far: Mutex::default(),
             back: None,
             sources,
             dest,
@@ -359,10 +364,15 @@ impl Job {
         if let Some((kind, made)) = &self.back {
             return self.take_back(*kind, made);
         }
+        let from_archive = self.kind == Kind::Copy && self.sources.first().is_some_and(|s| crate::archive::is_inside(s));
+        if (from_archive || self.kind == Kind::Pack) && self.sources.iter().chain(self.dest.iter()).any(|p| fsx::is_remote(p)) {
+            // these work on the disk only
+            return self.fail(&self.sources[0], tr("Archives can't be packed or unpacked on a server. Do it on this PC and copy the result"));
+        }
         if self.kind == Kind::Pack {
             return self.pack();
         }
-        if self.kind == Kind::Copy && self.sources.first().is_some_and(|s| crate::archive::is_inside(s)) {
+        if from_archive {
             return self.unpack(ask);
         }
         let (tx, rx) = channel();
@@ -395,9 +405,13 @@ impl Job {
         let steps = |made: &[Made]| made.iter().filter(|m| m.dir.parent.is_none()).map(|m| (m.src(), m.dst())).collect::<Vec<_>>();
         match (&self.back, self.kind) {
             (Some((Kind::Move, made)), _) => steps(made).into_iter().map(|(from, to)| (to, from)).collect(),
-            (None, Kind::Move) => steps(&self.made.lock().unwrap()),
+            (None, Kind::Move) => steps(&self.made.lock().unwrap()).into_iter().chain(self.moved_far.lock().unwrap().iter().cloned()).collect(),
             _ => Vec::new(),
         }
+        .into_iter()
+        // whoever reads this can't look on a server whether it's true, and one that's taken back can have failed
+        .filter(|(from, _)| self.back.is_none() || !fsx::is_remote(from) || self.outcome.lock().unwrap().failed.is_empty())
+        .collect()
     }
 
     /// The job that takes back what this one did; it can't be undone again itself.
@@ -465,20 +479,19 @@ impl Job {
             };
         }
         if kind == Kind::Copy {
-            let look = |p: &Path| std::fs::symlink_metadata(p);
             let copy = match look(&dst) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
                 other => other.map_err(|e| reason(&dst, &e))?,
             };
             // two seconds, as FAT drives keep no better time
-            let near = |a: &std::fs::Metadata, b: &std::fs::Metadata| a.modified().ok().zip(b.modified().ok()).is_some_and(|(a, b)| a.max(b).duration_since(a.min(b)).unwrap_or_default() <= Duration::from_secs(2));
-            let same = |o: &std::fs::Metadata| What::of(o.file_type()) == What::of(copy.file_type()) && (o.file_type().is_symlink() || (o.len() == copy.len() && near(o, &copy)));
+            let near = |a: &Seen, b: &Seen| a.modified.zip(b.modified).is_some_and(|(a, b)| a.abs_diff(b) <= 20_000_000);
+            let same = |o: &Seen| o.what == copy.what && (o.what == What::Link || (o.len == copy.len && near(o, &copy)));
             if !look(&src).is_ok_and(|o| same(&o)) {
                 return Err(tr("It isn't the same as its original any more, so it stays").into());
             }
             return remove_one(&dst).map_err(|e| reason(&dst, &e));
         }
-        if let Some(dir) = src.parent() {
+        if let Some(dir) = src.parent().filter(|_| !fsx::is_remote(&src)) {
             std::fs::create_dir_all(dir).map_err(|e| reason(dir, &e))?;
         }
         if m.how == How::Renamed {
@@ -501,6 +514,10 @@ impl Job {
     /// How many workers the drives can keep busy, and how many of them may have a big file at once.
     fn lanes(&self) -> (usize, usize) {
         let ends = || self.sources.iter().take(1).chain(self.dest.iter());
+        // as many as there are connections. From the shelf they can come from anywhere, so each is asked
+        if let Some(n) = self.sources.iter().chain(self.dest.iter()).filter_map(|p| remote::at_once(p)).min() {
+            return (n, 3);
+        }
         if ends().any(|p| fsx::seek_penalty(p) == Some(true) || fsx::is_stick(p)) {
             // a hard disk's head has to travel between two files, and a stick or card writes one thing at a time
             return (2, 1);
@@ -527,6 +544,12 @@ impl Job {
                 over();
                 continue;
             };
+            // the top of a server is everything there is on it
+            if self.kind != Kind::Copy && fsx::is_remote(src) && remote::parent_of(src).is_none() {
+                self.fail(src, tr("A whole server can't be moved or deleted"));
+                over();
+                continue;
+            }
             let mut then = Then::Ask;
             if let Some(dest) = &self.dest {
                 if parent.as_ref().is_none_or(|(p, _)| p != from) {
@@ -551,11 +574,11 @@ impl Job {
                     then = Then::Number;
                 }
             }
-            let md = std::fs::symlink_metadata(src).ok();
-            let what = md.as_ref().map_or(What::File, |m| What::of(m.file_type()));
-            let len = md.filter(|_| what == What::File).map_or(0, |m| m.len());
-            let dir = Folder { src: from.into(), dst: self.dest.clone().unwrap_or_default(), fresh: false, elsewhere: AtomicBool::new(false), parent: None, left: AtomicUsize::new(1), kept: AtomicBool::new(false), item };
-            tasks.push(Task { dir: Arc::new(dir), name: name.into(), as_name: None, what, len, then, copied: false });
+            let md = look(src).ok();
+            let what = md.as_ref().map_or(What::File, |m| m.what);
+            let len = md.filter(|_| what == What::File).map_or(0, |m| m.len);
+            let dir = Folder { src: from.into(), dst: self.dest.clone().unwrap_or_default(), fresh: false, elsewhere: AtomicBool::new(false), parent: None, left: AtomicUsize::new(1), kept: AtomicBool::new(false), item, one: OnceLock::new() };
+            tasks.push(Task { as_name: dir.fits(name), dir: Arc::new(dir), name: name.into(), what, len, then, copied: false });
         }
         crew.add(tasks);
     }
@@ -629,7 +652,8 @@ impl Job {
                 if stuck {
                     crew.pool.hold(true);
                 }
-                let admin = |e: &std::io::Error| cfg!(windows) && denied(e) && self.kind != Kind::Delete;
+                let far = self.sources.iter().chain(self.dest.iter()).any(|p| fsx::is_remote(p));
+                let admin = |e: &std::io::Error| cfg!(windows) && denied(e) && self.kind != Kind::Delete && !far;
                 let q = Question::Errors {
                     count: failed.len(),
                     shown: failed.iter().take(50).map(|(t, e)| (t.src(), reason(&t.src(), e))).collect(),
@@ -746,6 +770,27 @@ struct Folder {
     /// something in it stays where it is, so the folder does too
     kept: AtomicBool,
     item: usize,
+    /// whether `src` and `dst` are one folder by two addresses, once that was looked at; None when nobody can say
+    one: OnceLock<Option<bool>>,
+}
+
+impl Folder {
+    fn is_one(&self) -> Option<bool> {
+        *self.one.get_or_init(|| remote::one_folder(&self.src, &self.dst).ok())
+    }
+
+    /// The name something of this name gets at the other end, when a server is at one of them and the name has to change:
+    /// what one holds, the other may not have.
+    fn fits(&self, name: &std::ffi::OsStr) -> Option<OsString> {
+        let (from, to) = (fsx::is_remote(&self.src), fsx::is_remote(&self.dst));
+        if from == to || self.dst.as_os_str().is_empty() {
+            return None;
+        }
+        let n = name.to_string_lossy();
+        // a name the server couldn't have is refused by it, and says so
+        let new = if to { remote::name(n.as_bytes())? } else { remote::local_name(&n) };
+        (new != n).then(|| new.into())
+    }
 }
 
 struct Task {
@@ -1032,9 +1077,15 @@ impl Crew<'_> {
                 return;
             };
             if self.job.kind != Kind::Copy && !kept && !self.job.cancelled() {
-                if let Err(e) = remove_emptied(&dir.src) {
-                    self.job.fail(&dir.src, &reason(&dir.src, &e));
-                    kept = true;
+                match remove_emptied(&dir.src) {
+                    Err(e) => {
+                        self.job.fail(&dir.src, &reason(&dir.src, &e));
+                        kept = true;
+                    }
+                    Ok(()) if self.job.kind == Kind::Move && parent.parent.is_none() && (fsx::is_remote(&dir.src) || fsx::is_remote(&dir.dst)) => {
+                        self.job.moved_far.lock().unwrap().push((dir.src.clone(), dir.dst.clone()));
+                    }
+                    Ok(()) => {}
                 }
             }
             dir = parent.clone();
@@ -1044,14 +1095,26 @@ impl Crew<'_> {
     /// Makes a task of everything in the folder `t`, which goes to `dst`.
     fn open(&self, t: &Task, src: PathBuf, dst: PathBuf, fresh: bool) -> std::io::Result<Step> {
         // the whole list first: a folder that can't be read to its end is asked about before anything in it is done
-        let entries = std::fs::read_dir(&src)?.map(|e| e.and_then(|e| Ok((e.file_name(), What::of(e.file_type()?), e)))).collect::<std::io::Result<Vec<_>>>()?;
+        let mut nameless = 0;
+        let entries: Vec<(OsString, What, u64)> = if fsx::is_remote(&src) {
+            let (all, left) = remote::list_all(&src)?;
+            nameless = left;
+            all.into_iter().map(|f| (f.name.into(), f.what.into(), f.len)).collect()
+        } else {
+            let one = |e: std::fs::DirEntry| {
+                let what = What::of(e.file_type()?);
+                Ok((e.file_name(), what, if what == What::File { e.metadata().map_or(0, |m| m.len()) } else { 0 }))
+            };
+            std::fs::read_dir(&src)?.map(|e| e.and_then(one)).collect::<std::io::Result<_>>()?
+        };
         let elsewhere = AtomicBool::new(t.dir.elsewhere.load(Ordering::Relaxed));
         // one more than there are, until they're all in the queue
-        let dir = Arc::new(Folder { src, dst, fresh, elsewhere, parent: Some(t.dir.clone()), left: AtomicUsize::new(entries.len() + 1), kept: AtomicBool::new(false), item: t.dir.item });
-        let tasks = entries.into_iter().map(|(name, what, e)| {
-            let len = if what == What::File { e.metadata().map_or(0, |m| m.len()) } else { 0 };
-            Task { dir: dir.clone(), name, as_name: None, what, len, then: Then::Ask, copied: false }
-        });
+        if nameless > 0 {
+            self.job.fail(&src, &trn!(nameless, "{n} item in it has a name Daleris can't use, so it stays where it is", "{n} items in it have names Daleris can't use, so they stay where they are"));
+        }
+        let kept = AtomicBool::new(nameless > 0);
+        let dir = Arc::new(Folder { src, dst, fresh, elsewhere, parent: Some(t.dir.clone()), left: AtomicUsize::new(entries.len() + 1), kept, item: t.dir.item, one: OnceLock::new() });
+        let tasks = entries.into_iter().map(|(name, what, len)| Task { dir: dir.clone(), as_name: dir.fits(&name), name, what, len, then: Then::Ask, copied: false });
         self.add(tasks.collect());
         self.over(&dir, false);
         Ok(Step::Opened)
@@ -1073,7 +1136,7 @@ impl Crew<'_> {
             return self.open(t, src, PathBuf::new(), false);
         }
         self.show(t);
-        remove_one(&src)?;
+        erase_one(&src, t.what)?;
         self.job.bytes_done.fetch_add(t.len, Ordering::Relaxed);
         self.job.items[t.dir.item].done.fetch_add(t.len, Ordering::Relaxed);
         Ok(Step::Done)
@@ -1084,18 +1147,24 @@ impl Crew<'_> {
         let moving = self.job.kind == Kind::Move;
         let src = t.src();
         if t.copied {
-            remove_one(&src)?;
+            erase_one(&src, t.what)?;
             self.made(t, How::Copied);
             return Ok(Step::Done);
         }
         // in a folder this job made nothing is looked for: a name that's taken all the same is refused below
         let mut look = !t.dir.fresh || t.then != Then::Ask;
+        let mut again = 0;
         loop {
-            let there = if look { std::fs::symlink_metadata(t.dst()).ok() } else { None };
+            let there = match if look { self::look(&t.dst()) } else { Err(std::io::ErrorKind::NotFound.into()) } {
+                Ok(m) => Some(m),
+                // a server that doesn't answer hasn't said that the name is free
+                Err(e) if fsx::is_remote(&t.dst()) && e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                Err(_) => None,
+            };
             let mut replace = false;
             let mut merge = false;
             if let Some(there) = there {
-                let md = std::fs::symlink_metadata(&src)?;
+                let md = self::look(&src)?;
                 // the very file it would replace, reached by another way such as a link: a move would delete it. A copy
                 // is a second one next to it, a move has nothing to do.
                 if t.what != What::Folder && same_file(&src, &t.dst(), t.what == What::Link) {
@@ -1105,18 +1174,28 @@ impl Crew<'_> {
                     }
                     t.then = Then::Number;
                 }
-                let there_is = What::of(there.file_type());
+                let there_is = there.what;
                 let both = t.what == What::Folder && there_is == What::Folder;
                 match t.then {
-                    Then::Number => t.as_name = free_name(&t.dir.dst, &t.name).file_name().map(Into::into),
+                    Then::Number => {
+                        let name = t.dir.fits(&t.name).unwrap_or_else(|| t.name.clone());
+                        t.as_name = free_name(&t.dir.dst, &name).file_name().map(Into::into);
+                    }
                     _ if both => merge = true,
+                    // one file by two addresses, such as a share and SFTP: it would be deleted after it was put in its
+                    // own place. On one server a rename is no copy and does no harm, but WebDAV clears the place first
+                    Then::Replace if moving && t.what == What::File && remote::may_meet(&src, &t.dst()) && t.dir.is_one() != Some(false) => {
+                        return Err(std::io::Error::other(tr("This may be the same file, reached by two addresses. It stays where it is")));
+                    }
                     Then::Replace if t.what != What::Folder && there_is != What::Folder => {
-                        make_writable(&t.dst(), &there);
+                        if let Ok(m) = std::fs::symlink_metadata(t.dst()) {
+                            make_writable(&t.dst(), &m);
+                        }
                         replace = true;
                     }
                     // also when it was to be replaced and has become a folder since
                     _ => {
-                        let side = |m: &std::fs::Metadata| Side { size: if m.is_dir() { 0 } else { m.len() }, modified: m.modified().ok().map(filetime), is_dir: m.is_dir() };
+                        let side = |m: &Seen| Side { size: m.len, modified: m.modified, is_dir: m.what == What::Folder };
                         return Ok(Step::Taken(Taken { from: side(&md), there: side(&there) }));
                     }
                 }
@@ -1130,12 +1209,24 @@ impl Crew<'_> {
             match done {
                 // taken since it was looked at, by another program or another of the files being copied
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && !replace && !merge => look = true,
+                // or changed on the server since it was asked about: so it's asked again
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && replace && again < 3 => (look, t.then, again) = (true, Then::Ask, again + 1),
                 done => return done,
             }
         }
     }
 
     fn made(&self, t: &Task, how: How) {
+        // on a server only another name can be taken back for sure, and on this PC what was copied from one: whether
+        // something there is still what was put there, not every server can tell
+        let far = |p: &Path| fsx::is_remote(p);
+        if how != How::Renamed && (far(&t.dir.dst) || (far(&t.dir.src) && self.job.kind == Kind::Move)) {
+            // a folder is only gone from there once it's empty, see `over`
+            if self.job.kind == Kind::Move && t.dir.parent.is_none() && how == How::Copied {
+                self.job.moved_far.lock().unwrap().push((t.src(), t.dst()));
+            }
+            return;
+        }
         self.job.made.lock().unwrap().push(Made { dir: t.dir.clone(), name: t.name.clone(), as_name: t.as_name.clone(), len: t.len, how });
     }
 
@@ -1145,27 +1236,38 @@ impl Crew<'_> {
             return Ok(false);
         }
         if !t.dir.elsewhere.load(Ordering::Relaxed) {
-            match if replace { std::fs::rename(src, dst) } else { rename_no_replace(src, dst) } {
+            match if replace { rename_over(src, dst) } else { rename_no_replace(src, dst) } {
                 Ok(()) => return Ok(true),
                 // copying it instead would leave it in both places, as it can't be taken from here
                 Err(e) if denied(&e) || e.kind() == std::io::ErrorKind::AlreadyExists || in_use(&e) => return Err(e),
                 Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => t.dir.elsewhere.store(true, Ordering::Relaxed),
+                // on one server there's no other way that would work better
+                Err(e) if remote::one_server(src, dst) => return Err(e),
                 Err(_) => {}
             }
         }
-        if t.dir.parent.is_none() {
+        if t.dir.parent.is_none() && !fsx::is_remote(src) {
             may_leave(src)?;
         }
         Ok(false)
     }
 
     fn folder(&self, t: &mut Task, src: &Path, dst: &Path, merge: bool) -> std::io::Result<Step> {
+        // by its paths that was looked at before, but a server can be reached by more than one
+        if t.dir.parent.is_none() && (fsx::is_remote(src) || fsx::is_remote(dst)) {
+            match remote::into_itself(src, &t.dir.dst) {
+                Ok(true) => return Err(std::io::Error::other(tr("A folder can't go inside itself"))),
+                // nobody can say. A copy takes nothing away, but what's moved is gone from where it was
+                Err(e) if self.job.kind == Kind::Move => return Err(e),
+                _ => {}
+            }
+        }
         if !merge {
             if self.renamed(t, src, dst, false)? {
                 self.made(t, How::Renamed);
                 return Ok(Step::Done);
             }
-            std::fs::create_dir(dst)?;
+            if fsx::is_remote(dst) { remote::make_dir(dst)? } else { std::fs::create_dir(dst)? }
             // it's there now: trying again goes on with it instead of making another
             t.then = Then::Ask;
         }
@@ -1201,14 +1303,30 @@ impl Crew<'_> {
             }
             !self.job.cancelled()
         };
-        if let Err(e) = if replace { copy_over(src, dst, t.what, moving, &tick) } else { copy_file(src, dst, t.what, moving, &tick) } {
+        let far = fsx::is_remote(src) || fsx::is_remote(dst);
+        let before = if moving && far { Some(look(src)?) } else { None };
+        let copied = if far {
+            // a link means something only where it is
+            if t.what == What::Link { Err(std::io::Error::other(tr("It's a link, which can't be copied to or from a server"))) } else { remote::carry(src, dst, replace, moving, &tick) }
+        } else if replace {
+            copy_over(src, dst, t.what, moving, &tick)
+        } else {
+            copy_file(src, dst, t.what, moving, &tick)
+        };
+        if let Err(e) = copied {
             count(0);
             return Err(e);
         }
         count(t.len);
+        if let Some(b) = before {
+            let now = look(src)?;
+            if (now.len, now.modified) != (b.len, b.modified) {
+                return Err(std::io::Error::other(tr("It was changed while it was being moved, so it stays where it is")));
+            }
+        }
         if moving {
             t.copied = true;
-            remove_one(src)?;
+            erase_one(src, t.what)?;
         }
         // a copy that took another file's place stays, or both would be gone
         if moving || !replace {
@@ -1255,6 +1373,9 @@ fn make_writable(path: &Path, md: &std::fs::Metadata) {
 /// Removes a folder everything was taken out of. On Windows a file can still be on its way out for a moment, while a
 /// virus scanner or the search index has it open.
 fn remove_emptied(path: &Path) -> std::io::Result<()> {
+    if fsx::is_remote(path) {
+        return remote::remove(path, remote::What::Folder);
+    }
     let mut tries = 0;
     loop {
         match std::fs::remove_dir(path) {
@@ -1275,16 +1396,14 @@ fn remove_emptied(path: &Path) -> std::io::Result<()> {
 /// "name (2).ext" in `dir`, or the next number that's free, as Explorer names a second one.
 pub fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
     let first = dir.join(name);
-    if std::fs::symlink_metadata(&first).is_err() {
-        return first;
-    }
-    let is_dir = std::fs::metadata(&first).is_ok_and(|m| m.is_dir());
+    let Ok(seen) = look(&first) else { return first };
+    let is_dir = seen.what == What::Folder || std::fs::metadata(&first).is_ok_and(|m| m.is_dir());
     let p = Path::new(name);
     let (stem, ext) = match (p.file_stem(), p.extension()) {
         (Some(s), Some(e)) if !is_dir => (s.to_string_lossy().into_owned(), format!(".{}", e.to_string_lossy())),
         _ => (name.to_string_lossy().into_owned(), String::new()),
     };
-    (2..).map(|k| dir.join(format!("{stem} ({k}){ext}"))).find(|c| std::fs::symlink_metadata(c).is_err()).unwrap()
+    (2..).map(|k| dir.join(format!("{stem} ({k}){ext}"))).find(|c| look(c).is_err()).unwrap()
 }
 
 pub fn filetime(t: SystemTime) -> u64 {
@@ -1296,6 +1415,9 @@ pub fn filetime(t: SystemTime) -> u64 {
 /// word. A change of case only, on a drive that doesn't tell case apart, is the same item and goes ahead.
 /// The system refuses a name in use itself, in the same step. On file systems that can't, the name is checked just before, so a file made in between could still be replaced.
 pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    if fsx::is_remote(from) || fsx::is_remote(to) {
+        return remote::rename(from, to, false);
+    }
     match rename_exclusive(from, to) {
         Some(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists && same_file(from, to, true) => return std::fs::rename(from, to),
         Some(done) => return done,
@@ -1423,6 +1545,44 @@ fn same_file(a: &Path, b: &Path, link: bool) -> bool {
         let real = |p: &Path| if link { p.parent().and_then(|d| std::fs::canonicalize(d).ok()).zip(p.file_name()).map(|(d, n)| d.join(n)) } else { std::fs::canonicalize(p).ok() };
         look(a).is_ok() && look(b).is_ok() && real(a).zip(real(b)).is_some_and(|(x, y)| fsx::same_path(&x, &y))
     }
+}
+
+/// Something as a job sees it, on this PC or on a server Daleris speaks to itself.
+struct Seen {
+    what: What,
+    /// of a file, or of a link here
+    len: u64,
+    /// as a FILETIME
+    modified: Option<u64>,
+}
+
+impl From<remote::What> for What {
+    fn from(w: remote::What) -> What {
+        match w {
+            remote::What::File => What::File,
+            remote::What::Folder => What::Folder,
+            remote::What::Link => What::Link,
+        }
+    }
+}
+
+fn look(p: &Path) -> std::io::Result<Seen> {
+    if fsx::is_remote(p) {
+        return remote::stat(p).map(|f| Seen { what: f.what.into(), len: f.len, modified: (f.mtime > 0).then_some(f.mtime) });
+    }
+    let m = std::fs::symlink_metadata(p)?;
+    Ok(Seen { what: What::of(m.file_type()), len: if m.is_dir() { 0 } else { m.len() }, modified: m.modified().ok().map(filetime) })
+}
+
+fn erase_one(p: &Path, what: What) -> std::io::Result<()> {
+    if !fsx::is_remote(p) {
+        return remove_one(p);
+    }
+    remote::remove(p, if what == What::Link { remote::What::Link } else { remote::What::File })
+}
+
+fn rename_over(from: &Path, to: &Path) -> std::io::Result<()> {
+    if fsx::is_remote(from) || fsx::is_remote(to) { remote::rename(from, to, true) } else { std::fs::rename(from, to) }
 }
 
 /// Removes one file or link, also when it's read-only. A link to a folder goes, never what it points to.
