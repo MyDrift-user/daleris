@@ -1,5 +1,5 @@
-//! Archives in the window: they open like folders, files in them open as copies, and the menu takes them apart and
-//! packs new ones.
+//! Archives in the window: they open like folders, files in them open as copies, and the menu takes them apart. New ones
+//! are packed by `compress`.
 
 use super::*;
 use super::menu::{MEntry, G_ORG};
@@ -92,20 +92,6 @@ impl App {
         });
     }
 
-    /// Packs the items into a ZIP beside them, named after the one or the folder they're in.
-    pub(super) fn pack(&mut self, paths: Vec<PathBuf>) {
-        let Some(dir) = paths.first().and_then(|p| p.parent()).map(Path::to_path_buf) else { return };
-        let name = match paths.as_slice() {
-            [one] if one.is_dir() => ops::file_name(one),
-            [one] => one.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
-            _ => dir.file_name().map_or_else(|| tr("Archive").to_string(), |n| n.to_string_lossy().into_owned()),
-        };
-        let lane = dir.clone();
-        self.away(&lane, "pack", move || free_name(&dir, format!("{name}.zip").as_ref()), move |app, to| {
-            app.start_job(Job::Pack, paths, Some(to));
-        });
-    }
-
     pub(super) fn ask_password(&mut self, file: PathBuf, wrong: bool, then: impl FnOnce(&mut App) + Send + 'static) {
         self.password_asked = Some(PasswordAsked { file, text: String::new(), wrong, focus: true, then: Box::new(then) });
     }
@@ -154,7 +140,7 @@ impl App {
             v.push(MEntry::act("app:extract", I_NEWFOLDER, trf!("Extract to \"{folder}\"", folder = archive::stem(&row.name)), "", G_ORG, Act::Extract(row.path.clone())));
             v.push(MEntry::act("app:extractto", I_FOLDER, tr("Extract to…"), "", G_ORG, Act::ExtractTo(paths.to_vec())));
         } else if row.path.parent().is_some() && !fsx::is_shell(&row.path) {
-            v.push(MEntry::act("app:zip", I_ZIP, tr("Compress to ZIP"), "", G_ORG, Act::Pack(paths.to_vec())));
+            v.push(compress::menu_entry(paths));
         }
         v
     }

@@ -106,7 +106,7 @@ English, German and Italian, following the language Windows is shown in, or chos
 - PDFs with all their pages, zoom, search and text to copy, and films and music with a player. On Linux the player needs mpv's library (`libmpv2` on Debian and Ubuntu, `mpv-libs` on Fedora, `mpv` on Arch)
 - On Windows, the previews that Office and other programs install for Explorer work there too
 - Preview pane for pictures, text files and folder summaries, plus a details panel for files
-- ZIP, 7z, RAR and tar archives open like folders, locked ones too: look inside, preview, search and take out what you need. "Extract to" and "Compress to ZIP" are in the right-click menu
+- ZIP, 7z, RAR and tar archives open like folders, locked ones too: look inside, preview, search and take out what you need. "Extract to" and "Compress to" are in the right-click menu, for ZIP, 7z, tar, tar.gz, tar.xz, tar.zst and tar.bz2, with a password for ZIP and 7z if you like
 - A download manager: several connections for a large file, a queue, pause and go on also after a restart, a speed limit, checksums, and folders by type if you like
 - Torrents are downloads like any other: open a magnet link or a .torrent file, choose the files you want, and pause, limit and find them in the same list. Whether a finished one is shared with others is up to you, and off to begin with
 - A [browser extension](extension/README.md) hands downloads from Chrome, Edge, Brave, Chromium, Vivaldi and Firefox to Daleris, with your sign-in to the site, and clones repositories with one click on GitHub, GitLab, Forgejo, Gitea and servers of your own

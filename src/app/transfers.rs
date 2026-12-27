@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use super::ops::{errors, file_name, readout};
 use super::settings_page::{button, small_btn};
 use super::*;
+use crate::archive::Packing;
 use crate::util::{esc, unesc};
 use crate::fileops::{Answer, Choice, Hand, Job, Kind, Progress, Question, Side};
 
@@ -21,8 +22,8 @@ use crate::fileops::{Answer, Choice, Hand, Job, Kind, Progress, Question, Side};
 #[derive(Clone, PartialEq, Debug)]
 enum Ask {
     /// `share`: tell other people's Daleris about it in the shared folders it touches. `shelf`: what's moved leaves the
-    /// shelf
-    Start { id: u64, kind: Kind, share: bool, shelf: bool, dest: Option<PathBuf>, sources: Vec<PathBuf> },
+    /// shelf. `packing`: for `Kind::Pack`, and only said when it isn't the usual
+    Start { id: u64, kind: Kind, share: bool, shelf: bool, dest: Option<PathBuf>, sources: Vec<PathBuf>, packing: Packing },
     Undo { id: u64 },
     /// the password of an archive
     Password { file: PathBuf, word: String },
@@ -57,10 +58,12 @@ fn letter(k: Kind) -> &'static str {
 impl Ask {
     fn line(&self) -> String {
         match self {
-            Ask::Start { id, kind, share, shelf, dest, sources } => {
+            Ask::Start { id, kind, share, shelf, dest, sources, packing } => {
+                // how it's packed, in one word with the kind: without it, nothing is packed at all rather than unlocked
+                let how = if *packing == Packing::default() { String::new() } else { format!("{}{}", packing.strength, packing.password.as_deref().map(|w| esc(Path::new(w))).unwrap_or_default()) };
                 // both in one: a window from before an update asks the new program in the old form, and one more word
                 // in between would make a file it should copy the folder to copy into
-                let mut s = format!("start\t{id}\t{}\t{}\t{}", letter(*kind), *share as u8 | (*shelf as u8) << 1,dest.as_deref().map(esc).unwrap_or_default());
+                let mut s = format!("start\t{id}\t{}{how}\t{}\t{}", letter(*kind), *share as u8 | (*shelf as u8) << 1,dest.as_deref().map(esc).unwrap_or_default());
                 for p in sources {
                     s.push('\t');
                     s += &esc(p);
@@ -86,8 +89,15 @@ impl Ask {
                     "c" => Kind::Copy,
                     "m" => Kind::Move,
                     "d" => Kind::Delete,
-                    "p" => Kind::Pack,
+                    p if p.starts_with('p') => Kind::Pack,
                     _ => return None,
+                },
+                packing: match kind.strip_prefix('p').unwrap_or_default() {
+                    "" => Packing::default(),
+                    how => {
+                        let word = how.get(1..)?;
+                        Packing { strength: how[..1].parse().ok().filter(|s| *s < 3)?, password: (!word.is_empty()).then(|| unesc(word).to_string_lossy().into_owned()) }
+                    }
                 },
                 share: matches!(share, "1" | "3"),
                 shelf: matches!(share, "2" | "3"),
@@ -348,6 +358,8 @@ pub(super) struct Finished {
     pub can_undo: bool,
     pub failed: usize,
     pub first: String,
+    pub dest: Option<PathBuf>,
+    pub sources: Vec<PathBuf>,
 }
 
 /// This program, also when it was updated or moved since it was started.
@@ -358,10 +370,10 @@ fn myself() -> std::io::Result<PathBuf> {
 impl Transfers {
     /// Starts a job, and the other process if there's none yet. Its number, for `undo`.
     #[allow(clippy::too_many_arguments)]
-    pub fn start(&mut self, kind: Kind, sources: Vec<PathBuf>, dest: Option<PathBuf>, share: bool, shelf: bool, in_corner: bool, tx: &Sender<Msg>, ctx: &egui::Context) -> std::io::Result<u64> {
+    pub fn start(&mut self, kind: Kind, sources: Vec<PathBuf>, dest: Option<PathBuf>, packing: Packing, share: bool, shelf: bool, in_corner: bool, tx: &Sender<Msg>, ctx: &egui::Context) -> std::io::Result<u64> {
         self.next += 1;
         let id = self.next;
-        self.say(&Ask::Start { id, kind, share, shelf, dest: dest.clone(), sources: sources.clone() }, in_corner, tx, ctx)?;
+        self.say(&Ask::Start { id, kind, share, shelf, dest: dest.clone(), sources: sources.clone(), packing }, in_corner, tx, ctx)?;
         self.jobs.push(Moving::new(id, kind, sources, dest));
         Ok(id)
     }
@@ -457,7 +469,7 @@ impl Transfers {
         let at = self.jobs.iter().position(|j| j.id == id)?;
         if let Told::Done { can_undo, failed, first, .. } = news.0 {
             let j = self.jobs.remove(at);
-            return Some(Finished { id, kind: j.kind, can_undo, failed, first });
+            return Some(Finished { id, kind: j.kind, can_undo, failed, first, dest: j.dest, sources: j.sources });
         }
         self.jobs[at].hear(news.0);
         None
@@ -637,7 +649,11 @@ pub fn serve() -> eframe::Result<()> {
     bg::spawn("asked", || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             match Ask::read(&line) {
-                Some(Ask::Start { id, kind, share, shelf, dest, sources }) => begin(Some(id), Job::new(kind, sources, dest), share, shelf),
+                Some(Ask::Start { id, kind, share, shelf, dest, sources, packing }) => {
+                    let mut job = Job::new(kind, sources, dest);
+                    job.packing = packing;
+                    begin(Some(id), job, share, shelf);
+                }
                 Some(Ask::Undo { id }) => {
                     if let Some(j) = work(|w| w.jobs.iter().find(|e| e.id == Some(id) && e.ended && e.job.can_undo()).map(|e| e.job.clone())) {
                         begin(None, j.undo(), false, false);
@@ -1220,9 +1236,11 @@ mod tests {
     fn what_is_said_reads_back() {
         let odd = PathBuf::from("/tmp/100% a\tb\nc\u{fc} \\ x");
         for a in [
-            Ask::Start { id: 7, kind: Kind::Move, share: true, shelf: true, dest: Some("/to".into()), sources: vec![odd.clone(), "/b".into()] },
-            Ask::Start { id: 7, kind: Kind::Move, share: false, shelf: true, dest: Some("/to".into()), sources: vec!["/b".into()] },
-            Ask::Start { id: 8, kind: Kind::Delete, share: false, shelf: false, dest: None, sources: vec!["/b".into()] },
+            Ask::Start { id: 7, kind: Kind::Move, share: true, shelf: true, dest: Some("/to".into()), sources: vec![odd.clone(), "/b".into()], packing: Packing::default() },
+            Ask::Start { id: 7, kind: Kind::Move, share: false, shelf: true, dest: Some("/to".into()), sources: vec!["/b".into()], packing: Packing::default() },
+            Ask::Start { id: 8, kind: Kind::Delete, share: false, shelf: false, dest: None, sources: vec!["/b".into()], packing: Packing::default() },
+            Ask::Start { id: 9, kind: Kind::Pack, share: false, shelf: false, dest: Some("/a.7z".into()), sources: vec!["/b".into()], packing: Packing { strength: 2, password: Some("a\tb\n%09 \\ \u{fc}".into()) } },
+            Ask::Start { id: 9, kind: Kind::Pack, share: false, shelf: false, dest: Some("/a.7z".into()), sources: vec!["/b".into()], packing: Packing { strength: 0, password: None } },
             Ask::Undo { id: 7 },
             Ask::Show,
             Ask::Access { at: "sftp://me@nas/".into(), word: Some("a\tb %09 \\ \u{fc}".into()), key: Some(odd.clone()), pin: Some("ab12".into()), good: true },
@@ -1240,6 +1258,8 @@ mod tests {
             assert_eq!(Told::read(&t.line()), Some(t));
         }
         assert_eq!(Ask::read("start\t1\tc\t0\t/to"), None, "nothing to copy");
+        assert!(matches!(Ask::read("start\t1\tp\t0\t/a.zip\t/b"), Some(Ask::Start { kind: Kind::Pack, packing: Packing { strength: 1, password: None }, .. })), "as it was asked before there was a choice");
+        assert_eq!((Ask::read("start\t1\tp7\t0\t/a.zip\t/b"), Ask::read("start\t1\tpü\t0\t/a.zip\t/b")), (None, None));
         assert_eq!(Ask::read(""), None);
     }
 

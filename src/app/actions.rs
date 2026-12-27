@@ -54,7 +54,8 @@ impl App {
                 [one] if !crate::archive::is_inside(one) => app.extract_archive(one.clone(), Some(to)),
                 _ => app.run_op(Op::Copy, paths, Some(to)),
             }),
-            Act::Pack(paths) => self.pack(paths),
+            Act::Pack(paths, ending) => self.pack(paths, ending),
+            Act::PackAs(paths) => self.ask_pack(paths),
             Act::TwoPanes | Act::NextPane => {
                 self.tabs[ai] = t;
                 if matches!(a, Act::NextPane) {

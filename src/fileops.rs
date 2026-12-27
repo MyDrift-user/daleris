@@ -24,6 +24,8 @@ use crate::i18n::tr;
 use crate::remote;
 
 mod archives;
+mod packing;
+pub use archives::ODD_PASSWORD;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -32,7 +34,7 @@ pub enum Kind {
     Delete,
     /// takes back what a copy or move did
     Undo,
-    /// packs the items into the ZIP `dest`
+    /// packs the items into the archive `dest`, whose ending says the format
     Pack,
 }
 
@@ -149,6 +151,8 @@ pub struct Job {
     pub kind: Kind,
     pub sources: Vec<PathBuf>,
     pub dest: Option<PathBuf>,
+    /// for `Kind::Pack`
+    pub packing: crate::archive::Packing,
     pub started: Instant,
     items: Vec<Item>,
     /// what it did, for taking it back
@@ -192,6 +196,7 @@ impl Job {
             back: None,
             sources,
             dest,
+            packing: Default::default(),
             started: Instant::now(),
             files_total: AtomicU64::new(0),
             files_done: AtomicU64::new(0),
@@ -830,7 +835,7 @@ enum How {
     Renamed,
     /// taken out of an archive
     Unpacked,
-    /// a ZIP this job made
+    /// an archive this job made
     Packed,
     /// a folder this job made
     Folder,
