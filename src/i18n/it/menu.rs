@@ -68,6 +68,11 @@ pub const T: &[(&str, &str)] = &[
     ("Not shown", "Non mostrati"),
     ("Your own commands", "I tuoi comandi"),
     ("Drag items here", "Trascina qui gli elementi"),
+    ("New group", "Nuovo gruppo"),
+    ("Drag it between two items, or click to add one", "Trascinalo tra due voci, o fai clic per aggiungerne uno"),
+    ("Drag it into the menu, or click to add one. It opens beside the menu with the items you drag into it", "Trascinalo nel menu, o fai clic per aggiungerne uno. Si apre accanto al menu con le voci che ci trascini"),
+    ("Take apart: what's in it goes back into the menu", "Sciogli: il contenuto torna nel menu"),
+    ("It's in the menu once something in it belongs there", "Compare nel menu quando contiene qualcosa che ne fa parte"),
     ("{item}   (in {submenu})", "{item}   (in {submenu})"),
     (
         "Run any program on the right-clicked items. Use {path}, {paths}, {name} and {dir} in the command.",

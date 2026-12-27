@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use super::sidebar::apply_order;
+use super::menu_layout::{divider, fits_in_group, is_group, is_line, Placed, Spot, MORE, NEW_GROUP, NEW_LINE};
 use super::*;
 use crate::shell::{ShellEntry, ShellMenu};
 
@@ -73,7 +73,7 @@ pub(super) const G_OPEN: u32 = 10;
 const G_EDIT: u32 = 15;
 pub(super) const G_ORG: u32 = G_EDIT;
 const G_SHELL: u32 = 20;
-const G_TAIL: u32 = 90;
+pub(super) const G_TAIL: u32 = 90;
 
 #[derive(Clone)]
 pub(super) struct QuickRow {
@@ -91,6 +91,7 @@ pub(super) enum MKind {
     Act(Act),
     Shell(u32),
     Sub(Vec<MEntry>),
+    Divider,
 }
 
 #[derive(Clone)]
@@ -143,15 +144,26 @@ pub(super) struct Popup {
     hover: (usize, String, f64),
 }
 
-/// The visible menu: "Show" items, with one "Show more options" submenu (the "More" items,
-/// the classic Windows menu and "Customize this menu…") in the bottom block, above Properties.
-fn with_more_submenu(list: Vec<(MEntry, MenuMode)>) -> Vec<MEntry> {
-    let mut more: Vec<MEntry> = list.iter().filter(|(_, m)| *m == MenuMode::More).map(|(e, _)| e.clone()).collect();
-    let mut main: Vec<MEntry> = list.into_iter().filter(|(_, m)| *m == MenuMode::Show).map(|(e, _)| e).collect();
-    more.push(MEntry::act("app:customize", I_SETTINGS, tr("Customize this menu…"), "", 999, Act::CustomizeMenu));
-    let at = main.iter().position(|e| e.group >= G_TAIL).unwrap_or(main.len());
-    main.insert(at, MEntry::sub("app:moresub", I_MORE, tr("Show more options"), G_TAIL, more));
-    main
+/// What's to be done, collected while the editor is drawn.
+enum Do {
+    Mode(String, MenuMode),
+    /// moves by one place, up or down
+    Step(String, i32),
+    Put(String, Spot, Option<String>),
+    /// a new divider or group, where it fits
+    Add(&'static str),
+    RemoveLine(String),
+    TakeApart(String),
+    Rename(String, String),
+}
+
+/// A row of the editor.
+struct Line {
+    e: MEntry,
+    /// the submenu a hidden item is in
+    parent: Option<String>,
+    /// from a submenu that isn't the person's own: it stays in there, and can only be shown or hidden
+    loose: bool,
 }
 
 #[derive(Default)]
@@ -161,6 +173,8 @@ pub(super) struct Customizer {
     pub target: Option<(Vec<PathBuf>, PathBuf, bool)>,
     /// submenus unfolded in the editor
     expanded: HashSet<String>,
+    /// the row of the editor to give the focus to
+    focus: Option<String>,
     pub built_for: Option<usize>,
     shell: Option<ShellMenu>,
     tex: HashMap<u32, TextureHandle>,
@@ -651,53 +665,13 @@ impl App {
 
     // ------------------------------------------------------------------ rules
 
-    pub(super) fn entry_mode(&self, e: &MEntry) -> MenuMode {
-        let keys = std::iter::once(e.key.as_str()).chain(e.alt_key.as_deref());
-        // An administrator's fixed lists come first, then the person's own choice, then the administrator's defaults.
-        let pol = policy::current();
-        let placed = |fixed: bool| {
-            let places: Vec<&str> = keys.clone().filter_map(|k| pol.menu_place(k, fixed)).collect();
-            if places.contains(&"hide") {
-                Some(Some(MenuMode::Hide))
-            } else if places.contains(&"more") {
-                Some(Some(MenuMode::More))
-            } else if places.contains(&"default") {
-                Some(None)
-            } else {
-                None
-            }
-        };
-        match placed(true) {
-            Some(Some(mode)) => return mode,
-            Some(None) => return builtin_mode(keys),
-            None => {}
-        }
-        for k in keys.clone() {
-            if let Some((m, _)) = self.settings.menu_rules.get(k) {
-                return *m;
-            }
-        }
-        if let Some(Some(mode)) = placed(false) {
-            return mode;
-        }
-        builtin_mode(keys)
-    }
-
-    /// The order the menu's items go in: an administrator's fixed order, the person's own, or the administrator's default.
-    pub(super) fn menu_order(&self) -> Vec<String> {
-        let pol = policy::current();
-        if let Some(v) = pol.fixed_value(policy::MENU_ORDER) {
-            return policy::list(v);
-        }
-        if !self.settings.menu_order.is_empty() {
-            return self.settings.menu_order.clone();
-        }
-        pol.recommended_value(policy::MENU_ORDER).map(policy::list).unwrap_or_default()
+    fn entry_mode(&self, e: &MEntry) -> MenuMode {
+        self.settings.menu_mode(e, &policy::current())
     }
 }
 
 /// Where Daleris itself puts a menu item.
-fn builtin_mode<'a>(keys: impl Iterator<Item = &'a str>) -> MenuMode {
+pub(super) fn builtin_mode<'a>(keys: impl Iterator<Item = &'a str>) -> MenuMode {
     for k in keys {
         if DEFAULT_HIDDEN.contains(&k) {
             return MenuMode::Hide;
@@ -710,35 +684,6 @@ fn builtin_mode<'a>(keys: impl Iterator<Item = &'a str>) -> MenuMode {
 }
 
 impl App {
-    /// Entries in the person's order, each with where it should appear.
-    pub(super) fn arrange(&self, mut entries: Vec<MEntry>) -> Vec<(MEntry, MenuMode)> {
-        apply_order(&mut entries, &self.menu_order(), |e| e.key.as_str());
-        entries.into_iter().map(|e| (self.entry_mode(&e), e)).map(|(m, e)| (e, m)).collect()
-    }
-
-    fn set_mode(&mut self, e: &MEntry, mode: MenuMode) {
-        let default = {
-            let mut probe = self.settings.menu_rules.clone();
-            probe.remove(&e.key);
-            if let Some(a) = &e.alt_key {
-                probe.remove(a);
-            }
-            let saved = std::mem::replace(&mut self.settings.menu_rules, probe);
-            let d = self.entry_mode(e);
-            self.settings.menu_rules = saved;
-            d
-        };
-        if let Some(a) = &e.alt_key {
-            self.settings.menu_rules.remove(a);
-        }
-        if mode == default {
-            self.settings.menu_rules.remove(&e.key);
-        } else {
-            self.settings.menu_rules.insert(e.key.clone(), (mode, e.label.clone()));
-        }
-        self.save_settings();
-    }
-
     // ------------------------------------------------------------------ the real menu (our own popup)
 
     /// Open the right-click menu for an item (or the folder background).
@@ -794,7 +739,8 @@ impl App {
         let entries = if pp.background { self.background_entries(&pp.ctx, sm.as_ref().map(|s| (s, &tex))) } else { self.item_entries(&pp.ctx, sm.as_ref().map(|s| (s, &tex))) };
         self.shell_menu = sm;
         self.shell_tex = tex;
-        let main = with_more_submenu(self.arrange(entries));
+        let pol = policy::current();
+        let main = self.settings.finished_menu(self.settings.arrange_menu(entries, &pol), &pol);
         pp.rects.clear();
         let anchor = Rect::from_min_size(pp.pos, egui::Vec2::ZERO);
         self.popup_level(ctx, &mut pp, &main, 0, anchor);
@@ -816,6 +762,7 @@ impl App {
                 cells.len() as f32 * (cells.iter().map(|c| text_width(ctx, c.2, QUICK_TEXT)).fold(34.0, f32::max) + 14.0)
             }
             MKind::Sub(_) => 44.0 + text_width(ctx, &e.label, 13.5) + 28.0,
+            MKind::Divider => 0.0,
             _ => 44.0 + text_width(ctx, &e.label, 13.5) + shortcut_room(ctx, e.shortcut).max(10.0) + 4.0,
         };
         let width = entries.iter().map(row).fold(150.0, f32::max).min(520.0);
@@ -852,12 +799,7 @@ impl App {
                 let most = screen.height() - frame;
                 egui::ScrollArea::vertical().max_height(most).min_scrolled_height(most).show(ui, |ui| {
                     ui.set_width(width);
-                    let mut last: Option<u32> = None;
                     for e in entries {
-                        if last.is_some_and(|g| g != e.group) && !(last >= Some(G_TAIL) && e.group >= G_TAIL) {
-                            ui.separator();
-                        }
-                        last = Some(e.group);
                         self.popup_entry(ctx, ui, pp, e, depth);
                     }
                 });
@@ -907,11 +849,10 @@ impl App {
                     }
                 }
             }
-            MKind::Sub(kids) => {
-                let kids: Vec<MEntry> = kids.iter().filter(|k| self.entry_mode(k) != MenuMode::Hide).cloned().collect();
-                if kids.is_empty() {
-                    return;
-                }
+            MKind::Divider => {
+                ui.separator();
+            }
+            MKind::Sub(_) => {
                 let is_open = pp.open.get(depth) == Some(&e.key);
                 let resp = pop_row(ui, e, true, is_open);
                 if !is_open && (resp.clicked() || (resp.hovered() && self.dwell(ctx, pp, depth, &e.key))) {
@@ -919,6 +860,7 @@ impl App {
                     pp.open.push(e.key.clone());
                 }
                 if pp.open.get(depth) == Some(&e.key) {
+                    let kids = self.settings.menu_kids(e, &policy::current());
                     self.popup_level(ctx, pp, &kids, depth + 1, resp.rect);
                 }
             }
@@ -1023,35 +965,40 @@ impl App {
         let entries = if background { self.background_entries(&m, sm.as_ref().map(|s| (s, &tex))) } else { self.item_entries(&m, sm.as_ref().map(|s| (s, &tex))) };
         self.customizer.shell = sm;
         self.customizer.tex = tex;
-        let list = self.arrange(entries);
+        let pol = policy::current();
+        let list = self.settings.arrange_menu(entries, &pol);
 
         // a menu the policy fixes has the lock beside the page's title
-        let free = !policy::current().menu_locked();
+        let free = !pol.menu_locked();
         let mut drag = std::mem::take(&mut self.arrange);
-        let mut todo: Vec<(String, MenuMode)> = Vec::new();
-        let mut moved: Option<(String, i32)> = None;
+        let mut todo: Vec<Do> = Vec::new();
         ui.add_enabled_ui(free, |ui| {
             editors::two_columns(ui, |ui, first| {
                 if first {
                     editors::column_title(ui, tr("Shown"));
-                    self.editor_zone(ui, &mut drag, &list, MenuMode::Show, &mut todo, &mut moved);
+                    self.editor_zone(ui, &mut drag, &list, MenuMode::Show, &mut todo);
                     return;
                 }
+                editors::column_title(ui, tr("Add"));
+                new_tiles(ui, &mut drag, &mut todo);
+                ui.add_space(14.0);
                 editors::column_title(ui, tr("In \"Show more options\""));
-                self.editor_zone(ui, &mut drag, &list, MenuMode::More, &mut todo, &mut moved);
+                self.editor_zone(ui, &mut drag, &list, MenuMode::More, &mut todo);
                 ui.add_space(14.0);
                 editors::column_title(ui, tr("Not shown"));
-                self.editor_zone(ui, &mut drag, &list, MenuMode::Hide, &mut todo, &mut moved);
+                self.editor_zone(ui, &mut drag, &list, MenuMode::Hide, &mut todo);
                 ui.add_space(12.0);
                 if settings_page::button(ui, None, tr("Reset this menu"), true).clicked() {
-                    let keys: HashSet<String> = list.iter().flat_map(|(e, _)| std::iter::once(e.key.clone()).chain(e.alt_key.clone())).collect();
-                    self.settings.menu_rules.retain(|k, _| !keys.contains(k));
-                    self.settings.menu_order.retain(|k| !keys.contains(k));
+                    self.settings.reset_menu(&list);
                     self.save_settings();
                 }
             });
         });
-        let held = drag.held().and_then(|h| find_entry(&list, &h.key));
+        let held = drag.held().and_then(|h| match h.key.as_str() {
+            NEW_LINE => Some(divider(NEW_LINE)),
+            NEW_GROUP => Some(MEntry::sub(NEW_GROUP, I_ADD, tr("New group"), 0, Vec::new())),
+            key => find_entry(&list, key),
+        });
         let dropped = drag.finish(ui, |ui, r| {
             if let Some(e) = &held {
                 entry_look(ui, r, e, None, 0.0, 1.0);
@@ -1059,23 +1006,69 @@ impl App {
         });
         self.arrange = drag;
         if let Some(d) = dropped {
-            let zone = if d.zone == zone_name(MenuMode::Show) { MenuMode::Show } else if d.zone == zone_name(MenuMode::More) { MenuMode::More } else { MenuMode::Hide };
-            let before = list.iter().filter(|(e, m)| *m == zone && e.key != d.key).nth(d.index).map(|(e, _)| e.key.clone());
-            self.move_entry(&list, &d.key, before.as_deref(), zone);
+            let to = match d.zone.strip_prefix(IN_GROUP) {
+                Some(group) => Spot::Group(group.into()),
+                None => Spot::Zone([MenuMode::Show, MenuMode::More].into_iter().find(|m| d.zone == zone_name(*m)).unwrap_or(MenuMode::Hide)),
+            };
+            let before = self.settings.in_spot(&list, &to, &pol).into_iter().filter(|e| e.key != d.key).nth(d.index).map(|e| e.key);
+            todo.push(Do::Put(d.key, to, before));
         }
-        for (key, mode) in todo {
-            if let Some(e) = find_entry(&list, &key) {
-                self.set_mode(&e, mode);
+        for d in todo {
+            self.menu_do(&list, d, &pol);
+        }
+    }
+
+    fn menu_do(&mut self, list: &[Placed], what: Do, pol: &policy::Policy) {
+        let s = &mut self.settings;
+        let (key, to, before) = match what {
+            Do::Mode(key, mode) => {
+                if let Some(e) = find_entry(list, &key) {
+                    s.set_menu_mode(&e, mode, pol);
+                }
+                return self.save_settings();
             }
+            Do::RemoveLine(key) => {
+                s.remove_menu_line(list, &key, pol);
+                return self.save_settings();
+            }
+            Do::TakeApart(key) => {
+                s.take_group_apart(list, &key, pol);
+                return self.save_settings();
+            }
+            Do::Rename(key, name) => {
+                s.rename_menu_group(list, &key, &name, pol);
+                self.customizer.focus = Some(key);
+                return self.save_settings();
+            }
+            Do::Put(key, to, before) => (key, to, before),
+            Do::Step(key, by) => {
+                let mode = |k: &str| list.iter().find(|(e, _)| e.key == k || matches!(&e.kind, MKind::Sub(kids) if is_group(&e.key) && kids.iter().any(|c| c.key == k))).map(|(_, m)| *m);
+                let Some((gaps, Some(at))) = mode(&key).map(|m| s.menu_gaps(list, &key, m, pol)) else { return };
+                let Some((to, before)) = at.checked_add_signed(by as isize).and_then(|n| gaps.into_iter().nth(n)) else { return };
+                (key, to, before)
+            }
+            Do::Add(key) => {
+                // a divider in the last place where it's seen, a group at the end of the items, above "Show more options"
+                let gaps = s.menu_gaps(list, key, MenuMode::Show, pol).0;
+                let mut gaps: Vec<_> = gaps.into_iter().filter(|(to, _)| *to == Spot::Zone(MenuMode::Show)).collect();
+                if let Some(at) = gaps.iter().position(|(_, b)| key == NEW_GROUP && b.as_deref() == Some(MORE)) {
+                    gaps.truncate(at + 1);
+                    if at > 0 && gaps[at - 1].1.as_deref().is_some_and(is_line) {
+                        gaps.pop();
+                    }
+                }
+                let Some((to, before)) = gaps.pop() else { return };
+                (key.to_string(), to, before)
+            }
+        };
+        let Some(put) = s.put_in_menu(list, &key, &to, before.as_deref(), pol) else { return self.save_settings() };
+        if key == NEW_GROUP {
+            // named right where it is
+            self.arrange.renaming = Some((put, tr("New group").to_string()));
+        } else if to != Spot::Zone(MenuMode::Hide) {
+            self.customizer.focus = Some(put);
         }
-        if let Some((key, by)) = moved {
-            let Some(mode) = list.iter().find(|(e, _)| e.key == key).map(|(_, m)| *m) else { return };
-            let zone: Vec<&str> = list.iter().filter(|(_, m)| *m == mode).map(|(e, _)| e.key.as_str()).collect();
-            let at = zone.iter().position(|k| *k == key).unwrap_or(0) as i32;
-            let others: Vec<&str> = zone.iter().copied().filter(|k| *k != key).collect();
-            let before = others.get((at + by).max(0) as usize).copied();
-            self.move_entry(&list, &key, before, mode);
-        }
+        self.save_settings();
     }
 
     /// What the menu below is for, as pictures to choose from; what was right-clicked last, when something was.
@@ -1149,86 +1142,129 @@ impl App {
     }
 
     /// One zone of the editor: the menu, the "Show more options" submenu, or what's not shown.
-    fn editor_zone(&mut self, ui: &mut Ui, drag: &mut arrange::Dragging, list: &[(MEntry, MenuMode)], zone: MenuMode, todo: &mut Vec<(String, MenuMode)>, moved: &mut Option<(String, i32)>) {
+    fn editor_zone(&mut self, ui: &mut Ui, drag: &mut arrange::Dragging, list: &[Placed], zone: MenuMode, todo: &mut Vec<Do>) {
         let name = zone_name(zone);
-        let held = drag.held().map(|h| h.key.clone());
         editors::zone_frame(ui, drag, name, zone == MenuMode::Show, |ui, drag| {
-            struct Line {
-                e: MEntry,
-                indent: f32,
-                parent: Option<String>,
-            }
-            /// how tall the line between two groups is
-            const RULE: f32 = 9.0;
-            // each block is an item with what's unfolded below it
-            let mut blocks: Vec<(Vec<Line>, f32)> = Vec::new();
-            let mut last: Option<u32> = None;
-            // where "Show more options" sits: first in the bottom block, as in the real menu
-            let mut more_at: Option<usize> = None;
-            for (e, _) in list.iter().filter(|(_, m)| *m == zone) {
-                let mut lines = vec![Line { e: e.clone(), indent: 0.0, parent: None }];
-                self.unfolded(e, 1, &mut |k, level| lines.push(Line { e: k, indent: 22.0 * level as f32, parent: None }));
-                let mut lead = 0.0;
-                if zone == MenuMode::Show && Some(e.key.as_str()) != held.as_deref() {
-                    if more_at.is_none() && e.group >= G_TAIL {
-                        more_at = Some(blocks.len());
-                        lead = RULE + EDIT_ROW;
-                    } else if last.is_some_and(|g| g != e.group && !(g >= G_TAIL && e.group >= G_TAIL)) {
-                        lead = RULE;
-                    }
-                    last = Some(e.group);
-                }
-                blocks.push((lines, lead));
-            }
+            let mut rows: Vec<Line> = list.iter().filter(|(_, m)| *m == zone).map(|(e, _)| Line { e: e.clone(), parent: None, loose: false }).collect();
             // hidden things from inside submenus are here too, so they can be brought back
             if zone == MenuMode::Hide {
-                blocks.extend(self.hidden_children(list).into_iter().map(|(e, parent)| (vec![Line { e, indent: 0.0, parent: Some(parent) }], 0.0)));
+                rows.extend(self.hidden_children(list));
             }
-            // the row at the top is as high as in the menu, with the names of its commands
-            let high = |e: &MEntry| if zone == MenuMode::Show && matches!(e.kind, MKind::Quick(_)) { QUICK_H } else { EDIT_ROW };
-            let slots: Vec<arrange::Slot> = blocks.iter().map(|(l, lead)| arrange::Slot { key: &l[0].e.key, lead: *lead, size: high(&l[0].e) + EDIT_ROW * (l.len() - 1) as f32 }).collect();
-            let len = drag.length(name, arrange::Run::Down, &slots);
-            let end = zone == MenuMode::Show && more_at.is_none();
+            let len = drag.length(name, arrange::Run::Down, &self.slots(drag, &rows, zone));
             if len == 0.0 && zone != MenuMode::Show {
                 drag.steady(name, 64.0);
                 editors::empty_tray(ui, if zone == MenuMode::Hide { tr("Drag here to hide") } else { tr("Drag items here") });
-                drag.lay_out(ui, name, ui.cursor().min, arrange::Run::Down, &slots, true);
+                drag.lay_out(ui, name, ui.cursor().min, arrange::Run::Down, &[], true);
                 return;
             }
-            let tall = drag.steady(name, (len + if end { RULE + EDIT_ROW } else { 0.0 }).max(64.0));
+            let tall = drag.steady(name, len.max(64.0));
             let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), tall), Sense::hover());
-            let tops = drag.lay_out(ui, name, area.min, arrange::Run::Down, &slots, true);
-            let more_row = |ui: &Ui, top: f32| {
-                let r = Rect::from_min_size(pos2(area.left(), top), vec2(area.width(), EDIT_ROW));
-                ui.painter().hline(area.x_range(), top - RULE / 2.0, Stroke::new(1.0_f32, LINE()));
-                ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, ic(I_MORE), icon_font(13.0), FAINT());
-                ui.painter().text(pos2(r.left() + 36.0, r.center().y), Align2::LEFT_CENTER, tr("Show more options"), FontId::proportional(13.5), FAINT());
-                ui.painter().text(r.right_center() - vec2(14.0, 0.0), Align2::CENTER_CENTER, ic(I_CHEV_R), icon_font(10.0), FAINT());
-            };
-            for (n, ((lines, lead), top)) in blocks.iter().zip(&tops).enumerate() {
-                let top = area.top() + top;
-                if more_at == Some(n) {
-                    more_row(ui, top - EDIT_ROW);
-                } else if *lead > 0.0 {
-                    ui.painter().hline(area.x_range(), top - RULE / 2.0, Stroke::new(1.0_f32, LINE()));
-                }
-                for (i, line) in lines.iter().enumerate() {
-                    let child = i > 0 || line.parent.is_some();
-                    // what's held is at the pointer; one from a submenu leaves its place there open
-                    if drag.holds(&line.e.key) {
-                        if !child {
-                            break;
-                        }
-                        continue;
-                    }
-                    let full = Rect::from_min_size(pos2(area.left(), top + EDIT_ROW * i as f32), vec2(area.width(), high(&line.e)));
-                    self.editor_row(ui, drag, &line.e, full, zone, line.indent, line.parent.as_deref(), child, todo, moved);
-                }
-            }
-            if end {
-                more_row(ui, area.top() + len + RULE);
-            }
+            // over a group it goes in there
+            let takes = zone == MenuMode::Hide || !rows.iter().any(|l| is_group(&l.e.key) && drag.held().is_some_and(|h| fits_in_group(&h.key)) && drag.inside(ui, &in_group(&l.e.key)));
+            self.editor_rows(ui, drag, name, &rows, area, zone, takes, todo);
         });
+    }
+
+    /// The rows as the drag and drop knows them, each as high as it is with what's below it: a group with its items, a
+    /// submenu with what's unfolded.
+    fn slots<'a>(&self, drag: &arrange::Dragging, rows: &'a [Line], zone: MenuMode) -> Vec<arrange::Slot<'a>> {
+        let high = |e: &MEntry| match e.kind {
+            MKind::Divider => LINE_ROW,
+            // the row at the top is as high as in the menu, with the names of its commands
+            MKind::Quick(_) if zone == MenuMode::Show => QUICK_H,
+            MKind::Sub(_) if is_group(&e.key) => {
+                if zone == MenuMode::Hide {
+                    return EDIT_ROW;
+                }
+                let kids = self.group_rows(e);
+                EDIT_ROW + drag.length(&in_group(&e.key), arrange::Run::Down, &self.slots(drag, &kids, zone)).max(EDIT_ROW)
+            }
+            _ => {
+                let mut n = 1;
+                self.unfolded(e, 1, &mut |_, _| n += 1);
+                EDIT_ROW * n as f32
+            }
+        };
+        rows.iter().map(|l| arrange::Slot { key: &l.e.key, lead: 0.0, size: high(&l.e), takes_in: is_group(&l.e.key) && zone != MenuMode::Hide }).collect()
+    }
+
+    fn group_rows(&self, e: &MEntry) -> Vec<Line> {
+        self.settings.menu_kids(e, &policy::current()).into_iter().map(|e| Line { e, parent: None, loose: false }).collect()
+    }
+
+    /// Draws the rows of a zone or a group from the top of `area` down.
+    #[allow(clippy::too_many_arguments)]
+    fn editor_rows(&mut self, ui: &mut Ui, drag: &mut arrange::Dragging, name: &str, rows: &[Line], area: Rect, zone: MenuMode, takes: bool, todo: &mut Vec<Do>) {
+        let slots = self.slots(drag, rows, zone);
+        let tops = drag.lay_out(ui, name, area.min, arrange::Run::Down, &slots, takes);
+        for ((line, slot), top) in rows.iter().zip(&slots).zip(tops) {
+            // what's held is at the pointer
+            if drag.holds(&line.e.key) {
+                continue;
+            }
+            let block = Rect::from_min_size(area.min + vec2(0.0, top), vec2(area.width(), slot.size));
+            if matches!(line.e.kind, MKind::Divider) {
+                self.divider_row(ui, drag, &line.e.key, block, todo);
+                continue;
+            }
+            let high = if matches!(line.e.kind, MKind::Quick(_)) { slot.size } else { EDIT_ROW };
+            let head = block.with_max_y(block.top() + high);
+            if !slot.takes_in {
+                self.editor_row(ui, drag, line, head, zone, todo);
+                let mut below = Vec::new();
+                self.unfolded(&line.e, 1, &mut |e, level| below.push((Line { e, parent: None, loose: true }, 22.0 * level as f32)));
+                for (i, (kid, indent)) in below.iter().enumerate() {
+                    // one from a submenu leaves its place there open
+                    if !drag.holds(&kid.e.key) {
+                        let r = head.translate(vec2(0.0, EDIT_ROW * (i + 1) as f32));
+                        self.editor_row(ui, drag, kid, r.with_min_x(r.left() + indent), zone, todo);
+                    }
+                }
+                continue;
+            }
+            // a group: its items below it, moved in, and always open, so that something can be put there
+            let group = in_group(&line.e.key);
+            if drag.over(&group) {
+                ui.painter().rect_stroke(block, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+            }
+            if !editors::name_field(ui, drag, &line.e.key, head, |key, name| todo.push(Do::Rename(key, name))) {
+                self.editor_row(ui, drag, line, head, zone, todo);
+            }
+            let kids = self.group_rows(&line.e);
+            let body = Rect::from_min_max(pos2(block.left() + 22.0, head.bottom()), block.max);
+            if drag.length(&group, arrange::Run::Down, &self.slots(drag, &kids, zone)) == 0.0 {
+                ui.painter().text(pos2(body.left() + 36.0, body.center().y), Align2::LEFT_CENTER, tr("Drag items here"), FontId::proportional(13.0), FAINT());
+            }
+            let takes = drag.held().is_some_and(|h| fits_in_group(&h.key));
+            self.editor_rows(ui, drag, &group, &kids, body, zone, takes, todo);
+            // its upper edge is still the place before it
+            drag.drawn(&group, block.with_min_y(block.top() + 8.0));
+        }
+    }
+
+    /// A divider: a line that's picked up like an item.
+    fn divider_row(&mut self, ui: &mut Ui, drag: &mut arrange::Dragging, key: &str, rect: Rect, todo: &mut Vec<Do>) {
+        let row = ui.interact(rect, ui.scope_id().with(("entry", key)), Sense::click_and_drag());
+        row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), tr("Divider")));
+        self.focus_row(&row, key);
+        arrange::grabbable(ui, &row, rect);
+        let lit = row.contains_pointer();
+        ui.painter().hline(rect.left()..=rect.right() - if lit { 30.0 } else { 0.0 }, rect.center().y, Stroke::new(1.0_f32, if lit || row.has_focus() { DIM() } else { LINE() }));
+        drag.pick_up(&row, key, rect, false);
+        let (by, gone) = arrange::Dragging::keys(&row, false);
+        if arrange::end_button(ui, rect, 0, I_CLOSE, tr("Remove"), lit) || gone {
+            todo.push(Do::RemoveLine(key.to_string()));
+        } else if by != 0 {
+            todo.push(Do::Step(key.to_string(), by));
+        }
+    }
+
+    /// Gives a row the focus when it was just moved or made, so the keyboard goes on from there.
+    fn focus_row(&mut self, row: &Response, key: &str) {
+        if self.customizer.focus.take_if(|k| k == key).is_some() {
+            row.request_focus();
+            row.scroll_to_me(None);
+        }
     }
 
     /// What's inside `e` and its submenus, when they're unfolded in the editor.
@@ -1244,41 +1280,61 @@ impl App {
     }
 
     /// One row: drawn like the menu item, picked up anywhere on it, with the button that hides or shows it at its end.
-    /// `indent` > 0 for items inside an unfolded submenu; `parent` names the submenu of a hidden `child`.
-    #[allow(clippy::too_many_arguments)]
-    fn editor_row(&mut self, ui: &mut Ui, drag: &mut arrange::Dragging, e: &MEntry, full: Rect, zone: MenuMode, indent: f32, parent: Option<&str>, child: bool, todo: &mut Vec<(String, MenuMode)>, moved: &mut Option<(String, i32)>) {
-        let rect = full.with_min_x(full.left() + indent);
+    fn editor_row(&mut self, ui: &mut Ui, drag: &mut arrange::Dragging, line: &Line, rect: Rect, zone: MenuMode, todo: &mut Vec<Do>) {
+        let e = &line.e;
         let row = ui.interact(rect, ui.scope_id().with(("entry", &e.key)), Sense::click_and_drag());
         row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), &e.label));
-        if matches!(e.kind, MKind::Sub(_)) && row.clicked() && !self.customizer.expanded.remove(&e.key) {
+        self.focus_row(&row, &e.key);
+        let group = is_group(&e.key) && zone != MenuMode::Hide;
+        // "Show more options" has a list of its own beside this one, and a group is always open
+        let folds = matches!(e.kind, MKind::Sub(_)) && !is_group(&e.key) && e.key != MORE;
+        if folds && row.clicked() && !self.customizer.expanded.remove(&e.key) {
             self.customizer.expanded.insert(e.key.clone());
         }
         arrange::grabbable(ui, &row, rect);
-        let label = parent.map(|p| trf!("{item}   (in {submenu})", item = e.label, submenu = p));
-        let open = self.customizer.expanded.contains(&e.key);
-        entry_look(ui, rect, e, label.as_deref(), 30.0, if zone == MenuMode::Hide { 0.75 } else { 1.0 });
+        let label = line.parent.as_ref().map(|p| trf!("{item}   (in {submenu})", item = e.label, submenu = p));
+        let open = group || self.customizer.expanded.contains(&e.key);
+        let empty = group && self.group_rows(e).is_empty();
+        entry_look(ui, rect, e, label.as_deref(), if group { 82.0 } else { 30.0 }, if zone == MenuMode::Hide { 0.75 } else if empty { 0.5 } else { 1.0 });
         if matches!(e.kind, MKind::Sub(_)) {
             ui.painter().text(rect.right_center() - vec2(42.0, 0.0), Align2::CENTER_CENTER, ic(if open { I_CHEV_D } else { I_CHEV_R }), icon_font(10.0), DIM());
         }
-        drag.pick_up(&row, &e.key, rect, child);
-        let (glyph, tip, to) = if zone == MenuMode::Hide { (I_ADD, tr("Show"), MenuMode::Show) } else { (I_HIDE, tr("Hide"), MenuMode::Hide) };
-        let hit = arrange::end_button(ui, rect, 0, glyph, tip, zone == MenuMode::Hide || row.contains_pointer());
+        drag.pick_up(&row, &e.key, rect, line.loose);
         let (by, gone) = arrange::Dragging::keys(&row, false);
-        if hit || (gone && zone != MenuMode::Hide) {
-            todo.push((e.key.clone(), to));
+        if by != 0 && !line.loose {
+            todo.push(Do::Step(e.key.clone(), by));
         }
-        if by != 0 && !child {
-            *moved = Some((e.key.clone(), by));
+        if e.key == MORE {
+            return;
+        }
+        let lit = row.contains_pointer();
+        let (glyph, tip, to) = if zone == MenuMode::Hide { (I_ADD, tr("Show"), MenuMode::Show) } else { (I_HIDE, tr("Hide"), MenuMode::Hide) };
+        let hit = arrange::end_button(ui, rect, 0, glyph, tip, zone == MenuMode::Hide || lit);
+        if hit || (gone && zone != MenuMode::Hide) {
+            todo.push(Do::Mode(e.key.clone(), to));
+        }
+        if group {
+            // left of the arrow
+            let f2 = row.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F2));
+            if arrange::end_button(ui, rect, 2, I_RENAME, tr("Rename"), lit) || row.double_clicked() || f2 {
+                drag.renaming = Some((e.key.clone(), e.label.clone()));
+            }
+            if arrange::end_button(ui, rect, 3, I_CLOSE, tr("Take apart: what's in it goes back into the menu"), lit) {
+                todo.push(Do::TakeApart(e.key.clone()));
+            }
+            if empty {
+                row.on_hover_text(tr("It's in the menu once something in it belongs there"));
+            }
         }
     }
 
     /// Hidden items that live inside submenus, with the submenu's name.
-    fn hidden_children(&self, list: &[(MEntry, MenuMode)]) -> Vec<(MEntry, String)> {
-        fn walk(app: &App, e: &MEntry, out: &mut Vec<(MEntry, String)>) {
+    fn hidden_children(&self, list: &[Placed]) -> Vec<Line> {
+        fn walk(app: &App, e: &MEntry, out: &mut Vec<Line>) {
             if let MKind::Sub(kids) = &e.kind {
                 for k in kids {
                     if app.entry_mode(k) == MenuMode::Hide {
-                        out.push((k.clone(), e.label.clone()));
+                        out.push(Line { e: k.clone(), parent: Some(e.label.clone()), loose: !is_group(&e.key) });
                     } else {
                         walk(app, k, out);
                     }
@@ -1290,38 +1346,6 @@ impl App {
             walk(self, e, &mut out);
         }
         out
-    }
-
-    /// Put `key` before `before` (or at the end of `zone`) and give it that zone's mode.
-    fn move_entry(&mut self, list: &[(MEntry, MenuMode)], key: &str, before: Option<&str>, zone: MenuMode) {
-        let Some((entry, mode)) = list.iter().find(|(e, _)| e.key == key).cloned() else {
-            // an item inside a submenu: it stays in its submenu, it can only be shown or hidden
-            if let Some(child) = find_child(list.iter().map(|(e, _)| e), key) {
-                self.set_mode(&child, if zone == MenuMode::Hide { MenuMode::Hide } else { MenuMode::Show });
-            }
-            return;
-        };
-        let mut keys: Vec<String> = list.iter().map(|(e, _)| e.key.clone()).collect();
-        keys.retain(|k| k != key);
-        let at = match before.and_then(|b| keys.iter().position(|k| k == b)) {
-            Some(i) => i,
-            None => list
-                .iter()
-                .filter(|(e, m)| *m == zone && e.key != key)
-                .filter_map(|(e, _)| keys.iter().position(|k| *k == e.key))
-                .max()
-                .map(|i| i + 1)
-                .unwrap_or(keys.len()),
-        };
-        keys.insert(at, key.to_string());
-        let rest: Vec<String> = self.menu_order().iter().filter(|k| !keys.contains(k)).cloned().collect();
-        keys.extend(rest);
-        self.settings.menu_order = keys;
-        if mode != zone {
-            self.set_mode(&entry, zone); // also saves
-        } else {
-            self.save_settings();
-        }
     }
 
     fn custom_commands_editor(&mut self, ui: &mut Ui) {
@@ -1416,7 +1440,8 @@ impl App {
             // two items can have the same name: each keeps its own dropdown
             let picked = ui.push_id(&key, |ui| settings_page::dropdown_row(ui, settings_page::SUB, "", &label, "", modes[at].1, &items, Some(at))).inner;
             if let Some(i) = picked {
-                self.set_mode(&probe, modes[i].0);
+                self.settings.set_menu_mode(&probe, modes[i].0, &policy::current());
+                self.save_settings();
             }
         }
     }
@@ -1424,6 +1449,49 @@ impl App {
 
 /// How tall a row of the editor is.
 const EDIT_ROW: f32 = 30.0;
+/// And a divider, with room to take hold of it.
+const LINE_ROW: f32 = 16.0;
+
+/// The zone of the editor inside a group begins with this, and then has the group's key.
+const IN_GROUP: &str = "in:";
+
+fn in_group(key: &str) -> String {
+    format!("{IN_GROUP}{key}")
+}
+
+/// A divider and a group to drag into the menu, or to add with a click.
+fn new_tiles(ui: &mut Ui, drag: &mut arrange::Dragging, todo: &mut Vec<Do>) {
+    let column = ui.available_rect_before_wrap();
+    let tiles = [
+        (NEW_LINE, I_MINUS, tr("Divider"), tr("Drag it between two items, or click to add one"), LINE_ROW),
+        (NEW_GROUP, I_ADD, tr("New group"), tr("Drag it into the menu, or click to add one. It opens beside the menu with the items you drag into it"), EDIT_ROW),
+    ];
+    // side by side over the whole column, each with the same room around its name
+    let names = tiles.map(|t| text_width(ui.ctx(), t.2, 13.5));
+    let room = (column.width() - 8.0 - names[0] - names[1]) / 2.0;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        for ((key, glyph, name, tip, high), w) in tiles.into_iter().zip(names) {
+            let (r, resp) = ui.allocate_exact_size(vec2((w + room).floor(), EDIT_ROW), Sense::click_and_drag());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
+            ui.painter().rect_filled(r, CornerRadius::same(5), RAISED());
+            ui.painter().rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+            arrange::grabbable(ui, &resp, r);
+            ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, ic(glyph), icon_font(13.0), DIM());
+            let gal = truncated(ui, name, FontId::proportional(13.5), TEXT(), r.width() - 42.0);
+            ui.painter().galley(pos2(r.left() + 36.0, r.center().y - gal.size().y / 2.0), gal, TEXT());
+            // what follows the pointer is as it will be in the menu
+            let y = ui.input(|i| i.pointer.press_origin()).map_or(r.center().y, |p| p.y);
+            drag.pick_up(&resp, key, Rect::from_center_size(pos2(column.center().x, y), vec2(column.width(), high)), false);
+            if resp.clicked() {
+                todo.push(Do::Add(key));
+            }
+            if drag.held().is_none() {
+                resp.on_hover_text(tip);
+            }
+        }
+    });
+}
 
 /// What the editor's drag and drop calls each zone.
 fn zone_name(mode: MenuMode) -> &'static str {
@@ -1435,7 +1503,7 @@ fn zone_name(mode: MenuMode) -> &'static str {
 }
 
 /// The entry with this key, at the top or in a submenu.
-fn find_entry(list: &[(MEntry, MenuMode)], key: &str) -> Option<MEntry> {
+pub(super) fn find_entry(list: &[Placed], key: &str) -> Option<MEntry> {
     list.iter().find(|(e, _)| e.key == key).map(|(e, _)| e.clone()).or_else(|| find_child(list.iter().map(|(e, _)| e), key))
 }
 
@@ -1444,6 +1512,10 @@ fn entry_look(ui: &mut Ui, rect: Rect, e: &MEntry, label: Option<&str>, keep: f3
     let mut faded = ui.painter().clone();
     faded.multiply_opacity(fade);
     let mid = rect.center().y;
+    if matches!(e.kind, MKind::Divider) {
+        ui.painter().hline(rect.shrink(8.0).x_range(), mid, Stroke::new(1.0_f32, DIM()));
+        return;
+    }
     if let (MKind::Quick(q), None) = (&e.kind, label) {
         let cells = quick_cells(q);
         let named = rect.height() > EDIT_ROW;

@@ -148,8 +148,8 @@ impl App {
             let shown: Vec<&SideSection> = model.iter().filter(|s| s.visible).collect();
             let keys: Vec<(String, Vec<String>)> = shown.iter().map(|s| (sec_key(&s.id), s.items.iter().filter(|i| i.visible).map(|i| item_key(&s.id, &i.key)).collect())).collect();
             let zone_of = |id: &str| format!("side:{id}");
-            let rows: Vec<Vec<Slot>> = keys.iter().map(|(_, items)| items.iter().map(|key| Slot { key, lead: 0.0, size: ROW }).collect()).collect();
-            let blocks: Vec<Slot> = shown.iter().enumerate().map(|(n, s)| Slot { key: &keys[n].0, lead: if n > 0 { 6.0 } else { 0.0 }, size: ROW + drag.length(&zone_of(&s.id), Run::Down, &rows[n]) }).collect();
+            let rows: Vec<Vec<Slot>> = keys.iter().map(|(_, items)| items.iter().map(|key| Slot { key, lead: 0.0, size: ROW, takes_in: false }).collect()).collect();
+            let blocks: Vec<Slot> = shown.iter().enumerate().map(|(n, s)| Slot { key: &keys[n].0, lead: if n > 0 { 6.0 } else { 0.0 }, size: ROW + drag.length(&zone_of(&s.id), Run::Down, &rows[n]), takes_in: false }).collect();
             let len = drag.length("side", Run::Down, &blocks).max(ROW);
             let len = drag.steady("side", len);
             let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), len), Sense::hover());
@@ -171,7 +171,7 @@ impl App {
                         continue;
                     }
                     let r = Rect::from_min_size(at + vec2(0.0, tops[i]), vec2(area.width(), ROW));
-                    if item.search && name_field(ui, drag, &item.key, r, todo) {
+                    if item.search && name_field(ui, drag, &item.key, r, |id, name| todo.push(Do::Rename(id, name))) {
                         continue;
                     }
                     let resp = ui.interact(r, ui.scope_id().with(key), Sense::click_and_drag());
@@ -210,7 +210,7 @@ impl App {
     }
 
     fn section_head(&mut self, ui: &mut Ui, drag: &mut Dragging, sec: &SideSection, r: Rect, todo: &mut Vec<Do>) {
-        if name_field(ui, drag, &sec.id, r, todo) {
+        if name_field(ui, drag, &sec.id, r, |id, name| todo.push(Do::Rename(id, name))) {
             return;
         }
         let key = sec_key(&sec.id);
@@ -256,7 +256,7 @@ impl App {
             for s in model.iter().filter(|s| s.visible) {
                 rows.extend(s.items.iter().filter(|i| !i.visible).map(|i| (item_key(&s.id, &i.key), s, Some(i))));
             }
-            let slots: Vec<Slot> = rows.iter().map(|(key, ..)| Slot { key, lead: 0.0, size: ROW }).collect();
+            let slots: Vec<Slot> = rows.iter().map(|(key, ..)| Slot { key, lead: 0.0, size: ROW, takes_in: false }).collect();
             let len = drag.length(TRAY, Run::Down, &slots);
             if len == 0.0 {
                 empty_tray(ui, tr("Drag here to hide"));
@@ -462,7 +462,7 @@ impl App {
         let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
         ui.painter().rect_filled(bar, CornerRadius::same(8), PANEL());
         ui.painter().rect_stroke(bar, CornerRadius::same(8), Stroke::new(1.0_f32, if lit { ACCENT() } else { LINE() }), StrokeKind::Inside);
-        let slots = sides.each_ref().map(|s| s.iter().map(|id| Slot { key: id, lead: 0.0, size: self.command_look(ui, id, words, None) }).collect::<Vec<_>>());
+        let slots = sides.each_ref().map(|s| s.iter().map(|id| Slot { key: id, lead: 0.0, size: self.command_look(ui, id, words, None), takes_in: false }).collect::<Vec<_>>());
         let ends = [pos2(bar.left() + 6.0, bar.top() + 5.0), pos2(bar.right() - 6.0, bar.top() + 5.0)];
         // the free room between the two ends is shared by them
         let free = (ends[0].x + drag.length("left", Run::Right, &slots[0]) + ends[1].x - drag.length("right", Run::Left, &slots[1])) / 2.0;
@@ -597,8 +597,8 @@ fn on_this_system(id: &str) -> bool {
     id != "more" || cfg!(windows)
 }
 
-/// The field for a new name at `r`, while the section or saved search `id` is being given one. False when it isn't.
-fn name_field(ui: &mut Ui, drag: &mut Dragging, id: &str, r: Rect, todo: &mut Vec<Do>) -> bool {
+/// The field for a new name at `r`, while the section, saved search or group `id` is being given one. False when it isn't.
+pub(super) fn name_field(ui: &mut Ui, drag: &mut Dragging, id: &str, r: Rect, named: impl FnOnce(String, String)) -> bool {
     let Some((_, text)) = drag.renaming.as_mut().filter(|(i, _)| i == id) else { return false };
     let field = ui.put(r.shrink2(vec2(4.0, 2.0)), egui::TextEdit::singleline(text).font(FontId::proportional(13.0)).align(Align2::LEFT_CENTER));
     field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Name")));
@@ -610,7 +610,7 @@ fn name_field(ui: &mut Ui, drag: &mut Dragging, id: &str, r: Rect, todo: &mut Ve
     if field.lost_focus() {
         let (id, text) = drag.renaming.take().unwrap_or_default();
         if !ui.input(|i| i.key_pressed(Key::Escape)) && !text.trim().is_empty() {
-            todo.push(Do::Rename(id, text.trim().to_string()));
+            named(id, text.trim().to_string());
         }
     }
     true

@@ -20,6 +20,8 @@ pub(super) struct Slot<'a> {
     pub key: &'a str,
     pub lead: f32,
     pub size: f32,
+    /// a zone of its own lies in it, so it's passed only when the pointer is past all of it
+    pub takes_in: bool,
 }
 
 /// Let go of: what, in which zone, and before which of the others there.
@@ -58,12 +60,13 @@ pub(super) struct Dragging {
 }
 
 /// Before which of the slots something lands whose near edge is at `edge` from the zone's start. Half of a slot has to
-/// be passed to get beyond it, which puts the turning points halfway between two resting places.
-fn landing(slots: &[Slot], held: Option<&str>, edge: f32) -> usize {
+/// be passed to get beyond it, which puts the turning points halfway between two resting places. `pointer` is where the
+/// pointer is from the zone's start, which counts for a slot that takes things in itself.
+fn landing(slots: &[Slot], held: Option<&str>, edge: f32, pointer: f32) -> usize {
     let mut at = 0.0;
     let mut index = 0;
     for s in slots.iter().filter(|s| Some(s.key) != held) {
-        if edge > at + s.lead + s.size / 2.0 {
+        if if s.takes_in { pointer >= at + s.lead + s.size } else { edge > at + s.lead + s.size / 2.0 } {
             index += 1;
         }
         at += s.lead + s.size;
@@ -115,6 +118,11 @@ impl Dragging {
         self.held.is_some() && self.over.as_ref().is_some_and(|(z, _)| z == zone)
     }
 
+    /// Whether the pointer holds something over where `zone` was drawn last, something that lands at a place in it.
+    pub(super) fn inside(&self, ui: &Ui, zone: &str) -> bool {
+        self.held.as_ref().is_some_and(|h| !h.loose) && ui.ctx().pointer_latest_pos().is_some_and(|p| self.areas.get(zone).is_some_and(|a| a.contains(p)) && ui.clip_rect().contains(p))
+    }
+
     /// Picks up what `resp` is, drawn in `rect`, when it's being dragged.
     pub(super) fn pick_up(&mut self, resp: &Response, key: &str, rect: Rect, loose: bool) {
         if !resp.drag_started_by(egui::PointerButton::Primary) {
@@ -151,7 +159,7 @@ impl Dragging {
             if takes && here {
                 // packed against its end, it starts further back by what's held
                 let start = if run == Run::Left { origin - vec2(places(slots, Some(&h.key), None).1 + h.size.x, 0.0) } else { origin };
-                self.over = Some((zone.to_string(), landing(slots, Some(&h.key), run.along(min - start))));
+                self.over = Some((zone.to_string(), landing(slots, Some(&h.key), run.along(min - start), run.along(p - start))));
             } else if self.over.as_ref().is_some_and(|(z, _)| z == zone) {
                 self.over = None;
             }
@@ -251,7 +259,7 @@ pub(super) fn grabbable(ui: &Ui, resp: &Response, rect: Rect) {
 /// The small button at the right end of a row, over the row itself: takes it out, or puts it back. Seen when the row
 /// is pointed at (`lit`) or the button has the focus.
 pub(super) fn end_button(ui: &mut Ui, row: Rect, nth: usize, glyph: &'static str, tip: &str, lit: bool) -> bool {
-    let r = Rect::from_center_size(pos2(row.right() - 15.0 - 26.0 * nth as f32, row.center().y), vec2(24.0, 24.0));
+    let r = Rect::from_center_size(pos2(row.right() - 15.0 - 26.0 * nth as f32, row.center().y), vec2(24.0, row.height().min(24.0)));
     let resp = ui.interact(r, ui.scope_id().with(("end", nth, row.min.x as i32, row.min.y as i32, tip)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
     if resp.hovered() {
@@ -272,7 +280,7 @@ mod tests {
     use super::*;
 
     fn slots() -> Vec<Slot<'static>> {
-        ["a", "b", "c"].into_iter().map(|key| Slot { key, lead: if key == "b" { 10.0 } else { 0.0 }, size: 30.0 }).collect()
+        ["a", "b", "c"].into_iter().map(|key| Slot { key, lead: if key == "b" { 10.0 } else { 0.0 }, size: 30.0, takes_in: false }).collect()
     }
 
     #[test]
@@ -280,19 +288,33 @@ mod tests {
         let s = slots();
         // each at rest: its own start once the ones before it are laid out without it
         for (key, start, index) in [("a", 0.0, 0), ("b", 30.0, 1), ("c", 70.0, 2)] {
-            assert_eq!(landing(&s, Some(key), start), index, "{key}");
+            assert_eq!(landing(&s, Some(key), start, start), index, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_slot_that_takes_things_in_is_passed_at_its_end() {
+        let mut s = slots();
+        s[1].size = 90.0;
+        s[1].takes_in = true;
+        // from 40 to 130
+        assert_eq!(landing(&s, Some("x"), 100.0, 129.0), 1);
+        assert_eq!(landing(&s, Some("x"), 101.0, 130.0), 2);
+        // what's right after it, taken hold of anywhere, stays there
+        for grab in [0.0, 29.0] {
+            assert_eq!(landing(&s, Some("c"), 130.0, 130.0 + grab), 2);
         }
     }
 
     #[test]
     fn half_of_a_neighbour_has_to_be_passed() {
         let s = slots();
-        assert_eq!(landing(&s, Some("a"), 24.0), 0);
-        assert_eq!(landing(&s, Some("a"), 26.0), 1);
-        assert_eq!(landing(&s, Some("a"), 500.0), 2);
-        assert_eq!(landing(&s, Some("c"), -50.0), 0);
+        assert_eq!(landing(&s, Some("a"), 24.0, 30.0), 0);
+        assert_eq!(landing(&s, Some("a"), 26.0, 30.0), 1);
+        assert_eq!(landing(&s, Some("a"), 500.0, 500.0), 2);
+        assert_eq!(landing(&s, Some("c"), -50.0, -30.0), 0);
         // something from another zone
-        assert_eq!(landing(&s, Some("x"), 500.0), 3);
+        assert_eq!(landing(&s, Some("x"), 500.0, 500.0), 3);
     }
 
     #[test]

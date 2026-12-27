@@ -777,7 +777,7 @@ impl App {
             Page::Ribbon => self.page_ribbon(ui, title),
             Page::Explorer => self.page_explorer(ui, title),
             Page::ContextMenu => {
-                page_title(ui, title, tr("Your menu as it will look. Drag items to where you want them, into \"Show more options\" or to \"Not shown\". What Windows and installed apps add (7-Zip, Git, VS Code, Photos…) is here too. With the keyboard, Ctrl with the up and down arrows moves what has the focus, and Delete hides it."), policy::current().menu_locked());
+                page_title(ui, title, tr("Your menu as it will look. Drag items to where you want them, into \"Show more options\" or to \"Not shown\". What Windows and installed apps add (7-Zip, Git, VS Code, Photos…) is here too. Dividers can be moved and removed as well, and \"Add\" has new ones, and groups to put items in. With the keyboard, Ctrl with the up and down arrows moves what has the focus, and Delete hides it."), policy::current().menu_locked());
                 self.menu_editor(ui);
             }
             _ => {

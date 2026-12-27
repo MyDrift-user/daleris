@@ -69,6 +69,11 @@ pub const T: &[(&str, &str)] = &[
     ("Your own commands", "Eigene Befehle"),
     ("Drag items here", "Elemente hierher ziehen"),
     ("{item}   (in {submenu})", "{item}   (in {submenu})"),
+    ("New group", "Neue Gruppe"),
+    ("Drag it between two items, or click to add one", "Zwischen zwei Einträge ziehen oder anklicken, um eine hinzuzufügen"),
+    ("Drag it into the menu, or click to add one. It opens beside the menu with the items you drag into it", "Ins Menü ziehen oder anklicken, um eine hinzuzufügen. Sie öffnet sich neben dem Menü, mit den Einträgen, die Sie hineinziehen"),
+    ("Take apart: what's in it goes back into the menu", "Auflösen: Was darin ist, kommt zurück ins Menü"),
+    ("It's in the menu once something in it belongs there", "Erscheint im Menü, sobald etwas darin dazugehört"),
     (
         "Run any program on the right-clicked items. Use {path}, {paths}, {name} and {dir} in the command.",
         "Führen Sie ein beliebiges Programm für die angeklickten Elemente aus. Verwenden Sie {path}, {paths}, {name} und {dir} im Befehl.",

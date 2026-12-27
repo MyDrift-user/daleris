@@ -5,6 +5,8 @@ What changed for people using Daleris, compared with the version before. A relea
 ## Unreleased
 
 - Windows: the icons of files, folders and apps have clean edges. They had a bright, ragged one, most visible on small ones as in "Open with"
+- The right-click menu can be divided and grouped as you like. In Settings > Right-click menu the dividers are moved and removed like items, and "Add" has new ones to drag in, and groups: submenus with a name of your own, such as "Rotate", that you drag items into. A group can be renamed, hidden, put into "Show more options" or taken apart again, and "Show more options" can be moved too. A menu nobody has changed stays as it was, and "Reset this menu" brings that back. Policies: ContextMenuOrder takes dividers, and ContextMenuGroups is new
+- Settings > Right-click menu: a change to one menu, such as a folder's, no longer moves the items that only another one has to its end
 - Windows: folders no longer stand on a black square in the large icons, as they can in File Explorer too
 - A right-click menu that's higher than the window scrolls. Its last lines couldn't be reached
 - Windows: the classic menu opens in the place of the menu it was chosen in, and at the selected item with Shift+F10. It was wherever the pointer happened to be
