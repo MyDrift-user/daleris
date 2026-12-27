@@ -302,17 +302,16 @@ pub fn command_svg(name: &str) -> Option<&'static str> {
 
 /// Whether `command` draws it, rather than write it in a font for icons.
 pub fn is_drawn(glyph: &str) -> bool {
-    (TWO_COLOURS.load(Ordering::Relaxed) || BUNDLED_ICONS.load(Ordering::Relaxed)) && command_icon(glyph).is_some()
+    command_icon(glyph).is_some()
 }
 
-/// A command's icon with its middle at `c`: in two colours when it can be used (`on`), or else as the font has it, at
-/// `size` points in `plain`.
+/// A command's icon with its middle at `c`: in two colours when it can be used (`on`), or else in `plain`. One
+/// that isn't drawn is as the font has it, at `size` points.
 pub fn command(p: &egui::Painter, c: egui::Pos2, glyph: &'static str, size: f32, plain: Color32, on: bool) {
     /// what's drawn in one colour each: lines, the part in colour, and what's on that
     type Parts = [Option<egui::TextureHandle>; 3];
     let two = TWO_COLOURS.load(Ordering::Relaxed);
-    // without Windows's font for icons, those there are drawn too where they're in one colour
-    let Some(svg) = command_icon(glyph).filter(|_| two || BUNDLED_ICONS.load(Ordering::Relaxed)) else {
+    let Some(svg) = command_icon(glyph) else {
         p.text(c, egui::Align2::CENTER_CENTER, ic(glyph), icon_font(size), plain);
         return;
     };
@@ -335,7 +334,7 @@ pub fn command(p: &egui::Painter, c: egui::Pos2, glyph: &'static str, size: f32,
 /// An icon in one colour, for what isn't a command.
 pub fn sign(p: &egui::Painter, c: egui::Pos2, glyph: &'static str, size: f32, col: Color32) {
     // a plus alone is only that: the command's is in a circle
-    if BUNDLED_ICONS.load(Ordering::Relaxed) && glyph != I_ADD {
+    if glyph != I_ADD {
         command(p, c, glyph, size, col, false);
     } else {
         p.text(c, egui::Align2::CENTER_CENTER, ic(glyph), icon_font(size), col);
