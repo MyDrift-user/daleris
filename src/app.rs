@@ -939,16 +939,17 @@ const RIBBON_ITEMS: [(&str, &str, &str); 20] = [
     ("terminal", I_TERMINAL, tx("Open in Terminal")),
     ("hidden", I_EYE, tx("Show hidden items")),
     ("panes", I_PANES, tx("Two panes")),
-    ("preview", I_PANE, tx("Preview pane")),
     ("shelf", I_SHELF, tx("Shelf")),
     ("downloads", I_DOWNLOAD, tx("Downloads")),
+    ("preview", I_PANE, tx("Preview pane")),
     ("duplicates", I_SAME, tx("Find duplicates")),
     ("clone", I_BRANCH, tx("Clone repository")),
 ];
 /// Not on the bar until someone puts them there, see `fix_ribbon`.
 const RIBBON_EXTRA: [&str; 2] = ["duplicates", "clone"];
 const RIBBON_LEFT: [&str; 11] = ["new", "sep1", "cut", "copy", "paste", "rename", "delete", "sep2", "sort", "filter", "view"];
-const RIBBON_RIGHT: [&str; 7] = ["more", "terminal", "hidden", "panes", "preview", "shelf", "downloads"];
+/// The preview pane's button is over the pane, at the window's edge.
+const RIBBON_RIGHT: [&str; 7] = ["more", "terminal", "hidden", "panes", "shelf", "downloads", "preview"];
 
 /// The smallest and the largest the files can be drawn, in percent.
 const ZOOM: (u16, u16) = (60, 300);
@@ -1197,16 +1198,27 @@ impl Settings {
                 self.ribbon_left.push(id.to_string());
             }
         }
-        for id in RIBBON_RIGHT {
-            if !seen.contains(id) {
-                self.ribbon_right.push(id.to_string());
-            }
+        // new ones go before the preview pane's button where that's the last
+        let add = |right: &mut Vec<String>, id: &str| {
+            let at = right.len() - usize::from(right.last().is_some_and(|l| l == "preview"));
+            right.insert(at, id.into());
+        };
+        for id in RIBBON_RIGHT.into_iter().filter(|id| !seen.contains(*id)) {
+            add(&mut self.ribbon_right, id);
         }
-        for id in RIBBON_EXTRA {
-            if !seen.contains(id) {
-                self.ribbon_right.push(id.into());
-                self.ribbon_hidden.insert(id.into());
-            }
+        for id in RIBBON_EXTRA.into_iter().filter(|id| !seen.contains(*id)) {
+            add(&mut self.ribbon_right, id);
+            self.ribbon_hidden.insert(id.into());
+        }
+    }
+
+    /// Up to version 1 of the settings file, buttons that were added came after the preview pane's. Where nobody has moved
+    /// the others about, it goes to the end; an order somebody made stays.
+    fn preview_to_the_edge(&mut self) {
+        let added = |id: &String| matches!(id.as_str(), "shelf" | "downloads") || RIBBON_EXTRA.contains(&id.as_str());
+        if self.ribbon_right.iter().filter(|id| !added(id)).eq(["more", "terminal", "hidden", "panes", "preview"].iter()) {
+            self.ribbon_right.retain(|id| id != "preview");
+            self.ribbon_right.push("preview".into());
         }
     }
 
@@ -1684,7 +1696,7 @@ impl Settings {
     /// The settings file's form, written as `version=` under its first line. A file without one is version 0, whose
     /// old lines (`explorer_look`, `pin`) `load` turns into today's. A new form adds one here and its step in `load`.
     /// A file from a newer Daleris is read as far as this one understands it, and saving it drops the rest.
-    const VERSION: u32 = 1;
+    const VERSION: u32 = 2;
 
     fn load() -> Settings {
         // what's still on its way to the disk is newer than what's there
@@ -1843,6 +1855,9 @@ impl Settings {
             if let Some(v) = pol.recommended_value(policy::COMMANDS) {
                 s.custom = policy::commands(v).into_iter().map(|(label, applies, command)| CustomCmd { label, command, applies }).collect();
             }
+        }
+        if version < 2 && !pol.has_fixed("rright") {
+            s.preview_to_the_edge();
         }
         s.fix_ribbon();
         s.enforce(&pol);
@@ -4947,6 +4962,18 @@ mod tests {
             s.fix_ribbon();
             assert!(shown(&s), "and it stays there");
         }
+    }
+
+    #[test]
+    fn the_preview_button_is_at_the_edge_unless_it_was_moved() {
+        let load = |version: u32, right: &str| Settings::load_from(Some(format!("version={version}\nrright={right}\n"))).ribbon_right.join("|");
+        let now = "more|terminal|hidden|panes|shelf|downloads|duplicates|clone|preview";
+        assert_eq!(load(1, "more|terminal|hidden|panes|preview"), now);
+        assert_eq!(load(1, "more|terminal|hidden|panes|preview|downloads"), "more|terminal|hidden|panes|downloads|shelf|duplicates|clone|preview");
+        assert_eq!(load(1, "more|terminal|hidden|panes|preview|shelf|downloads|duplicates|clone"), now);
+        assert_eq!(load(1, "preview|terminal|more|hidden|panes|shelf|downloads|duplicates|clone"), "preview|terminal|more|hidden|panes|shelf|downloads|duplicates|clone", "somebody's own order");
+        let own = "more|terminal|hidden|panes|preview|shelf|downloads|duplicates|clone";
+        assert_eq!(load(2, own), own, "moved there since");
     }
 
     #[test]
