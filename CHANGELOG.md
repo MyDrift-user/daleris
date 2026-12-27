@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Windows 11: Mica shows through the address bar and the search box too, as in File Explorer
 - What's selected can be dragged by all of its row, not only by the name
 - The window can be seen through, clear or as frosted glass: Settings > Appearance > Window transparency. Frosted glass needs Windows 11, macOS or KDE; other Linux desktops have a setting of their own for it
 - All menus are alike: the same rows, arrows and icons in two colours, also in the sidebar, the search help and the file dialog

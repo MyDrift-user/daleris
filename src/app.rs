@@ -1463,6 +1463,8 @@ impl Settings {
             // Explorer's layer over Mica Alt, WinUI's LayerOnMicaBaseAlt: it lets a little through
             if self.explorer_mica_bar {
                 p.top = if p.dark { Color32::from_rgba_unmultiplied(0x3a, 0x3a, 0x3a, 0x73) } else { Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 0xb3) };
+                // and its address and search boxes on that, WinUI's ControlFillColorDefault
+                p.field = if p.dark { Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 0x0f) } else { Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 0xb3) };
             }
         }
         if self.window_clear > 0 && crate::theme::can_see_through() {
