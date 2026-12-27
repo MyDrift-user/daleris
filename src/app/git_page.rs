@@ -47,6 +47,8 @@ impl App {
                 ch = true;
                 self.git_forget();
             }
+            let on = self.settings.git;
+            ch |= switch_row_if(ui, SUB, Forced::off(!on, &[(tr("Show Git in folders"), tr("Off"))]), &mut self.settings.git_fetch, "git_fetch", tr("Fetch by itself"), tr("Asks the server every ten minutes what's new, for the repository you're looking at. Your files stay as they are. It never asks you to sign in for that."), None);
         });
         if again {
             self.refilter_tabs();
@@ -83,20 +85,13 @@ impl App {
                 self.settings.git_projects.clear();
                 ch = true;
             }
+            ch |= switch_row(ui, 0.0, &mut self.settings.git_sorted, "git_sorted", tr("Sorted by server and owner"), tr("A clone goes into a folder for its server and one for its owner in there, as in github.com, owner, name. What's there already stays where it is."), None);
         });
         ch |= self.git_servers_card(ui);
         self.git_own_card(ui, program);
         if ch {
             self.save_settings();
         }
-    }
-
-    /// Where repositories are cloned to.
-    pub(super) fn projects_folder(&self) -> PathBuf {
-        if !self.settings.git_projects.is_empty() {
-            return PathBuf::from(&self.settings.git_projects);
-        }
-        self.home_loc().path().map(|h| h.join("Projects")).unwrap_or_default() // i18n-ignore: a folder's name
     }
 
     /// Which kind each server is, as a link to a file looks different on each.

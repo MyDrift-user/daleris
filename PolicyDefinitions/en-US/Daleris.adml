@@ -45,6 +45,8 @@
       <string id="GitColumnAuthor">Git: column with who made the last commit</string>
       <string id="GitColumnDate">Git: column with the date of the last commit</string>
       <string id="GitProjectsFolder">Git: folder for projects</string>
+      <string id="GitProjectsSorted">Git: clones sorted by server and owner</string>
+      <string id="GitFetch">Git: fetch by itself</string>
       <string id="GitServers">Git: what runs on which server (server=github, gitlab, forgejo or other, separated by |)</string>
       <string id="TransferWindow">Window for file transfers</string>
       <string id="TransferStatusBar">File transfers in the bottom bar</string>

@@ -81,7 +81,11 @@ VALUES
   GitColumnDate             DWORD     1 on, 0 off (the default): one with when it was made
   GitProjectsFolder         SZ        where repositories go that are cloned, Projects in the person's Home by default.
                                       %USERPROFILE% and other environment variables work, and on Linux and macOS ~
-  GitServers                SZ        what runs on which server, separated by |, as in
+  GitProjectsSorted         DWORD     1 on, 0 off (the default): a clone goes into a folder for its server and its owner in
+                                      the folder for projects
+  GitFetch                  DWORD     1 on, 0 off (the default): asks the server every ten minutes what's new, for the
+                                      repository on screen
+  GitServers                SZ       what runs on which server, separated by |, as in
                                       git.example.org=forgejo|code.example.org=gitlab. One of github, gitlab, forgejo
                                       (also for Gitea) and other
   TransferWindow            SZ        where the window for file transfers comes up: float (the middle of the screen, the
@@ -209,7 +213,7 @@ VALUES
   ExplorerDialogExclusions  SZ        apps that keep the Windows file dialog, separated by |, as names or folders
 
   Ribbon items: new sep1 cut copy paste rename delete sep2 sort filter view more terminal hidden panes preview
-                downloads duplicates
+                downloads duplicates clone
   Fixing RibbonLeft or RibbonRight shows only the items listed on either side.
 
 LOCKS (under the fixed keys only: DWORD, 1 turns it on)

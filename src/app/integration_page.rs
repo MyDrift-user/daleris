@@ -14,8 +14,8 @@ pub struct Wanted {
     /// the name in `dir` to select
     pub select: Option<String>,
     pub this_pc: bool,
-    /// magnet links and paths of .torrent files
-    pub torrents: Vec<String>,
+    /// what a website or the system has for Daleris: torrents and repositories
+    pub offers: Vec<crate::links::Offer>,
     /// the id of a saved search
     pub search: Option<String>,
 }

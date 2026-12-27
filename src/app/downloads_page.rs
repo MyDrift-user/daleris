@@ -7,6 +7,7 @@ use super::ops::{dialog_frame, file_name, time_left};
 use super::settings_page::{self, button, small_btn};
 use super::*;
 use crate::download::{self, is_torrent, Go, Now, State, Want};
+use crate::links::Offer;
 use crate::torrent::{self, Details};
 
 /// What the list shows, one kind at a time or all.
@@ -730,7 +731,7 @@ impl App {
     }
 
     /// Magnet links and .torrent files that came with the start of this window, or of another.
-    pub(super) fn open_torrents(&mut self, what: Vec<String>) {
+    fn open_torrents(&mut self, what: Vec<String>) {
         if what.is_empty() || self.picker.is_some() || !torrents_on() {
             return;
         }
@@ -747,8 +748,25 @@ impl App {
         }
     }
 
-    fn handed(&mut self, what: Vec<String>) {
-        self.open_torrents(what);
+    /// What came with the start of this window, or of another.
+    pub(super) fn take_offers(&mut self, what: Vec<Offer>) {
+        let mut torrents = Vec::new();
+        for o in what {
+            match o {
+                Offer::Torrent(t) => torrents.push(t),
+                o => self.git_offered(o),
+            }
+        }
+        self.open_torrents(torrents);
+    }
+
+    fn handed(&mut self, what: Vec<Offer>) {
+        // that one is said while the person is in the browser, and goes on there
+        let quiet = what.iter().all(|o| matches!(o, Offer::Server(..)));
+        self.take_offers(what);
+        if quiet {
+            return;
+        }
         self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         #[cfg(windows)]
@@ -1113,7 +1131,7 @@ impl App {
             lines.push(trn!(more, "and {n} more", "and {n} more"));
         }
         let speed = if speed > 0 { format!("{}/s", fmt_size(speed)) } else { String::new() };
-        if App::bar_progress(ui, I_DOWNLOAD, frac, Some(&speed), tr("Show the downloads"), &lines.join("\n")) {
+        if App::bar_progress(ui, I_DOWNLOAD, frac, Some(&speed), tr("Show the downloads"), &lines.join("\n")).clicked() {
             self.acts.push(Act::Downloads);
         }
     }

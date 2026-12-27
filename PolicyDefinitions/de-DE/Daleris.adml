@@ -45,6 +45,8 @@
       <string id="GitColumnAuthor">Git: Spalte mit dem Autor des letzten Commits</string>
       <string id="GitColumnDate">Git: Spalte mit dem Datum des letzten Commits</string>
       <string id="GitProjectsFolder">Git: Ordner für Projekte</string>
+      <string id="GitProjectsSorted">Git: Klone nach Server und Besitzer sortieren</string>
+      <string id="GitFetch">Git: von selbst holen (Fetch)</string>
       <string id="GitServers">Git: was auf welchem Server läuft (Server=github, gitlab, forgejo oder other, getrennt durch |)</string>
       <string id="TransferWindow">Fenster für Dateiübertragungen</string>
       <string id="TransferStatusBar">Dateiübertragungen in der unteren Leiste</string>

@@ -17,6 +17,8 @@ pub(super) struct Line {
     text: String,
     /// remembered, so it can be forgotten; or else a folder that completes what's typed
     known: bool,
+    /// what's shown for it, when that's not the text: a repository that can be cloned
+    clone: Option<String>,
 }
 
 /// What was done in the list, with the line it was done to.
@@ -148,7 +150,7 @@ impl Offer {
             return Some(Picked::Take(i));
         }
         self.at = if keys.by != 0 { step(self.at, keys.by, lines.len()) } else { self.at.filter(|a| *a < lines.len()) };
-        self.tab_to = self.at.or_else(|| lines.iter().position(|l| !l.known));
+        self.tab_to = self.at.or_else(|| lines.iter().position(|l| !l.known)).filter(|i| lines[*i].clone.is_none());
         // said, as it would otherwise stay as low as it was with fewer lines
         let high = ROW * (lines.len() as f32).min(SHOWN);
         egui::Popup::new(popup_id(name), ui.ctx().clone(), field, ui.layer_id()).align(egui::RectAlign::BOTTOM_START).align_alternatives(&[]).width(field.width()).open(true).show(|ui| {
@@ -157,7 +159,8 @@ impl Offer {
             egui::ScrollArea::vertical().min_scrolled_height(high).max_height(high).auto_shrink([false, true]).show(ui, |ui| {
                 for (i, l) in lines.iter().enumerate() {
                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, self.at == Some(i), &l.text));
+                    let shown = l.clone.as_ref().unwrap_or(&l.text);
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, self.at == Some(i), shown));
                     if self.at == Some(i) {
                         ui.painter().rect_filled(r, CornerRadius::same(5), SEL());
                     } else if resp.contains_pointer() {
@@ -166,9 +169,9 @@ impl Offer {
                     if self.at == Some(i) && keys.by != 0 {
                         resp.scroll_to_me(None);
                     }
-                    ui.painter().text(pos2(r.left() + 14.0, r.center().y), Align2::CENTER_CENTER, ic(if l.known { I_HISTORY } else { I_FOLDER }), icon_font(13.0), DIM());
+                    ui.painter().text(pos2(r.left() + 14.0, r.center().y), Align2::CENTER_CENTER, ic(if l.clone.is_some() { I_BRANCH } else if l.known { I_HISTORY } else { I_FOLDER }), icon_font(13.0), DIM());
                     let room = r.width() - 30.0 - if l.known { 30.0 } else { 8.0 };
-                    let g = ending(ui, &l.text, room);
+                    let g = ending(ui, shown, room);
                     ui.painter().galley(pos2(r.left() + 30.0, r.center().y - g.size().y / 2.0), g, TEXT());
                     if l.known && arrange::end_button(ui, r, 0, I_CLOSE, tr("Forget"), resp.contains_pointer() || self.at == Some(i)) {
                         picked = Some(Picked::Forget(i));
@@ -366,10 +369,13 @@ impl App {
         let text = expand_env(typed);
         let same = |p: &str| fsx::same_path(Path::new(p), Path::new(&text));
         let mut out: Vec<Line> = Vec::new();
+        if let Some(a) = self.repository_at(typed) {
+            out.push(Line { clone: Some(trf!("Clone {name}", name = a.name)), text: a.url, known: false });
+        }
         if self.settings.recents {
             let part = if cfg!(windows) { text.replace('/', "\\") } else { text.clone() }.to_lowercase();
             let fits = |p: &&String| !same(p) && (all || p.to_lowercase().contains(&part));
-            out.extend(self.recents.list.places.iter().filter(fits).take(if all { recent::MOST } else { 8 }).map(|p| Line { text: p.clone(), known: true }));
+            out.extend(self.recents.list.places.iter().filter(fits).take(if all { recent::MOST } else { 8 }).map(|p| Line { text: p.clone(), known: true, clone: None }));
         }
         if all {
             return out;
@@ -380,7 +386,7 @@ impl App {
             // what's hidden comes once its name is begun
             let below = self.recents.below.names.iter().filter(|(n, plain)| (*plain || !name.is_empty()) && n.to_lowercase().starts_with(&name)).map(|(n, _)| format!("{dir}{n}"));
             let below: Vec<String> = below.filter(|p| !out.iter().any(|l| fsx::same_path(Path::new(&l.text), Path::new(p)))).take(recent::MOST).collect();
-            out.extend(below.into_iter().map(|text| Line { text, known: false }));
+            out.extend(below.into_iter().map(|text| Line { text, known: false, clone: None }));
         }
         out
     }
@@ -436,7 +442,7 @@ impl App {
             Vec::new()
         } else {
             let fits = |s: &&String| typed.is_empty() || (s.to_lowercase().contains(&typed) && s.to_lowercase() != typed);
-            self.recents.list.searches.iter().filter(fits).take(if typed.is_empty() { recent::MOST } else { 5 }).map(|s| Line { text: s.clone(), known: true }).collect()
+            self.recents.list.searches.iter().filter(fits).take(if typed.is_empty() { recent::MOST } else { 5 }).map(|s| Line { text: s.clone(), known: true, clone: None }).collect()
         };
         let focused = r.has_focus() && self.naming.is_none();
         match self.recents.search.show(ui, SEARCHES, bar, &t.query, &lines, keys, focused) {

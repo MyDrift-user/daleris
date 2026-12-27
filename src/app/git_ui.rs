@@ -21,6 +21,8 @@ pub(super) struct GitView {
     front: bool,
     /// the page in Settings
     pub(super) page: git_page::PageState,
+    /// clones, the server and other branches
+    pub(super) sync: git_sync::Sync,
 }
 
 struct Folder {
@@ -35,6 +37,8 @@ struct Repo {
     status: Option<Arc<Status>>,
     why: Option<Why>,
     web: Option<Web>,
+    /// what it was remembered by
+    key: Option<String>,
     run: Option<Run>,
     /// when to look again
     due: Option<Instant>,
@@ -60,7 +64,7 @@ struct Run {
 
 impl Default for Repo {
     fn default() -> Repo {
-        Repo { known: None, status: None, why: None, web: None, run: None, due: None, ended: None, took: Duration::ZERO, all: true, watched: Vec::new(), away: false, last: HashMap::new(), wanted: Vec::new() }
+        Repo { known: None, status: None, why: None, web: None, key: None, run: None, due: None, ended: None, took: Duration::ZERO, all: true, watched: Vec::new(), away: false, last: HashMap::new(), wanted: Vec::new() }
     }
 }
 
@@ -95,6 +99,10 @@ pub(super) enum Do {
     CopyName(String),
     /// the programs a repository's settings name may be run
     Trust(PathBuf),
+    /// the dialog that clones, into a folder and with an address when there are any
+    Clone(Option<PathBuf>, Option<String>),
+    Switch(PathBuf, git::To),
+    Step(PathBuf, git::Step),
 }
 
 /// The marks of the folder a tab shows.
@@ -114,7 +122,7 @@ impl Rows {
 
 impl App {
     /// Git, when it's installed and wanted. A file dialog does without.
-    fn git_program(&self) -> Option<git::Git> {
+    pub(super) fn git_program(&self) -> Option<git::Git> {
         if !self.settings.git || self.picker.is_some() { None } else { git::here().flatten() }
     }
 
@@ -160,6 +168,9 @@ impl App {
         }
         let now = Instant::now();
         for top in tops {
+            if self.git.repos.get(&top).and_then(|r| r.status.as_ref()).is_some_and(|s| s.head.upstream.is_some()) {
+                self.git_fetch_by_itself(ctx, &top);
+            }
             let Some(r) = self.git.repos.get_mut(&top) else { continue };
             if std::mem::take(&mut r.away) {
                 r.wants();
@@ -178,6 +189,13 @@ impl App {
             } else if let Some(d) = r.due {
                 ctx.request_repaint_after(d.saturating_duration_since(now));
             }
+        }
+    }
+
+    /// Something was done in a repository from here, so it's looked at without waiting to hear of it.
+    pub(super) fn git_changed(&mut self, top: &Path) {
+        if let Some(r) = self.git.repos.get_mut(top) {
+            r.due = Some(Instant::now());
         }
     }
 
@@ -276,8 +294,15 @@ impl App {
             Ok(s) => {
                 r.all &= look.took < SLOW;
                 (r.status, r.why, r.web) = (Some(Arc::new(s)), None, look.web);
+                let key = r.web.as_ref().map(Web::key).filter(|k| r.key.as_ref() != Some(k));
+                r.key = key.clone().or(r.key.take());
                 let host = r.web.as_ref().map(|w| w.host.clone());
                 self.git_seen(host);
+                // for the browser that asks whether there's a copy
+                if let Some(key) = key.filter(|_| self.writes_settings()) {
+                    let top = top.clone();
+                    self.aside("git-copies", move || git::remember(&top, &key), |_, ()| {});
+                }
             }
             Err(Why::NotOne) => {
                 self.git.repos.remove(&top);
@@ -440,6 +465,9 @@ impl App {
                     self.save_settings();
                 }
             }
+            Do::Clone(folder, url) => self.clone_dialog(folder, url),
+            Do::Switch(top, to) => self.git_switch(top, to),
+            Do::Step(top, step) => self.git_step(top, step, false),
         }
     }
 
@@ -498,7 +526,7 @@ impl App {
             return;
         }
         let Some(s) = r.status.clone() else { return };
-        let (web, all) = (r.web.clone(), r.all);
+        let (web, all, known, top) = (r.web.clone(), r.all, r.known.clone(), top.clone());
         let name = s.head.name();
         let doing = s.head.doing.map(|d| match d {
             Doing::Merge => tr("Merging"),
@@ -538,7 +566,15 @@ impl App {
             ui.painter().galley(pos2(x, y - text.size().y / 2.0), text, DIM());
             x += w;
         }
-        above_bar(&resp).show(|ui| {
+        let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+        // asked for a moment before they're needed
+        if let Some(k) = known.as_ref().filter(|_| open || resp.contains_pointer()) {
+            self.git_branches(&top, k, Arc::as_ptr(&s) as usize);
+        }
+        above_bar(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            if let Some(k) = &known {
+                self.branch_menu(ui, &top, k, &s.head);
+            }
             let (label, text) = match (&s.head.branch, &s.head.commit) {
                 (Some(b), _) => (tr("Copy branch name"), b.clone()),
                 (None, c) => (tr("Copy commit"), c.clone().unwrap_or_default()),
@@ -566,7 +602,10 @@ impl App {
         if !all {
             tip.push(tr("New files aren't marked: looking for them takes too long here").into());
         }
-        let _ = resp.on_hover_text(tip.join("\n"));
+        // not over its own menu
+        if !open {
+            let _ = resp.on_hover_text(tip.join("\n"));
+        }
     }
 
     /// Why git is off in a repository, and the way to have it anyway.
@@ -583,15 +622,7 @@ impl App {
         ui.add_space(4.0);
         ui.label(tr("Its settings have Git start these commands by itself, already when it looks for changes. Only say yes if you know where the repository is from."));
         ui.add_space(8.0);
-        egui::Frame::new().fill(pal().code_bg).corner_radius(6).inner_margin(8).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                for (k, v) in asks {
-                    ui.label(egui::RichText::new(git::plain(k)).size(11.5).color(DIM()));
-                    ui.label(egui::RichText::new(git::plain(v)).monospace().size(12.0));
-                }
-            });
-        });
+        programs_box(ui, asks);
         ui.add_space(8.0);
         if ui.add(primary_button(tr("Trust this repository"), true)).on_hover_text(tr("For exactly these commands. If they change, you're asked again.")).clicked() {
             self.acts.push(Act::Git(Do::Trust(top.to_path_buf())));
@@ -660,6 +691,18 @@ fn cell(l: &Last, column: &str) -> String {
     }
 }
 
+/// The settings a repository asks a yes for.
+pub(super) fn programs_box(ui: &mut Ui, asks: &[(String, String)]) {
+    git_sync::code_box(ui, |ui| {
+        egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+            for (k, v) in asks {
+                ui.label(egui::RichText::new(git::plain(k)).size(11.5).color(DIM()));
+                ui.label(egui::RichText::new(git::plain(v)).monospace().size(12.0));
+            }
+        });
+    });
+}
+
 /// Something in the bottom bar to click on, `w` wide.
 fn bar_part(ui: &mut Ui, w: f32, name: &str) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(w, 18.0), Sense::click());
@@ -671,7 +714,7 @@ fn bar_part(ui: &mut Ui, w: f32, name: &str) -> Response {
 }
 
 /// A popup that stands on the bottom bar over what opened it.
-fn above_bar(resp: &Response) -> egui::Popup<'_> {
+pub(super) fn above_bar(resp: &Response) -> egui::Popup<'_> {
     let anchor = Rect::from_min_max(resp.rect.min - vec2(5.0, 4.0), resp.rect.max);
     egui::Popup::from_toggle_button_response(resp).anchor(anchor).align(egui::RectAlign::TOP_START).align_alternatives(&[egui::RectAlign::TOP_END]).gap(0.0)
 }
