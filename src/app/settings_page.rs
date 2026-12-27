@@ -23,7 +23,7 @@ pub enum Page {
 const PAGES: [(&str, &[(Page, &str, &str)]); 4] = [
     (tx("Basics"), &[(Page::General, I_SETTINGS, tx("General")), (Page::Appearance, I_PALETTE, tx("Appearance")), (Page::Icons, I_PICTURE, tx("Icons"))]),
     (tx("Files"), &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search")), (Page::History, I_HISTORY, tx("History")), (Page::Downloads, I_DOWNLOAD, tx("Downloads")), (Page::Git, I_BRANCH, tx("Git")), (Page::Explorer, I_EXPLORER, tx("Windows Explorer"))]),
-    (tx("Layout"), &[(Page::Sidebar, I_NAVPANE, tx("Sidebar")), (Page::Ribbon, I_GRID, tx("Ribbon bar")), (Page::ContextMenu, I_MORE, tx("Right-click menu"))]),
+    (tx("Layout"), &[(Page::Sidebar, I_NAVPANE, tx("Sidebar")), (Page::Ribbon, I_GRID, tx("Ribbon bar")), (Page::ContextMenu, I_MENU, tx("Right-click menu"))]),
     ("Daleris", &[(Page::About, I_INFO, tx("About & updates"))]), // i18n-ignore: the app's name
 ];
 
@@ -645,10 +645,10 @@ impl App {
                         }
                         let col = if active { TEXT() } else { DIM() };
                         let resp = if icons_only {
-                            ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(g), icon_font(15.0), col);
+                            command(ui.painter(), r.center(), g, 15.0, col, true);
                             resp.on_hover_text(tr(label))
                         } else {
-                            ui.painter().text(r.left_center() + vec2(20.0, 0.0), Align2::CENTER_CENTER, ic(g), icon_font(14.5), col);
+                            command(ui.painter(), r.left_center() + vec2(20.0, 0.0), g, 14.5, col, true);
                             ui.painter().text(r.left_center() + vec2(40.0, 0.0), Align2::LEFT_CENTER, tr(label), FontId::proportional(14.0), TEXT());
                             resp
                         };
@@ -746,7 +746,7 @@ impl App {
                 if resp.has_focus() {
                     ui.painter().rect_stroke(lit, CornerRadius::same(5), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
                 }
-                ui.painter().text(pos2(r.left() + 10.0, r.center().y), Align2::CENTER_CENTER, ic(glyph), icon_font(15.0), DIM());
+                command(ui.painter(), pos2(r.left() + 10.0, r.center().y), glyph, 15.0, DIM(), true);
                 let place = if h.section.is_empty() || h.section == h.name { tr(page).to_string() } else { format!("{} > {}", tr(page), h.section) };
                 let own_page = h.name == tr(page);
                 let name = truncated(ui, &h.name, FontId::proportional(14.0), TEXT(), r.width() - 60.0);

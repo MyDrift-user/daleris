@@ -225,14 +225,16 @@ pub fn set_two_colours(on: bool) {
 
 /// The icons there are in two colours, each with its name in `assets/icons/commands.svgs`, which the settings file and
 /// policies know it by too, and what it's called where somebody picks one.
-pub const COMMANDS: [(&str, &str, &str); 48] = [
+pub const COMMANDS: [(&str, &str, &str); 57] = [
     (I_STAR, "star", tx("Star")),
     (I_PIN, "pin", tx("Pin")),
     (I_LINK, "link", tx("Link")),
     (I_LIBRARY, "library", tx("Library")),
     (I_SHELF, "shelf", tx("Shelf")),
     (I_STASH, "stash", tx("Box")),
-    (I_NEWFOLDER, "newfolder", tx("Folder")),
+    (I_FOLDER, "folder", tx("Folder")),
+    (I_NEWFOLDER, "newfolder", tx("New folder")),
+    (I_EXPLORER, "explorer", tx("File Explorer")),
     (I_NEWFILE, "newfile", tx("New file")),
     (I_OPENFILE, "openfile", tx("Open")),
     (I_OPENWITH, "openwith", tx("Open with")),
@@ -247,7 +249,9 @@ pub const COMMANDS: [(&str, &str, &str); 48] = [
     (I_EDIT, "edit", tx("Edit")),
     (I_SAVE, "save", tx("Save")),
     (I_PRINT, "print", tx("Print")),
-    (I_BACKGROUND, "background", tx("Picture")),
+    (I_PICTURE, "picture", tx("Picture")),
+    (I_BACKGROUND, "background", tx("Desktop")),
+    (I_PALETTE, "palette", tx("Palette")),
     (I_TURN_R, "rotateright", tx("Rotate right")),
     (I_TURN_L, "rotateleft", tx("Rotate left")),
     (I_UNDO, "undo", tx("Undo")),
@@ -266,10 +270,15 @@ pub const COMMANDS: [(&str, &str, &str); 48] = [
     (I_SHIELD, "shield", tx("Shield")),
     (I_SHIELDUP, "elevated", tx("Shield with an arrow")),
     (I_EYE, "eye", tx("Eye")),
+    (I_SEARCH, "search", tx("Magnifier")),
+    (I_INFO, "info", tx("Information")),
+    (I_SAME, "same", tx("Equals sign")),
     (I_SORT, "sort", tx("Sort")),
     (I_FILTER, "filter", tx("Filter")),
     (I_LIST, "list", tx("List")),
     (I_GRID, "grid", tx("Tiles")),
+    (I_MENU, "menu", tx("Menu")),
+    (I_NAVPANE, "sidebar", tx("Sidebar")),
     (I_PANE, "pane", tx("Window")),
     (I_PANES, "panes", tx("Two panes")),
     (I_DOTFILE, "dotfile", tx("Dotfile")),
@@ -681,6 +690,7 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_PALETTE => ph::PALETTE,
         I_PICTURE => ph::IMAGE,
         I_NAVPANE => ph::SIDEBAR,
+        I_MENU => ph::LIST,
         I_EXPLORER => ph::APP_WINDOW,
         I_FOLDER => ph::FOLDER,
         I_SHARE => ph::SHARE_FAT,
@@ -769,6 +779,7 @@ pub const I_WCLOSE: &str = "\u{E8BB}";
 pub const I_PALETTE: &str = "\u{E790}";
 pub const I_PICTURE: &str = "\u{E8B9}";
 pub const I_NAVPANE: &str = "\u{E700}";
+pub const I_MENU: &str = "\u{EA37}";
 /// File Explorer's own window, for the page that stands in for it
 pub const I_EXPLORER: &str = "\u{EC50}";
 pub const I_FOLDER: &str = "\u{E8B7}";

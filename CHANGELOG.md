@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- The pages in Settings, "Pin", "Find duplicates" and the branches have icons in two colours like the other commands, and the arrow of "Refresh" sits on its circle
 - Large icons: names go to the next line between words, not in the middle of one
 - Space shows an item at once with what's in it, without an empty window for a moment
 - With File Explorer's look, the lines beside the sidebar and the preview pane and around the ribbon bar are as faint and thin as there

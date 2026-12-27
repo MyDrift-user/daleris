@@ -272,7 +272,7 @@ MENU ICONS
     ContextMenuGroups  Pictures>custom:resize>v:rotate90>v:rotate270
     ContextMenuIcons   group:pictures>background
                        custom:resize><svg viewBox="0 0 16 16"><path fill="none" stroke="#00f" d="M2.5 2.5h11v11h-11z"/></svg>
-  Daleris's icons: star pin link library shelf stash newfolder newfile openfile openwith zip cut copy copypath paste
+  Daleris's icons: star pin link library shelf stash folder explorer picture palette search info same menu sidebar newfolder newfile openfile openwith zip cut copy copypath paste
                    rename delete add edit save print background rotateright rotateleft undo refresh history send
                    share people cast download web terminal branch settings properties shield elevated eye sort
                    filter list grid pane panes dotfile ending
