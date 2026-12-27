@@ -13,7 +13,7 @@ use super::*;
 use crate::i18n::tr;
 
 /// Nothing that changes the files is ended halfway but by this.
-const LONG: Duration = Duration::from_secs(3600);
+pub(super) const LONG: Duration = Duration::from_secs(3600);
 
 // ---------------------------------------------------------------- is this git fit for it
 
@@ -75,7 +75,7 @@ fn is_no_name(part: &[u8], windows: bool) -> bool {
 }
 
 /// A path for a message, which has no room for all of a long one.
-fn shown(path: &[u8]) -> String {
+pub(super) fn shown(path: &[u8]) -> String {
     let s = clean(&String::from_utf8_lossy(path));
     match s.char_indices().nth(80) {
         Some((i, _)) => format!("{}…", &s[..i]),
@@ -104,7 +104,7 @@ fn to_a_server(mut said: &[u8]) -> Option<usize> {
 
 impl Git {
     /// Looks at every path in a commit, and gives the commit's full id when they may all be written. Nothing is until then.
-    fn look_over(&self, git: impl Fn() -> Command, commit: &str, stop: &AtomicBool) -> Result<String, Stop> {
+    pub(super) fn look_over(&self, git: impl Fn() -> Command, commit: &str, stop: &AtomicBool) -> Result<String, Stop> {
         let mut c = git();
         c.args(["rev-parse", "--verify"]).arg(format!("{commit}^{{commit}}"));
         let id = String::from_utf8_lossy(&output(c, None, QUICK, stop)?).trim().to_string();
@@ -282,8 +282,21 @@ pub enum Stop {
     Asks(Vec<(String, String)>),
     /// ssh has never seen this server, at the address
     Host(String),
+    /// changes would be lost: which, and whether they could come along to the other branch
+    InTheWay { text: String, along: bool },
     /// in plain words
     Said(String),
+}
+
+impl Stop {
+    /// As a part of something longer.
+    pub(super) fn words(self) -> String {
+        match self {
+            Stop::Said(s) | Stop::InTheWay { text: s, .. } => s,
+            Stop::Host(url) => trf!("{host} can't be reached.", host = plain(&url)),
+            Stop::Ended | Stop::Asks(_) => tr("Git is off here").into(),
+        }
+    }
 }
 
 impl From<Why> for Stop {
@@ -332,6 +345,11 @@ fn clean(s: &str) -> String {
     plain(&s.split_inclusive([' ', '\t', '\n', '\'', '"']).map(word).collect::<String>())
 }
 
+/// Files one below the other, but not all of very many.
+pub(super) fn some_of(all: &[String]) -> String {
+    all.iter().take(5).cloned().chain((all.len() > 5).then(|| trn!(all.len() - 5, "and {n} more", "and {n} more"))).collect::<Vec<_>>().join("\n")
+}
+
 /// What git said, in words for a person. `host` is the server it was about.
 fn in_words(said: &str, host: &str) -> Stop {
     // the server can say anything, and it's not to be taken for git's own words
@@ -340,13 +358,15 @@ fn in_words(said: &str, host: &str) -> Stop {
     let any = |all: &[&str]| all.iter().any(|s| own.contains(s));
     let files = || {
         let all: Vec<String> = said.lines().filter_map(|l| l.strip_prefix('\t')).map(clean).collect();
-        all.iter().take(5).cloned().chain((all.len() > 5).then(|| trn!(all.len() - 5, "and {n} more", "and {n} more"))).collect::<Vec<_>>().join("\n")
+        some_of(&all)
     };
+    // what a file couldn't be written, made or taken away for
+    let at_file = || own.lines().find_map(|l| ["unable to unlink old ", "unable to unlink ", "unable to create file ", "unable to write file ", "failed to remove "].iter().find_map(|s| l.split_once(s)).and_then(|(_, r)| r.rsplit_once(": "))).map(|(f, _)| clean(f.trim_matches('\''))); // i18n-ignore: git's words
     let host = if host.is_empty() { tr("The server") } else { host };
     let s = if has("REMOTE HOST IDENTIFICATION HAS CHANGED") { // i18n-ignore: ssh's words
         trf!("{host} doesn't identify itself as it did before. Somebody may be in between, or it was set up anew. Ask whoever runs it. If it's right, take its old line out of the file known_hosts in the folder .ssh.", host = host)
     } else if any(&["would be overwritten by checkout", "would be overwritten by merge", "would be removed by checkout"]) { // i18n-ignore: git's words
-        format!("{}\n\n{}", tr("Changes in these files would be lost. Commit them first, or put them aside in a Git client:"), files())
+        return Stop::InTheWay { text: format!("{}\n\n{}", tr("Changes in these files would be lost:"), files()), along: false };
     } else if any(&["you need to resolve your current index first", "cannot switch branch while", "You have not concluded your merge", "unmerged"]) { // i18n-ignore: git's words
         tr("Something begun here isn't finished, such as a merge. Finish it or give it up first, in a Git client or a terminal.").into()
     } else if any(&["Not possible to fast-forward", "Diverging branches"]) { // i18n-ignore: git's words
@@ -383,6 +403,8 @@ fn in_words(said: &str, host: &str) -> Stop {
         tr("There's a file in it whose path is too long for this folder. A shorter one, near the top of the drive, may do.").into()
     } else if any(&["' not allowed", "disabled in libcurl", "Protocol \"http\""]) { // i18n-ignore: git's words
         tr("It leads to an address that's neither https nor ssh, which Daleris doesn't follow.").into()
+    } else if let Some(f) = at_file() {
+        trf!("Git couldn't change {name}. It may be open in another program, or not yours to change.", name = f)
     } else if let Some(l) = own.lines().find(|l| l.contains("[remote rejected]")) { // i18n-ignore: git's words
         let why: Vec<String> = said.lines().filter_map(|l| l.strip_prefix("remote:")).map(|l| clean(l.trim()).trim_start_matches("error: ").to_string()).filter(|l| !l.is_empty()).take(4).collect();
         let short = || l.rsplit_once('(').map(|l| clean(l.1.trim_end_matches(')'))).unwrap_or_default();
@@ -470,7 +492,7 @@ const OWN_WAY: [&str; 8] = ["GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "GI
 impl Git {
     /// Git with the way to a server open: https and ssh, and nothing else. `quiet`: nobody asked for it, so no window to
     /// sign in comes up either.
-    fn out(&self, dir: &Path, place: Option<&Place>, quiet: bool) -> Command {
+    pub(super) fn out(&self, dir: &Path, place: Option<&Place>, quiet: bool) -> Command {
         let ssh = self.ssh(dir, place);
         let mut c = self.command(dir, place);
         for name in OWN_WAY {
@@ -729,6 +751,47 @@ fn no_filters(c: &mut Command, values: &[(String, String)]) {
     c.env("GIT_CONFIG_COUNT", n.to_string());
 }
 
+// ---------------------------------------------------------------- files that are open elsewhere
+
+/// Stops when another program has one of these open so that it can't be replaced, as Word does on Windows. Git would do
+/// the others and leave that one as it was, and after a switch not even say so.
+pub(super) fn all_free<P: AsRef<[u8]>>(top: &Path, paths: impl IntoIterator<Item = P>) -> Result<(), Stop> {
+    let held: Vec<String> = paths.into_iter().filter(|p| is_held(&top.join(os(p.as_ref())))).map(|p| shown(p.as_ref())).collect();
+    if held.is_empty() {
+        return Ok(());
+    }
+    Err(Stop::Said(format!("{}\n\n{}", tr("Nothing has changed, as these files are open in another program. Close them there first:"), some_of(&held))))
+}
+
+#[cfg(windows)]
+fn is_held(p: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE: u32 = 0x1_0000;
+    /// the folder or the link itself
+    const AS_IT_IS: u32 = 0x0220_0000;
+    const SHARING_VIOLATION: i32 = 32;
+    std::fs::OpenOptions::new().access_mode(DELETE).share_mode(7).custom_flags(AS_IT_IS).open(p).is_err_and(|e| e.raw_os_error() == Some(SHARING_VIOLATION))
+}
+
+#[cfg(not(windows))]
+fn is_held(_: &Path) -> bool {
+    false
+}
+
+impl Git {
+    /// The same for what differs between what's checked out and `goal`.
+    fn free_for(&self, top: &Path, git: impl Fn() -> Command, goal: &str) -> Result<(), Stop> {
+        if cfg!(not(windows)) {
+            return Ok(());
+        }
+        let mut c = git();
+        c.args(["diff-tree", "-r", "-z", "--name-only", "--no-renames", "HEAD", goal]);
+        // before the first commit there's nothing to compare with
+        let list = output(c, None, LOOK, &AtomicBool::new(false)).unwrap_or_default();
+        all_free(top, list.split(|b| *b == 0).filter(|p| !p.is_empty()))
+    }
+}
+
 // ---------------------------------------------------------------- branches
 
 /// A branch that can be switched to.
@@ -764,7 +827,7 @@ impl Known {
     }
 
     /// What's asked before it goes to a server.
-    fn may_go(&self, trusted: Option<&str>) -> Result<(), Stop> {
+    pub(super) fn may_go(&self, trusted: Option<&str>) -> Result<(), Stop> {
         let asks = network(&self.values);
         if asks.is_empty() || trusted == Some(&trust(&asks)) { Ok(()) } else { Err(Stop::Asks(asks)) }
     }
@@ -796,7 +859,7 @@ impl Git {
     }
 
     /// The repository as it is now, when the programs in its settings are none, or the ones that were said yes to.
-    fn ready(&self, top: &Path, trusted: Option<&str>, stop: &AtomicBool) -> Result<Known, Stop> {
+    pub(super) fn ready(&self, top: &Path, trusted: Option<&str>, stop: &AtomicBool) -> Result<Known, Stop> {
         let k = self.know(top, stop)?;
         let asks = programs(&k.values);
         if !asks.is_empty() && trusted != Some(&trust(&asks)) {
@@ -829,7 +892,7 @@ impl Git {
                 if let Some(r) = remote {
                     go(&["branch", "--quiet", "--track", name, &format!("refs/remotes/{r}/{name}")])?;
                 }
-                let done = self.look_over(git, &format!("refs/heads/{name}"), &never).and_then(|_| go(&["switch", "--quiet", "--no-guess", name]));
+                let done = self.look_over(git, &format!("refs/heads/{name}"), &never).and_then(|id| self.free_for(top, git, &id)).and_then(|()| go(&["switch", "--quiet", "--no-guess", name]));
                 if done.is_err() && remote.is_some() {
                     let _ = go(&["branch", "--quiet", "-D", name]);
                 }
@@ -879,7 +942,13 @@ impl Git {
         }
         let partial = k.value("extensions.partialclone").is_some();
         let git = || if partial { self.out(top, Some(&k.place), quiet) } else { self.command(top, Some(&k.place)) };
-        let goal = self.look_over(git, "@{upstream}", stop)?;
+        self.forward(top, git, stop)
+    }
+
+    /// To what was fetched of the branch it follows, when nothing here is in the way of that.
+    pub(super) fn forward(&self, top: &Path, git: impl Fn() -> Command, stop: &AtomicBool) -> Result<(), Stop> {
+        let goal = self.look_over(&git, "@{upstream}", stop)?;
+        self.free_for(top, &git, &goal)?;
         // from here on it isn't ended halfway
         let mut c = git();
         c.args(["-c", "submodule.recurse=false", "merge", "--ff-only", "--quiet", "--no-stat", "--no-autostash", "--no-verify-signatures", &goal]);
@@ -896,7 +965,7 @@ mod tests {
 
     fn said(r: Result<(), Stop>) -> String {
         match r {
-            Err(Stop::Said(s)) => s,
+            Err(Stop::Said(s) | Stop::InTheWay { text: s, .. }) => s,
             r => panic!("{r:?}"),
         }
     }

@@ -802,6 +802,8 @@ pub struct Settings {
     git_sorted: bool,
     /// ask the server now and then what's new
     git_fetch: bool,
+    /// leaving a branch stashes what's changed, and coming back brings it back
+    git_stay: bool,
     /// the servers of repositories, and what runs there when the person said so
     git_servers: Vec<(String, Option<crate::git::Kind>)>,
     /// repositories whose settings may have programs run, and which: see `git::trust`. Both written by `esc`
@@ -1091,6 +1093,7 @@ impl Settings {
             git_projects: String::new(),
             git_sorted: false,
             git_fetch: false,
+            git_stay: false,
             git_servers: Vec::new(),
             git_trusted: BTreeMap::new(),
             transfer_window: policy::PLACES[0].into(),
@@ -1466,6 +1469,7 @@ impl Settings {
             "git_projects" => self.git_projects = policy::expand(v.trim()),
             "git_sorted" => self.git_sorted = on,
             "git_fetch" => self.git_fetch = on,
+            "git_stay" => self.git_stay = on,
             "git_servers" => self.git_servers = git_ui::servers(v),
             "transfer_window" => self.transfer_window = if policy::PLACES.contains(&v) { v.to_string() } else { policy::PLACES[0].into() },
             "transfer_bar" => self.transfer_bar = on,
@@ -1577,6 +1581,7 @@ impl Settings {
             ("git_projects", self.git_projects.clone()),
             ("git_sorted", b(self.git_sorted)),
             ("git_fetch", b(self.git_fetch)),
+            ("git_stay", b(self.git_stay)),
             ("git_servers", git_ui::servers_text(&self.git_servers)),
             ("transfer_window", self.transfer_window.clone()),
             ("transfer_bar", b(self.transfer_bar)),

@@ -1,5 +1,6 @@
 //! Git that goes to a server or switches branches: the dialog that clones, the menu of the branch in the bottom bar, how
-//! far things are, what's asked meanwhile, and what the browser's extension wants. The work itself is in `crate::git`.
+//! far things are, what's asked meanwhile, and what the browser's extension wants. Stashes are in `stash`. The work itself
+//! is in `crate::git`.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -7,8 +8,10 @@ use super::git_ui::Do;
 use super::ops::{dialog_frame, file_name};
 use super::settings_page::button;
 use super::*;
-use crate::git::{self, Address, Branch, Kind, Step, Stop, To, Told};
+use crate::git::{self, Address, Aside, Branch, Changes, Kind, Step, Stop, To, Told};
 use crate::links::Offer;
+
+mod stash;
 
 /// Between two fetches that nobody asked for, and after one that failed.
 const EACH: Duration = Duration::from_secs(10 * 60);
@@ -25,6 +28,7 @@ pub(super) struct Sync {
     ask: Option<Ask>,
     note: Option<Note>,
     menu: BranchMenu,
+    contents: stash::Contents,
     /// servers whose key was asked about already: if it's still not enough then, asking again won't help
     hosts: Vec<String>,
     /// when each repository on screen is fetched next, where that's switched on
@@ -56,8 +60,10 @@ enum Of {
 enum Again {
     /// to where, and whether it's opened by itself at the end
     Clone(Address, PathBuf, bool),
-    Step(PathBuf, Step),
-    Switch(PathBuf, To),
+    /// and whether what's changed goes into a stash for as long as it takes
+    Step(PathBuf, Step, bool),
+    Switch(PathBuf, To, Changes),
+    Stash(PathBuf, Aside),
 }
 
 /// The dialog that clones.
@@ -84,6 +90,8 @@ enum Ask {
     /// None until the server has said its key
     Host { host: String, key: Option<git::HostKey>, again: Again },
     Programs { top: PathBuf, asks: Vec<(String, String)>, again: Again },
+    /// a stash, by its commit, and what it's called
+    Delete { top: PathBuf, id: String, title: String, branch: String },
 }
 
 /// What came of it, in a corner until it's closed.
@@ -93,12 +101,15 @@ struct Note {
     open: Option<PathBuf>,
     /// the label of a button, and the page it opens
     link: Option<(&'static str, &'static str)>,
+    /// what can be done about it: the label of a button, its tooltip, and what it does
+    ways: Vec<(&'static str, &'static str, Do)>,
     /// goes away by itself then
     until: Option<Instant>,
 }
 
 #[derive(Default)]
 struct BranchMenu {
+    page: stash::Page,
     /// of which repository, and as of which look at it
     of: Option<(PathBuf, usize)>,
     all: Option<Vec<Branch>>,
@@ -204,7 +215,7 @@ impl App {
     }
 
     fn note(&mut self, title: impl Into<String>, text: impl Into<String>) -> &mut Note {
-        self.git.sync.note.insert(Note { title: title.into(), text: text.into(), open: None, link: None, until: None })
+        self.git.sync.note.insert(Note { title: title.into(), text: text.into(), open: None, link: None, ways: Vec::new(), until: None })
     }
 
     /// Goes on with a git that's fit for cloning, or says why not. One that's out of date is looked at again, as it may
@@ -278,8 +289,9 @@ impl App {
             Stop::Said(s) => {
                 self.note(title, s);
             }
+            Stop::InTheWay { text, along } => self.note(title, text).ways = App::ways_out(&again, along),
             Stop::Asks(asks) => {
-                if let Again::Step(top, _) | Again::Switch(top, _) = &again {
+                if let Again::Step(top, ..) | Again::Switch(top, ..) | Again::Stash(top, _) = &again {
                     self.git.sync.ask = Some(Ask::Programs { top: top.clone(), asks, again });
                 }
             }
@@ -310,8 +322,9 @@ impl App {
     fn git_again(&mut self, a: Again) {
         match a {
             Again::Clone(a, to, open) => self.with_git(move |app, g| app.clone_now(g, a, to, open)),
-            Again::Step(top, s) => self.git_step(top, s, false),
-            Again::Switch(top, to) => self.git_switch(top, to),
+            Again::Step(top, s, around) => self.git_step(top, s, false, around),
+            Again::Switch(top, to, changes) => self.git_switch(top, to, changes),
+            Again::Stash(top, what) => self.git_stash(top, what),
         }
     }
 
@@ -569,13 +582,26 @@ impl App {
                     git_ui::programs_box(ui, asks);
                     true
                 }
+                Ask::Delete { title: name, branch, .. } => {
+                    title(ui, tr("Delete this stash?").into());
+                    ui.label(trf!("{name}, from {branch}. The changes in it are gone then. This can't be undone.", name = name, branch = branch));
+                    true
+                }
             };
             ui.add_space(14.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 no = ui.add(secondary_button(tr("Cancel"))).clicked();
-                let label = if matches!(ask, Ask::Host { .. }) { tr("Trust this server") } else { tr("Trust this repository") };
-                yes = ui.add_enabled(ready, primary_button(label, ready)).clicked();
+                let label = match ask {
+                    Ask::Host { .. } => tr("Trust this server"),
+                    Ask::Programs { .. } => tr("Trust this repository"),
+                    Ask::Delete { .. } => tr("Delete"),
+                };
+                let mut go = primary_button(label, ready);
+                if matches!(ask, Ask::Delete { .. }) {
+                    go = go.fill(Color32::from_rgb(0xc4, 0x2b, 0x1c));
+                }
+                yes = ui.add_enabled(ready, go).clicked();
             });
         });
         if no || modal.should_close() {
@@ -594,6 +620,7 @@ impl App {
                 });
             }
             Ask::Host { .. } => {}
+            Ask::Delete { top, id, .. } => self.git_stash(top, Aside::Delete(id)),
             Ask::Programs { top, asks, again } => {
                 self.settings.git_trusted.insert(net_key(&top), esc(Path::new(&git::trust(&asks))));
                 self.save_settings();
@@ -623,8 +650,13 @@ impl App {
                     egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| ui.label(&n.text));
                 }
                 ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    for (label, tip, way) in &n.ways {
+                        if button(ui, None, label, true).on_hover_text(*tip).clicked() {
+                            open = Some(Act::Git(way.clone()));
+                        }
+                    }
                     if let Some(p) = &n.open {
                         if button(ui, Some(I_FOLDER), tr("Open"), true).clicked() {
                             open = Some(Act::NavigateNewTab(Loc::Dir(p.clone())));
@@ -653,7 +685,8 @@ impl App {
         (of(esc(top)), of(net_key(top)))
     }
 
-    pub(super) fn git_step(&mut self, top: PathBuf, what: Step, quiet: bool) {
+    /// `around`: a pull for which what's changed goes into a stash, and out of it again.
+    pub(super) fn git_step(&mut self, top: PathBuf, what: Step, quiet: bool, around: bool) {
         let of = Of::Repo(top.clone());
         let Some(program) = self.git_program().filter(|_| !self.git.sync.busy(&of)) else { return };
         let name = file_name(&top);
@@ -667,16 +700,20 @@ impl App {
         let at = top.clone();
         let job = move || {
             let _busy = busy;
-            program.step(&at, what, own.as_deref(), net.as_deref(), quiet, &stop, tell)
+            if around {
+                return program.pull_around(&at, own.as_deref(), net.as_deref(), &stop, tell);
+            }
+            program.step(&at, what, own.as_deref(), net.as_deref(), quiet, &stop, tell).map(|()| None)
         };
         self.aside("git-step", job, move |app, done| {
             app.git.sync.end(id);
             app.git_changed(&top);
             app.git.sync.next_fetch.insert(top.clone(), Instant::now() + if done.is_ok() { EACH } else { AFTER_FAIL });
             match done {
-                Ok(()) => {}
+                Ok(None) => {}
+                Ok(Some(s)) => app.git_say(s),
                 Err(why) if quiet => log::debug!("nothing fetched for {}: {why:?}", crate::logging::private(&top)),
-                Err(why) => app.git_stopped(title.into(), why, Again::Step(top, what)),
+                Err(why) => app.git_stopped(title.into(), why, Again::Step(top, what, around)),
             }
         });
     }
@@ -688,13 +725,13 @@ impl App {
         }
         let left = self.git.sync.next_fetch.get(top).map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
         if left.is_zero() {
-            self.git_step(top.to_path_buf(), Step::Fetch, true);
+            self.git_step(top.to_path_buf(), Step::Fetch, true, false);
         } else {
             ctx.request_repaint_after(left);
         }
     }
 
-    pub(super) fn git_switch(&mut self, top: PathBuf, to: To) {
+    pub(super) fn git_switch(&mut self, top: PathBuf, to: To, changes: Changes) {
         let of = Of::Repo(top.clone());
         let Some(program) = self.git_program().filter(|_| !self.git.sync.busy(&of)) else { return };
         let (To::New(name) | To::Branch(Branch { name, .. })) = &to;
@@ -705,13 +742,15 @@ impl App {
         let (at, goal) = (top.clone(), to.clone());
         let job = move || {
             let _busy = busy;
-            program.switch(&at, &goal, own.as_deref(), net.as_deref())
+            program.switch_with(&at, &goal, changes, own.as_deref(), net.as_deref())
         };
         self.aside("git-switch", job, move |app, done| {
             app.git.sync.end(id);
             app.git_changed(&top);
-            if let Err(why) = done {
-                app.git_stopped(trf!("Not switched to {branch}", branch = name), why, Again::Switch(top, to));
+            match done {
+                Ok(None) => {}
+                Ok(Some(s)) => app.git_say(s),
+                Err(why) => app.git_stopped(trf!("Not switched to {branch}", branch = name), why, Again::Switch(top, to, changes)),
             }
         });
     }
@@ -738,8 +777,10 @@ impl App {
         });
     }
 
-    /// The menu of the branch: the branches with a field to find or name one, and what there is to do with the server.
-    pub(super) fn branch_menu(&mut self, ui: &mut Ui, top: &Path, known: &git::Known, head: &git::Head) {
+    /// The menu of the branch: its stashes, the branches with a field to find or name one, and what there is to do with the
+    /// server. False when it shows something about a stash instead.
+    pub(super) fn branch_menu(&mut self, ui: &mut Ui, top: &Path, known: &Arc<git::Known>, status: &git::Status) -> bool {
+        let head = &status.head;
         const ROW: f32 = 28.0;
         ui.set_width(300.0_f32.min(ui.ctx().content_rect().width() - 40.0));
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -749,8 +790,13 @@ impl App {
         let fresh = m.seen + 1 < now;
         m.seen = now;
         if fresh {
-            (m.text, m.at) = (String::new(), None);
+            (m.text, m.at, m.page) = (String::new(), None, stash::Page::default());
         }
+        if self.stash_page(ui, top, known, status, busy) {
+            return false;
+        }
+        let above = self.stash_lines(ui, known, status, busy);
+        let m = &mut self.git.sync.menu;
         let mut act = None;
 
         let r = ui.add(egui::TextEdit::singleline(&mut m.text).hint_text(tr("Find or name a branch")).desired_width(f32::INFINITY).min_size(vec2(0.0, 30.0)).align(Align2::LEFT_CENTER));
@@ -783,7 +829,7 @@ impl App {
         }
         // as high as with all of them, so that nothing moves while they get fewer, with room for a new one
         // as far as the window has room above the bottom bar for the rest of the menu too
-        let room = ((ui.ctx().content_rect().height() - 290.0) / ROW).clamp(2.0, 9.0) as usize;
+        let room = ((ui.ctx().content_rect().height() - 290.0 - above) / ROW).clamp(2.0, 9.0) as usize;
         let high = ROW * (all.len() + 1).min(room) as f32;
         let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), high));
         ui.allocate_rect(area, Sense::hover());
@@ -862,12 +908,14 @@ impl App {
             }
         }
         if let Some(to) = act {
-            self.acts.push(Act::Git(Do::Switch(top.to_path_buf(), to)));
+            let changes = if self.settings.git_stay { Changes::WithBranch } else { Changes::Stay };
+            self.acts.push(Act::Git(Do::Switch(top.to_path_buf(), to, changes)));
             ui.close();
         }
         ui.add_space(4.0);
         ui.separator();
         ui.add_space(4.0);
+        true
     }
 }
 
@@ -925,7 +973,7 @@ mod tests {
         let mut s = Settings::defaults();
         let home = Path::new("/home/me");
         let a = Address::read("ssh://git@git.example.org:2222/group/sub/name.git").unwrap();
-        assert!(!s.git_sorted && !s.git_fetch, "off to begin with");
+        assert!(!s.git_sorted && !s.git_fetch && !s.git_stay, "off to begin with");
         assert_eq!(s.clone_folder(Some(home), &a), home.join("Projects"));
         assert!(s.set_value("git_sorted", "1"));
         assert_eq!(s.clone_folder(Some(home), &a), home.join("Projects/git.example.org/group/sub"));

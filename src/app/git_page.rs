@@ -49,6 +49,7 @@ impl App {
             }
             let on = self.settings.git;
             ch |= switch_row_if(ui, SUB, Forced::off(!on, &[(tr("Show Git in folders"), tr("Off"))]), &mut self.settings.git_fetch, "git_fetch", tr("Fetch by itself"), tr("Asks the server every ten minutes what's new, for the repository you're looking at. Your files stay as they are. It never asks you to sign in for that."), None);
+            ch |= switch_row_if(ui, SUB, Forced::off(!on, &[(tr("Show Git in folders"), tr("Off"))]), &mut self.settings.git_stay, "git_stay", tr("Changes stay with their branch"), tr("When you switch here, what's changed goes into a stash of the branch you leave, and comes back when you switch back to it. It stays in the stash where it would be in conflict or other changes are in the folder. A new branch takes the changes along."), None);
         });
         if again {
             self.refilter_tabs();

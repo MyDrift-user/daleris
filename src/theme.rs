@@ -563,6 +563,7 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_SHIELDUP => ph::SHIELD_CHECK,
         I_WEB => ph::GLOBE_SIMPLE,
         I_DOWN => ph::ARROW_DOWN,
+        I_STASH => ph::ARCHIVE,
         other => other,
     }
 }
@@ -653,6 +654,8 @@ pub const I_WEB: &str = "\u{E774}";
 pub const I_DOWN: &str = "\u{E74B}";
 /// Git's branches. Windows's fonts have none, so it's the bundled set's everywhere
 pub const I_BRANCH: &str = egui_phosphor::regular::GIT_BRANCH;
+/// changes put aside
+pub const I_STASH: &str = "\u{E7B8}";
 
 /// How far down a font's letters go, as a part of their size, so that capitals are in the middle of their line, and with
 /// `icon`, one that's as high as it's wide, so that icons are. A line leaves room for accents above and tails below,
