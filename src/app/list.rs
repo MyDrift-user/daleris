@@ -790,7 +790,7 @@ impl App {
                         let shown = display_name(&row, self.settings.show_ext);
                         let mut job = egui::text::LayoutJob::simple(shown, FontId::proportional(12.5), transit.as_ref().map_or(if faint { DIM() } else { TEXT() }, |tr| tr.text()), inner.width() - 8.0);
                         job.halign = egui::Align::Center;
-                        job.wrap = egui::text::TextWrapping { max_width: inner.width() - 8.0, max_rows: 2, break_anywhere: true, overflow_character: Some('…') };
+                        job.wrap = egui::text::TextWrapping { max_width: inner.width() - 8.0, max_rows: 2, break_anywhere: false, overflow_character: Some('…') };
                         let g = ui.fonts_mut(|f| f.layout_job(job));
                         let label = Rect::from_min_size(pos2(inner.center().x - g.size().x / 2.0, img.bottom() + 6.0), g.size()).expand(2.0);
                         ui.painter().galley(pos2(inner.center().x, img.bottom() + 6.0), g, TEXT());

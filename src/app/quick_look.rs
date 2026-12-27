@@ -13,7 +13,12 @@ pub(super) struct QuickLook {
     attrs: u32,
     generation: u64,
     content: Look,
+    /// when it was asked for
+    since: f64,
 }
+
+/// So long the window waits for what it's to show, in seconds. An empty one first would be a flash.
+const WAITS: f64 = 0.25;
 
 /// What there is to show. The one before stays until the next is there, so going through pictures doesn't flicker.
 pub(super) enum Look {
@@ -160,7 +165,7 @@ impl App {
         }
         let (generation, content) = self.quick_look.take().map_or((0, Look::Nothing), |q| (q.generation + 1, q.content));
         self.quick_look_wanted.store(generation, Ordering::Relaxed);
-        self.quick_look = Some(QuickLook { path: row.path.clone(), name: row.name.clone(), about: about.join(", "), is_dir: row.is_dir, ext: row.ext.clone(), attrs: row.attrs, generation, content });
+        self.quick_look = Some(QuickLook { path: row.path.clone(), name: row.name.clone(), about: about.join(", "), is_dir: row.is_dir, ext: row.ext.clone(), attrs: row.attrs, generation, content, since: self.ctx.input(|i| i.time) });
         let entry = Entry { lower: fsx::lower_of(&row.name.as_str().into()), name: row.name.as_str().into(), is_dir: row.is_dir, size: row.size, mtime: row.mtime, ctime: row.ctime, atime: 0, attrs: row.attrs, raw: None };
         let screen = self.ctx.content_rect().size() * self.ctx.pixels_per_point();
         let side = (screen.x.max(screen.y).ceil() as u32).clamp(256, 2048);
@@ -193,6 +198,11 @@ impl App {
             return;
         }
         self.follow_quick_look(t, false);
+        let waited = self.quick_look.as_ref().filter(|q| matches!(q.content, Look::Nothing)).map(|q| ctx.input(|i| i.time) - q.since);
+        if let Some(w) = waited.filter(|w| *w < WAITS) {
+            ctx.request_repaint_after(Duration::from_secs_f64(WAITS - w + 0.01));
+            return;
+        }
         let Some(mut q) = self.quick_look.take() else { return };
         let mut keep = true;
         let room = ctx.content_rect().size() - vec2(96.0, 72.0);
@@ -268,7 +278,10 @@ impl App {
             ui.label(egui::RichText::new(text).color(DIM()));
         };
         match &mut q.content {
-            Look::Nothing => {}
+            Look::Nothing => {
+                let side = area.height().min(area.width()).min(220.0);
+                self.draw_icon(ui, Rect::from_center_size(area.center(), vec2(side, side)), &q.path, &q.ext, q.is_dir, q.attrs);
+            }
             Look::Pdf(p) => p.ui(ui),
             Look::Media(m) => {
                 let mut volume = self.volume;
