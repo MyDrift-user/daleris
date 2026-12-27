@@ -7,7 +7,7 @@ out=../target/extension
 rm -rf "$out"
 for kind in chromium firefox; do
   mkdir -p "$out/$kind"
-  cp -R _locales icons common.js background.js popup.html popup.css popup.js "$out/$kind/"
+  cp -R _locales icons common.js git.js page.js background.js popup.html popup.css popup.js "$out/$kind/"
 done
 cp manifest.firefox.json "$out/firefox/manifest.json"
 # Chrome's store gives an extension its own key and refuses one that has one

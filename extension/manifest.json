@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "__MSG_name__",
   "description": "__MSG_description__",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "default_locale": "en",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtNQuuC2y68upqW6gYIy6LffnSJojxoUXZe1lRo1s0s/0Lrqr72mNJlP2cJhoQTyo/GNnKTYwQ6cC+VakvZgf8i7lpcP7rvF7+BO0FLlOFMboBkBQp5gmlsShPWR2i1RTL00BB8WNGFRnnt0WtWtoD5Lni8ikqyzim8bl2zPSnC4Z97anInCEbcbBcjXmFLFCbxLGYALZzh56USV7vduTlu4gQSF+1VvrFuSE/L/Dgbs7JY9/t9gqIfgo5lcMJYOxcpGACW5Iw/Rq8ROz6NqwT/T2pybwPpkfRJJsF38soDL4+Q0M852VcxCEwzW+5bHP63MHCvgOayhHqo3phgs3gQIDAQAB",
   "minimum_chrome_version": "123",
@@ -12,6 +12,6 @@
     "default_icon": { "16": "icons/16.png", "32": "icons/32.png" }
   },
   "background": { "service_worker": "background.js" },
-  "permissions": ["downloads", "cookies", "nativeMessaging", "contextMenus", "storage", "webRequest"],
+  "permissions": ["downloads", "cookies", "nativeMessaging", "contextMenus", "storage", "webRequest", "scripting"],
   "host_permissions": ["http://*/*", "https://*/*"]
 }
