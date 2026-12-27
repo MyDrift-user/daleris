@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- While something is dragged, a section's title in the sidebar only lights up for folders that can be pinned there, and it says so
 - Settings > Keyboard shortcuts: a cross on each key takes it away, and the arrow at the end of the row brings the usual ones back
 - Linux and macOS can look like Windows Explorer too, in one click under Settings > Appearance: its colours, lines and row height, light or dark. Light has a stronger blue where the system names no accent colour
 - Menus can be seen through, as much and as milky as you like: Settings > Appearance > Menus

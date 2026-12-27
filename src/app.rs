@@ -472,9 +472,9 @@ struct Row {
     folder: Option<String>,
 }
 
-/// Files being dragged, and whether they're from the shelf.
+/// Files being dragged, whether they're from the shelf, and those of them that are folders, which can be pinned.
 #[derive(Clone)]
-struct DragFiles(Vec<PathBuf>, bool);
+struct DragFiles(Vec<PathBuf>, bool, Vec<PathBuf>);
 
 /// What a drop does, from the keys held when it's let go, as in Explorer.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -2151,6 +2151,8 @@ pub struct App {
     toast: Option<(String, Instant, bool)>,
     /// The folder dragged files are over this frame, for the label under the pointer.
     drop_hint: Option<PathBuf>,
+    /// the sidebar section dragged folders would be pinned to
+    pin_hint: Option<String>,
     /// A tab dragged files have been held over since then: it opens after a moment, so they can go into its folders.
     drag_tab_hover: Option<(usize, Instant)>,
     focus_search: bool,
@@ -2452,6 +2454,7 @@ impl App {
             preview: Preview { path: None, entry: None, generation: 0, content: PvContent::Nothing, copy: None },
             toast: None,
             drop_hint: None,
+            pin_hint: None,
             drag_tab_hover: None,
             focus_search: false,
             editing_address: None,

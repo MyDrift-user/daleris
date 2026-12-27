@@ -919,7 +919,8 @@ impl App {
                 t.sel.insert(row.key.clone());
                 self.update_sel_info(t);
             }
-            resp.dnd_set_drag_payload(DragFiles(self.selected_paths(t), false));
+            let folders = self.selected_kinds(t).into_iter().filter(|s| s.1).map(|s| s.0).collect();
+            resp.dnd_set_drag_payload(DragFiles(self.selected_paths(t), false, folders));
         }
         // a folder takes what's dropped on it; a file, like the space around it, hands it to the folder it's in
         let dest = if row.is_dir { Some(row.path.as_path()) } else { row.path.parent() };
@@ -1126,6 +1127,7 @@ impl App {
     /// The label beside the pointer while files are dragged: what letting go would do, and where.
     pub(super) fn drag_overlay(&mut self, ctx: &egui::Context) {
         let hint = self.drop_hint.take();
+        let pin = self.pin_hint.take();
         let shelf = std::mem::take(&mut self.shelf.over);
         let (Some(p), Some(pos)) = (egui::DragAndDrop::payload::<DragFiles>(ctx), ctx.pointer_interact_pos()) else {
             // the next drag asks again: rights and drives change
@@ -1134,6 +1136,7 @@ impl App {
         };
         let n = p.0.len();
         let (text, look) = match &hint {
+            _ if pin.is_some() => (trf!("Pin to {section}", section = pin.unwrap_or_default()), DropLook::Fine),
             None if shelf => (trn!(n, "Put {n} item on the shelf", "Put {n} items on the shelf"), DropLook::Fine),
             None => (trn!(n, "{n} item", "{n} items"), DropLook::Fine),
             Some(dest) => {
