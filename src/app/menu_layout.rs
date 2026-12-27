@@ -44,6 +44,14 @@ fn is_sep(key: &str) -> bool {
     key.strip_prefix("sep").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// The keys of an item and of everything in it.
+fn all_keys<'a>(e: &'a MEntry, out: &mut HashSet<&'a str>) {
+    out.extend(std::iter::once(e.key.as_str()).chain(e.alt_key.as_deref()));
+    if let MKind::Sub(kids) = &e.kind {
+        kids.iter().for_each(|k| all_keys(k, out));
+    }
+}
+
 /// Any divider, also one that came by itself.
 pub(super) fn is_line(key: &str) -> bool {
     is_sep(key) || key.starts_with("line:") || key == NEW_LINE
@@ -652,7 +660,10 @@ impl Settings {
         let goes = |k: &String| keys.contains(k) || is_sep(k) || is_group(k);
         self.menu_rules.retain(|k, _| !goes(k));
         self.menu_order.retain(|k| !goes(k));
-        self.menu_icons.retain(|k, _| !is_group(k));
+        // the icon of a command of one's own belongs to the command
+        let mut dressed = HashSet::new();
+        list.iter().for_each(|(e, _)| all_keys(e, &mut dressed));
+        self.menu_icons.retain(|k, _| !is_group(k) && (k.starts_with("custom:") || !dressed.contains(k.as_str())));
         self.menu_groups = None;
     }
 

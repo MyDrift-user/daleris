@@ -191,6 +191,8 @@ pub(super) struct Customizer {
     new_command: String,
     new_applies: String,
     new_exts: String,
+    /// the icon chosen for the command that's being written
+    pub new_icon: Option<String>,
 }
 
 /// What was right-clicked.
@@ -1358,7 +1360,9 @@ impl App {
         let label = line.parent.as_ref().map(|p| trf!("{item}   (in {submenu})", item = e.label, submenu = p));
         let open = group || self.customizer.expanded.contains(&e.key);
         let empty = group && self.group_rows(e).is_empty();
-        entry_look(ui, rect, e, label.as_deref(), if group { 108.0 } else { 30.0 }, if zone == MenuMode::Hide { 0.75 } else if empty { 0.5 } else { 1.0 });
+        // the ticks in "View" and "Sort by", and the row of commands at the top, stay as they are
+        let dresses = group || (zone != MenuMode::Hide && e.key != MORE && !["sort:", "view:"].iter().any(|k| e.key.starts_with(k)) && !matches!(e.kind, MKind::Quick(_)));
+        entry_look(ui, rect, e, label.as_deref(), if group { 108.0 } else if dresses { 56.0 } else { 30.0 }, if zone == MenuMode::Hide { 0.75 } else if empty { 0.5 } else { 1.0 });
         if matches!(e.kind, MKind::Sub(_)) {
             ui.painter().text(rect.right_center() - vec2(42.0, 0.0), Align2::CENTER_CENTER, ic(if open { I_CHEV_D } else { I_CHEV_R }), icon_font(10.0), DIM());
         }
@@ -1376,16 +1380,20 @@ impl App {
         if hit || (gone && zone != MenuMode::Hide) {
             todo.push(Do::Mode(e.key.clone(), to));
         }
+        if dresses {
+            // left of the arrow, where there's one, and of the button for a group's name
+            let nth = if group { 3 } else { 1 + usize::from(matches!(e.kind, MKind::Sub(_))) };
+            if arrange::end_button(ui, rect, nth, I_PALETTE, tr("Change icon"), lit || self.own_icons.picks_for(&e.key)) {
+                self.own_icons.toggle(ui.ctx(), &e.key);
+            }
+            self.icon_picker(ui, e, arrange::end_rect(rect, nth), &policy::current());
+        }
         if group {
             // left of the arrow
             let f2 = row.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F2));
             if arrange::end_button(ui, rect, 2, I_RENAME, tr("Rename"), lit) || row.double_clicked() || f2 {
                 drag.renaming = Some((e.key.clone(), e.label.clone()));
             }
-            if arrange::end_button(ui, rect, 3, I_PALETTE, tr("Change icon"), lit || self.own_icons.picks_for(&e.key)) {
-                self.own_icons.toggle(ui.ctx(), &e.key);
-            }
-            self.icon_picker(ui, e, arrange::end_rect(rect, 3), &policy::current());
             if arrange::end_button(ui, rect, 4, I_CLOSE, tr("Take apart: what's in it goes back into the menu"), lit) {
                 todo.push(Do::TakeApart(e.key.clone()));
             }
@@ -1441,6 +1449,7 @@ impl App {
             }
             self.save_settings();
         }
+        let new = self.new_command_entry(&self.customizer.new_label.clone(), &pol);
         let c = &mut self.customizer;
         if c.new_applies.is_empty() {
             c.new_applies = "all".into();
@@ -1456,6 +1465,13 @@ impl App {
         let example = |e: &str| trf!("For example: {example}", example = e);
         settings_page::row(ui, 0.0, tr("Name"), None, &example(tr("Open in VS Code")), |ui| field(ui, &mut c.new_label, tr("Name")));
         settings_page::row(ui, 0.0, tr("Command"), None, &format!("{what}\n{}", example("code {paths}")), |ui| field(ui, &mut c.new_command, tr("Command")));
+        let mut at = Rect::NOTHING;
+        settings_page::row(ui, 0.0, tr("Icon"), None, "", |ui| {
+            at = self.icon_choice(ui, &new, &pol);
+            ui.interact(at, ui.scope_id().with("new-icon"), Sense::hover())
+        });
+        self.icon_picker(ui, &new, at, &pol);
+        let c = &mut self.customizer;
         let kinds = [("all", tr("Everything")), ("files", tr("Files")), ("folders", tr("Folders")), ("background", tr("Folder background")), ("ext", tr("File types"))];
         let items: Vec<(String, bool)> = kinds.iter().map(|(_, l)| (l.to_string(), true)).collect();
         let at = kinds.iter().position(|(v, _)| *v == c.new_applies).unwrap_or(0);
@@ -1477,6 +1493,9 @@ impl App {
             let cmd = CustomCmd { label: c.new_label.trim().into(), command: c.new_command.trim().into(), applies };
             c.new_label.clear();
             c.new_command.clear();
+            if let Some(icon) = c.new_icon.take() {
+                self.settings.set_menu_icon(&cmd.key(), Some(icon), &pol);
+            }
             self.settings.custom.push(cmd);
             self.save_settings();
         }
