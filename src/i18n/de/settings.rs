@@ -65,6 +65,8 @@ pub const T: &[(&str, &str)] = &[
     ("Blur", "Unschärfe"),
     ("How much of what's behind a menu shows through it", "Wie viel von dem, was hinter einem Menü liegt, durchscheint"),
     ("How milky the menu is: from clear to frosted glass", "Wie milchig das Menü ist: von klar bis Milchglas"),
+    ("Sets the colours, lines, row height and the search box's buttons the way Windows Explorer has them, or the way Daleris looks on its own. Each stays yours to change afterwards.", "Setzt Farben, Linien, Zeilenhöhe und die Schaltflächen des Suchfelds so, wie der Windows-Explorer sie hat, oder so, wie Daleris von sich aus aussieht. Alles lässt sich danach einzeln ändern."),
+    ("The colours Windows Explorer has, light or dark as the theme is", "Die Farben des Windows-Explorers, hell oder dunkel wie das Design"),
     ("Daleris title bar", "Titelleiste von Daleris"),
     ("Icon pack", "Symbolpaket"),
     ("How files and folders are drawn everywhere in the app.", "Wie Dateien und Ordner überall in der App dargestellt werden."),

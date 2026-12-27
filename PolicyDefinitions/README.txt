@@ -36,9 +36,9 @@ VALUES
   HideDotfiles              DWORD     0 off, 1 hides names that start with a dot. An item is hidden if this or ShowHiddenItems hides it.
                                       Windows only: on Linux and macOS those names are hidden items, see ShowHiddenItems
   ExplorerColours           DWORD     1 on, 0 off: Explorer's colours, following Windows's light or dark mode and accent colour.
-                                      Theme and AccentColor don't apply then. Windows only, on by default
+                                      Theme and AccentColor don't apply then. On Linux and macOS they do. On by default on Windows
   ExplorerLines             DWORD     1 on, 0 off: Explorer's lines between the panes and around the tab in front, and the
-                                      open place in the sidebar marked by its colour alone. Windows only, on by default
+                                      open place in the sidebar marked by its colour alone. On by default on Windows
   ExplorerMica              DWORD     1 on, 0 off: Mica behind the tab bar. Windows 11 (22H2 and later); takes effect
                                       when Daleris starts. On by default
   ExplorerMicaBar           DWORD     1 on, 0 off: with ExplorerMica, a little of it through the tab in front and the

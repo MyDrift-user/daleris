@@ -1325,8 +1325,9 @@ impl Settings {
         self.sections.sort_by_key(|s| order.iter().position(|id| *id == s.id).unwrap_or(order.len()));
     }
 
-    /// Explorer's colours in use. Windows only.
-    fn explorer_colours(&self) -> bool {
+    /// Explorer's colours in use as Windows has them now, so that theme and accent aren't chosen here. Elsewhere there's
+    /// no Windows to follow, and they're Explorer's colours for the theme and accent chosen.
+    fn follows_windows(&self) -> bool {
         cfg!(windows) && self.explorer_colours
     }
 
@@ -1448,7 +1449,7 @@ impl Settings {
 
     fn palette(&self) -> Palette {
         let mut p = self.colours();
-        p.explorer = cfg!(windows) && self.explorer_lines;
+        p.explorer = self.explorer_lines;
         // Mica shows where the tab strip leaves its background empty
         if self.wants_mica() && crate::theme::mica_window() {
             p.chrome = Color32::TRANSPARENT;
@@ -1461,7 +1462,7 @@ impl Settings {
     }
 
     fn colours(&self) -> Palette {
-        if self.explorer_colours() {
+        if self.follows_windows() {
             return Palette::explorer(system_dark(), system_accent().unwrap_or(ACCENTS[0].1));
         }
         let dark = match self.theme {
@@ -1477,9 +1478,9 @@ impl Settings {
                     a.2
                 }
             }
-            None => system_accent().unwrap_or(ACCENTS[0].1),
+            None => system_accent().unwrap_or(if dark { ACCENTS[0].1 } else { ACCENTS[0].2 }),
         };
-        Palette::new(dark, accent)
+        if self.explorer_colours { Palette::explorer(dark, accent) } else { Palette::new(dark, accent) }
     }
 
     fn section_mut(&mut self, id: &str) -> Option<&mut SectionCfg> {
@@ -5164,6 +5165,18 @@ mod tests {
         let mut s = Settings::defaults();
         s.set_value("theme", "x");
         assert_eq!(s.theme, 0);
+    }
+
+    #[test]
+    fn explorers_colours_are_there_on_every_system() {
+        let mut s = Settings::defaults();
+        s.apply_look(true);
+        (s.theme, s.accent) = (2, 1);
+        let p = s.palette();
+        assert_eq!(p.side, p.bg, "its sidebar is the colour of its list");
+        assert!(p.explorer && (cfg!(windows) || (!p.dark && p.accent == ACCENTS[1].2)), "for the theme and accent chosen where there's no Windows to follow");
+        s.apply_look(false);
+        assert!(!s.palette().explorer && s.palette().side != s.palette().bg);
     }
 
     #[test]
