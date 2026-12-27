@@ -83,10 +83,30 @@ pub(super) fn frame(style: &egui::Style) -> egui::Frame {
     }
 }
 
+/// What lights up under the pointer in a menu: with a solid one the usual colour, else as much of the text's colour as
+/// makes that of it, so that what's behind shows through here too.
+pub(super) fn hover() -> Color32 {
+    if LOOK.get().is_none() { HOVER() } else { veil(RAISED(), HOVER(), TEXT()) }
+}
+
+fn veil(under: Color32, wanted: Color32, with: Color32) -> Color32 {
+    let from = |c: Color32| f32::from(c.g()) - f32::from(under.g());
+    // a little is always seen, also over a picture
+    with.gamma_multiply((from(wanted) / from(with)).clamp(0.08, 0.3))
+}
+
 /// Shows a menu of egui's with that look.
 pub(super) fn show<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
     let under = popup.is_open().then(|| under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, popup.get_id())))).flatten();
-    let shown = popup.frame(frame(&ctx.global_style())).show(add);
+    let shown = popup.frame(frame(&ctx.global_style())).show(|ui| {
+        if LOOK.get().is_some() {
+            let w = &mut ui.visuals_mut().widgets;
+            for w in [&mut w.hovered, &mut w.active, &mut w.open] {
+                w.weak_bg_fill = hover();
+            }
+        }
+        add(ui)
+    });
     if let (Some(u), Some(s)) = (under, &shown) {
         u.lay(s.response.rect, f32::from(ctx.global_style().visuals.menu_corner_radius.nw));
     }
@@ -229,6 +249,16 @@ impl OnCard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_lights_up_lets_through_and_looks_as_usual_on_a_solid_menu() {
+        let g = Color32::from_gray;
+        for (menu, hover, text) in [(250, 235, 20), (40, 58, 240)] {
+            let v = veil(g(menu), g(hover), g(text));
+            let on_menu = f32::from(v.g()) + f32::from(menu) * (1.0 - f32::from(v.a()) / 255.0);
+            assert!(v.a() < 80 && (on_menu - f32::from(hover)).abs() < 6.0, "{on_menu} for {hover}");
+        }
+    }
 
     #[test]
     fn a_menu_is_solid_at_none_and_never_quite_gone() {

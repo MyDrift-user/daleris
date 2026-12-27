@@ -4219,7 +4219,7 @@ fn menu_item(ui: &mut Ui, glyph: &'static str, label: &str, shortcut: &str) -> b
     let w = if ui.is_sizing_pass() { need.max(140.0) } else { ui.available_width().max(need) };
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(4), HOVER());
+        ui.painter().rect_filled(rect, CornerRadius::same(4), glass::hover());
     }
     command(ui.painter(), rect.left_center() + vec2(14.0, 0.0), glyph, 14.0, DIM(), true);
     ui.painter().text(rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT());
