@@ -43,6 +43,8 @@ pub struct Palette {
     pub field_line: Color32,
     /// the tab in front and the address bar row under it
     pub top: Color32,
+    /// what the window is before anything is drawn in it: `bg`, less of it when one can see through, or nothing with Mica
+    pub behind: Color32,
     /// behind the list and the pages of Settings: `bg`, or see-through with the window
     pub back: Color32,
     /// the cards on the pages of Settings
@@ -70,7 +72,7 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 impl Palette {
     pub fn new(dark: bool, accent: Color32) -> Palette {
         let p = Palette::own(dark, accent);
-        Palette { top: p.panel, ribbon: p.panel, side: p.panel, status: p.chrome, tile: p.panel, row_hover: p.hover, row_sel: p.sel, row_cursor: p.sel_strong, field: p.raised, back: p.bg, card: p.panel, ..p }
+        Palette { top: p.panel, ribbon: p.panel, side: p.panel, status: p.chrome, tile: p.panel, row_hover: p.hover, row_sel: p.sel, row_cursor: p.sel_strong, field: p.raised, behind: p.bg, back: p.bg, card: p.panel, ..p }
     }
 
     /// Windows Explorer's colours, from the visual style it draws its lists with and the WinUI colours of its bars.
@@ -105,6 +107,7 @@ impl Palette {
             field,
             field_line,
             top: rgb(bar),
+            behind: rgb(bg),
             back: rgb(bg),
             card: rgb(bar),
             explorer: true,
@@ -115,18 +118,22 @@ impl Palette {
     /// The same for a window one can see through, `solid` from 0 to 1. Only what's behind something lets through, of
     /// the window and of the boxes in it. What's selected, dialogs and menus stay as they are.
     pub fn see_through(self, solid: f32) -> Palette {
-        let thin = |c: Color32| c.gamma_multiply(solid);
+        // one colour behind all of it, so no part of the window is darker than another, and on that as much white as
+        // makes a box or the tab in front stand out
+        let film = |dark: u8, light: u8| Color32::from_white_alpha(if self.dark { dark } else { light });
+        let none = Color32::TRANSPARENT;
         Palette {
-            back: thin(self.bg),
-            chrome: thin(self.chrome),
-            top: thin(self.top),
-            ribbon: thin(self.ribbon),
-            side: thin(self.side),
-            status: thin(self.status),
-            field: thin(self.field),
-            code_bg: thin(self.code_bg),
-            tile: thin(self.tile),
-            card: thin(self.card),
+            behind: self.bg.gamma_multiply(solid),
+            back: none,
+            chrome: none,
+            ribbon: none,
+            side: none,
+            status: none,
+            top: film(0x14, 0x60),
+            field: film(0x14, 0x80),
+            code_bg: film(0x0e, 0x60),
+            card: film(0x0e, 0x60),
+            tile: none,
             // a line as light as the background would be the brightest thing over a dark picture
             line: self.text.gamma_multiply(0.13),
             // grey text needs more against what may be behind it
@@ -169,6 +176,7 @@ impl Palette {
                 field: none,
                 field_line: none,
                 top: none,
+                behind: none,
                 back: none,
                 card: none,
                 explorer: false,
@@ -204,6 +212,7 @@ impl Palette {
                 field: none,
                 field_line: none,
                 top: none,
+                behind: none,
                 back: none,
                 card: none,
                 explorer: false,
@@ -1124,7 +1133,7 @@ mod tests {
     #[test]
     fn only_the_background_can_be_seen_through() {
         let (p, thin) = (Palette::explorer(true, ACCENTS[0].1), Palette::explorer(true, ACCENTS[0].1).see_through(0.5));
-        assert!([thin.back, thin.chrome, thin.top, thin.ribbon, thin.side, thin.status, thin.field, thin.code_bg, thin.card].iter().all(|c| !c.is_opaque()));
+        assert!([thin.behind, thin.back, thin.chrome, thin.top, thin.ribbon, thin.side, thin.status, thin.field, thin.code_bg, thin.card].iter().all(|c| !c.is_opaque()));
         assert_eq!([thin.bg, thin.panel, thin.raised, thin.row_sel, thin.row_hover, thin.text], [p.bg, p.panel, p.raised, p.row_sel, p.row_hover, p.text]);
     }
 

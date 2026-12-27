@@ -153,7 +153,8 @@ impl Offer {
         self.tab_to = self.at.or_else(|| lines.iter().position(|l| !l.known)).filter(|i| lines[*i].clone.is_none());
         // said, as it would otherwise stay as low as it was with fewer lines
         let high = ROW * (lines.len() as f32).min(SHOWN);
-        egui::Popup::new(popup_id(name), ui.ctx().clone(), field, ui.layer_id()).align(egui::RectAlign::BOTTOM_START).align_alternatives(&[]).width(field.width()).open(true).show(|ui| {
+        let popup = egui::Popup::new(popup_id(name), ui.ctx().clone(), field, ui.layer_id()).align(egui::RectAlign::BOTTOM_START).align_alternatives(&[]).width(field.width()).open(true);
+        glass::show(popup, ui.ctx(), |ui| {
             ui.set_width(field.width() - 14.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             egui::ScrollArea::vertical().min_scrolled_height(high).max_height(high).auto_shrink([false, true]).show(ui, |ui| {
@@ -164,7 +165,7 @@ impl Offer {
                     if self.at == Some(i) {
                         ui.painter().rect_filled(r, CornerRadius::same(5), SEL());
                     } else if resp.contains_pointer() {
-                        ui.painter().rect_filled(r, CornerRadius::same(5), HOVER());
+                        ui.painter().rect_filled(r, CornerRadius::same(5), glass::hover());
                     }
                     if self.at == Some(i) && keys.by != 0 {
                         resp.scroll_to_me(None);

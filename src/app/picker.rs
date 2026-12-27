@@ -783,7 +783,7 @@ pub(super) fn field_dropdown(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt:
             }
         }
         // It opens and closes with a click on the field, which a click-to-close popup must not take for a click outside.
-        egui::Popup::from_toggle_button_response(&resp).id(popup).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
+        glass::show(egui::Popup::from_toggle_button_response(&resp).id(popup).close_behavior(egui::PopupCloseBehavior::CloseOnClick), ui.ctx(), |ui| {
             // as wide as the field, or as the longest choice
             let font = egui::TextStyle::Button.resolve(ui.style());
             let longest = items.iter().map(|(l, _)| ui.fonts_mut(|f| f.layout_no_wrap(l.clone(), font.clone(), TEXT()).size().x)).fold(0.0, f32::max);

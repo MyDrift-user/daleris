@@ -76,7 +76,11 @@ impl Under {
 
 /// The frame of a menu: solid, or with `under` below it.
 pub(super) fn frame(style: &egui::Style) -> egui::Frame {
-    let f = egui::Frame::menu(style);
+    thin(egui::Frame::menu(style))
+}
+
+/// The same for the frame of anything else that opens over the window.
+pub(super) fn thin(f: egui::Frame) -> egui::Frame {
     match LOOK.get() {
         Some(l) => f.fill(f.fill.gamma_multiply(l.solid)).shadow(egui::epaint::Shadow::NONE),
         None => f,
@@ -97,8 +101,13 @@ fn veil(under: Color32, wanted: Color32, with: Color32) -> Color32 {
 
 /// Shows a menu of egui's with that look.
 pub(super) fn show<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
+    show_in(popup, ctx, egui::Frame::menu(&ctx.global_style()), add)
+}
+
+/// The same with a frame of its own, such as one with more room in it.
+pub(super) fn show_in<R>(popup: egui::Popup<'_>, ctx: &egui::Context, f: egui::Frame, add: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
     let under = popup.is_open().then(|| under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, popup.get_id())))).flatten();
-    let shown = popup.frame(frame(&ctx.global_style())).show(|ui| {
+    let shown = popup.frame(thin(f)).show(|ui| {
         if LOOK.get().is_some() {
             let v = ui.visuals_mut();
             for w in [&mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
