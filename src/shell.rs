@@ -18,7 +18,7 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::CF_HDROP;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetAsyncKeyState, GetKeyState, VK_CONTROL, VK_DELETE, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetAsyncKeyState, GetKeyState, VK_CONTROL, VK_DELETE, VK_INSERT, VK_SHIFT};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -82,19 +82,26 @@ pub fn take_app_command() -> Option<AppNav> {
     }
 }
 
-/// Ctrl+V was pressed. With only files on the clipboard egui says nothing about it, and looking whether the key is down
+/// Ctrl+V or Shift+Insert was pressed. With only files on the clipboard egui says nothing about it, and looking whether the key is down
 /// at each frame misses a quick press between two of them.
 static PASTE: AtomicBool = AtomicBool::new(false);
 
 /// Shift+Delete was pressed. egui takes it for Cut, which it was in old Windows programs' text fields.
 static SHIFT_DELETE: AtomicBool = AtomicBool::new(false);
 
+/// Insert was the last key pressed: egui says Ctrl+Insert and Shift+Insert as it says Ctrl+C and Ctrl+V.
+static INSERT: AtomicBool = AtomicBool::new(false);
+
+pub fn insert_was_last() -> bool {
+    INSERT.load(Ordering::Relaxed)
+}
+
 /// Shift+Delete since the last frame.
 pub fn take_shift_delete() -> bool {
     SHIFT_DELETE.swap(false, Ordering::Relaxed)
 }
 
-/// Ctrl+V since the last frame.
+/// Ctrl+V or Shift+Insert since the last frame.
 pub fn take_paste() -> bool {
     PASTE.swap(false, Ordering::Relaxed)
 }
@@ -111,6 +118,9 @@ unsafe extern "system" fn quiet_moves_proc(hwnd: HWND, msg: u32, wparam: WPARAM,
             if let Some(ctx) = WAKE.get() {
                 ctx.request_repaint();
             }
+        }
+        if msg == WM_KEYDOWN {
+            INSERT.store(wparam.0 == VK_INSERT.0 as usize, Ordering::Relaxed);
         }
         match msg {
             WM_APPCOMMAND => {
@@ -133,7 +143,7 @@ unsafe extern "system" fn quiet_moves_proc(hwnd: HWND, msg: u32, wparam: WPARAM,
                 }
             }
             // bit 30: the key was down already, so this is it repeating
-            WM_KEYDOWN if wparam.0 == 0x56 && lparam.0 & (1 << 30) == 0 && GetKeyState(VK_CONTROL.0 as i32) < 0 => {
+            WM_KEYDOWN if lparam.0 & (1 << 30) == 0 && ((wparam.0 == 0x56 && GetKeyState(VK_CONTROL.0 as i32) < 0) || (wparam.0 == VK_INSERT.0 as usize && GetKeyState(VK_SHIFT.0 as i32) < 0)) => {
                 PASTE.store(true, Ordering::Relaxed);
                 if let Some(ctx) = WAKE.get() {
                     ctx.request_repaint();

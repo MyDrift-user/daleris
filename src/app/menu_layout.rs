@@ -67,7 +67,7 @@ pub(super) fn fits_in_group(key: &str) -> bool {
 }
 
 pub(super) fn divider(key: impl Into<String>) -> MEntry {
-    MEntry { key: key.into(), label: tr("Divider").into(), glyph: None, tex: None, own: None, shortcut: "", enabled: true, group: G_ORG, kind: MKind::Divider, alt_key: None }
+    MEntry { key: key.into(), label: tr("Divider").into(), glyph: None, tex: None, own: None, shortcut: String::new(), enabled: true, group: G_ORG, kind: MKind::Divider, alt_key: None }
 }
 
 /// Is there no line between items of these two kinds?
@@ -189,7 +189,7 @@ fn gather(mut entries: Vec<MEntry>, groups: &[MenuGroup], stays: impl Fn(&MEntry
         }
         let (at, group) = first.unwrap_or_else(|| (entries.iter().position(|e| e.group > G_ORG).unwrap_or(entries.len()), G_ORG));
         let (tex, glyph) = kids.iter().find(|k| k.has_icon()).map_or((None, None), |k| (k.tex, k.glyph));
-        entries.insert(at, MEntry { key: g.key.clone(), label: g.name.clone(), glyph, tex, own: None, shortcut: "", enabled: true, group, kind: MKind::Sub(kids), alt_key: None });
+        entries.insert(at, MEntry { key: g.key.clone(), label: g.name.clone(), glyph, tex, own: None, shortcut: String::new(), enabled: true, group, kind: MKind::Sub(kids), alt_key: None });
     }
     entries
 }

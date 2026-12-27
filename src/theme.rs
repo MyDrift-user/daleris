@@ -225,7 +225,7 @@ pub fn set_two_colours(on: bool) {
 
 /// The icons there are in two colours, each with its name in `assets/icons/commands.svgs`, which the settings file and
 /// policies know it by too, and what it's called where somebody picks one.
-pub const COMMANDS: [(&str, &str, &str); 57] = [
+pub const COMMANDS: [(&str, &str, &str); 58] = [
     (I_STAR, "star", tx("Star")),
     (I_PIN, "pin", tx("Pin")),
     (I_LINK, "link", tx("Link")),
@@ -277,6 +277,7 @@ pub const COMMANDS: [(&str, &str, &str); 57] = [
     (I_FILTER, "filter", tx("Filter")),
     (I_LIST, "list", tx("List")),
     (I_GRID, "grid", tx("Tiles")),
+    (I_KEYBOARD, "keyboard", tx("Keyboard")),
     (I_MENU, "menu", tx("Menu")),
     (I_NAVPANE, "sidebar", tx("Sidebar")),
     (I_PANE, "pane", tx("Window")),
@@ -719,6 +720,7 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_UNDO => ph::ARROW_COUNTER_CLOCKWISE,
         I_HISTORY => ph::CLOCK_COUNTER_CLOCKWISE,
         I_SAVE => ph::FLOPPY_DISK,
+        I_KEYBOARD => ph::KEYBOARD,
         I_DOWNLOAD => ph::DOWNLOAD_SIMPLE,
         I_STOP => ph::STOP,
         I_CLEAR => ph::BROOM,
@@ -802,6 +804,7 @@ pub const I_MIN: &str = "\u{E921}";
 pub const I_MAX: &str = "\u{E922}";
 pub const I_HISTORY: &str = "\u{E81C}";
 pub const I_SAVE: &str = "\u{E74E}";
+pub const I_KEYBOARD: &str = "\u{E765}";
 pub const I_DOWNLOAD: &str = "\u{E896}";
 pub const I_STOP: &str = "\u{E71A}";
 /// a broom: what's over with goes from a list

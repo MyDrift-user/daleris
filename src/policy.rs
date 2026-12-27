@@ -39,7 +39,7 @@ pub const SHARES: &[&str] = &["off", "ratio", "always"];
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 117] = [
+const VALUES: [(&str, &str, Kind); 118] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -147,6 +147,7 @@ const VALUES: [(&str, &str, Kind); 117] = [
     ("ContextMenuGroups", MENU_GROUPS, Kind::Text),
     ("ContextMenuIcons", MENU_ICONS, Kind::Text),
     ("CustomCommands", COMMANDS, Kind::Text),
+    ("KeyboardShortcuts", SHORTCUTS, Kind::Text),
     ("ExplorerOpenFolders", "exp_folders", Kind::Bool),
     ("ExplorerWinE", "exp_win_e", Kind::Bool),
     ("ExplorerWinEHook", "exp_win_e_hook", Kind::Bool),
@@ -170,6 +171,8 @@ pub const MENU_GROUPS: &str = "menu_groups";
 /// one line per icon. A fixed one is for the item it names, and the person can still give others theirs
 pub const MENU_ICONS: &str = "menu_icons";
 pub const COMMANDS: &str = "custom_commands";
+/// one line per command, as in the settings file. A fixed one is for the command it names, like an icon
+pub const SHORTCUTS: &str = "shortcuts";
 // What search never finds. A fixed list adds to the person's own instead of replacing it.
 pub const SKIP_FOLDERS: &str = "search_skip_folders";
 pub const SKIP_NAMES: &str = "search_skip_names";
@@ -179,12 +182,12 @@ pub const SKIP_PATTERNS: &str = "search_skip_pattern";
 
 /// Is this settings file key a list an administrator adds to, rather than one they set?
 pub fn adds_to_own(key: &str) -> bool {
-    matches!(key, SKIP_FOLDERS | SKIP_NAMES | SKIP_TYPES | SKIP_PATTERNS | MENU_ICONS)
+    matches!(key, SKIP_FOLDERS | SKIP_NAMES | SKIP_TYPES | SKIP_PATTERNS | MENU_ICONS | SHORTCUTS)
 }
 
-/// A list policy's items: one per line, and for all but patterns and icons also separated by `|`.
+/// A list policy's items: one per line, and for all but patterns, icons and shortcuts also separated by `|`.
 pub fn items(key: &str, text: &str) -> Vec<String> {
-    let split: &[char] = if key == SKIP_PATTERNS || key == MENU_ICONS { &['\n'] } else { &['\n', '|'] };
+    let split: &[char] = if matches!(key, SKIP_PATTERNS | MENU_ICONS | SHORTCUTS) { &['\n'] } else { &['\n', '|'] };
     text.split(split).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
 }
 

@@ -91,9 +91,9 @@ impl App {
 
     /// The button in the search box at `r`, and under the box `bar` the name to save it by.
     pub(super) fn save_search_ui(&mut self, ui: &Ui, t: &mut Tab, bar: Rect, r: Rect) {
-        let tip = tr("Save this search (Ctrl+S)");
+        let tip = self.keys.tip(tr("Save this search"), "savesearch");
         let b = ui.interact(r, ui.scope_id().with("save-search"), Sense::click());
-        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+        b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
         if b.hovered() || self.naming.is_some() {
             ui.painter().rect_filled(r, CornerRadius::same(4), HOVER());
         }

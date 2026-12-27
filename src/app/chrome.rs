@@ -236,7 +236,7 @@ impl App {
                         if resp.drag_started_by(egui::PointerButton::Primary) {
                             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                         }
-                        let _ = resp.on_hover_text(tr("Settings (Ctrl+,)"));
+                        let _ = resp.on_hover_text(self.keys.tip(tr("Settings"), "settings"));
                     } else {
                         self.title_drag(ui, &resp);
                     }
@@ -344,7 +344,8 @@ impl App {
                     ui.vertical(|ui| {
                         // its hover the same height as an inactive tab's, clear of the line under the strip
                         ui.add_space(tab_y + 1.0 + TAB_HOVER_INSET);
-                        if icon_button_sized(ui, I_ADD, vec2(32.0, TAB_H - 2.0 - 2.0 * TAB_HOVER_INSET), tr("New tab (Ctrl+T)\nWith Shift: the same folder again (Ctrl+Shift+K)\nReopen the last closed tab: Ctrl+Shift+T"), true).clicked() {
+                        let tip = [(tr("New tab"), "newtab"), (tr("With Shift: the same folder again"), "sametab"), (tr("Reopen the last closed tab"), "reopentab")].map(|(name, id)| self.keys.tip(name, id)).join("\n");
+                        if icon_button_sized(ui, I_ADD, vec2(32.0, TAB_H - 2.0 - 2.0 * TAB_HOVER_INSET), &tip, true).clicked() {
                             self.acts.push(Act::NewTab { same: ui.input(|i| i.modifiers.shift) });
                         }
                     });
@@ -365,16 +366,16 @@ impl App {
                 }
                 let pages: Vec<&'static str> = self.settings.title_glyphs().collect();
                 for (n, &g) in pages.iter().enumerate() {
-                    let (tip, act) = if g == I_SETTINGS { (tr("Settings (Ctrl+,)"), Act::OpenSettings(None)) } else { (tr("Downloads (Ctrl+J)"), Act::Downloads) };
+                    let (tip, act) = if g == I_SETTINGS { (self.keys.tip(tr("Settings"), "settings"), Act::OpenSettings(None)) } else { (self.keys.tip(tr("Downloads"), "downloads"), Act::Downloads) };
                     // beside the window's buttons it's one of them: as large, and its icon on their line
                     let clicked = if custom {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        title_button(ui, TitleSign::Glyph(g), tip, buttons.1.is_empty() && n + 1 == pages.len()).clicked()
+                        title_button(ui, TitleSign::Glyph(g), &tip, buttons.1.is_empty() && n + 1 == pages.len()).clicked()
                     } else {
                         // on the tabs' line, as high as what lights up on them
                         ui.vertical(|ui| {
                             ui.add_space(tab_y + 1.0 + TAB_HOVER_INSET);
-                            icon_button_sized(ui, g, vec2(PAGE_BUTTON, TAB_H - 2.0 - 2.0 * TAB_HOVER_INSET), tip, true).clicked()
+                            icon_button_sized(ui, g, vec2(PAGE_BUTTON, TAB_H - 2.0 - 2.0 * TAB_HOVER_INSET), &tip, true).clicked()
                         })
                         .inner
                     };
@@ -516,16 +517,16 @@ impl App {
         egui::Panel::top("toolbar").exact_size(46.0).frame(frame).show_separator_line(false).show(root, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if icon_button(ui, I_BACK, tr("Back (Alt+Left)"), !t.back.is_empty()).clicked() {
+                if icon_button(ui, I_BACK, &self.keys.tip(tr("Back"), "back"), !t.back.is_empty()).clicked() {
                     self.acts.push(Act::Back);
                 }
-                if icon_button(ui, I_FWD, tr("Forward (Alt+Right)"), !t.fwd.is_empty()).clicked() {
+                if icon_button(ui, I_FWD, &self.keys.tip(tr("Forward"), "forward"), !t.fwd.is_empty()).clicked() {
                     self.acts.push(Act::Forward);
                 }
-                if icon_button(ui, I_UP, tr("Up (Alt+Up)"), t.dir().is_some()).clicked() {
+                if icon_button(ui, I_UP, &self.keys.tip(tr("Up one folder"), "up"), t.dir().is_some()).clicked() {
                     self.acts.push(Act::Up);
                 }
-                if icon_button(ui, I_REFRESH, tr("Refresh (F5)"), true).clicked() {
+                if icon_button(ui, I_REFRESH, &self.keys.tip(tr("Refresh"), "refresh"), true).clicked() {
                     self.acts.push(Act::Refresh);
                 }
                 ui.add_space(6.0);
@@ -1029,7 +1030,7 @@ impl App {
                     let label = (room_for(I_ADD), egui::RichText::new(format!(" {}", tr("New"))).font(icon_font(13.5)), egui::RichText::new(ic(I_CHEV_D)).font(icon_font(9.0)).color(DIM()));
                     let b = bar_menu(ui, label, |ui| {
                         ui.set_max_width(280.0);
-                        if menu_item(ui, I_NEWFOLDER, tr("Folder"), tr("Ctrl+Shift+N")) {
+                        if menu_item(ui, I_NEWFOLDER, tr("Folder"), &self.keys.text("newfolder")) {
                             self.acts.push(Act::NewFolder);
                         }
                         if menu_item(ui, I_NEWFILE, tr("Text document"), "") {
@@ -1061,27 +1062,31 @@ impl App {
                 });
             }
             "cut" => {
-                if command(ui, I_CUT, tr("Cut (Ctrl+X)"), can_change).clicked() {
+                if command(ui, I_CUT, &self.keys.tip(tr("Cut"), "cut"), can_change).clicked() {
                     self.acts.push(Act::Cut);
                 }
             }
             "copy" => {
-                if command(ui, I_COPY, tr("Copy (Ctrl+C)"), has_sel).clicked() {
+                if command(ui, I_COPY, &self.keys.tip(tr("Copy"), "copy"), has_sel).clicked() {
                     self.acts.push(Act::Copy);
                 }
             }
             "paste" => {
-                if command(ui, I_PASTE, tr("Paste (Ctrl+V)"), in_dir).clicked() {
+                if command(ui, I_PASTE, &self.keys.tip(tr("Paste"), "paste"), in_dir).clicked() {
                     self.acts.push(Act::Paste);
                 }
             }
             "rename" => {
-                if command(ui, I_RENAME, tr("Rename (F2)"), can_change).clicked() {
+                if command(ui, I_RENAME, &self.keys.tip(tr("Rename"), "rename"), can_change).clicked() {
                     self.acts.push(Act::StartRename);
                 }
             }
             "delete" => {
-                if command(ui, I_DELETE, tr("Delete (Del). Shift+Del deletes permanently"), can_change).clicked() {
+                let (mut tip, for_good) = (self.keys.tip(tr("Delete"), "delete"), self.keys.text("deleteperm"));
+                if !for_good.is_empty() {
+                    tip = trf!("{delete}. {keys} deletes permanently", delete = tip, keys = for_good);
+                }
+                if command(ui, I_DELETE, &tip, can_change).clicked() {
                     self.acts.push(Act::Delete(ui.input(|i| i.modifiers.shift)));
                 }
             }
@@ -1094,16 +1099,16 @@ impl App {
                 let view_glyph = if self.settings.view == View::Details { I_LIST } else { I_GRID };
                 let b = bar_menu(ui, (room_for(view_glyph), worded(tr("View"))), |ui| {
                     let free = |key: &str| !policy::is_fixed(key);
-                    for (view, glyph, label) in [(View::Details, I_LIST, tr("Details")), (View::Icons, I_GRID, tr("Large icons"))] {
-                        if choice(ui, self.settings.view == view, false, Some(glyph), label, "", free("view")) {
+                    for (view, glyph, label, id) in [(View::Details, I_LIST, tr("Details"), "details"), (View::Icons, I_GRID, tr("Large icons"), "icons")] {
+                        if choice(ui, self.settings.view == view, false, Some(glyph), label, &self.keys.text(id), free("view")) {
                             self.settings.view = view;
                         }
                     }
                     ui.separator();
-                    if choice(ui, self.settings.show_preview, true, Some(I_PANE), tr("Preview pane"), tr("Alt+P"), free("preview")) {
+                    if choice(ui, self.settings.show_preview, true, Some(I_PANE), tr("Preview pane"), &self.keys.text("preview"), free("preview")) {
                         self.settings.show_preview = !self.settings.show_preview;
                     }
-                    if choice(ui, self.settings.show_hidden, true, Some(I_EYE), tr("Hidden items"), "", free("hidden")) {
+                    if choice(ui, self.settings.show_hidden, true, Some(I_EYE), tr("Hidden items"), &if cfg!(windows) { String::new() } else { self.keys.text("dotfiles") }, free("hidden")) {
                         self.settings.show_hidden = !self.settings.show_hidden;
                         t.dirty = true;
                         self.tabs.iter_mut().for_each(|o| o.dirty = true);
@@ -1111,7 +1116,7 @@ impl App {
                             self.query_changed(t);
                         }
                     }
-                    if cfg!(windows) && choice(ui, !self.settings.hide_dotfiles, true, Some(I_DOTFILE), tr("Dotfiles"), tr("Ctrl+Shift+."), free("hide_dots")) {
+                    if cfg!(windows) && choice(ui, !self.settings.hide_dotfiles, true, Some(I_DOTFILE), tr("Dotfiles"), &self.keys.text("dotfiles"), free("hide_dots")) {
                         self.acts.push(Act::ToggleDotfiles);
                     }
                     if choice(ui, self.settings.show_ext, true, Some(I_ENDING), tr("File name extensions"), "", free("ext")) {
@@ -1151,7 +1156,11 @@ impl App {
             }
             "panes" => {
                 let there = self.panes.is_some();
-                let r = command(ui, I_PANES, tr("Two panes (F6 goes to the other one)"), !t.loc.is_page());
+                let tip = match self.keys.text("pane") {
+                    k if k.is_empty() => tr("Two panes").to_string(),
+                    k => trf!("Two panes ({keys} goes to the other one)", keys = k),
+                };
+                let r = command(ui, I_PANES, &tip, !t.loc.is_page());
                 if there {
                     ui.painter().rect_stroke(r.rect, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
                 }
@@ -1161,7 +1170,7 @@ impl App {
             }
             "preview" => {
                 let fixed = policy::is_fixed("preview");
-                let pv = command(ui, I_PANE, if fixed { tr(settings_page::MANAGED) } else { tr("Preview pane (Alt+P)") }, !fixed);
+                let pv = command(ui, I_PANE, &if fixed { tr(settings_page::MANAGED).to_string() } else { self.keys.tip(tr("Preview pane"), "preview") }, !fixed);
                 if self.settings.show_preview {
                     ui.painter().rect_stroke(pv.rect, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
                 }
@@ -1170,7 +1179,8 @@ impl App {
                 }
             }
             "shelf" => {
-                let r = command(ui, I_SHELF, tr("Shelf (F7): keeps files from several places at hand, to copy or move them together later"), true);
+                let name = self.keys.tip(tr("Shelf"), "shelf");
+                let r = command(ui, I_SHELF, &trf!("{shelf}: keeps files from several places at hand, to copy or move them together later", shelf = name), true);
                 // files can be let go of on it while the shelf is closed
                 let over = self.shelf_zone(ui.ctx(), &r);
                 if self.shelf.is_open() || over {
@@ -1182,7 +1192,7 @@ impl App {
                 }
             }
             "downloads" => {
-                if command(ui, I_DOWNLOAD, tr("Downloads (Ctrl+J)"), true).clicked() {
+                if command(ui, I_DOWNLOAD, &self.keys.tip(tr("Downloads"), "downloads"), true).clicked() {
                     self.acts.push(Act::Downloads);
                 }
             }
@@ -1430,16 +1440,16 @@ impl App {
         egui::Panel::top("picker_top").exact_size(48.0).frame(frame).show_separator_line(true).show(root, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if icon_button(ui, I_BACK, tr("Back (Alt+Left)"), !t.back.is_empty()).clicked() {
+                if icon_button(ui, I_BACK, &self.keys.tip(tr("Back"), "back"), !t.back.is_empty()).clicked() {
                     self.acts.push(Act::Back);
                 }
-                if icon_button(ui, I_FWD, tr("Forward (Alt+Right)"), !t.fwd.is_empty()).clicked() {
+                if icon_button(ui, I_FWD, &self.keys.tip(tr("Forward"), "forward"), !t.fwd.is_empty()).clicked() {
                     self.acts.push(Act::Forward);
                 }
-                if icon_button(ui, I_UP, tr("Up (Alt+Up)"), t.dir().is_some()).clicked() {
+                if icon_button(ui, I_UP, &self.keys.tip(tr("Up one folder"), "up"), t.dir().is_some()).clicked() {
                     self.acts.push(Act::Up);
                 }
-                if icon_button(ui, I_REFRESH, tr("Refresh (F5)"), true).clicked() {
+                if icon_button(ui, I_REFRESH, &self.keys.tip(tr("Refresh"), "refresh"), true).clicked() {
                     self.acts.push(Act::Refresh);
                 }
                 ui.add_space(6.0);
