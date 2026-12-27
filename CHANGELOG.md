@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Sharper icons in "Share with", the apps' own at the size they're drawn
 - What Windows's "New" menu makes is named right away, as a new folder of Daleris's
 - The ribbon bar's "New" has what Windows's menu has, also what an app added that was just installed
 - Large icons: an item is renamed in its place
