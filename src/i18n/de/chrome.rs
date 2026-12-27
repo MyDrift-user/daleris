@@ -2,7 +2,7 @@ pub const T: &[(&str, &str)] = &[
     // src/app/chrome.rs
     ("Settings (Ctrl+,)", "Einstellungen (Strg+,)"),
     ("Search: {query}", "Suche: {query}"),
-    ("New tab (Ctrl+T)\nWith Shift: the same folder again (Ctrl+Shift+T)", "Neue Registerkarte (Strg+T)\nMit Umschalt: noch einmal derselbe Ordner (Strg+Umschalt+T)"),
+    ("New tab (Ctrl+T)\nWith Shift: the same folder again (Ctrl+Shift+K)\nReopen the last closed tab: Ctrl+Shift+T", "Neue Registerkarte (Strg+T)\nMit Umschalt: noch einmal derselbe Ordner (Strg+Umschalt+K)\nZuletzt geschlossene Registerkarte wieder öffnen: Strg+Umschalt+T"),
     ("Settings", "Einstellungen"),
     ("Minimize", "Minimieren"),
     ("Restore", "Verkleinern"),

@@ -146,7 +146,7 @@ pub const T: &[(&str, &str)] = &[
     ("Open a new window on each start", "Apri una nuova finestra a ogni avvio"),
     ("Windows Properties dialog", "Finestra Proprietà di Windows"),
     ("Show your activity on network shares", "Mostra la tua attività sulle condivisioni di rete"),
-    ("With Shift, the + button and Ctrl+Shift+T open the same folder as the tab in front, whatever is set here.", "Con Maiusc, il pulsante + e Ctrl+Maiusc+T aprono la stessa cartella della scheda in primo piano, qualunque cosa sia impostata qui."),
+    ("The + button with Shift and Ctrl+Shift+K open the same folder as the tab in front, whatever is set here.", "Con Maiusc, il pulsante + e Ctrl+Maiusc+K aprono la stessa cartella della scheda in primo piano, qualunque cosa sia impostata qui."),
     ("Use the Windows Properties dialog instead of Daleris's", "Usa la finestra Proprietà di Windows invece di quella di Daleris"),
     ("Open a tab for a drive when it's connected, such as a USB stick", "Apri una scheda per un'unità quando viene collegata, come una chiavetta USB"),
     ("Starting Daleris again opens a new window (off: a new tab in the open window)", "Avviare di nuovo Daleris apre una nuova finestra (disattivato: una nuova scheda nella finestra aperta)"),

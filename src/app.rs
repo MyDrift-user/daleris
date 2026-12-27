@@ -129,6 +129,14 @@ struct Growth {
     size: u64,
 }
 
+/// A tab that was closed: where it was in the strip, and what it showed.
+struct ClosedTab {
+    at: usize,
+    loc: Loc,
+    back: Vec<Loc>,
+    fwd: Vec<Loc>,
+}
+
 struct Tab {
     id: u64,
     loc: Loc,
@@ -550,6 +558,7 @@ enum Act {
     Refresh,
     /// `same`: the folder of the tab in front, whatever new tabs open otherwise
     NewTab { same: bool },
+    ReopenTab,
     CloseTab(usize),
     SwitchTab(usize),
     Copy,
@@ -1842,6 +1851,8 @@ pub struct App {
     tabs: Vec<Tab>,
     active: usize,
     next_id: u64,
+    /// tabs closed in this window, the last one at the end, to open again
+    closed: Vec<ClosedTab>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     ctx: egui::Context,
@@ -2118,6 +2129,7 @@ impl App {
             tabs: Vec::new(),
             active: 0,
             next_id: 1,
+            closed: Vec::new(),
             tx,
             rx,
             loader: Loader::new(ctx.clone()),
@@ -4460,7 +4472,9 @@ impl App {
                 egui::Event::Key { key, pressed: true, modifiers, .. } => {
                     let (k, m) = (*key, *modifiers);
                     match k {
-                        Key::T if m.command => self.acts.push(Act::NewTab { same: m.shift }),
+                        // as in browsers: with Shift, T brings back the last tab closed and K makes another of this one
+                        Key::T if m.command => self.acts.push(if m.shift { Act::ReopenTab } else { Act::NewTab { same: false } }),
+                        Key::K if m.command && m.shift => self.acts.push(Act::NewTab { same: true }),
                         Key::W if m.command => self.acts.push(Act::CloseTab(self.active)),
                         Key::Tab if m.ctrl => {
                             let len = self.tabs.len();
