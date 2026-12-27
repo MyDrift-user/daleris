@@ -217,6 +217,11 @@ impl App {
             let c = lit(pos2(x, y), s.regex_search);
             p.text(pos2(x, y - 1.0), Align2::CENTER_CENTER, ".*", FontId::monospace(15.0), c);
         }
+        if let Some(x) = slot(!s.search_hide_inside) {
+            let at = pos2(x, y);
+            let c = lit(at, s.search_inside);
+            inside_sign(p, at, c);
+        }
         if let Some(x) = slot(!s.search_hide_sub) {
             let at = pos2(x, y);
             let c = lit(at, s.nested_search);
@@ -323,6 +328,15 @@ impl App {
                 ui.painter().text(pos2(size_x, y), Align2::RIGHT_CENTER, crate::util::fmt_size(x.size), FontId::proportional(11.5 * z), FAINT());
             }
         }
+    }
+}
+
+/// The search box's sign for the text of files: a page with lines on it.
+pub(super) fn inside_sign(p: &egui::Painter, at: egui::Pos2, col: Color32) {
+    let s = Stroke::new(1.3_f32, col);
+    p.rect_stroke(Rect::from_center_size(at, vec2(11.0, 14.0)), CornerRadius::same(2), s, StrokeKind::Middle);
+    for (y, to) in [(-3.0, 2.8), (0.0, 2.8), (3.0, 0.5)] {
+        p.line_segment([at + vec2(-2.8, y), at + vec2(to, y)], Stroke::new(1.1_f32, col));
     }
 }
 

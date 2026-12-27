@@ -452,7 +452,7 @@ impl App {
                     self.acts.push(Act::Refresh);
                 }
                 ui.add_space(6.0);
-                let search_w = (ui.available_width() * 0.32).clamp(220.0, 420.0);
+                let search_w = (ui.available_width() * 0.32).clamp(246.0, 420.0);
                 let addr_w = ui.available_width() - search_w - 8.0;
                 self.address_bar(ui, t, addr_w);
                 ui.add_space(8.0);
@@ -593,8 +593,8 @@ impl App {
         let cy = rect.center().y;
         ui.painter().text(pos2(rect.left() + 16.0, cy), Align2::CENTER_CENTER, ic(I_SEARCH), icon_font(13.0), DIM());
 
-        // right side, from the edge inwards: help (?), regex (.*), subfolders, clear (×); each of the first three can be
-        // switched off in Settings, and the rest move up
+        // right side, from the edge inwards: help (?), regex (.*), inside files, subfolders, clear (×); each but the last
+        // can be switched off in Settings, and the rest move up
         let mut edge = rect.right() - 3.0;
         let mut slot = |show: bool, gap: f32| {
             show.then(|| {
@@ -607,7 +607,8 @@ impl App {
         let files = !t.loc.is_page();
         let help_r = slot(files && !self.settings.search_hide_help, 12.0);
         let regex_r = slot(files && !self.settings.search_hide_regex, if help_r.is_some() { 13.0 } else { 12.0 });
-        let chip_r = slot(files && !self.settings.search_hide_sub, if help_r.is_some() || regex_r.is_some() { 14.0 } else { 12.0 });
+        let inside_r = slot(files && !self.settings.search_hide_inside, if help_r.is_some() || regex_r.is_some() { 14.0 } else { 12.0 });
+        let chip_r = slot(files && !self.settings.search_hide_sub, if help_r.is_some() || regex_r.is_some() || inside_r.is_some() { 14.0 } else { 12.0 });
         let clear_r = Rect::from_center_size(pos2(edge - 14.0, cy), vec2(20.0, 20.0));
         let in_dir = matches!(t.loc, Loc::Dir(_));
         let nested = self.settings.nested_search;
@@ -680,6 +681,19 @@ impl App {
         let sub_clicked = chip_r.is_some_and(|chip_r| square_toggle(ui, chip_r, "nested-search", self.settings.nested_search || all_drives, !sub_fixed && !all_drives, &tip, |p, r, col| {
             miniatures::subfolders_sign(p, r.center(), col);
         }));
+        // square switch: the text of files too
+        let in_tip = if self.settings.search_inside {
+            tr("Inside files: on. Finds words in names and in the text of files. Files that are only in the cloud aren't opened. Click to search names only.")
+        } else {
+            tr("Inside files: off. Click to find words in the text of files too. You can also write content:word in a normal search.")
+        };
+        let in_fixed = policy::is_fixed("search_inside");
+        let in_tip = if in_fixed { format!("{in_tip}\n\n{}", tr(settings_page::MANAGED)) } else { in_tip.to_string() };
+        if inside_r.is_some_and(|r| square_toggle(ui, r, "search-inside", self.settings.search_inside, !in_fixed, &in_tip, |p, r, col| miniatures::inside_sign(p, r.center(), col))) {
+            self.settings.search_inside = !self.settings.search_inside;
+            self.save_settings();
+            self.query_changed(t);
+        }
         // square switch: regular expressions
         let rx_tip = match &t.query_error {
             Some(e) if self.settings.regex_search => trf!("Regular expression: on\n\nInvalid: {e}", e = e),
@@ -732,6 +746,7 @@ impl App {
                     ("*.rs   img_??.png", tx("wildcards")),
                     ("\"exact name.txt\"", tx("exact name")), // i18n-ignore: an example query, typed as it is
                     ("-draft", tx("exclude a word")),
+                    ("content:\"two words\"", tx("written inside the file")), // i18n-ignore: an example query, typed as it is
                     ("ext:pdf,docx", tx("by extension")),
                     ("kind:image", "video audio doc code archive app folder"), // i18n-ignore: the words kind: takes, typed as they are
                     ("size:>100mb", tx("also <1k or 1mb..1gb")),
@@ -776,13 +791,8 @@ impl App {
 
     pub(super) fn query_changed(&mut self, t: &mut Tab) {
         let q = t.query.trim().to_string();
-        t.query_error = if q.is_empty() || t.loc.is_page() {
-            None
-        } else if self.settings.regex_search {
-            Query::regex_whole(&q).error
-        } else {
-            Query::new(&q).error
-        };
+        let query = if self.settings.regex_search { Query::regex_whole(&q, self.settings.search_inside) } else { Query::parse(&q, self.settings.search_inside) };
+        t.query_error = query.error.clone().filter(|_| !t.loc.is_page());
         t.sel.clear();
         t.sel_info = (0, 0);
         t.cursor = None;
@@ -800,13 +810,15 @@ impl App {
         };
         // a phone or camera is never crawled: its own list is what's searched
         let on_device = matches!(&t.loc, Loc::Dir(p) if fsx::is_shell(p));
-        if q.is_empty() || (t.scope == Scope::ThisFolder && t.loc != Loc::ThisPc) || t.net_shallow || on_device {
+        // one folder's names are in its list already, but its files are read by the search
+        let shallow = (t.scope == Scope::ThisFolder && t.loc != Loc::ThisPc) || t.net_shallow;
+        if q.is_empty() || (shallow && !query.reads()) || on_device {
             t.search = None;
             t.dirty = true;
             return;
         }
         let roots: Vec<PathBuf> = match (&t.loc, t.scope) {
-            (Loc::Dir(p), Scope::Subfolders) => vec![p.clone()],
+            (Loc::Dir(p), Scope::Subfolders | Scope::ThisFolder) => vec![p.clone()],
             // Linux/macOS: one tree from / (removable media live inside it)
             _ if !cfg!(windows) => vec![PathBuf::from("/")],
             _ => self.drives.iter().filter(|d| matches!(d.kind, DriveKind::Fixed | DriveKind::Removable)).map(|d| d.root.clone()).collect(),
@@ -816,9 +828,9 @@ impl App {
             t.search = None;
             return;
         }
-        let index = self.index_for(roots);
+        let index = self.index_for(roots, shallow);
         let panel = t.filter.is_active().then(|| t.filter.compile_now());
-        let mut s = Search::new(index, &q, self.settings.show_hidden, self.settings.regex_search, self.settings.hides_dotfiles(), panel);
+        let mut s = Search::new(index, &q, query, self.settings.show_hidden, self.settings.hides_dotfiles(), panel);
         s.pump();
         t.search = Some(s);
     }
@@ -835,14 +847,18 @@ impl App {
         }
     }
 
-    fn index_for(&mut self, roots: Vec<PathBuf>) -> Arc<Index> {
-        let skip = self.settings.search_skip(&policy::current()).from(&roots);
+    fn index_for(&mut self, roots: Vec<PathBuf>, shallow: bool) -> Arc<Index> {
+        let mut skip = self.settings.search_skip(&policy::current());
+        skip.shallow = shallow;
+        let skip = skip.from(&roots);
+        // one folder is listed again in no time
+        let lasts = Duration::from_secs(if shallow { 10 } else { 600 });
         // an index built before what search never finds changed would still find it
-        let fresh = |i: &Arc<Index>| search::roots_equal(&i.roots, &roots) && i.skip.key == skip.key && (!i.is_done() || i.started.elapsed() < Duration::from_secs(600));
+        let fresh = |i: &Arc<Index>| search::roots_equal(&i.roots, &roots) && i.skip.key == skip.key && (!i.is_done() || i.started.elapsed() < lasts);
         if let Some(i) = self.indexes.iter().find(|i| fresh(i)) {
             return i.clone();
         }
-        self.indexes.retain(|i| !search::roots_equal(&i.roots, &roots));
+        self.indexes.retain(|i| i.skip.shallow != shallow || !search::roots_equal(&i.roots, &roots));
         let lanes: Vec<_> = roots.iter().map(|r| self.lanes_for(r)).collect();
         log::info!("crawling {:?} with {lanes:?}", roots.iter().map(crate::logging::private).collect::<Vec<_>>());
         let i = Index::build(roots, lanes, skip, self.ctx.clone());
@@ -1445,7 +1461,10 @@ impl App {
                     let results = if found >= search::MAX_RESULTS { trf!("{n}+ results", n = fmt_count(found)) } else { trn!(found, "{n} result", "{n} results") };
                     ui.label(small(results));
                     ui.add_space(14.0);
-                    if idx.is_done() {
+                    if let Some((done, of)) = s.looking().filter(|_| idx.is_done()) {
+                        ui.add(egui::Spinner::new().size(12.0).color(ACCENT()));
+                        ui.label(small(trf!("Looking inside files… {done} of {total}", done = fmt_count(done), total = fmt_count(of))));
+                    } else if idx.is_done() {
                         let took = idx.took.lock().unwrap().unwrap_or_default();
                         ui.label(small(trn!(idx.count(), "{n} item indexed in {time}", "{n} items indexed in {time}", time = fmt_duration(took))));
                         ui.add_space(14.0);
@@ -1483,16 +1502,16 @@ impl App {
                     if t.loading {
                         ui.add(egui::Spinner::new().size(12.0).color(ACCENT()));
                     }
-                    if t.net_shallow && !t.query.trim().is_empty() {
-                        ui.add_space(14.0);
-                        ui.label(small(tr("Subfolders on network drives aren't searched").into()));
-                        if ui.add(egui::Button::new(egui::RichText::new(tr("Search them this time")).size(12.0).color(ACCENT())).frame(false)).on_hover_text(tr("Lists every folder below this one on the server, slowly, one at a time")).clicked() {
-                            self.net_deep_asked = true;
-                        }
-                    }
                     if t.in_cloud {
                         ui.add_space(14.0);
                         ui.label(egui::RichText::new(format!("{}  {}", ic(I_CLOUD), tr("Cloud folder"))).font(icon_font(12.0)).color(CLOUD_BLUE()));
+                    }
+                }
+                if t.net_shallow && t.dir().is_some() && !t.query.trim().is_empty() {
+                    ui.add_space(14.0);
+                    ui.label(small(tr("Subfolders on network drives aren't searched").into()));
+                    if ui.add(egui::Button::new(egui::RichText::new(tr("Search them this time")).size(12.0).color(ACCENT())).frame(false)).on_hover_text(tr("Lists every folder below this one on the server, slowly, one at a time")).clicked() {
+                        self.net_deep_asked = true;
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

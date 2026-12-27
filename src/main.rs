@@ -19,6 +19,7 @@ mod fsx;
 #[path = "fsx_unix.rs"]
 mod fsx;
 mod history;
+mod inside;
 mod integration;
 mod links;
 mod listing;

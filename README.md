@@ -68,6 +68,7 @@ A parallel crawler builds a compact in-memory index of the folder. The first sea
 | `modified:today` or `date:>2026-01-01` | files by date |
 | `hidden:yes` | hidden items |
 | `/^img_\d+/` or `re:^img_\d+` | regular expressions |
+| `content:budget` or `content:"two words"` | files with that in their text: text files, Word, Excel, PowerPoint, OpenDocument and PDF files. A switch in the search box looks for every word in there too |
 
 The **filter panel** narrows the folder by kind, extension, date, size and name, without typing a query.
 

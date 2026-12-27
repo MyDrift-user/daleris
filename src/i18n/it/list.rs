@@ -37,7 +37,8 @@ pub const T: &[(&str, &str)] = &[
     ("its lock file", "file di blocco"),
     // app/list.rs
     ("Folder", "Cartella"),
-    ("Status", "Stato"),
+    ("Found in the text", "Trovato nel testo"),
+    ("Status","Stato"),
     ("Drag to resize, or double-click to fit the longest name", "Trascina per ridimensionare, oppure fai doppio clic per adattarla al nome più lungo"),
     ("Drag to resize, or double-click to fit the longest entry", "Trascina per ridimensionare, oppure fai doppio clic per adattarla alla voce più lunga"),
     ("The filter is hiding the only item in this folder.", "Il filtro nasconde l'unico elemento di questa cartella."),

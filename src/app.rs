@@ -831,10 +831,14 @@ pub struct Settings {
     nested_search_network: bool,
     /// search box '.*' switch: the whole search text is a regular expression
     regex_search: bool,
+    /// search box switch for the text of files: words are looked for there as well as in names
+    search_inside: bool,
     /// no subfolders switch in the search box, as in Explorer; "Search subfolders too" still decides
     search_hide_sub: bool,
     /// no regular expression switch in the search box, as in Explorer
     search_hide_regex: bool,
+    /// no switch for the text of files in the search box
+    search_hide_inside: bool,
     /// no help button (?) in the search box, as in Explorer
     search_hide_help: bool,
     /// what search never finds: a tick for each item of the ready-made groups, in the order of `search::SKIP_GROUPS`
@@ -1058,8 +1062,10 @@ impl Settings {
             nested_search: true,
             nested_search_network: false,
             regex_search: false,
+            search_inside: false,
             search_hide_sub: cfg!(windows),
             search_hide_regex: true,
+            search_hide_inside: false,
             search_hide_help: cfg!(windows),
             // all of it but cloud folders, which hold the person's own files
             skip_groups: search::SKIP_GROUPS.iter().enumerate().map(|(g, (key, ..))| vec![*key != "search_skip_cloud"; search::group_items(g).len()]).collect(),
@@ -1183,11 +1189,14 @@ impl Settings {
         LOOKS.iter().all(|(k, look, own)| now.iter().any(|(n, v)| n == k && v == look_value(k, if explorer { look } else { own })))
     }
 
-    /// Hiding the regular expression switch turns regular expressions off, so a search never quietly stays one. Called
-    /// where a person hides it in Settings: a policy hiding it leaves "Treat searches as regular expressions" theirs.
-    fn regex_off_if_hidden(&mut self) {
+    /// Hiding the switch for regular expressions, or the one for the text of files, turns that off, so a search never
+    /// quietly stays one. Called where a person hides it in Settings: a policy hiding it leaves the setting theirs.
+    fn off_if_hidden(&mut self) {
         if self.search_hide_regex && !policy::is_fixed("regex_search") {
             self.regex_search = false;
+        }
+        if self.search_hide_inside && !policy::is_fixed("search_inside") {
+            self.search_inside = false;
         }
     }
 
@@ -1363,8 +1372,10 @@ impl Settings {
             "nested_search" => self.nested_search = on,
             "nested_search_network" => self.nested_search_network = on,
             "regex_search" => self.regex_search = on,
+            "search_inside" => self.search_inside = on,
             "search_hide_sub" => self.search_hide_sub = on,
             "search_hide_regex" => self.search_hide_regex = on,
+            "search_hide_inside" => self.search_hide_inside = on,
             "search_hide_help" => self.search_hide_help = on,
             "search_skip_hidden" => self.skip_hidden = on,
             "search_skip_system" => self.skip_system = on,
@@ -1482,8 +1493,10 @@ impl Settings {
             ("nested_search", b(self.nested_search)),
             ("nested_search_network", b(self.nested_search_network)),
             ("regex_search", b(self.regex_search)),
+            ("search_inside", b(self.search_inside)),
             ("search_hide_sub", b(self.search_hide_sub)),
             ("search_hide_regex", b(self.search_hide_regex)),
+            ("search_hide_inside", b(self.search_hide_inside)),
             ("search_hide_help", b(self.search_hide_help)),
             ("rleft", self.ribbon_left.join("|")),
             ("rright", self.ribbon_right.join("|")),
@@ -3136,7 +3149,7 @@ impl App {
 
     fn rebuild_view(&self, t: &mut Tab) {
         let begun = Instant::now();
-        let filter = ((t.scope == Scope::ThisFolder || t.net_shallow) && !t.query.trim().is_empty()).then(|| if self.settings.regex_search { Query::regex_whole(&t.query) } else { Query::new(&t.query) });
+        let filter = ((t.scope == Scope::ThisFolder || t.net_shallow) && !t.query.trim().is_empty()).then(|| if self.settings.regex_search { Query::regex_whole(&t.query, false) } else { Query::parse(&t.query, false) });
         self.ensure_order(t);
         let (show_hidden, hide_dots) = (self.settings.show_hidden, self.settings.hides_dotfiles());
         let picker = self.picker.as_ref();
@@ -3871,11 +3884,17 @@ impl App {
             self.rebuild_view(t);
         }
         if let Some(s) = &mut t.search {
-            if s.pump() {
+            let changed = s.pump();
+            if changed {
                 t.sel_info = (t.sel.len(), 0);
             }
-            if s.busy() {
+            let busy = s.busy();
+            if busy {
                 ctx.request_repaint_after(Duration::from_millis(60));
+            }
+            // one folder keeps the order it's listed in; many rows only once they're all there
+            if changed && s.index.skip.shallow && (!busy || s.results.len() < 1000) {
+                self.sort_search(t);
             }
         }
     }
@@ -4307,7 +4326,7 @@ impl App {
     fn refilter_tabs(&mut self) {
         for i in 0..self.tabs.len() {
             self.tabs[i].dirty = true;
-            if self.tabs[i].searching() || self.tabs[i].net_shallow {
+            if self.tabs[i].searching() || !self.tabs[i].query.trim().is_empty() {
                 let mut t = std::mem::replace(&mut self.tabs[i], Tab::new(0, Loc::ThisPc));
                 self.query_changed(&mut t);
                 self.tabs[i] = t;
@@ -4790,8 +4809,14 @@ mod tests {
         s.apply_look(true);
         assert!(has(&s, |p| p.1) && s.title_logo, "the logo isn't part of either look");
         s.regex_search = true;
-        s.regex_off_if_hidden();
+        s.off_if_hidden();
         assert!(!s.regex_search, "a hidden switch leaves regular expressions off");
+        s.search_inside = true;
+        s.off_if_hidden();
+        assert!(s.search_inside, "one that's shown changes nothing");
+        s.search_hide_inside = true;
+        s.off_if_hidden();
+        assert!(!s.search_inside);
         // after that each one is a setting like any other: changing it changes nothing else, and no look is kept
         s.density = 2;
         assert!(s.explorer_colours && s.search_hide_help);

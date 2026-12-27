@@ -46,11 +46,20 @@ impl App {
             fixed += w;
             w
         };
-        let folder = if search { user("folder").unwrap_or(((full - COL_LEFT - COL_RIGHT - fixed) * 0.42).max(120.0)) } else { 0.0 };
-        let name = user("name").unwrap_or((full - COL_LEFT - COL_RIGHT - fixed - folder).max(200.0));
+        let room = full - COL_LEFT - COL_RIGHT - fixed;
+        // Where in the files it was found. The folder is there too, unless it's the same for all or there's no room:
+        // then pointing at the text says it.
+        let reads = t.search.as_ref().filter(|s| s.reads());
+        let folders = search && reads.is_none_or(|s| !s.index.skip.shallow && room >= 560.0);
+        let folder = if folders { user("folder").unwrap_or((room * if reads.is_some() { 0.24 } else { 0.42 }).max(120.0)) } else { 0.0 };
+        let found = if reads.is_some() { user("found").unwrap_or(((room - folder) * 0.55).min(room - folder - 200.0).max(120.0)) } else { 0.0 };
+        let name = user("name").unwrap_or((room - found - folder).max(200.0));
 
         let mut v = vec![ColSpec { id: "name", label: tx("Name"), sort: Some(SortKey::Name), w: name }];
-        if search {
+        if reads.is_some() {
+            v.push(ColSpec { id: "found", label: tx("Found in the text"), sort: None, w: found });
+        }
+        if folders {
             v.push(ColSpec { id: "folder", label: tx("Folder"), sort: None, w: folder });
         }
         if status_w > 0.0 {
@@ -106,6 +115,8 @@ impl App {
         };
         match id {
             "name" => 40.0 + widest(rows.iter().map(|r| display_name(r, self.settings.show_ext)).collect(), 13.5) + 8.0,
+            // a whole line of text can be wider than any screen
+            "found" => (8.0 + widest(t.search.iter().flat_map(|s| (0..n.min(SAMPLE)).filter_map(|i| s.found(i))).map(|f| f.short()).collect(), 12.5) + 18.0).min(700.0),
             "folder" => 8.0 + widest(rows.iter().filter_map(|r| r.folder.clone()).collect(), 12.5) + 18.0,
             "modified" => widest(rows.iter().map(|r| fmt_filetime(r.mtime)).collect(), 12.5) + 24.0,
             "created" => widest(rows.iter().map(|r| fmt_filetime(r.ctime)).collect(), 12.5) + 24.0,
@@ -549,6 +560,16 @@ impl App {
                                 ui.painter().galley(pos2(tx, cy - g.size().y / 2.0), g, name_col);
                             }
                         }
+                        "found" => {
+                            let found = t.search.as_ref().and_then(|s| s.found(i));
+                            if let Some(f) = found {
+                                let g = highlighted(ui, &f.short(), &[f.marked().to_lowercase()], w - 16.0, 12.5 * z);
+                                ui.painter().galley(pos2(x + 8.0, cy - g.size().y / 2.0), g, TEXT());
+                            }
+                            if ui.rect_contains_pointer(Rect::from_min_size(pos2(x, rect.top()), vec2(w, row_h))) {
+                                resp.clone().on_hover_ui_at_pointer(|ui| found_tip(ui, found, row.folder.as_deref()));
+                            }
+                        }
                         "folder" => {
                             if let Some(f) = &row.folder {
                                 let g = truncated(ui, f, FontId::proportional(12.5 * z), DIM(), w - 16.0);
@@ -731,6 +752,9 @@ impl App {
                         let g = ui.fonts_mut(|f| f.layout_job(job));
                         let label = Rect::from_min_size(pos2(inner.center().x - g.size().x / 2.0, img.bottom() + 6.0), g.size()).expand(2.0);
                         ui.painter().galley(pos2(inner.center().x, img.bottom() + 6.0), g, TEXT());
+                        if let Some(f) = t.search.as_ref().and_then(|s| s.found(i)) {
+                            resp.clone().on_hover_ui_at_pointer(|ui| found_tip(ui, Some(f), row.folder.as_deref()));
+                        }
                         self.row_interact(ui, t, &resp, &row, i, rect, label);
                     }
                 });
@@ -1311,6 +1335,18 @@ impl App {
             ui.add_space(14.0);
             ui.label(egui::RichText::new(tr("Select a file to preview it.")).color(FAINT()));
         });
+    }
+}
+
+/// More of the line something was found in, with what was looked for marked, and the folder the file is in.
+fn found_tip(ui: &mut Ui, found: Option<&crate::inside::Found>, folder: Option<&str>) {
+    if let Some(f) = found {
+        let mut job = (*highlighted(ui, &f.line, &[f.marked().to_lowercase()], f32::INFINITY, 13.0).job).clone();
+        job.wrap = egui::text::TextWrapping { max_width: 420.0, max_rows: 6, ..Default::default() };
+        ui.label(job);
+    }
+    if let Some(folder) = folder {
+        ui.label(egui::RichText::new(folder).size(12.0).color(DIM()));
     }
 }
 

@@ -125,10 +125,15 @@ VALUES
   SearchNetworkSubfolders   DWORD     1 on, 0 off: subfolders are searched on network drives too. Off by default:
                                       it lists every folder below on the server, which loads it and can look like
                                       ransomware to antivirus there
+  SearchInsideFiles         DWORD     1 on, 0 off: words are found in the text of files as well as in names. Off by
+                                      default. Files that are only in the cloud are never opened
   SearchRegex               DWORD     0 off, 1 on
   SearchHideSubfolders      DWORD     1 on, 0 off: the search box has no subfolders switch; SearchSubfolders still
                                       decides. On by default on Windows
-  SearchHideRegex           DWORD     1 on, 0 off: the search box has no .* switch. SearchRegex, or else the person's
+  SearchHideInsideFiles     DWORD     1 on, 0 off: the search box has no switch for searching inside files.
+                                      SearchInsideFiles, or else the person's own choice in Settings, still decides,
+                                      and content:word can still be written. Off by default
+  SearchHideRegex           DWORD    1 on, 0 off: the search box has no .* switch. SearchRegex, or else the person's
                                       own choice in Settings, still decides whether searches are regular expressions.
                                       On by default
   SearchHideHelp            DWORD     1 on, 0 off: the search box has no ? button, with the search syntax, Search all
