@@ -284,7 +284,7 @@ impl App {
             Some(Loc::ThisPc) => self.draw_this_pc(ui, r),
             Some(Loc::Dir(p)) => self.draw_icon(ui, r, p, "", true, fsx::A_READONLY),
             None if item.search => {
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_SEARCH), icon_font(14.0), ACCENT());
+                sign(ui.painter(), r.center(), I_SEARCH, 14.0, ACCENT());
             }
             _ => {}
         }

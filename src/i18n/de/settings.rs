@@ -58,8 +58,6 @@ pub const T: &[(&str, &str)] = &[
     ("Icon from Phosphor", "Symbol aus Phosphor"),
     ("With the Windows icons: what files show whose type Windows doesn't know, as no program on this PC has an icon for it.", "Mit den Windows-Symbolen: was Dateien zeigen, deren Typ Windows nicht kennt, weil kein Programm auf diesem PC ein Symbol dafür hat."),
     ("A small badge on a file for what it's about, by the words in its name: a log, an invoice, a backup. Not with the Windows icons or Phosphor.", "Ein kleines Zeichen an einer Datei für das, worum es darin geht, nach den Wörtern in ihrem Namen: ein Protokoll, eine Rechnung, eine Sicherung. Nicht mit den Windows-Symbolen oder Phosphor."),
-    ("Show the settings button", "Einstellungsschaltfläche anzeigen"),
-    ("Settings also opens with Ctrl+,", "Die Einstellungen öffnen sich auch mit Strg+,"),
     ("Show the downloads button", "Downloads-Schaltfläche anzeigen"),
     ("Downloads also open with Ctrl+J", "Die Downloads öffnen sich auch mit Strg+J"),
     ("Click them to open Settings", "Ein Klick darauf öffnet die Einstellungen"),

@@ -277,7 +277,7 @@ impl App {
             if lit || resp.has_focus() {
                 ui.painter().rect_filled(r.shrink2(vec2(0.0, 1.0)), CornerRadius::same(6), HOVER());
             }
-            ui.painter().text(pos2(r.left() + 20.0, r.center().y), Align2::CENTER_CENTER, ic(glyph(e.deed)), icon_font(14.0), DIM());
+            sign(ui.painter(), pos2(r.left() + 20.0, r.center().y), glyph(e.deed), 14.0, DIM());
             let whole = crate::util::fmt_filetime(filetime(e.at));
             let time = whole.split(' ').nth(1).unwrap_or_default();
             ui.painter().text(pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, time, FontId::proportional(12.0), DIM());

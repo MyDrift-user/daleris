@@ -183,7 +183,7 @@ impl App {
             right -= 11.0 + 17.0 * buttons.1.len() as f32;
         }
         for g in s.title_glyphs().rev() {
-            p.text(pos2(right - 14.0, row.center().y), Align2::CENTER_CENTER, ic(g), icon_font(14.0), DIM());
+            sign(&p, pos2(right - 14.0, if s.title_custom { row.center().y } else { first.center().y }), g, 14.0, DIM());
             right -= 26.0;
         }
         ui.painter().rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
@@ -197,7 +197,7 @@ impl App {
         p.rect_filled(r, CornerRadius::same(6), RAISED());
         p.rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0_f32, FAINT()), StrokeKind::Inside);
         let y = r.center().y;
-        p.text(pos2(r.left() + 17.0, y), Align2::CENTER_CENTER, ic(I_SEARCH), icon_font(13.0), DIM());
+        sign(p, pos2(r.left() + 17.0, y), I_SEARCH, 13.0, DIM());
         p.text(pos2(r.left() + 32.0, y), Align2::LEFT_CENTER, trf!("Search {place}", place = tr("Documents")), FontId::proportional(13.5), FAINT());
         let mut x = r.right() - 17.0;
         let mut slot = |show: bool| show.then(|| {
