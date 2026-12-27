@@ -132,6 +132,8 @@ VALUES
   TitleBarName              DWORD     0 off, 1 on
   TitleBarSettingsButton    DWORD     0 off, 1 on
   TitleBarDownloadsButton   DWORD     0 off, 1 on
+  FactoryReset              DWORD     1 on, 0 off: the button in Settings > About & updates that sets everything back. In
+                                      the settings file it's factory_reset=0
   TitleBarBrandSettings     DWORD     1 on, 0 off: with TitleBarLogo or TitleBarName, they open Settings and the settings
                                       button isn't shown
   ReopenTabs                DWORD     0 off, 1 on

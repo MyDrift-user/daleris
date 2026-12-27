@@ -273,6 +273,11 @@ impl App {
         self.save_settings();
     }
 
+    /// Takes all of them away, with their passwords.
+    pub(super) fn forget_places(&mut self) {
+        self.change_places(Vec::clear);
+    }
+
     pub(super) fn remove_place(&mut self, at: &Path) {
         let at = at.to_path_buf();
         self.change_places(|all| all.retain(|p| !fsx::same_path(&p.at, &at)));

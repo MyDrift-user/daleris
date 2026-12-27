@@ -881,6 +881,8 @@ pub struct Settings {
     title_name: bool,
     title_gear: bool,
     title_downloads: bool,
+    /// whether Settings offers to set everything back
+    factory_reset: bool,
     /// the logo and name in the title bar open Settings, in place of the settings button
     title_brand_settings: bool,
     /// where a new tab opens: "thispc" (the default), "home", "same" (the folder of the tab in front) or a folder's path
@@ -1001,6 +1003,9 @@ fn test_number(name: &str, default: u32) -> u32 {
 fn test_real_settings() -> bool {
     std::env::var_os("DALERIS_TEST_SETTINGS").is_some()
 }
+
+/// The settings from before they were reset.
+const BEFORE_RESET: &str = "settings-before-reset.txt";
 
 /// Top of the settings file. Holds no equals sign, as lines without one are skipped when reading.
 const SETTINGS_HEADER: &str = "# Daleris settings. Open windows read this file again when they get focus.\n"; // i18n-ignore: settings file comment, read by people who edit the file
@@ -1151,6 +1156,7 @@ impl Settings {
             title_name: false,
             title_gear: true,
             title_downloads: true,
+            factory_reset: true,
             title_brand_settings: false,
             new_tab: "thispc".into(),
             sections: default_sections(),
@@ -1548,6 +1554,7 @@ impl Settings {
             "title_name2" => self.title_name = on,
             "title_gear" => self.title_gear = on,
             "title_downloads" => self.title_downloads = on,
+            "factory_reset" => self.factory_reset = on,
             "title_brand_settings" => self.title_brand_settings = on,
             "new_tab" => self.new_tab = if v.trim().is_empty() { "thispc".into() } else { v.trim().to_string() },
             "restore_tabs2" => self.restore_tabs = on,
@@ -1639,6 +1646,7 @@ impl Settings {
             ("title_name2", b(self.title_name)),
             ("title_gear", b(self.title_gear)),
             ("title_downloads", b(self.title_downloads)),
+            ("factory_reset", b(self.factory_reset)),
             ("title_brand_settings", b(self.title_brand_settings)),
             ("new_tab", self.new_tab.clone()),
             ("restore_tabs2", b(self.restore_tabs)),
@@ -2140,6 +2148,8 @@ pub struct App {
     classic_at: Option<egui::Pos2>,
     /// when a click beside the menu closed it
     popup_shut: f64,
+    /// asks whether to reset the settings
+    reset_asked: bool,
     /// below the name of the item the arrow keys are on, and when that was drawn
     cursor_at: Option<(u64, egui::Pos2)>,
     shell_tex: HashMap<u32, TextureHandle>,
@@ -2418,6 +2428,7 @@ impl App {
             popup_wanted: None,
             classic_at: None,
             popup_shut: 0.0,
+            reset_asked: false,
             cursor_at: None,
             shell_tex: HashMap::new(),
             seen_shell: Default::default(),
@@ -4289,6 +4300,7 @@ impl App {
         self.update_notice(ctx);
         self.delete_check(ctx);
         self.rename_many_dialog(ctx);
+        self.reset_dialog(ctx);
         self.compress_dialog(ctx);
         self.password_dialog(ctx);
         self.downloads_dialogs(ctx);
@@ -4612,6 +4624,11 @@ impl App {
         if body == *self.saved_body.borrow() && !policy_changed {
             return;
         }
+        self.adopt(disk, body);
+    }
+
+    /// Goes on with these settings, and shows what's different.
+    fn adopt(&mut self, disk: Settings, body: String) {
         let refilter = disk.show_hidden != self.settings.show_hidden || disk.hide_dotfiles != self.settings.hide_dotfiles || disk.folder_sizes != self.settings.folder_sizes || disk.git_hide_ignored != self.settings.git_hide_ignored;
         let title = disk.title_custom != self.settings.title_custom;
         self.settings = disk;
@@ -4623,6 +4640,31 @@ impl App {
         if title {
             self.set_titlebar();
         }
+    }
+
+    /// Everything as after installing. What was set is kept in a file beside the settings, without which nothing is reset.
+    fn factory_reset(&mut self) {
+        if !self.settings.factory_reset {
+            return;
+        }
+        let text = self.settings.text(&self.tab_list());
+        let keep = move || {
+            let file = config_dir().ok_or_else(|| tr("Not available").to_string())?.join(BEFORE_RESET);
+            crate::util::write_safely(&file, &text).map_err(|e| e.to_string())
+        };
+        self.aside("factory-reset", keep, |app, kept| match kept {
+            Ok(()) => {
+                app.forget_places();
+                let fresh = Settings::load_from(None);
+                let body = fresh.body();
+                app.adopt(fresh, body);
+                app.set_titlebar();
+                app.save_settings();
+                log::info!("the settings were reset");
+                app.toast(tr("Everything is as after installing"), false);
+            }
+            Err(e) => app.toast(trf!("Nothing was reset, as the settings couldn't be kept: {error}", error = e), true),
+        });
     }
 
     /// What a tab lists depends on a setting that changed: rebuild every tab and rerun its search.
@@ -5050,6 +5092,15 @@ mod tests {
         assert_eq!(load(1, "preview|terminal|more|hidden|panes|shelf|downloads|duplicates|clone"), "preview|terminal|more|hidden|panes|shelf|duplicates|clone|downloads", "somebody's own order");
         let own = "more|terminal|hidden|panes|preview|shelf|downloads|duplicates|clone";
         assert_eq!(load(3, own), own, "moved there since");
+    }
+
+    #[test]
+    fn factory_settings_are_those_of_a_first_run() {
+        let mine = Settings::load_from(Some("version=3\ntheme=1\ncmd=all\tSay\techo\nserver=sftp://me@nas/data\nmgroup=group:1\tapp:zip\tRotate\nfactory_reset=0\n".into()));
+        assert!(!mine.factory_reset && !mine.custom.is_empty() && mine.body().contains("factory_reset=0"));
+        let fresh = Settings::load_from(None);
+        assert!(fresh.factory_reset && fresh.custom.is_empty() && fresh.servers.is_empty() && fresh.menu_groups.is_none());
+        assert_eq!(fresh.body(), Settings::load_from(Some(fresh.text(&[]))).body(), "and they stay so");
     }
 
     #[test]
