@@ -1255,10 +1255,10 @@ impl App {
             let gap_name = items_of_gaps()[policy::GAPS.iter().position(|g| *g == self.settings.icon_gaps).unwrap_or(0)];
             let by_both = [(tr("Icon pack"), pack_name.as_str()), (tr("Files Windows has no icon for"), gap_name)];
             let by_pack = if self.settings.pack() == "system" { &by_both[..] } else { &by_both[..1] };
-            let items: Vec<(String, bool)> = [tr("Always"), tr("Not when pointed at or selected"), tr("Never")].iter().map(|l| (l.to_string(), true)).collect();
+            let items: Vec<(String, bool)> = [tr("Only with large icons"), tr("Always"), tr("Not when pointed at or selected"), tr("Never")].iter().map(|l| (l.to_string(), true)).collect();
             let at = policy::BADGES.iter().position(|b| *b == self.settings.badges).unwrap_or(0);
             let tip = tr("A small badge on a file for what it's about, by the words in its name: a log, an invoice, a backup. Not with the Windows icons or Phosphor.");
-            let at = if own { at } else { 2 };
+            let at = if own { at } else { items.len() - 1 };
             let picked = decided(ui, (!own).then(|| because(by_pack)).as_deref(), tip, |ui, tip| dropdown_row(ui, 0.0, "badges", tr("Badges for what a file is about"), tip, &items[at].0.clone(), &items, Some(at)));
             if let Some(i) = picked {
                 self.settings.badges = policy::BADGES[i].into();

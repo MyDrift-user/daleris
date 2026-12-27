@@ -120,8 +120,8 @@ VALUES
                                       an installed app has one for)
   IconGaps                  SZ        with the Windows icons, what files show whose type Windows doesn't know: off (its blank
                                       page, the default), flat (Objects), sheets or phosphor
-  TopicBadges               SZ        always (the default), rest (not on the selected item or the one pointed at) or
-                                      never: the small badge for what a file is about, such as an invoice
+  TopicBadges               SZ        large (only with large icons, the default), always, rest (not on the selected item
+                                      or the one pointed at) or never: the small badge for what a file is about, such as an invoice
   RowHeight                 DWORD     0 compact, 1 normal, 2 comfortable
   WindowTransparency        DWORD     0 to 100: how much of what's behind the window shows through it, in percent
   WindowFrost               DWORD     1 on (the default), 0 off: with WindowTransparency, what's behind is blurred. Windows 11

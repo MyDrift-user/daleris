@@ -151,6 +151,7 @@
       <string id="IconGapsSheets">Icona di Fogli</string>
       <string id="IconGapsPhosphor">Icona di Phosphor</string>
       <string id="TopicBadges">Simboli per l'argomento di un file</string>
+      <string id="TopicBadgesLarge">Solo con le icone grandi</string>
       <string id="TopicBadgesAlways">Sempre</string>
       <string id="TopicBadgesRest">Non sull'elemento selezionato o sotto il puntatore</string>
       <string id="TopicBadgesNever">Mai</string>

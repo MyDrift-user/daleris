@@ -556,6 +556,7 @@
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><enum id="TopicBadges" valueName="TopicBadges">
+        <item displayName="$(string.TopicBadgesLarge)"><value><string>large</string></value></item>
         <item displayName="$(string.TopicBadgesAlways)"><value><string>always</string></value></item>
         <item displayName="$(string.TopicBadgesRest)"><value><string>rest</string></value></item>
         <item displayName="$(string.TopicBadgesNever)"><value><string>never</string></value></item>
@@ -1346,6 +1347,7 @@
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><enum id="TopicBadges" valueName="TopicBadges">
+        <item displayName="$(string.TopicBadgesLarge)"><value><string>large</string></value></item>
         <item displayName="$(string.TopicBadgesAlways)"><value><string>always</string></value></item>
         <item displayName="$(string.TopicBadgesRest)"><value><string>rest</string></value></item>
         <item displayName="$(string.TopicBadgesNever)"><value><string>never</string></value></item>

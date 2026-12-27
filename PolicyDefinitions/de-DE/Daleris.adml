@@ -151,6 +151,7 @@
       <string id="IconGapsSheets">Symbol aus Blätter</string>
       <string id="IconGapsPhosphor">Symbol aus Phosphor</string>
       <string id="TopicBadges">Zeichen für das Thema einer Datei</string>
+      <string id="TopicBadgesLarge">Nur bei großen Symbolen</string>
       <string id="TopicBadgesAlways">Immer</string>
       <string id="TopicBadgesRest">Nicht beim ausgewählten Element und dem unter dem Mauszeiger</string>
       <string id="TopicBadgesNever">Nie</string>
