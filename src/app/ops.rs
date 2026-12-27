@@ -523,7 +523,7 @@ impl Transit {
             if let Some(f) = self.frac {
                 key(ui, tr("Progress"));
                 ui.horizontal(|ui| {
-                    ui.add(egui::ProgressBar::new(f).desired_width(120.0).desired_height(6.0));
+                    ui.add(egui::ProgressBar::new(f).fill(SEL_STRONG()).desired_width(120.0).desired_height(6.0));
                     ui.label(format!("{:.0} %", f * 100.0));
                 });
                 ui.end_row();
