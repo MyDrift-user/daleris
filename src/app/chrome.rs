@@ -1048,6 +1048,18 @@ impl App {
                     self.settings.show_preview = !self.settings.show_preview;
                 }
             }
+            "shelf" => {
+                let r = icon_button(ui, I_SHELF, tr("Shelf (F7): keeps files from several places at hand, to copy or move them together later"), true);
+                // files can be let go of on it while the shelf is closed
+                let over = self.shelf_zone(ui.ctx(), &r);
+                if self.shelf.is_open() || over {
+                    ui.painter().rect_stroke(r.rect, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+                }
+                self.shelf.button = Some(r.rect);
+                if r.clicked() {
+                    self.acts.push(Act::Shelf(shelf::Do::Toggle));
+                }
+            }
             "downloads" => {
                 if icon_button(ui, I_DOWNLOAD, tr("Downloads (Ctrl+J)"), true).clicked() {
                     self.acts.push(Act::Downloads);

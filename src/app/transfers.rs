@@ -20,8 +20,9 @@ use crate::fileops::{Answer, Choice, Hand, Job, Kind, Progress, Question, Side};
 /// What a window asks for.
 #[derive(Clone, PartialEq, Debug)]
 enum Ask {
-    /// `share`: tell other people's Daleris about it in the shared folders it touches
-    Start { id: u64, kind: Kind, share: bool, dest: Option<PathBuf>, sources: Vec<PathBuf> },
+    /// `share`: tell other people's Daleris about it in the shared folders it touches. `shelf`: what's moved leaves the
+    /// shelf
+    Start { id: u64, kind: Kind, share: bool, shelf: bool, dest: Option<PathBuf>, sources: Vec<PathBuf> },
     Undo { id: u64 },
     /// the password of an archive
     Password { file: PathBuf, word: String },
@@ -52,8 +53,10 @@ fn letter(k: Kind) -> &'static str {
 impl Ask {
     fn line(&self) -> String {
         match self {
-            Ask::Start { id, kind, share, dest, sources } => {
-                let mut s = format!("start\t{id}\t{}\t{}\t{}", letter(*kind), *share as u8, dest.as_deref().map(esc).unwrap_or_default());
+            Ask::Start { id, kind, share, shelf, dest, sources } => {
+                // both in one: a window from before an update asks the new program in the old form, and one more word
+                // in between would make a file it should copy the folder to copy into
+                let mut s = format!("start\t{id}\t{}\t{}\t{}", letter(*kind), *share as u8 | (*shelf as u8) << 1,dest.as_deref().map(esc).unwrap_or_default());
                 for p in sources {
                     s.push('\t');
                     s += &esc(p);
@@ -78,7 +81,8 @@ impl Ask {
                     "p" => Kind::Pack,
                     _ => return None,
                 },
-                share: share == "1",
+                share: matches!(share, "1" | "3"),
+                shelf: matches!(share, "2" | "3"),
                 dest: (!dest.is_empty()).then(|| unesc(dest)),
                 sources: sources.iter().map(|s| unesc(s)).collect(),
             }),
@@ -342,10 +346,10 @@ fn myself() -> std::io::Result<PathBuf> {
 impl Transfers {
     /// Starts a job, and the other process if there's none yet. Its number, for `undo`.
     #[allow(clippy::too_many_arguments)]
-    pub fn start(&mut self, kind: Kind, sources: Vec<PathBuf>, dest: Option<PathBuf>, share: bool, in_corner: bool, tx: &Sender<Msg>, ctx: &egui::Context) -> std::io::Result<u64> {
+    pub fn start(&mut self, kind: Kind, sources: Vec<PathBuf>, dest: Option<PathBuf>, share: bool, shelf: bool, in_corner: bool, tx: &Sender<Msg>, ctx: &egui::Context) -> std::io::Result<u64> {
         self.next += 1;
         let id = self.next;
-        self.say(&Ask::Start { id, kind, share, dest: dest.clone(), sources: sources.clone() }, in_corner, tx, ctx)?;
+        self.say(&Ask::Start { id, kind, share, shelf, dest: dest.clone(), sources: sources.clone() }, in_corner, tx, ctx)?;
         self.jobs.push(Moving::new(id, kind, sources, dest));
         Ok(id)
     }
@@ -516,7 +520,7 @@ fn tell(t: &Told) {
     let _ = out.write_all((t.line() + "\n").as_bytes()).and_then(|()| out.flush());
 }
 
-fn begin(id: Option<u64>, job: Job, share: bool) {
+fn begin(id: Option<u64>, job: Job, share: bool, shelf: bool) {
     let job = Arc::new(job);
     let settings = Settings::load();
     crate::history::keep(settings.history);
@@ -534,15 +538,15 @@ fn begin(id: Option<u64>, job: Job, share: bool) {
     let j = job.clone();
     let ran = bg::spawn("file-op", move || {
         j.run(&|q| j.wait_for(q));
-        end(id, &j);
+        end(id, &j, shelf);
     });
     if !ran {
-        end(id, &job);
+        end(id, &job, shelf);
     }
 }
 
 /// After a job: what's left for Windows, then the news.
-fn end(id: Option<u64>, job: &Arc<Job>) {
+fn end(id: Option<u64>, job: &Arc<Job>, shelf: bool) {
     let p = job.progress();
     let (mut failed, mut first) = (p.failed.len(), p.failed.first().cloned().unwrap_or_default());
     // only Windows can ask for administrator rights, see `Question::Errors`
@@ -556,6 +560,11 @@ fn end(id: Option<u64>, job: &Arc<Job>) {
         }
     }
     note(job, &p);
+    let mut trail = job.trail();
+    if job.kind == Kind::Move {
+        trail.extend(p.handed_off.clone());
+    }
+    super::shelf::follow_move(&trail, shelf);
     if p.cancelled {
         // the person did that
         (failed, first) = (0, String::new());
@@ -609,10 +618,10 @@ pub fn serve() -> eframe::Result<()> {
     bg::spawn("asked", || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             match Ask::read(&line) {
-                Some(Ask::Start { id, kind, share, dest, sources }) => begin(Some(id), Job::new(kind, sources, dest), share),
+                Some(Ask::Start { id, kind, share, shelf, dest, sources }) => begin(Some(id), Job::new(kind, sources, dest), share, shelf),
                 Some(Ask::Undo { id }) => {
                     if let Some(j) = work(|w| w.jobs.iter().find(|e| e.id == Some(id) && e.ended && e.job.can_undo()).map(|e| e.job.clone())) {
-                        begin(None, j.undo(), false);
+                        begin(None, j.undo(), false, false);
                         work(|w| w.jobs.iter_mut().filter(|e| e.id == Some(id)).for_each(|e| e.kept = false));
                     }
                 }
@@ -1017,7 +1026,7 @@ fn stopped_card(ui: &mut Ui, j: &Arc<Job>) {
     let mut away = false;
     ui.horizontal(|ui| {
         if button(ui, None, tr("Undo"), true).on_hover_text(if j.kind == Kind::Move { tr("Moves back what was moved already") } else { tr("Deletes what was copied already") }).clicked() {
-            begin(None, j.undo(), false);
+            begin(None, j.undo(), false, false);
             away = true;
         }
         if button(ui, None, tr("Keep what's done"), true).clicked() {
@@ -1186,8 +1195,9 @@ mod tests {
     fn what_is_said_reads_back() {
         let odd = PathBuf::from("/tmp/100% a\tb\nc\u{fc} \\ x");
         for a in [
-            Ask::Start { id: 7, kind: Kind::Move, share: true, dest: Some("/to".into()), sources: vec![odd.clone(), "/b".into()] },
-            Ask::Start { id: 8, kind: Kind::Delete, share: false, dest: None, sources: vec!["/b".into()] },
+            Ask::Start { id: 7, kind: Kind::Move, share: true, shelf: true, dest: Some("/to".into()), sources: vec![odd.clone(), "/b".into()] },
+            Ask::Start { id: 7, kind: Kind::Move, share: false, shelf: true, dest: Some("/to".into()), sources: vec!["/b".into()] },
+            Ask::Start { id: 8, kind: Kind::Delete, share: false, shelf: false, dest: None, sources: vec!["/b".into()] },
             Ask::Undo { id: 7 },
             Ask::Show,
         ] {

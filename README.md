@@ -98,6 +98,7 @@ English, German and Italian, following the language Windows is shown in, or chos
 - A filter panel for kind, extension, date, size and name, per tab, showing how much of the folder it leaves on screen
 - Folder sizes counted in the background
 - Two folders side by side, to drag, copy or move between them
+- A shelf above the bottom bar, shared by all windows, for files and folders from several places: collect them there, then copy or move them together to where you go
 - Space shows the selected item large, over the window: pictures, text, folders and archives
 - PDFs with all their pages, zoom, search and text to copy, and films and music with a player. On Linux the player needs mpv's library (`libmpv2` on Debian and Ubuntu, `mpv-libs` on Fedora, `mpv` on Arch)
 - On Windows, the previews that Office and other programs install for Explorer work there too
@@ -167,6 +168,8 @@ You can manage every setting as a fixed value or a default, including the langua
 | `Alt+Left` / `Alt+Right` / `Alt+Up` | Back / forward / up, also the mouse's side buttons for back and forward |
 | `F5` | Refresh |
 | `F6` | Two panes, and from one to the other |
+| `F7` | To the shelf, and from it to closed. There, the arrow keys select, `Enter` opens, `Delete` takes off the shelf, `Tab` goes on to its buttons and `Esc` back to the files |
+| `Shift+F7` | Put what's selected on the shelf |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
 | `Delete` | To the Recycle Bin (`Cmd+Backspace` on macOS) |
 | `Shift+Delete` | Delete for good, after asking (`Shift+Backspace` on a Mac without a Delete key) |

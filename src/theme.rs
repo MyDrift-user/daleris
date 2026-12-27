@@ -512,6 +512,7 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_EYE => ph::EYE,
         I_PANE => ph::SIDEBAR_SIMPLE,
         I_PANES => ph::COLUMNS,
+        I_SHELF => ph::STACK,
         I_CLOUD => ph::CLOUD,
         I_DRIVE => ph::HARD_DRIVE,
         I_NETDRIVE => ph::HARD_DRIVES,
@@ -591,6 +592,7 @@ pub const I_GRID: &str = "\u{F0E2}";
 pub const I_EYE: &str = "\u{E7B3}";
 pub const I_PANE: &str = "\u{E8A0}";
 pub const I_PANES: &str = "\u{E89A}";
+pub const I_SHELF: &str = "\u{E81E}";
 pub const I_CLOUD: &str = "\u{E753}";
 pub const I_DRIVE: &str = "\u{EDA2}";
 pub const I_NETDRIVE: &str = "\u{E8CE}";

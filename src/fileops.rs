@@ -389,6 +389,17 @@ impl Job {
         self.made.lock().unwrap().iter().any(|m| m.how != How::Merged)
     }
 
+    /// For a move, or one taken back: from where to where it brought the items the person chose, by the names they got.
+    /// A folder is one of them once anything in it was moved, so something may have stayed behind.
+    pub fn trail(&self) -> Vec<(PathBuf, PathBuf)> {
+        let steps = |made: &[Made]| made.iter().filter(|m| m.dir.parent.is_none()).map(|m| (m.src(), m.dst())).collect::<Vec<_>>();
+        match (&self.back, self.kind) {
+            (Some((Kind::Move, made)), _) => steps(made).into_iter().map(|(from, to)| (to, from)).collect(),
+            (None, Kind::Move) => steps(&self.made.lock().unwrap()),
+            _ => Vec::new(),
+        }
+    }
+
     /// The job that takes back what this one did; it can't be undone again itself.
     pub fn undo(&self) -> Job {
         let made = std::mem::take(&mut *self.made.lock().unwrap());
@@ -1778,9 +1789,13 @@ mod tests {
         let job = Job::new(Kind::Move, vec![d.join("big"), d.join("from/a.txt")], Some(d.join("to")));
         job.run(&|_| Answer::Cancel);
         assert!(!d.join("big").exists() && all_there(&d.join("to/big"), 120));
+        let mut trail = job.trail();
+        trail.sort();
+        assert_eq!(trail, [(d.join("big"), d.join("to/big")), (d.join("from/a.txt"), d.join("to/a.txt"))]);
         // the name it had is used again: that one stays, and so does the moved one
         std::fs::write(d.join("from/a.txt"), "another").unwrap();
         let undo = job.undo();
+        assert!(undo.trail().contains(&(d.join("to/big"), d.join("big"))));
         undo.run(&|_| Answer::Cancel);
         assert_eq!(undo.progress().failed.len(), 1, "{:?}", undo.progress().failed);
         assert_eq!((read(d.join("from/a.txt")), read(d.join("to/a.txt"))), ("another".into(), "new a".into()));
