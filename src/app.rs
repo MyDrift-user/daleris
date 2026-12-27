@@ -948,6 +948,9 @@ pub struct Settings {
     skip_names: Vec<String>,
     skip_types: Vec<String>,
     skip_patterns: Vec<String>,
+    /// how far one can see through the window, in percent, and whether what's behind it is blurred
+    window_clear: u16,
+    window_frost: bool,
     /// how far one can see through menus, and how blurred that is, in percent
     menu_clear: u16,
     menu_blur: u16,
@@ -1062,10 +1065,11 @@ fn is_new_drive(dir: &Path) -> bool {
     dir.parent().is_none() && fsx::connected_for(dir).is_some_and(|d| d < NEW_DRIVE)
 }
 
-/// Whether the window starts see-through for Mica: Mica on, on a Windows 11 that has it.
-#[cfg(windows)]
-pub fn starts_with_mica() -> bool {
-    Settings::load().wants_mica() && shell::has_mica()
+/// Whether the window is made so that one could see through it. It can't be changed while it's open, so it always is
+/// where that costs nothing: macOS and Wayland are told when it's solid after all.
+pub fn starts_see_through() -> bool {
+    let s = Settings::load();
+    s.window_clear > 0 || (s.wants_mica() && shell::has_mica()) || cfg!(target_os = "macos") || (cfg!(not(windows)) && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty()))
 }
 
 /// The logo of the settings file, before the first window has it as its icon.
@@ -1215,6 +1219,8 @@ impl Settings {
             skip_names: Vec::new(),
             skip_types: Vec::new(),
             skip_patterns: Vec::new(),
+            window_clear: 0,
+            window_frost: true,
             menu_clear: 0,
             menu_blur: 60,
             ribbon_left: RIBBON_LEFT.iter().map(|s| s.to_string()).collect(),
@@ -1331,9 +1337,10 @@ impl Settings {
         cfg!(windows) && self.explorer_colours
     }
 
-    /// Mica wanted behind the tab strip. Windows only.
+    /// Mica wanted behind the tab strip. Windows only, and not with a window one can see through: there's one or the
+    /// other behind it.
     fn wants_mica(&self) -> bool {
-        cfg!(windows) && self.explorer_mica
+        cfg!(windows) && self.explorer_mica && self.window_clear == 0
     }
 
     /// Sets every setting of a look the way it has it: Explorer's, or Daleris's own. A one-off, as if each were changed
@@ -1451,12 +1458,16 @@ impl Settings {
         let mut p = self.colours();
         p.explorer = self.explorer_lines;
         // Mica shows where the tab strip leaves its background empty
-        if self.wants_mica() && crate::theme::mica_window() {
+        if self.wants_mica() && crate::theme::can_see_through() {
             p.chrome = Color32::TRANSPARENT;
             // Explorer's layer over Mica Alt, WinUI's LayerOnMicaBaseAlt: it lets a little through
             if self.explorer_mica_bar {
                 p.top = if p.dark { Color32::from_rgba_unmultiplied(0x3a, 0x3a, 0x3a, 0x73) } else { Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 0xb3) };
             }
+        }
+        if self.window_clear > 0 && crate::theme::can_see_through() {
+            // some of it stays, or the text would be gone over a picture
+            return p.see_through(1.0 - 0.9 * f32::from(self.window_clear) / 100.0);
         }
         p
     }
@@ -1580,6 +1591,8 @@ impl Settings {
             "badges" => self.badges = if policy::BADGES.contains(&v) { v.to_string() } else { policy::BADGES[0].into() },
             "app_icon" => self.app_icon = if LOGOS.iter().any(|(l, _)| *l == v) { v.to_string() } else { LOGOS[0].0.into() },
             "iconpack" => self.icon_pack = if v == "system" && prefers_bundled_icons() { "flat".to_string() } else { v.to_string() },
+            "window_clear" => self.window_clear = v.trim().parse().unwrap_or(0).min(100),
+            "window_frost" => self.window_frost = on,
             "menu_clear" => self.menu_clear = v.trim().parse().unwrap_or(0).min(100),
             "menu_blur" => self.menu_blur = v.trim().parse().unwrap_or(60).min(100),
             "zoom_details" => self.zoom_details = zoom_from(v),
@@ -1675,6 +1688,8 @@ impl Settings {
             ("icon_gaps", self.icon_gaps.clone()),
             ("app_icon", self.app_icon.clone()),
             ("density", self.density.to_string()),
+            ("window_clear", self.window_clear.to_string()),
+            ("window_frost", b(self.window_frost)),
             ("menu_clear", self.menu_clear.to_string()),
             ("menu_blur", self.menu_blur.to_string()),
             ("zoom_details", self.zoom_details.to_string()),
@@ -2286,6 +2301,9 @@ pub struct App {
     /// the window's own handle, once known (Windows)
     #[cfg_attr(not(windows), allow(dead_code))]
     hwnd: isize,
+    /// what the system was told about the window: that one can see through it, and to blur what's behind
+    #[cfg(not(windows))]
+    behind: Option<(bool, bool)>,
     /// the tab being dragged, by its place in the strip
     tab_drag: Option<usize>,
     /// tabs other Daleris windows hand to this one (Windows)
@@ -2542,6 +2560,8 @@ impl App {
             kept_by_server: Vec::new(),
             faces: HashMap::new(),
             hwnd: 0,
+            #[cfg(not(windows))]
+            behind: None,
             tab_drag: None,
             #[cfg(windows)]
             tab_requests: None,
@@ -4375,7 +4395,7 @@ impl App {
             }
             self.shelf_ui(root, &t);
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG())).show(root, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BACK())).show(root, |ui| {
             if in_settings {
                 self.settings_ui(ui, &mut t);
             } else if in_downloads {
@@ -4459,8 +4479,8 @@ impl eframe::App for App {
     /// The window's own colour behind the panels: at a scale like 125% their edges fall between pixels, and the
     /// default, nearly black, showed through as a line under the ribbon bar.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        // with Mica, nothing: it shows where the window leaves its background empty
-        if CHROME() == Color32::TRANSPARENT { [0.0; 4] } else { BG().to_normalized_gamma_f32() }
+        // with Mica or a window one can see through, nothing: that shows where the background is left empty
+        if CHROME() == Color32::TRANSPARENT || !BACK().is_opaque() { [0.0; 4] } else { BG().to_normalized_gamma_f32() }
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
@@ -4475,6 +4495,17 @@ impl eframe::App for App {
                 if self.picker.is_none() {
                     shell::take_virtual_drops(self.hwnd);
                 }
+            }
+        }
+        // elsewhere the system has a word for each
+        #[cfg(not(windows))]
+        if let Some(w) = frame.winit_window().filter(|_| crate::theme::can_see_through()) {
+            let clear = self.settings.window_clear > 0;
+            let look = (clear, clear && self.settings.window_frost);
+            if self.behind != Some(look) {
+                w.set_transparent(look.0);
+                w.set_blur(look.1);
+                self.behind = Some(look);
             }
         }
         let _ = frame;

@@ -2081,7 +2081,7 @@ pub(super) fn edge_line(root: &Ui, at: Edge) {
         Edge::Left => (Rect::from_x_y_ranges(whole(free.left()) - one..=whole(free.left()), free.y_range()), 0.035),
         Edge::Right => (Rect::from_x_y_ranges(whole(free.right())..=whole(free.right()) + one, free.y_range()), 0.035),
     };
-    root.painter().rect_filled(r, CornerRadius::ZERO, crate::theme::mix(BG(), TEXT(), strong));
+    root.painter().rect_filled(r, CornerRadius::ZERO, TEXT().gamma_multiply(strong));
 }
 
 /// The line along the bottom of the tab strip, going up and around the tab in front, as Explorer draws it.

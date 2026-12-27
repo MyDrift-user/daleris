@@ -123,6 +123,9 @@ VALUES
   TopicBadges               SZ        always (the default), rest (not on the selected item or the one pointed at) or
                                       never: the small badge for what a file is about, such as an invoice
   RowHeight                 DWORD     0 compact, 1 normal, 2 comfortable
+  WindowTransparency        DWORD     0 to 100: how much of what's behind the window shows through it, in percent
+  WindowFrost               DWORD     1 on (the default), 0 off: with WindowTransparency, what's behind is blurred. Windows 11
+                                      (22H2 and later), macOS and KDE
   MenuTransparency          DWORD     0 to 100: how much of what's behind a menu shows through it, in percent
   MenuBlur                  DWORD     0 to 100: how blurred that is, in percent
   ZoomDetails               DWORD     60 to 300: how large the Details view is drawn, in percent

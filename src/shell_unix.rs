@@ -692,6 +692,13 @@ pub fn clean_label(s: &str) -> String {
     crate::fscommon::undash_text(&s)
 }
 
+/// Whether the system can blur what's behind the window: macOS, and KDE on Wayland. Other desktops have settings of
+/// their own for that, or none.
+pub fn can_frost() -> bool {
+    let says = |name: &str, what: &str| std::env::var(name).is_ok_and(|v| v.contains(what));
+    cfg!(target_os = "macos") || (says("XDG_CURRENT_DESKTOP", "KDE") && says("WAYLAND_DISPLAY", ""))
+}
+
 /// Mica is a Windows 11 material.
 pub fn has_mica() -> bool {
     false
