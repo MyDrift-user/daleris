@@ -343,7 +343,7 @@ impl App {
         // mapping a drive lives on the section, not as an entry in it
         let network = id == "network";
         let resp = if network { resp.on_hover_text(tr("Right-click to add a server or a network drive")) } else { resp };
-        resp.context_menu(|ui| {
+        glass::context_menu(&resp, |ui| {
             if network {
                 if menu_item(ui, I_NETDRIVE, tr("Add a network place…"), "") {
                     self.acts.push(Act::AddPlace);
@@ -487,7 +487,7 @@ impl App {
         let (sid, key, loc, pinned, net, eject) = (sec.id.clone(), item.key.clone(), item.loc.clone(), item.pinned, item.net, item.eject);
         let pin_sections: Vec<(String, String)> = self.settings.sections.iter().filter(|s| s.accepts_pins() && s.id != sid).map(|s| (s.id.clone(), s.title.clone())).collect();
         let locked = policy::current().sidebar_locked();
-        resp.context_menu(|ui| {
+        glass::context_menu(&resp, |ui| {
             if let Some(l) = &loc {
                 if self.open_apart_item(ui) {
                     self.acts.push(Act::NavigateNewTab(l.clone()));

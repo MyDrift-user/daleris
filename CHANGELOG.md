@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Menus can be seen through, as much and as milky as you like: Settings > Appearance > Menus
 - The same icons on Windows, Linux and macOS, also in the title bar, on the tabs of Settings and Downloads and with the commands in one colour
 - Ribbon bar: commands of one's own as buttons that run in the open folder, each with an icon, and as many dividers as you like
 - Settings > Keyboard shortcuts lists every command with its keys. Click a key to press another one, or + for a second, and the button beside it brings the usual ones back. A key another command has can be taken over from there, so none ever does two things. Tooltips and menus show the keys you chose. The settings file has a line for each command you changed, and the KeyboardShortcuts policy sets them for many PCs

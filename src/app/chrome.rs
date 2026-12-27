@@ -125,7 +125,7 @@ fn under_bar(button: Rect) -> Rect {
 /// A button in the ribbon bar that opens a menu.
 fn bar_menu<'a>(ui: &mut Ui, label: impl egui::IntoAtoms<'a>, add: impl FnOnce(&mut Ui)) -> Response {
     let b = ui.add(egui::Button::new(label));
-    egui::Popup::menu(&b).anchor(under_bar(b.rect)).align(egui::RectAlign::BOTTOM_START).align_alternatives(&[egui::RectAlign::BOTTOM_END]).gap(BAR_GAP).show(add);
+    glass::show(egui::Popup::menu(&b).anchor(under_bar(b.rect)).align(egui::RectAlign::BOTTOM_START).align_alternatives(&[egui::RectAlign::BOTTOM_END]).gap(BAR_GAP), ui.ctx(), add);
     b
 }
 
@@ -990,7 +990,7 @@ impl App {
         let frame = egui::Frame::new().fill(RIBBON()).inner_margin(egui::Margin { left: 8, right: 8, top: 3, bottom: 3 });
         egui::Panel::top("commands").exact_size(40.0).frame(frame).show_separator_line(!pal().explorer).show(root, |ui| {
             // right-click the empty part of the bar to customize it
-            ui.interact(ui.max_rect(), ui.scope_id().with("ribbon_bg"), Sense::click()).context_menu(|ui| {
+            glass::context_menu(&ui.interact(ui.max_rect(), ui.scope_id().with("ribbon_bg"), Sense::click()), |ui| {
                 if menu_item(ui, I_SETTINGS, tr("Customize ribbon bar…"), "") {
                     self.acts.push(Act::OpenSettings(Some(settings_page::Page::Ribbon)));
                 }
@@ -1737,7 +1737,7 @@ impl App {
         // the empty space, as in Explorer: right-click to connect a network drive, which has no section of its own
         // until there is one
         let bg = ui.interact(ui.available_rect_before_wrap(), ui.scope_id().with("thispc_bg"), Sense::click());
-        bg.context_menu(|ui| {
+        glass::context_menu(&bg, |ui| {
             if menu_item(ui, I_NETDRIVE, tr("Add a network place…"), "") {
                 self.acts.push(Act::AddPlace);
             }
@@ -1846,7 +1846,7 @@ impl App {
             self.acts.push(Act::NavigateNewTab(Loc::Dir(d.root.clone())));
         }
         let root = d.root.clone();
-        resp.context_menu(|ui| {
+        glass::context_menu(&resp, |ui| {
             if self.open_apart_item(ui) {
                 self.acts.push(Act::NavigateNewTab(Loc::Dir(root.clone())));
             }
@@ -1900,7 +1900,7 @@ impl App {
         }
         let ejectable = crate::eject::ejectable(d);
         let (letter, net, root) = (d.letter, d.kind == DriveKind::Network, d.root.clone());
-        resp.context_menu(|ui| {
+        glass::context_menu(&resp, |ui| {
             if self.open_apart_item(ui) {
                 self.acts.push(Act::NavigateNewTab(Loc::Dir(root.clone())));
             }

@@ -479,6 +479,38 @@ pub(super) fn choice_row(ui: &mut Ui, key: &str, label: &str, tip: &str, options
     picked
 }
 
+/// A row with a slider from 0 to 100 %, in steps of five. Whether it was moved.
+fn percent_row(ui: &mut Ui, value: &mut u16, key: &str, label: &str, tip: &str) -> bool {
+    let fixed = policy::is_fixed(key);
+    let before = *value;
+    row(ui, 0.0, label, None, tip, |ui| {
+        let free = ui.is_enabled() && !fixed;
+        let (r, resp) = ui.allocate_exact_size(vec2(172.0, 30.0), if free { Sense::click_and_drag() } else { Sense::hover() });
+        resp.widget_info(|| egui::WidgetInfo::slider(free, f64::from(*value), label));
+        let line = r.shrink2(vec2(8.0, 0.0));
+        if resp.has_focus() {
+            ui.painter().rect_stroke(r, CornerRadius::same(4), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+            let by = ui.input(|i| i.num_presses(Key::ArrowRight) as i32 - i.num_presses(Key::ArrowLeft) as i32);
+            *value = (i32::from(*value) + 5 * by).clamp(0, 100) as u16;
+        }
+        if let (true, Some(m)) = (resp.dragged() || resp.clicked(), resp.interact_pointer_pos()) {
+            *value = ((m.x - line.left()) / line.width() * 20.0).round().clamp(0.0, 20.0) as u16 * 5;
+        }
+        let (x, y) = (line.left() + line.width() * f32::from(*value) / 100.0, r.center().y);
+        let (p, col) = (ui.painter(), if free { ACCENT() } else { FAINT() });
+        p.rect_filled(Rect::from_x_y_ranges(line.x_range(), y - 1.5..=y + 1.5), CornerRadius::same(2), FAINT());
+        p.rect_filled(Rect::from_x_y_ranges(line.left()..=x, y - 1.5..=y + 1.5), CornerRadius::same(2), col);
+        p.circle_filled(pos2(x, y), if resp.hovered() || resp.dragged() { 8.0 } else { 7.0 }, col);
+        let (r, _) = ui.allocate_exact_size(vec2(48.0, 30.0), Sense::hover());
+        ui.painter().text(r.right_center(), Align2::RIGHT_CENTER, format!("{value} %"), FontId::proportional(13.0), DIM());
+        if fixed {
+            managed_note(ui);
+        }
+        resp
+    });
+    *value != before
+}
+
 /// A choice shown as a small window: `w` wide, with `name` under it.
 fn window_tile(ui: &mut Ui, w: f32, name: &str, selected: bool, draw: impl FnOnce(&egui::Painter, Rect)) -> Response {
     let pic = vec2(w - 20.0, ((w - 20.0) * 0.52).round());
@@ -1023,6 +1055,24 @@ impl App {
             }
         });
         ui.add_space(BETWEEN);
+
+        // only OpenGL can do it, see `glass`
+        if glass::possible() {
+            section_title(ui, tr("Menus"), "", false);
+            self.menu_preview(ui);
+            ui.add_space(12.0);
+            group(ui, |ui| {
+                let s = &mut self.settings;
+                let mut ch = percent_row(ui, &mut s.menu_clear, "menu_clear", tr("Transparency"), tr("How much of what's behind a menu shows through it"));
+                let clear = (tr("Transparency"), "0 %");
+                let why = (s.menu_clear == 0).then(|| because(&[clear]));
+                ch |= decided(ui, why.as_deref(), tr("How milky the menu is: from clear to frosted glass"), |ui, tip| percent_row(ui, &mut s.menu_blur, "menu_blur", tr("Blur"), tip));
+                if ch {
+                    self.save_settings();
+                }
+            });
+            ui.add_space(BETWEEN);
+        }
 
         section_title(ui, tr("App icon"), tr("Daleris's icon in the title bar, on the taskbar and on your own shortcuts to it."), policy::is_fixed("app_icon"));
         ui.add_enabled_ui(!policy::is_fixed("app_icon"), |ui| {

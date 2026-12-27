@@ -508,7 +508,7 @@ impl App {
                 if by != 0 || gone {
                     act = Some((s.key.to_string(), by, gone));
                 }
-                resp.context_menu(|ui| {
+                glass::context_menu(&resp, |ui| {
                     if menu_item(ui, I_HIDE, tr("Hide"), "") {
                         act = Some((s.key.to_string(), 0, true));
                     }

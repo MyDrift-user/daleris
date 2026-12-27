@@ -1,0 +1,240 @@
+//! Menus one can see through: what's behind a menu is copied from the screen just before it's drawn, blurred, and drawn
+//! under it. Only with OpenGL, which the window has wherever there's a driver for the graphics card; elsewhere a menu
+//! is solid, as text over text can't be read.
+
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
+
+use eframe::egui_glow::{self, CallbackFn};
+use eframe::glow::{self, HasContext};
+
+use super::*;
+
+/// How a menu lets through what's behind it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct Look {
+    /// how solid it is, from 0 to 1
+    solid: f32,
+    /// how far the blur reaches, in points
+    blur: f32,
+}
+
+impl Look {
+    /// From the two settings, in percent. None for a solid menu.
+    fn of(transparency: u16, blur: u16) -> Option<Look> {
+        // some of the menu's own colour stays, or its text would be gone over a picture
+        (transparency > 0).then(|| Look { solid: 1.0 - 0.9 * f32::from(transparency.min(100)) / 100.0, blur: 0.4 * f32::from(blur.min(100)) })
+    }
+}
+
+thread_local! {
+    static LOOK: Cell<Option<Look>> = const { Cell::new(None) };
+    /// whether the window is drawn with OpenGL, and that can do it
+    static CAN: Cell<bool> = const { Cell::new(false) };
+    static ON_CARD: RefCell<Option<OnCard>> = const { RefCell::new(None) };
+}
+
+pub(super) fn allow(gl: bool) {
+    CAN.set(gl);
+}
+
+pub(super) fn possible() -> bool {
+    CAN.get()
+}
+
+/// The look for the menus of this frame.
+pub(super) fn set(transparency: u16, blur: u16) {
+    LOOK.set(Look::of(transparency, blur).filter(|_| possible()));
+}
+
+/// A place under a menu that's drawn next on this painter's layer.
+pub(super) struct Under {
+    painter: egui::Painter,
+    at: egui::layers::ShapeIdx,
+    look: Look,
+}
+
+pub(super) fn under(painter: egui::Painter) -> Option<Under> {
+    let look = LOOK.get()?;
+    let at = painter.add(egui::Shape::Noop);
+    Some(Under { painter, at, look })
+}
+
+impl Under {
+    /// Once it's known where the menu is.
+    pub(super) fn lay(self, menu: Rect, corner: f32) {
+        let ppp = self.painter.ctx().pixels_per_point();
+        let (corner, blur) = (corner * ppp, self.look.blur * ppp);
+        let call = |f: Box<dyn Fn(egui::PaintCallbackInfo, &egui_glow::Painter) + Send + Sync>| egui::Shape::Callback(egui::PaintCallback { rect: menu, callback: Arc::new(CallbackFn::new(f)) });
+        // copied before the menu's shadow is there, which would darken it
+        let copy = call(Box::new(|info, p| on_card(p.gl(), |c, gl| unsafe { c.copy(gl, &info) })));
+        let shadow = self.painter.ctx().global_style().visuals.popup_shadow.as_shape(menu, corner / ppp);
+        let draw = call(Box::new(move |info, p| on_card(p.gl(), |c, gl| unsafe { c.draw(gl, &info, corner, blur) })));
+        self.painter.set(self.at, egui::Shape::Vec(vec![copy, shadow.into(), draw]));
+    }
+}
+
+/// The frame of a menu: solid, or with `under` below it.
+pub(super) fn frame(style: &egui::Style) -> egui::Frame {
+    let f = egui::Frame::menu(style);
+    match LOOK.get() {
+        Some(l) => f.fill(f.fill.gamma_multiply(l.solid)).shadow(egui::epaint::Shadow::NONE),
+        None => f,
+    }
+}
+
+/// Shows a menu of egui's with that look.
+pub(super) fn show<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
+    let under = popup.is_open().then(|| under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, popup.get_id())))).flatten();
+    let shown = popup.frame(frame(&ctx.global_style())).show(add);
+    if let (Some(u), Some(s)) = (under, &shown) {
+        u.lay(s.response.rect, f32::from(ctx.global_style().visuals.menu_corner_radius.nw));
+    }
+    shown
+}
+
+/// The right-click menu of something that isn't a file.
+pub(super) fn context_menu(resp: &Response, add: impl FnOnce(&mut Ui)) {
+    show(egui::Popup::context_menu(resp), &resp.ctx, add);
+}
+
+/// What's kept on the graphics card.
+struct OnCard {
+    program: glow::Program,
+    vertices: glow::VertexArray,
+    texture: glow::Texture,
+}
+
+/// Makes it the first time. Where that fails, menus are solid from then on.
+fn on_card(gl: &Arc<glow::Context>, then: impl FnOnce(&OnCard, &glow::Context)) {
+    ON_CARD.with_borrow_mut(|c| {
+        if c.is_none() && possible() {
+            match unsafe { OnCard::new(gl) } {
+                Ok(made) => *c = Some(made),
+                Err(e) => {
+                    log::warn!("menus can't be seen through: {e}");
+                    allow(false);
+                }
+            }
+        }
+        if let Some(c) = c {
+            then(c, gl);
+        }
+    });
+}
+
+const VERTEX: &str = r"// i18n-ignore: code for the graphics card
+out vec2 v_uv;
+void main() {
+    v_uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    gl_Position = vec4(v_uv * 2.0 - 1.0, 0.0, 1.0);
+}";
+
+/// The blur takes 81 samples from a copy that's as much smaller as they're apart, so none is left out between them.
+const FRAGMENT: &str = r"// i18n-ignore: code for the graphics card
+precision highp float;
+uniform sampler2D u_behind;
+uniform vec2 u_size;
+uniform float u_corner;
+uniform float u_blur;
+in vec2 v_uv;
+out vec4 o_colour;
+void main() {
+    vec2 out_by = abs(v_uv * u_size - u_size * 0.5) - (u_size * 0.5 - u_corner);
+    float inside = clamp(u_corner - length(max(out_by, 0.0)) + 0.5, 0.0, 1.0);
+    vec4 sum = vec4(0.0);
+    float all = 0.0;
+    if (u_blur < 0.5) {
+        sum = textureLod(u_behind, v_uv, 0.0);
+        all = 1.0;
+    } else {
+        float level = max(log2(u_blur / 4.0), 0.0);
+        for (int x = -4; x <= 4; x++) {
+            for (int y = -4; y <= 4; y++) {
+                vec2 by = vec2(float(x), float(y)) / 4.0;
+                float weight = exp(-2.0 * dot(by, by));
+                sum += weight * textureLod(u_behind, v_uv + by * u_blur / u_size, level);
+                all += weight;
+            }
+        }
+    }
+    o_colour = sum / all * inside;
+}";
+
+impl OnCard {
+    unsafe fn new(gl: &glow::Context) -> Result<OnCard, String> { unsafe {
+        let version = egui_glow::ShaderVersion::get(gl);
+        if !version.is_new_shader_interface() {
+            return Err("this OpenGL is too old".into()); // i18n-ignore: log
+        }
+        let program = gl.create_program()?;
+        for (kind, text) in [(glow::VERTEX_SHADER, VERTEX), (glow::FRAGMENT_SHADER, FRAGMENT)] {
+            let s = gl.create_shader(kind)?;
+            gl.shader_source(s, &format!("{}\n{text}", version.version_declaration()));
+            gl.compile_shader(s);
+            if !gl.get_shader_compile_status(s) {
+                return Err(gl.get_shader_info_log(s));
+            }
+            gl.attach_shader(program, s);
+            gl.delete_shader(s);
+        }
+        gl.link_program(program);
+        if !gl.get_program_link_status(program) {
+            return Err(gl.get_program_info_log(program));
+        }
+        Ok(OnCard { program, vertices: gl.create_vertex_array()?, texture: gl.create_texture()? })
+    }}
+
+    /// What's on the screen where the menu goes.
+    unsafe fn copy(&self, gl: &glow::Context, info: &egui::PaintCallbackInfo) { unsafe {
+        let v = info.viewport_in_pixels();
+        if v.width_px < 1 || v.height_px < 1 {
+            return;
+        }
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
+        while gl.get_error() != glow::NO_ERROR {}
+        gl.copy_tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8, v.left_px, v.from_bottom_px, v.width_px, v.height_px, 0);
+        // a window without transparency of its own has no such part to copy from
+        if gl.get_error() != glow::NO_ERROR {
+            gl.copy_tex_image_2d(glow::TEXTURE_2D, 0, glow::RGB8, v.left_px, v.from_bottom_px, v.width_px, v.height_px, 0);
+        }
+        gl.generate_mipmap(glow::TEXTURE_2D);
+        for (what, how) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE), (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE)] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, what, how as i32);
+        }
+        gl.bind_texture(glow::TEXTURE_2D, None);
+    }}
+
+    unsafe fn draw(&self, gl: &glow::Context, info: &egui::PaintCallbackInfo, corner: f32, blur: f32) { unsafe {
+        let v = info.viewport_in_pixels();
+        gl.use_program(Some(self.program));
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
+        let at = |name: &str| gl.get_uniform_location(self.program, name);
+        gl.uniform_1_i32(at("u_behind").as_ref(), 0);
+        gl.uniform_2_f32(at("u_size").as_ref(), v.width_px as f32, v.height_px as f32);
+        gl.uniform_1_f32(at("u_corner").as_ref(), corner);
+        gl.uniform_1_f32(at("u_blur").as_ref(), blur);
+        gl.enable(glow::BLEND);
+        gl.blend_equation(glow::FUNC_ADD);
+        gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+        gl.bind_vertex_array(Some(self.vertices));
+        gl.draw_arrays(glow::TRIANGLES, 0, 3);
+        gl.bind_vertex_array(None);
+        gl.bind_texture(glow::TEXTURE_2D, None);
+    }}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_menu_is_solid_at_none_and_never_quite_gone() {
+        assert_eq!(Look::of(0, 100), None);
+        assert_eq!(Look::of(100, 0), Look::of(900, 0), "no more than all of it");
+        assert!((Look::of(100, 0).unwrap().solid - 0.1).abs() < 1e-6);
+        assert_eq!(Look::of(50, 50).unwrap().blur, 20.0);
+    }
+}

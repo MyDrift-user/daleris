@@ -170,6 +170,8 @@
       <string id="ButtonsAll">All</string>
       <string id="ButtonsClose">Only Close</string>
       <string id="ButtonsNone">None</string>
+      <string id="MenuTransparency">Transparency of menus</string>
+      <string id="MenuBlur">Blur behind transparent menus</string>
       <string id="ZoomDetails">Zoom of the Details view</string>
       <string id="ZoomLargeIcons">Zoom of the large icons</string>
       <string id="Compact">Compact</string>
@@ -284,6 +286,8 @@
       <presentation id="RowHeight"><dropdownList refId="RowHeight" noSort="true" /></presentation>
       <presentation id="TransferWindow"><dropdownList refId="TransferWindow" noSort="true" /></presentation>
       <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
+      <presentation id="MenuTransparency"><decimalTextBox refId="MenuTransparency" defaultValue="0" spinStep="5">Percent, from 0 to 100</decimalTextBox></presentation>
+      <presentation id="MenuBlur"><decimalTextBox refId="MenuBlur" defaultValue="60" spinStep="5">Percent, from 0 to 100</decimalTextBox></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Percent, from 60 to 300</decimalTextBox></presentation>
       <presentation id="HistoryDays"><decimalTextBox refId="HistoryDays" defaultValue="90" spinStep="30">Days, 0 for good</decimalTextBox></presentation>
       <presentation id="GitProjectsFolder"><textBox refId="GitProjectsFolder"><label>Git: folder for projects</label></textBox></presentation>

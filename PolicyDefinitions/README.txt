@@ -123,6 +123,8 @@ VALUES
   TopicBadges               SZ        always (the default), rest (not on the selected item or the one pointed at) or
                                       never: the small badge for what a file is about, such as an invoice
   RowHeight                 DWORD     0 compact, 1 normal, 2 comfortable
+  MenuTransparency          DWORD     0 to 100: how much of what's behind a menu shows through it, in percent
+  MenuBlur                  DWORD     0 to 100: how blurred that is, in percent
   ZoomDetails               DWORD     60 to 300: how large the Details view is drawn, in percent
   ZoomLargeIcons            DWORD     60 to 300: how large the large icons are drawn, in percent
   WindowButtons             SZ        Linux only: the buttons in Daleris's title bar: auto (the ones the desktop gives its

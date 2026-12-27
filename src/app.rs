@@ -30,6 +30,7 @@ mod file_icons;
 mod git_page;
 mod git_sync;
 mod git_ui;
+mod glass;
 mod phosphor_icons;
 mod integration_page;
 mod downloads_page;
@@ -947,6 +948,9 @@ pub struct Settings {
     skip_names: Vec<String>,
     skip_types: Vec<String>,
     skip_patterns: Vec<String>,
+    /// how far one can see through menus, and how blurred that is, in percent
+    menu_clear: u16,
+    menu_blur: u16,
     /// the ribbon bar: the items on each side, left to right, and the ones switched off
     ribbon_left: Vec<String>,
     ribbon_right: Vec<String>,
@@ -1211,6 +1215,8 @@ impl Settings {
             skip_names: Vec::new(),
             skip_types: Vec::new(),
             skip_patterns: Vec::new(),
+            menu_clear: 0,
+            menu_blur: 60,
             ribbon_left: RIBBON_LEFT.iter().map(|s| s.to_string()).collect(),
             ribbon_right: RIBBON_RIGHT.iter().map(|s| s.to_string()).collect(),
             ribbon_hidden: HashSet::new(),
@@ -1573,6 +1579,8 @@ impl Settings {
             "badges" => self.badges = if policy::BADGES.contains(&v) { v.to_string() } else { policy::BADGES[0].into() },
             "app_icon" => self.app_icon = if LOGOS.iter().any(|(l, _)| *l == v) { v.to_string() } else { LOGOS[0].0.into() },
             "iconpack" => self.icon_pack = if v == "system" && prefers_bundled_icons() { "flat".to_string() } else { v.to_string() },
+            "menu_clear" => self.menu_clear = v.trim().parse().unwrap_or(0).min(100),
+            "menu_blur" => self.menu_blur = v.trim().parse().unwrap_or(60).min(100),
             "zoom_details" => self.zoom_details = zoom_from(v),
             "zoom_icons" => self.zoom_icons = zoom_from(v),
             "density" => self.density = v.parse().unwrap_or(1),
@@ -1666,6 +1674,8 @@ impl Settings {
             ("icon_gaps", self.icon_gaps.clone()),
             ("app_icon", self.app_icon.clone()),
             ("density", self.density.to_string()),
+            ("menu_clear", self.menu_clear.to_string()),
+            ("menu_blur", self.menu_blur.to_string()),
             ("zoom_details", self.zoom_details.to_string()),
             ("zoom_icons", self.zoom_icons.to_string()),
             ("title_custom", b(self.title_custom)),
@@ -2368,6 +2378,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext, mut wanted: Wanted, query: Option<String>, screenshot: Option<PathBuf>, picker: Option<Picker>) -> App {
         log::debug!("window and graphics ready {} ms after start", crate::logging::since_start().as_millis());
         shell::init_com();
+        glass::allow(cc.gl.is_some());
         if let Some(gl) = &cc.gl {
             use eframe::glow::{self, HasContext};
             // SAFETY: only reads two strings from the context eframe just made current.
@@ -4385,6 +4396,7 @@ impl App {
         }
         self.tend_duplicates();
         self.follow_logo(ctx);
+        glass::set(self.settings.menu_clear, self.settings.menu_blur);
         set_two_colours(self.settings.ribbon_colours);
         self.look_for_openers();
         // the file dialog writes down what other programs save, too

@@ -170,6 +170,8 @@
       <string id="ButtonsAll">Tutti</string>
       <string id="ButtonsClose">Solo Chiudi</string>
       <string id="ButtonsNone">Nessuno</string>
+      <string id="MenuTransparency">Trasparenza dei menu</string>
+      <string id="MenuBlur">Sfocatura dietro i menu trasparenti</string>
       <string id="ZoomDetails">Zoom della visualizzazione Dettagli</string>
       <string id="ZoomLargeIcons">Zoom delle icone grandi</string>
       <string id="Compact">Compatta</string>
@@ -284,6 +286,8 @@
       <presentation id="RowHeight"><dropdownList refId="RowHeight" noSort="true" /></presentation>
       <presentation id="TransferWindow"><dropdownList refId="TransferWindow" noSort="true" /></presentation>
       <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
+      <presentation id="MenuTransparency"><decimalTextBox refId="MenuTransparency" defaultValue="0" spinStep="5">Percentuale, da 0 a 100</decimalTextBox></presentation>
+      <presentation id="MenuBlur"><decimalTextBox refId="MenuBlur" defaultValue="60" spinStep="5">Percentuale, da 0 a 100</decimalTextBox></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Percentuale, da 60 a 300</decimalTextBox></presentation>
       <presentation id="HistoryDays"><decimalTextBox refId="HistoryDays" defaultValue="90" spinStep="30">Giorni, 0 per sempre</decimalTextBox></presentation>
       <presentation id="GitProjectsFolder"><textBox refId="GitProjectsFolder"><label>Git: cartella dei progetti</label></textBox></presentation>
