@@ -757,6 +757,7 @@ unsafe fn icon_to_rgba(h: HICON) -> Option<RawImg> { unsafe {
     Some(RawImg { w, h: hh, rgba: px, premultiplied: false })
 }}
 
+/// A bitmap's pixels, with premultiplied colours where it's see-through.
 unsafe fn bitmap_bgra(hbm: HBITMAP) -> Option<(usize, usize, Vec<u8>)> { unsafe {
     if hbm.is_invalid() {
         return None;
@@ -783,6 +784,7 @@ unsafe fn bitmap_bgra(hbm: HBITMAP) -> Option<(usize, usize, Vec<u8>)> { unsafe 
     let hdc = CreateCompatibleDC(None);
     let n = GetDIBits(hdc, hbm, 0, h as u32, Some(buf.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS);
     let _ = DeleteDC(hdc);
+    crate::fscommon::premultiply(&mut buf);
     (n != 0).then_some((w as usize, h as usize, buf))
 }}
 

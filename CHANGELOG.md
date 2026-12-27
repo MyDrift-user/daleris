@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Windows: the icons of files, folders and apps have clean edges. They had a bright, ragged one, most visible on small ones as in "Open with"
 - Windows: folders no longer stand on a black square in the large icons, as they can in File Explorer too
 - A right-click menu that's higher than the window scrolls. Its last lines couldn't be reached
 - Windows: the classic menu opens in the place of the menu it was chosen in, and at the selected item with Shift+F10. It was wherever the pointer happened to be

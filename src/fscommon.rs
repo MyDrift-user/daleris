@@ -398,6 +398,23 @@ pub fn readable(p: &Path) -> String {
     let root = crate::shellpath::root_of(p).unwrap_or_default();
     crate::shellpath::address_text(p, tr("This PC"), &crate::shellpath::title(&root, tr("Portable device")))
 }
+/// Premultiplies the colours of a picture that has them as they are: Windows gives icons like that, and other pictures
+/// premultiplied, without saying which. Only in the first is a colour brighter than how opaque it is, which shows as
+/// bright edges. One without any opacity noted, as old bitmaps are, is left alone.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn premultiply(px: &mut [u8]) {
+    let bright = |p: &[u8]| p[..3].iter().any(|c| *c > p[3].saturating_add(1));
+    if !px.chunks_exact(4).any(|p| (1..255).contains(&p[3]) && bright(p)) {
+        return;
+    }
+    for p in px.chunks_exact_mut(4) {
+        let a = p[3] as u32;
+        for c in &mut p[..3] {
+            *c = ((*c as u32 * a + 127) / 255) as u8;
+        }
+    }
+}
+
 /// Whether a picture (RGBA) is wholly opaque, with black in all it has first and last: one that was see-through there.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_on_black(rgba: &[u8]) -> bool {
@@ -419,6 +436,19 @@ pub fn cut_out(rgba: &mut [u8], icon: &[u8]) {
 #[cfg(test)]
 mod picture_tests {
     use super::*;
+
+    #[test]
+    fn colours_are_premultiplied_once() {
+        let mut icon = [200, 100, 0, 128, 255, 255, 255, 0, 10, 20, 30, 255];
+        premultiply(&mut icon);
+        assert_eq!(icon, [100, 50, 0, 128, 0, 0, 0, 0, 10, 20, 30, 255]);
+        let (before, old) = (icon, [9, 9, 9, 0, 200, 0, 0, 0]);
+        premultiply(&mut icon);
+        assert_eq!(icon, before, "not twice");
+        let mut bitmap = old;
+        premultiply(&mut bitmap);
+        assert_eq!(bitmap, old, "no opacity in it");
+    }
 
     #[test]
     fn a_picture_on_black_gets_its_shape_back() {
