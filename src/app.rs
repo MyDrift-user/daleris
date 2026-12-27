@@ -44,6 +44,7 @@ mod props;
 mod quick_look;
 mod rename_many;
 mod settings_page;
+mod shelf;
 mod sidebar;
 mod transfers;
 
@@ -448,8 +449,9 @@ struct Row {
     folder: Option<String>,
 }
 
+/// Files being dragged, and whether they're from the shelf.
 #[derive(Clone)]
-struct DragFiles(Vec<PathBuf>);
+struct DragFiles(Vec<PathBuf>, bool);
 
 /// What a drop does, from the keys held when it's let go, as in Explorer.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -511,9 +513,12 @@ fn drop_plan(srcs: &[PathBuf], dest: &Path, mode: DropMode) -> Result<(Op, Vec<P
         let drive = |p: &Path| p.components().next().map(|c| c.as_os_str().to_string_lossy().to_lowercase());
         srcs.iter().all(|s| drive(s) == drive(dest))
     };
-    // every path starts at /, so the first item and the folder are asked which drive they're on
+    // every path starts at /, so the first item from each folder and the one they go to are asked which drive they're on
     #[cfg(not(windows))]
-    let same_drive = same_device(&srcs[0], dest);
+    let same_drive = {
+        let mut from = None;
+        srcs.iter().filter(|s| from.replace(s.parent()) != Some(s.parent())).all(|s| same_device(s, dest))
+    };
     let op = match mode {
         DropMode::Copy => Op::Copy,
         DropMode::Move => Op::Move,
@@ -596,8 +601,9 @@ enum Act {
     Eject(char),
     SelectAll,
     Undo,
-    /// `elevate`: the system does it, asking for administrator rights
-    Drop { srcs: Vec<PathBuf>, dest: PathBuf, mode: DropMode, elevate: bool },
+    /// `elevate`: the system does it, asking for administrator rights. `shelf`: they're from the shelf
+    Drop { srcs: Vec<PathBuf>, dest: PathBuf, mode: DropMode, elevate: bool, shelf: bool },
+    Shelf(shelf::Do),
     Import(Vec<PathBuf>),
     ShellInvoke(u32),
     CopyContents(PathBuf),
@@ -874,7 +880,7 @@ pub struct Settings {
 }
 
 /// Everything the ribbon bar can show: id, icon, name in Settings.
-const RIBBON_ITEMS: [(&str, &str, &str); 17] = [
+const RIBBON_ITEMS: [(&str, &str, &str); 18] = [
     ("new", I_ADD, tx("New")),
     ("sep1", I_GRIP, tx("Divider")),
     ("cut", I_CUT, tx("Cut")),
@@ -891,10 +897,11 @@ const RIBBON_ITEMS: [(&str, &str, &str); 17] = [
     ("hidden", I_EYE, tx("Show hidden items")),
     ("panes", I_PANES, tx("Two panes")),
     ("preview", I_PANE, tx("Preview pane")),
+    ("shelf", I_SHELF, tx("Shelf")),
     ("downloads", I_DOWNLOAD, tx("Downloads")),
 ];
 const RIBBON_LEFT: [&str; 11] = ["new", "sep1", "cut", "copy", "paste", "rename", "delete", "sep2", "sort", "filter", "view"];
-const RIBBON_RIGHT: [&str; 6] = ["more", "terminal", "hidden", "panes", "preview", "downloads"];
+const RIBBON_RIGHT: [&str; 7] = ["more", "terminal", "hidden", "panes", "preview", "shelf", "downloads"];
 
 /// The smallest and the largest the files can be drawn, in percent.
 const ZOOM: (u16, u16) = (60, 300);
@@ -1990,6 +1997,7 @@ pub struct App {
     /// how loud films and music play there, from 0 to 1, and less than 0 while muted
     volume: f64,
     panes: Option<panes::Panes>,
+    shelf: shelf::Shelf,
     /// which one is still wanted, for those that wait to be read
     quick_look_wanted: Arc<std::sync::atomic::AtomicU64>,
     /// deletes on a share whose server keeps the files, by their job's number
@@ -2230,6 +2238,7 @@ impl App {
             quick_look: None,
             volume: 1.0,
             panes: None,
+            shelf: Default::default(),
             quick_look_wanted: Arc::default(),
             kept_by_server: Vec::new(),
             faces: HashMap::new(),
@@ -2275,6 +2284,7 @@ impl App {
         if app.picker.is_none() {
             transfers::follow_board(app.board.clone(), app.ctx.clone());
             downloads_page::follow(app.tx.clone(), app.ctx.clone());
+            app.shelf = shelf::Shelf::begin(app.shot.is_none() || test_real_settings(), app.tx.clone(), app.ctx.clone());
         }
         // test hook: DALERIS_PAGE=general|appearance|icons|files|search|history|downloads|sidebar|ribbon|menu|explorer|about opens Settings on that page
         if let Ok(p) = std::env::var("DALERIS_PAGE") {
@@ -3975,6 +3985,7 @@ impl App {
             if self.settings.show_preview && !t.loc.is_page() && room {
                 self.preview_panel(root, &t);
             }
+            self.shelf_ui(root, &t);
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(BG())).show(root, |ui| {
             if in_settings {
@@ -4206,6 +4217,7 @@ impl eframe::App for App {
             crate::integration::clear_jump_folder();
         }
         Settings::saved();
+        self.shelf.finish();
         // nothing changed in this window: keep what another window saved, only update the tabs
         if self.writes_settings() && self.settings.body() == *self.saved_body.borrow() {
             Settings::load().save(&self.tab_list());
@@ -4423,7 +4435,13 @@ impl App {
             egui::DragAndDrop::clear_payload(ctx);
             return;
         }
+        // while the shelf has the keys, the list doesn't get them
+        let on_shelf = self.shelf.keys;
         let typing = ctx.egui_wants_keyboard_input();
+        if on_shelf && !typing {
+            self.shelf_keys(ctx, t);
+        }
+        let typing = typing || on_shelf;
         let (mods, events, focused) = ctx.input(|i| (i.modifiers, i.events.clone(), i.focused));
         let n = self.row_count(t);
         let mut moved: Option<usize> = None;
@@ -4503,7 +4521,8 @@ impl App {
                         Key::F if m.command => self.focus_search = true,
                         Key::F3 => self.focus_search = true,
                         Key::J if m.command && self.picker.is_none() => self.acts.push(Act::Downloads),
-                        Key::F6 if self.picker.is_none() => self.acts.push(Act::NextPane),
+                        Key::F6 if self.picker.is_none() && !on_shelf => self.acts.push(Act::NextPane),
+                        Key::F7 if self.picker.is_none() => self.acts.push(Act::Shelf(if m.shift { shelf::Do::Put(self.selected_paths(t)) } else { shelf::Do::Go })),
                         Key::L if m.command => self.start_address_edit(t),
                         Key::D if m.alt => self.start_address_edit(t),
                         Key::F5 => self.acts.push(Act::Refresh),
@@ -4610,7 +4629,9 @@ impl App {
         #[cfg(windows)]
         shell::want_links(t.loc == Loc::Downloads);
         let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if !files.is_empty() && t.dir().is_some() {
+        if !files.is_empty() && ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| self.shelf.is_at(p)) {
+            self.acts.push(Act::Shelf(shelf::Do::Put(files)));
+        } else if !files.is_empty() && t.dir().is_some() {
             self.acts.push(Act::Import(files));
         }
     }

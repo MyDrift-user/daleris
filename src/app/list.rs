@@ -884,7 +884,7 @@ impl App {
                 t.sel.insert(row.key.clone());
                 self.update_sel_info(t);
             }
-            resp.dnd_set_drag_payload(DragFiles(self.selected_paths(t)));
+            resp.dnd_set_drag_payload(DragFiles(self.selected_paths(t), false));
         }
         // a folder takes what's dropped on it; a file, like the space around it, hands it to the folder it's in
         let dest = if row.is_dir { Some(row.path.as_path()) } else { row.path.parent() };
@@ -1035,7 +1035,7 @@ impl App {
         if let Some(drag) = if files { resp.dnd_release_payload::<DragFiles>() } else { None } {
             if look != DropLook::No {
                 let elevate = look == DropLook::AsAdmin;
-                self.acts.push(Act::Drop { srcs: drag.0.clone(), dest: dest.to_path_buf(), mode: DropMode::of(ui.input(|i| i.modifiers)), elevate });
+                self.acts.push(Act::Drop { srcs: drag.0.clone(), dest: dest.to_path_buf(), mode: DropMode::of(ui.input(|i| i.modifiers)), elevate, shelf: drag.1 });
             }
         }
         over.then_some(look)
@@ -1091,6 +1091,7 @@ impl App {
     /// The label beside the pointer while files are dragged: what letting go would do, and where.
     pub(super) fn drag_overlay(&mut self, ctx: &egui::Context) {
         let hint = self.drop_hint.take();
+        let shelf = std::mem::take(&mut self.shelf.over);
         let (Some(p), Some(pos)) = (egui::DragAndDrop::payload::<DragFiles>(ctx), ctx.pointer_interact_pos()) else {
             // the next drag asks again: rights and drives change
             self.drop_checks.clear();
@@ -1098,6 +1099,7 @@ impl App {
         };
         let n = p.0.len();
         let (text, look) = match &hint {
+            None if shelf => (trn!(n, "Put {n} item on the shelf", "Put {n} items on the shelf"), DropLook::Fine),
             None => (trn!(n, "{n} item", "{n} items"), DropLook::Fine),
             Some(dest) => {
                 // a drive by its name, as everywhere else
@@ -1132,7 +1134,10 @@ impl App {
             None => painter.layout_no_wrap(text, FontId::proportional(13.0), TEXT()),
             Some((icon, _)) => painter.layout_no_wrap(format!("{}  {text}", ic(icon)), icon_font(13.0), TEXT()),
         };
-        let r = Rect::from_min_size(pos + vec2(14.0, 14.0), g.size() + vec2(16.0, 10.0));
+        let size = g.size() + vec2(16.0, 10.0);
+        // whole at the window's edges too
+        let most = ctx.content_rect().max - size - vec2(4.0, 4.0);
+        let r = Rect::from_min_size((pos + vec2(14.0, 14.0)).min(most), size);
         painter.rect_filled(r, CornerRadius::same(5), if mark.is_none() { SEL_STRONG() } else { RAISED() });
         if let Some((_, colour)) = mark {
             painter.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, colour), StrokeKind::Inside);
@@ -1361,7 +1366,7 @@ fn band_scroll_id(t: &Tab) -> egui::Id {
 }
 
 /// Why the dragged files can't go into the folder called `name`, beside the pointer.
-fn why_no_drop(why: NoDrop, name: &str) -> String {
+pub(super) fn why_no_drop(why: NoDrop, name: &str) -> String {
     use fsx::NoWrite::*;
     match why {
         NoDrop::IntoItself => tr("A folder can't go inside itself").into(),

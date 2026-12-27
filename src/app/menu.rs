@@ -544,6 +544,9 @@ impl App {
                 v.push(MEntry::act("app:moveacross", I_FWD, trf!("Move to {folder}", folder = name), "", G_ORG, Act::Across(true)));
             }
         }
+        if !sealed && !is_root && self.picker.is_none() && !fsx::is_shell(&row.path) {
+            v.push(MEntry::act("app:shelf", I_SHELF, tr("Put on shelf"), tr("Shift+F7"), G_ORG, Act::Shelf(shelf::Do::Put(m.paths.clone()))));
+        }
         v.push(MEntry::act("app:copypath", I_COPY, if single { tr("Copy as path") } else { tr("Copy as paths") }, "", G_ORG, Act::CopyPath));
         if !sealed {
             v.extend(self.custom_entries(Some(row)));

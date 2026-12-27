@@ -6,8 +6,10 @@ use super::settings_page::button;
 use super::transfers::TransferNews;
 use crate::fileops::{Answer, Hand, Job, Kind, Progress, Stage};
 
-/// Renames, as `(from, to)`, into the history.
+/// Renames, as `(from, to)`, into the history, and to the shelf, which follows them.
 pub(super) fn note_renames(steps: &[(PathBuf, PathBuf)]) {
+    let done = steps.to_vec();
+    bg::spawn("shelf-renames", move || shelf::follow_renames(&done));
     let (from, to) = steps.iter().cloned().unzip();
     crate::history::note_aside(crate::history::Deed::Rename, from, to);
 }
@@ -46,6 +48,11 @@ impl Erase {
 impl App {
     /// Starts a copy, move or delete in the process for those.
     pub(super) fn start_job(&mut self, kind: Kind, files: Vec<PathBuf>, dest: Option<PathBuf>) -> Option<u64> {
+        self.start_job_from(kind, files, dest, false)
+    }
+
+    /// `shelf`: the files are from the shelf, which those that are moved leave.
+    pub(super) fn start_job_from(&mut self, kind: Kind, files: Vec<PathBuf>, dest: Option<PathBuf>, shelf: bool) -> Option<u64> {
         // Daleris's own copy can't reach a phone or camera: Windows does it, with its own progress
         #[cfg(windows)]
         if crate::shellpath::needs_shell_op(&files, dest.as_deref()) {
@@ -57,7 +64,11 @@ impl App {
                 Kind::Undo | Kind::Pack => return None,
             };
             let tx = self.tx.clone();
+            let leaving = if shelf && kind == Kind::Move { files.clone() } else { Vec::new() };
             crate::shellns::file_op(op, files, dest, move |r| {
+                if !leaving.is_empty() {
+                    super::shelf::left(&leaving);
+                }
                 let _ = tx.send(Msg::OpDone(r));
             });
             return None;
@@ -67,7 +78,7 @@ impl App {
         if let Some((file, word)) = archive.and_then(|f| Some((f.clone(), crate::archive::password(&f)?))) {
             self.transfers.password(&file, &word, &self.tx, &self.ctx);
         }
-        match self.transfers.start(kind, files, dest, self.settings.share_marks, !["float", "none"].contains(&self.settings.transfer_window.as_str()), &self.tx, &self.ctx) {
+        match self.transfers.start(kind, files, dest, self.settings.share_marks, shelf, !["float", "none"].contains(&self.settings.transfer_window.as_str()), &self.tx, &self.ctx) {
             Ok(id) => Some(id),
             Err(e) => {
                 log::error!("the process for file transfers didn't start: {e}");
@@ -139,6 +150,7 @@ impl App {
                     // the last first, as a name can have been free only by then
                     let done = steps.iter().rev().try_for_each(|(from, to)| crate::fileops::rename_no_replace(to, from)).map_err(|e| trf!("Rename failed: {error}", error = e));
                     if done.is_ok() {
+                        shelf::follow_renames(&steps.iter().rev().map(|(from, to)| (to.clone(), from.clone())).collect::<Vec<_>>());
                         crate::history::note(crate::history::Deed::Undo, &steps.iter().map(|s| s.0.clone()).collect::<Vec<_>>(), &[], "");
                     }
                     let _ = tx.send(Msg::OpDone(done));

@@ -193,18 +193,7 @@ impl App {
             }
             Act::Copy | Act::Cut => {
                 let paths = self.selected_paths(&t);
-                if !paths.is_empty() {
-                    let cut = matches!(a, Act::Cut);
-                    if shell::clipboard_set_files(&paths, cut) {
-                        let n = paths.len();
-                        let text = if cut {
-                            trn!(n, "Cut {n} item. Paste here or in any app", "Cut {n} items. Paste here or in any app")
-                        } else {
-                            trn!(n, "Copied {n} item. Paste here or in any app", "Copied {n} items. Paste here or in any app")
-                        };
-                        self.toast(text, false);
-                    }
-                }
+                self.to_clipboard(&paths, matches!(a, Act::Cut));
             }
             Act::Paste => {
                 if let (Some(dir), false) = (t.dir().map(|d| d.to_path_buf()), t.searching()) {
@@ -403,14 +392,21 @@ impl App {
                 t.sel = self.rows(&t, 0..n).into_iter().map(|r| r.key).collect();
                 self.update_sel_info(&mut t);
             }
-            Act::Drop { srcs, dest, mode, elevate } => {
+            Act::Shelf(what) => self.shelf_act(&t, what),
+            Act::Drop { srcs, dest, mode, elevate, shelf } => {
                 if let Ok((op, srcs)) = drop_plan(&srcs, &dest, mode) {
                     if elevate {
                         // Windows's own copy asks for administrator rights, as when dropping there in Explorer
                         let tx = self.tx.clone();
+                        let leaving = if shelf && op == Op::Move { srcs.clone() } else { Vec::new() };
                         shell::file_op(op, srcs, Some(dest), move |r| {
+                            if !leaving.is_empty() {
+                                shelf::left(&leaving);
+                            }
                             let _ = tx.send(Msg::OpDone(r));
                         });
+                    } else if shelf {
+                        self.shelf_job(op, srcs, dest);
                     } else {
                         self.run_op(op, srcs, Some(dest));
                     }
@@ -546,6 +542,19 @@ impl App {
             Some(i) => self.active = i,
             None => self.open_tab(page, true),
         }
+    }
+
+    pub(super) fn to_clipboard(&mut self, paths: &[PathBuf], cut: bool) {
+        if paths.is_empty() || !shell::clipboard_set_files(paths, cut) {
+            return;
+        }
+        let n = paths.len();
+        let text = if cut {
+            trn!(n, "Cut {n} item. Paste here or in any app", "Cut {n} items. Paste here or in any app")
+        } else {
+            trn!(n, "Copied {n} item. Paste here or in any app", "Copied {n} items. Paste here or in any app")
+        };
+        self.toast(text, false);
     }
 
     /// What's on the clipboard, into `dest`: files on a disk or a device by Daleris itself, anything else another app
