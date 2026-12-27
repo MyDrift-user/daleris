@@ -597,6 +597,8 @@ impl App {
         let mut on = it.tick || it.leaving;
         let free = !it.leaving && (it.tick || may_tick(g, at));
         let room = Rect::from_min_size(pos2(r.left() + 8.0, r.top()), vec2(26.0, r.height()));
+        // a click on a tick that can't be set, or right beside one, isn't meant for the row, which would open the folder
+        ui.interact(room, ui.scope_id().with(("duplicate-room", path)), Sense::click());
         let mut inner = ui.new_child(egui::UiBuilder::new().id_salt(("duplicate-tick", path)).max_rect(room).layout(egui::Layout::left_to_right(egui::Align::Center)));
         // an empty one is seen too
         let looks = &mut inner.visuals_mut().widgets;
