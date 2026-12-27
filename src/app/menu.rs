@@ -858,8 +858,9 @@ impl App {
             pos2(x, y)
         };
         let id = egui::Id::unique(("ctxpop", pp.serial, key.clone()));
+        let under = glass::under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id)));
         let shown = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).constrain(false).show(ctx, |ui| {
-            egui::Frame::menu(ui.style()).show(ui, |ui| {
+            glass::frame(ui.style()).show(ui, |ui| {
                 ui.set_width(width);
                 // one that's higher than the window scrolls
                 let most = screen.height() - frame;
@@ -872,6 +873,9 @@ impl App {
             });
         });
         let r = shown.response.rect;
+        if let Some(u) = under {
+            u.lay(r, f32::from(ctx.global_style().visuals.menu_corner_radius.nw));
+        }
         pp.sizes.insert(key, r.size());
         pp.rects.push(r);
     }

@@ -999,7 +999,7 @@ impl App {
             self.acts.push(Act::NavigateNewTab(Loc::Dir(p.at.clone())));
         }
         let at = p.at.clone();
-        resp.context_menu(|ui| {
+        glass::context_menu(&resp, |ui| {
             if self.open_apart_item(ui) {
                 self.acts.push(Act::NavigateNewTab(Loc::Dir(at.clone())));
             }

@@ -663,7 +663,7 @@ impl App {
         if resp.double_clicked() {
             ask = Some(Do::Open);
         }
-        resp.context_menu(|ui| {
+        glass::context_menu(&resp, |ui| {
             let mut item = |ui: &mut Ui, glyph, label: &str, what| {
                 if menu_item(ui, glyph, label, "") {
                     ask = Some(what);

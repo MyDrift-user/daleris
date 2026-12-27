@@ -635,7 +635,7 @@ impl App {
         } else if resp.clicked() {
             self.duplicates.clicked = Some((path.clone(), Instant::now()));
         }
-        resp.context_menu(|ui| {
+        glass::context_menu(&resp, |ui| {
             if menu_item(ui, I_OPENFILE, tr("Open"), "") {
                 self.acts.push(Act::Open(path.clone()));
             }

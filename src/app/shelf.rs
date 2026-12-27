@@ -741,7 +741,7 @@ impl App {
                 resp.dnd_set_drag_payload(DragFiles(files, true));
             }
         }
-        resp.context_menu(|ui| {
+        glass::context_menu(&resp, |ui| {
             if !gone {
                 if menu_item(ui, I_FOLDER, tr("Show in its folder"), "") {
                     self.acts.push(if t.loc.is_page() { Act::OpenAt(p.parent().unwrap_or(&p).to_path_buf(), Some(name.clone())) } else { Act::OpenLocation(p.clone()) });

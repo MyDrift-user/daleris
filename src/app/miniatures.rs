@@ -189,6 +189,33 @@ impl App {
         ui.painter().rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
     }
 
+    /// A menu over some files, as it looks now.
+    pub(super) fn menu_preview(&self, ui: &mut Ui) {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 132.0), Sense::hover());
+        let p = ui.painter().clone();
+        p.rect_filled(r, CornerRadius::same(8), BG());
+        let col = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+        for (n, c) in [0xf2b01e, 0x2f8f9d, 0xd9534f, 0x3f7fd9, 0x5aa469, 0x8a5fc7].into_iter().enumerate() {
+            let y = r.top() + 16.0 + 20.0 * n as f32;
+            p.rect_filled(Rect::from_center_size(pos2(r.left() + 26.0, y), vec2(14.0, 11.0)), CornerRadius::same(2), col(c));
+            for (x, w) in [(42.0, 90.0 + (n * 37 % 60) as f32), (r.width() * 0.45, 96.0), (r.width() * 0.72, 40.0 + (n * 23 % 40) as f32)] {
+                p.rect_filled(Rect::from_min_size(pos2(r.left() + x, y - 3.0), vec2(w, 6.0)), CornerRadius::same(3), if x < 50.0 { TEXT() } else { DIM() });
+            }
+        }
+        p.rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+        let menu = Rect::from_center_size(r.center() - vec2(r.width() * 0.16, 0.0), vec2(212.0, 104.0));
+        let look = glass::frame(&ui.ctx().global_style());
+        if let Some(u) = glass::under(p.clone()) {
+            u.lay(menu, f32::from(look.corner_radius.nw));
+        }
+        p.add(look.paint(menu.shrink2(look.total_margin().sum() / 2.0)));
+        for (n, (glyph, name)) in [(I_OPENWITH, tr("Open with")), (I_COPY, tr("Copy")), (I_PROPS, tr("Properties"))].into_iter().enumerate() {
+            let at = pos2(menu.left() + 24.0, menu.top() + 24.0 + 28.0 * n as f32);
+            command(&p, at, glyph, 14.0, DIM(), true);
+            p.text(at + vec2(18.0, 0.0), Align2::LEFT_CENTER, name, FontId::proportional(13.5), TEXT());
+        }
+    }
+
     /// The search box with the buttons it has now.
     pub(super) fn search_preview(&self, ui: &mut Ui) {
         let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());

@@ -297,7 +297,7 @@ impl App {
             if resp.clicked() {
                 open = e.result().or_else(|| e.folder()).map(|p| (p, e.result().is_some()));
             }
-            resp.context_menu(|ui| {
+            glass::context_menu(&resp, |ui| {
                 if let Some(p) = e.result() {
                     if menu_item(ui, I_FOLDER, tr("Show in its folder"), "") {
                         open = Some((p.clone(), true));
