@@ -148,6 +148,7 @@ mod tests {
             size_min: "1 MB".into(),
             size_max: "2 GB".into(),
             name: "a=b".into(),
+            changed: false,
         };
         let s = SavedSearch { id: "search1".into(), name: "Bills = all".into(), text: r"^inv\d+=|x".into(), folder: Some(r"C:\My files".into()), switches: Switches { subfolders: false, regex: true, inside: true }, filter };
         assert_eq!(SavedSearch::read(&s.line()), Some(s.clone()));

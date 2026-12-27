@@ -36,6 +36,16 @@
       <string id="TorrentsOpenLinks">Magnet-Links und .torrent-Dateien mit Daleris öffnen</string>
       <string id="DisableTorrents">Torrents deaktivieren</string>
       <string id="DisableTorrentsExplain">Daleris nimmt keine Magnet-Links und .torrent-Dateien an und zeigt nichts davon. Torrents, die schon in der Liste sind, halten an und kommen zurück, sobald dies wieder aus ist. Eine .torrent-Datei auf einer Website wird wie jede andere Datei heruntergeladen.</string>
+      <string id="ShowGit">Git in Ordnern anzeigen</string>
+      <string id="GitMarks">Git: Zeichen auf Dateien</string>
+      <string id="GitBranch">Git: Branch in der unteren Leiste</string>
+      <string id="GitHideIgnored">Git: ignorierte Dateien ausblenden</string>
+      <string id="GitNetwork">Git: auch auf Netzlaufwerken</string>
+      <string id="GitColumnMessage">Git: Spalte mit dem letzten Commit</string>
+      <string id="GitColumnAuthor">Git: Spalte mit dem Autor des letzten Commits</string>
+      <string id="GitColumnDate">Git: Spalte mit dem Datum des letzten Commits</string>
+      <string id="GitProjectsFolder">Git: Ordner für Projekte</string>
+      <string id="GitServers">Git: was auf welchem Server läuft (Server=github, gitlab, forgejo oder other, getrennt durch |)</string>
       <string id="TransferWindow">Fenster für Dateiübertragungen</string>
       <string id="TransferStatusBar">Dateiübertragungen in der unteren Leiste</string>
       <string id="PlaceFloat">Schwebend</string>
@@ -262,6 +272,8 @@
       <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Prozent, von 60 bis 300</decimalTextBox></presentation>
       <presentation id="HistoryDays"><decimalTextBox refId="HistoryDays" defaultValue="90" spinStep="30">Tage, 0 für unbegrenzt</decimalTextBox></presentation>
+      <presentation id="GitProjectsFolder"><textBox refId="GitProjectsFolder"><label>Git: Ordner für Projekte</label></textBox></presentation>
+      <presentation id="GitServers"><textBox refId="GitServers"><label>Git: was auf welchem Server läuft (Server=github, gitlab, forgejo oder other, getrennt durch |)</label></textBox></presentation>
       <presentation id="DownloadsFolder"><textBox refId="DownloadsFolder"><label>Ordner für Downloads</label></textBox></presentation>
       <presentation id="DownloadsAtOnce"><decimalTextBox refId="DownloadsAtOnce" defaultValue="3" spinStep="1">Von 1 bis 10</decimalTextBox></presentation>
       <presentation id="DownloadsConnections"><decimalTextBox refId="DownloadsConnections" defaultValue="6" spinStep="1">Von 1 bis 16</decimalTextBox></presentation>

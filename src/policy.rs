@@ -39,7 +39,7 @@ pub const SHARES: &[&str] = &["off", "ratio", "always"];
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 100] = [
+const VALUES: [(&str, &str, Kind); 110] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -61,6 +61,16 @@ const VALUES: [(&str, &str, Kind); 100] = [
     ("TorrentsUploadLimit", "torrents_limit", Kind::Max(104857600)),
     ("TorrentsOpenPort", "torrents_upnp", Kind::Bool),
     ("TorrentsOpenLinks", "torrents_links", Kind::Bool),
+    ("ShowGit", "git", Kind::Bool),
+    ("GitMarks", "git_marks", Kind::Bool),
+    ("GitBranch", "git_branch", Kind::Bool),
+    ("GitHideIgnored", "git_hide_ignored", Kind::Bool),
+    ("GitNetwork", "git_network", Kind::Bool),
+    ("GitColumnMessage", "git_col_message", Kind::Bool),
+    ("GitColumnAuthor", "git_col_author", Kind::Bool),
+    ("GitColumnDate", "git_col_date", Kind::Bool),
+    ("GitProjectsFolder", "git_projects", Kind::Text),
+    ("GitServers", "git_servers", Kind::Text),
     ("TransferWindow", "transfer_window", Kind::OneOf(PLACES)),
     ("TransferStatusBar", "transfer_bar", Kind::Bool),
     ("DefaultSort", "sort_key", Kind::Text),

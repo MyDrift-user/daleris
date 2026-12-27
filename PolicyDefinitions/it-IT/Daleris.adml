@@ -36,6 +36,16 @@
       <string id="TorrentsOpenLinks">Apri link magnet e file .torrent con Daleris</string>
       <string id="DisableTorrents">Disattiva i torrent</string>
       <string id="DisableTorrentsExplain">Daleris non accetta link magnet e file .torrent e non ne mostra nulla. I torrent già nell'elenco si fermano e tornano quando questa opzione è di nuovo disattivata. Un file .torrent su un sito viene scaricato come qualsiasi altro file.</string>
+      <string id="ShowGit">Mostra Git nelle cartelle</string>
+      <string id="GitMarks">Git: segni sui file</string>
+      <string id="GitBranch">Git: branch nella barra inferiore</string>
+      <string id="GitHideIgnored">Git: nascondi i file ignorati</string>
+      <string id="GitNetwork">Git: anche sulle unità di rete</string>
+      <string id="GitColumnMessage">Git: colonna con l'ultimo commit</string>
+      <string id="GitColumnAuthor">Git: colonna con l'autore dell'ultimo commit</string>
+      <string id="GitColumnDate">Git: colonna con la data dell'ultimo commit</string>
+      <string id="GitProjectsFolder">Git: cartella dei progetti</string>
+      <string id="GitServers">Git: cosa gira su quale server (server=github, gitlab, forgejo o other, separati da |)</string>
       <string id="TransferWindow">Finestra dei trasferimenti di file</string>
       <string id="TransferStatusBar">Trasferimenti di file nella barra inferiore</string>
       <string id="PlaceFloat">Mobile</string>
@@ -262,6 +272,8 @@
       <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Percentuale, da 60 a 300</decimalTextBox></presentation>
       <presentation id="HistoryDays"><decimalTextBox refId="HistoryDays" defaultValue="90" spinStep="30">Giorni, 0 per sempre</decimalTextBox></presentation>
+      <presentation id="GitProjectsFolder"><textBox refId="GitProjectsFolder"><label>Git: cartella dei progetti</label></textBox></presentation>
+      <presentation id="GitServers"><textBox refId="GitServers"><label>Git: cosa gira su quale server (server=github, gitlab, forgejo o other, separati da |)</label></textBox></presentation>
       <presentation id="DownloadsFolder"><textBox refId="DownloadsFolder"><label>Cartella dei download</label></textBox></presentation>
       <presentation id="DownloadsAtOnce"><decimalTextBox refId="DownloadsAtOnce" defaultValue="3" spinStep="1">Da 1 a 10</decimalTextBox></presentation>
       <presentation id="DownloadsConnections"><decimalTextBox refId="DownloadsConnections" defaultValue="6" spinStep="1">Da 1 a 16</decimalTextBox></presentation>

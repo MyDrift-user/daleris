@@ -26,6 +26,8 @@ mod arrange;
 mod chrome;
 mod editors;
 mod file_icons;
+mod git_page;
+mod git_ui;
 mod phosphor_icons;
 mod integration_page;
 mod downloads_page;
@@ -619,6 +621,7 @@ enum Act {
     /// `elevate`: the system does it, asking for administrator rights. `shelf`: they're from the shelf
     Drop { srcs: Vec<PathBuf>, dest: PathBuf, mode: DropMode, elevate: bool, shelf: bool },
     Shelf(shelf::Do),
+    Git(git_ui::Do),
     Import(Vec<PathBuf>),
     ShellInvoke(u32),
     CopyContents(PathBuf),
@@ -771,6 +774,22 @@ pub struct Settings {
     torrents_upnp: bool,
     /// the system opens magnet links and .torrent files with Daleris, see `links`
     torrents_links: bool,
+    /// what Git has to say about the folders of a repository is shown, and which parts of it
+    git: bool,
+    git_marks: bool,
+    git_branch: bool,
+    git_hide_ignored: bool,
+    git_network: bool,
+    /// columns about each item's last commit
+    git_col_message: bool,
+    git_col_author: bool,
+    git_col_date: bool,
+    /// where repositories are cloned to, Projects in Home when empty
+    git_projects: String,
+    /// the servers of repositories, and what runs there when the person said so
+    git_servers: Vec<(String, Option<crate::git::Kind>)>,
+    /// repositories whose settings may have programs run, and which: see `git::trust`. Both written by `esc`
+    git_trusted: BTreeMap<String, String>,
     /// where the window for file transfers comes up, one of `policy::PLACES`
     transfer_window: String,
     /// file transfers show in the status bar, whichever window started them
@@ -1041,6 +1060,17 @@ impl Settings {
             torrents_limit: 0,
             torrents_upnp: false,
             torrents_links: false,
+            git: true,
+            git_marks: true,
+            git_branch: true,
+            git_hide_ignored: false,
+            git_network: false,
+            git_col_message: false,
+            git_col_author: false,
+            git_col_date: false,
+            git_projects: String::new(),
+            git_servers: Vec::new(),
+            git_trusted: BTreeMap::new(),
             transfer_window: policy::PLACES[0].into(),
             transfer_bar: true,
             zoom_details: 100,
@@ -1389,6 +1419,16 @@ impl Settings {
             "torrents_limit" => self.torrents_limit = v.parse().unwrap_or(0).min(downloads_page::MOST_LIMIT),
             "torrents_upnp" => self.torrents_upnp = on,
             "torrents_links" => self.torrents_links = on,
+            "git" => self.git = on,
+            "git_marks" => self.git_marks = on,
+            "git_branch" => self.git_branch = on,
+            "git_hide_ignored" => self.git_hide_ignored = on,
+            "git_network" => self.git_network = on,
+            "git_col_message" => self.git_col_message = on,
+            "git_col_author" => self.git_col_author = on,
+            "git_col_date" => self.git_col_date = on,
+            "git_projects" => self.git_projects = policy::expand(v.trim()),
+            "git_servers" => self.git_servers = git_ui::servers(v),
             "transfer_window" => self.transfer_window = if policy::PLACES.contains(&v) { v.to_string() } else { policy::PLACES[0].into() },
             "transfer_bar" => self.transfer_bar = on,
             "sort_key" => self.sort_key = SortKey::from_word(v).unwrap_or(SortKey::Name),
@@ -1488,6 +1528,16 @@ impl Settings {
             ("torrents_limit", self.torrents_limit.to_string()),
             ("torrents_upnp", b(self.torrents_upnp)),
             ("torrents_links", b(self.torrents_links)),
+            ("git", b(self.git)),
+            ("git_marks", b(self.git_marks)),
+            ("git_branch", b(self.git_branch)),
+            ("git_hide_ignored", b(self.git_hide_ignored)),
+            ("git_network", b(self.git_network)),
+            ("git_col_message", b(self.git_col_message)),
+            ("git_col_author", b(self.git_col_author)),
+            ("git_col_date", b(self.git_col_date)),
+            ("git_projects", self.git_projects.clone()),
+            ("git_servers", git_ui::servers_text(&self.git_servers)),
             ("transfer_window", self.transfer_window.clone()),
             ("transfer_bar", b(self.transfer_bar)),
             ("sort_key", self.sort_key.word().to_string()),
@@ -1686,6 +1736,11 @@ impl Settings {
                             s.folder_firsts.insert(folder.to_string(), on == "1");
                         }
                     }
+                    "gittrust" => {
+                        if let Some((top, what)) = v.split_once('\t') {
+                            s.git_trusted.insert(top.to_string(), what.to_string());
+                        }
+                    }
                     "fsort" => {
                         if let Some((folder, spec)) = v.split_once('\t') {
                             if let Some(spec) = SortSpec::decode(spec) {
@@ -1870,6 +1925,9 @@ impl Settings {
         for (folder, spec) in &self.folder_sorts {
             out += &format!("fsort={folder}\t{}\n", spec.encode());
         }
+        for (top, what) in &self.git_trusted {
+            out += &format!("gittrust={top}\t{what}\n");
+        }
         let mut hidden: Vec<&String> = self.side_hidden.iter().collect();
         hidden.sort();
         for k in hidden {
@@ -1982,6 +2040,7 @@ pub struct App {
     /// the browsers, whether each is here and connected, and when that was looked at
     browsers: (Vec<(&'static str, bool, bool)>, Option<Instant>),
     downloads: downloads_page::DownloadsView,
+    git: git_ui::GitView,
     duplicates: duplicates_page::DuplicatesView,
     /// the file transfers of every window, see `transfers::follow_board`
     board: Arc<std::sync::Mutex<Vec<transfers::Running>>>,
@@ -2250,6 +2309,7 @@ impl App {
             history: Default::default(),
             browsers: Default::default(),
             downloads: Default::default(),
+            git: Default::default(),
             duplicates: Default::default(),
             board: Default::default(),
             zoom_way: 0.0,
@@ -2329,7 +2389,7 @@ impl App {
             downloads_page::follow(app.tx.clone(), app.ctx.clone());
             app.shelf = shelf::Shelf::begin(app.shot.is_none() || test_real_settings(), app.tx.clone(), app.ctx.clone());
         }
-        // test hook: DALERIS_PAGE=general|appearance|icons|files|search|history|downloads|sidebar|ribbon|menu|explorer|about opens Settings on that page
+        // test hook: DALERIS_PAGE=general|appearance|icons|files|search|history|downloads|git|sidebar|ribbon|menu|explorer|about opens Settings on that page
         if let Ok(p) = std::env::var("DALERIS_PAGE") {
             app.settings_page = match p.as_str() {
                 "general" => settings_page::Page::General,
@@ -2337,6 +2397,7 @@ impl App {
                 "search" => settings_page::Page::Search,
                 "history" => settings_page::Page::History,
                 "downloads" => settings_page::Page::Downloads,
+                "git" => settings_page::Page::Git,
                 "sidebar" => settings_page::Page::Sidebar,
                 "ribbon" => settings_page::Page::Ribbon,
                 "menu" => settings_page::Page::ContextMenu,
@@ -3215,6 +3276,7 @@ impl App {
         // searching this folder only never finds what search never finds either
         let skip = filter.as_ref().and_then(|_| t.dir()).map(|d| (self.settings.search_skip(&policy::current()), d.to_path_buf()));
         let skip_all = skip.as_ref().is_some_and(|(s, d)| s.skips_start(d));
+        let git = if t.filter.changed || self.settings.git_hide_ignored { self.git_rows(t).zip(t.dir().map(Path::to_path_buf)) } else { None };
         let mut v: Vec<u32> = Vec::with_capacity(t.order.len());
         let mut shown_of = 0;
         for &i in &t.order {
@@ -3223,7 +3285,14 @@ impl App {
             if !listing::is_visible(e.hidden(), e.is_dotfile(), show_hidden, hide_dots) || crate::marks::is_mark(&e.name) || picker.is_some_and(|p| !p.shows(&e.name, e.is_dir)) {
                 continue;
             }
+            let mark = git.as_ref().map(|(g, dir)| g.mark(&dir.join(e.os_name())));
+            if self.settings.git_hide_ignored && mark.is_some_and(|m| m & crate::git::IGNORED != 0) {
+                continue;
+            }
             shown_of += 1;
+            if t.filter.changed && mark.is_some_and(|m| m & crate::git::ANY_CHANGE == 0) {
+                continue;
+            }
             if skip_all || skip.as_ref().is_some_and(|(s, d)| s.skips(d, &e.name, e.attrs)) {
                 continue;
             }
@@ -4005,6 +4074,7 @@ impl App {
             });
         }
 
+        self.tend_git(ctx, &t, other);
         self.rename_on_slow_click(ctx, &mut t);
         self.keyboard(ctx, &mut t);
         #[cfg(windows)]
@@ -4382,7 +4452,7 @@ impl App {
         if body == *self.saved_body.borrow() && !policy_changed {
             return;
         }
-        let refilter = disk.show_hidden != self.settings.show_hidden || disk.hide_dotfiles != self.settings.hide_dotfiles || disk.folder_sizes != self.settings.folder_sizes;
+        let refilter = disk.show_hidden != self.settings.show_hidden || disk.hide_dotfiles != self.settings.hide_dotfiles || disk.folder_sizes != self.settings.folder_sizes || disk.git_hide_ignored != self.settings.git_hide_ignored;
         let title = disk.title_custom != self.settings.title_custom;
         self.settings = disk;
         *self.saved_body.borrow_mut() = body;

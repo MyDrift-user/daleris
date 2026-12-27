@@ -19,6 +19,7 @@ mod fsx;
 #[cfg(not(windows))]
 #[path = "fsx_unix.rs"]
 mod fsx;
+mod git;
 mod history;
 mod inside;
 mod recent;

@@ -70,6 +70,20 @@ VALUES
   TorrentsOpenPort          DWORD     1 on, 0 off (the default): asks the router for a port (UPnP) while a torrent is on
   TorrentsOpenLinks         DWORD     1 on, 0 off (the default): magnet links and .torrent files open with Daleris, for each
                                       person on their own. Windows and Linux
+  ShowGit                   DWORD     1 on (the default when git is installed), 0 off: everything about Git in folders
+  GitMarks                  DWORD     1 on (the default), 0 off: marks on changed, new, staged and ignored files
+  GitBranch                 DWORD     1 on (the default), 0 off: the branch in the bottom bar
+  GitHideIgnored            DWORD     1 on, 0 off (the default): files a repository ignores aren't listed
+  GitNetwork                DWORD     1 on, 0 off (the default): on network drives too, where git reads every file's
+                                      details over the network
+  GitColumnMessage          DWORD     1 on, 0 off (the default): a column in the Details view with each item's last commit
+  GitColumnAuthor           DWORD     1 on, 0 off (the default): one with who made it
+  GitColumnDate             DWORD     1 on, 0 off (the default): one with when it was made
+  GitProjectsFolder         SZ        where repositories go that are cloned, Projects in the person's Home by default.
+                                      %USERPROFILE% and other environment variables work, and on Linux and macOS ~
+  GitServers                SZ        what runs on which server, separated by |, as in
+                                      git.example.org=forgejo|code.example.org=gitlab. One of github, gitlab, forgejo
+                                      (also for Gitea) and other
   TransferWindow            SZ        where the window for file transfers comes up: float (the middle of the screen, the
                                       default), top_left, top_right, bottom_left, bottom_right or none. It always comes up
                                       when something needs an answer
@@ -219,7 +233,7 @@ MENU ITEMS
     Daleris's own   app:newtab, app:newwindow, app:terminal, app:openwith, app:runadmin, app:location,
                     app:linktarget, app:copycontents, app:pin, app:new, app:newtext, app:paste, app:sort,
                     app:refresh, app:selectall, app:deleteperm, app:disconnect, app:cloudkeep, app:cloudfree,
-                    app:properties, app:moresub (Show more options), app:more (the classic Windows menu),
+                    app:gitopen, app:gitlink, app:properties, app:moresub (Show more options), app:more (the classic Windows menu),
                     app:customize
     Windows'        v: and the verb, such as v:open, v:edit or v:print
                     or l: and the label in lower case, such as l:scan with microsoft defender

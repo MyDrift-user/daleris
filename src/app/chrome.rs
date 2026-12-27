@@ -95,6 +95,9 @@ fn slider_value(at: f32, (min, max): (u16, u16)) -> u16 {
     ((z / 5.0).round() * 5.0) as u16
 }
 
+/// How wide the zoom slider in the bottom bar is, with its number and the way back.
+const ZOOM_ROOM: f32 = 180.0;
+
 impl App {
     pub(super) fn tab_bar(&mut self, root: &mut Ui, t: &mut Tab) {
         let ctx = &root.ctx().clone();
@@ -1181,6 +1184,7 @@ impl App {
         let width = 400.0_f32.min(screen.width() - 24.0);
         let at = pos2(at.x.min(screen.right() - width - 12.0).max(screen.left() + 12.0), at.y);
         let before = t.filter.clone();
+        let in_git = self.in_git(t) && !t.searching();
         let area = egui::Area::new(egui::Id::unique(("filter_panel", t.id))).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
             egui::Frame::new().fill(PANEL()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(10).inner_margin(egui::Margin::same(14)).shadow(ui.visuals().popup_shadow).show(ui, |ui| {
                 ui.set_width(width - 28.0);
@@ -1255,6 +1259,21 @@ impl App {
                     }
                     section(ui, tr("Name contains"));
                     ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 5)));
+                    if in_git {
+                        section(ui, tr("Git"));
+                        ui.horizontal_wrapped(|ui| {
+                            if chip(ui, tr("Changed files only"), f.changed) {
+                                f.changed = !f.changed;
+                            }
+                            let hide = self.settings.git_hide_ignored;
+                            if ui.add_enabled_ui(!policy::is_fixed("git_hide_ignored"), |ui| chip(ui, tr("Hide ignored files"), hide)).inner {
+                                self.settings.git_hide_ignored = !hide;
+                                t.dirty = true;
+                                self.refilter_tabs();
+                                self.save_settings();
+                            }
+                        });
+                    }
                 });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -1556,7 +1575,15 @@ impl App {
                         ui.label(small(trf!("{drive}, {free} free of {total}", drive = d.title(), free = fmt_size(d.free), total = fmt_size(d.total))));
                     }
                     ui.add_space(14.0);
+                    let before = ui.available_width();
                     self.zoom_slider(ui, t);
+                    // the slider comes and goes, and the branch stays where it is: its room is kept, but in a narrow window
+                    let taken = before - ui.available_width();
+                    if taken < 1.0 && ui.ctx().content_rect().width() >= 900.0 {
+                        ui.add_space(ZOOM_ROOM);
+                    }
+                    ui.add_space(20.0);
+                    self.git_branch(ui, t);
                 });
             });
         });

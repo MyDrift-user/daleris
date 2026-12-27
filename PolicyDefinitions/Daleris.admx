@@ -140,6 +140,64 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
+    <policy name="Fixed_ShowGit" class="Both" displayName="$(string.ShowGit)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="ShowGit">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Fixed_GitMarks" class="Both" displayName="$(string.GitMarks)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="GitMarks">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Fixed_GitBranch" class="Both" displayName="$(string.GitBranch)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="GitBranch">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Fixed_GitHideIgnored" class="Both" displayName="$(string.GitHideIgnored)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="GitHideIgnored">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Fixed_GitNetwork" class="Both" displayName="$(string.GitNetwork)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="GitNetwork">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Fixed_GitColumnMessage" class="Both" displayName="$(string.GitColumnMessage)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="GitColumnMessage">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Fixed_GitColumnAuthor" class="Both" displayName="$(string.GitColumnAuthor)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="GitColumnAuthor">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Fixed_GitColumnDate" class="Both" displayName="$(string.GitColumnDate)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="GitColumnDate">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Fixed_GitProjectsFolder" class="Both" displayName="$(string.GitProjectsFolder)" explainText="$(string.ExplainFixed)" presentation="$(presentation.GitProjectsFolder)" key="Software\Policies\Daleris">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><text id="GitProjectsFolder" valueName="GitProjectsFolder" /></elements>
+    </policy>
+    <policy name="Fixed_GitServers" class="Both" displayName="$(string.GitServers)" explainText="$(string.ExplainFixed)" presentation="$(presentation.GitServers)" key="Software\Policies\Daleris">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><text id="GitServers" valueName="GitServers" /></elements>
+    </policy>
     <policy name="Fixed_TransferWindow" class="Both" displayName="$(string.TransferWindow)" explainText="$(string.ExplainFixed)" presentation="$(presentation.TransferWindow)" key="Software\Policies\Daleris">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -805,6 +863,64 @@
       <supportedOn ref="SUPPORTED_ANY" />
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_ShowGit" class="Both" displayName="$(string.ShowGit)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="ShowGit">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_GitMarks" class="Both" displayName="$(string.GitMarks)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="GitMarks">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_GitBranch" class="Both" displayName="$(string.GitBranch)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="GitBranch">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_GitHideIgnored" class="Both" displayName="$(string.GitHideIgnored)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="GitHideIgnored">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_GitNetwork" class="Both" displayName="$(string.GitNetwork)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="GitNetwork">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_GitColumnMessage" class="Both" displayName="$(string.GitColumnMessage)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="GitColumnMessage">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_GitColumnAuthor" class="Both" displayName="$(string.GitColumnAuthor)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="GitColumnAuthor">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_GitColumnDate" class="Both" displayName="$(string.GitColumnDate)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="GitColumnDate">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_GitProjectsFolder" class="Both" displayName="$(string.GitProjectsFolder)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.GitProjectsFolder)" key="Software\Policies\Daleris\Recommended">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><text id="GitProjectsFolder" valueName="GitProjectsFolder" /></elements>
+    </policy>
+    <policy name="Rec_GitServers" class="Both" displayName="$(string.GitServers)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.GitServers)" key="Software\Policies\Daleris\Recommended">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><text id="GitServers" valueName="GitServers" /></elements>
     </policy>
     <policy name="Rec_TransferWindow" class="Both" displayName="$(string.TransferWindow)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.TransferWindow)" key="Software\Policies\Daleris\Recommended">
       <parentCategory ref="Recommended" />
