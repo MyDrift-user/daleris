@@ -556,7 +556,7 @@ impl App {
                             };
                             let shown = display_name(&row, self.settings.show_ext);
                             if t.rename.as_ref().is_some_and(|r| r.key == row.key) {
-                                let er = Rect::from_min_size(pos2(tx - 4.0, rect.top() + 3.0), vec2((w - 40.0 * z).max(120.0), row_h - 6.0));
+                                let er = Rect::from_min_size(pos2(tx - 4.0, rect.top() + 2.0), vec2((w - 40.0 * z).max(120.0), row_h - 4.0));
                                 self.rename_field(ui, t, row.is_dir, er, 13.5 * z, Align2::LEFT_CENTER);
                             } else {
                                 // who has it open, at the end of the name's column, and the name in what's left
@@ -825,7 +825,7 @@ impl App {
     fn rename_field(&mut self, ui: &mut Ui, t: &mut Tab, is_dir: bool, at: Rect, size: f32, align: Align2) {
         let Some(r) = t.rename.as_mut() else { return };
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
-        let te = child.add(egui::TextEdit::singleline(&mut r.buf).font(FontId::proportional(size)).desired_width(at.width()).align(align).id_salt("rename"));
+        let te = child.add(egui::TextEdit::singleline(&mut r.buf).font(FontId::proportional(size)).desired_width(at.width()).min_size(at.size()).margin(egui::Margin::symmetric(4, 0)).align(align).id_salt("rename"));
         if r.focus {
             te.request_focus();
             // the name without its extension is selected, like Explorer

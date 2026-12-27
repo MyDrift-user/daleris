@@ -1007,11 +1007,6 @@ impl App {
                     ch = true;
                 }
             }
-            // the logo and the name are the settings button then
-            let mut by = vec![own_bar];
-            by.extend([(s.title_logo, tr("Show the logo")), (s.title_name, tr("Show the app name")), (true, tr("Click them to open Settings"))].into_iter().filter(|(on, _)| *on).map(|(_, l)| (l, tr("On"))));
-            let forced = Forced::off(s.brand_opens_settings(), &by);
-            ch |= switch_row_if(ui, 0.0, forced, &mut s.title_gear, "title_gear", tr("Show the settings button"), tr("Settings also opens with Ctrl+,"), None);
             ch |= switch_row(ui, 0.0, &mut s.title_downloads, "title_downloads", tr("Show the downloads button"), tr("Downloads also open with Ctrl+J"), None);
             if ch {
                 self.save_settings();

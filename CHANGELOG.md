@@ -4,6 +4,9 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Linux and macOS: the icons are Daleris's own everywhere, also in one colour, and the buttons beside the tabs line up with them under the system's title bar
+- There's always a way to Settings to click on: the settings button is there unless the logo and name stand in for it
+- The field for a new name sits right on its row
 - Right-click menu: an icon of one's own for every item, also those of Windows and of apps and what's in their submenus, and one for a new command while it's written
 - Sharper icons in "Share with", the apps' own at the size they're drawn
 - What Windows's "New" menu makes is named right away, as a new folder of Daleris's
