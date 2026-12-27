@@ -27,6 +27,12 @@ pub const T: &[(&str, &str)] = &[
     ("Window", "Finestra"),
     ("Dotfile", "File con punto"),
     ("File ending", "Estensione del file"),
+    ("File Explorer", "Esplora file"),
+    ("Palette", "Tavolozza"),
+    ("Magnifier", "Lente"),
+    ("Information", "Informazioni"),
+    ("Equals sign", "Segno di uguale"),
+    ("Menu", "Menu"),
     // src/app/own_icons.rs
     ("Change icon", "Cambia icona"),
     ("Use", "Usa"),
