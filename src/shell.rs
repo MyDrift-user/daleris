@@ -703,26 +703,27 @@ unsafe fn known_folder_icon(id: &windows::core::GUID, px: u32) -> Option<RawImg>
 
 /// The standard Windows "choose a folder" dialog.
 pub fn pick_folder() -> Option<PathBuf> {
-    pick(true, false)
+    pick(true, None)
 }
 
-/// The same for a .torrent file.
-pub fn pick_torrent() -> Option<PathBuf> {
-    pick(false, true)
+/// The same for a file with this ending.
+pub fn pick_file_of(ending: &str) -> Option<PathBuf> {
+    pick(false, Some(ending))
 }
 
 /// The same for any file.
 pub fn pick_file() -> Option<PathBuf> {
-    pick(false, false)
+    pick(false, None)
 }
 
-fn pick(folder: bool, torrent: bool) -> Option<PathBuf> {
+fn pick(folder: bool, ending: Option<&str>) -> Option<PathBuf> {
     unsafe {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let opts = d.GetOptions().ok()?;
         d.SetOptions(FILEOPENDIALOGOPTIONS(opts.0 | if folder { FOS_PICKFOLDERS.0 } else { 0 } | FOS_FORCEFILESYSTEM.0)).ok()?;
-        if torrent {
-            d.SetFileTypes(&[windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC { pszName: w!("*.torrent"), pszSpec: w!("*.torrent") }]).ok()?;
+        if let Some(e) = ending {
+            let only = wide(format!("*.{e}"));
+            d.SetFileTypes(&[windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC { pszName: PCWSTR(only.as_ptr()), pszSpec: PCWSTR(only.as_ptr()) }]).ok()?;
         }
         d.Show(Some(main_hwnd())).ok()?;
         let item = d.GetResult().ok()?;

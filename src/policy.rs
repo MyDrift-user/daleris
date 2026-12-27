@@ -39,7 +39,7 @@ pub const SHARES: &[&str] = &["off", "ratio", "always"];
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 115] = [
+const VALUES: [(&str, &str, Kind); 116] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -144,6 +144,7 @@ const VALUES: [(&str, &str, Kind); 115] = [
     ("ContextMenuMoreOptions", MENU_MORE, Kind::Text),
     ("ContextMenuOrder", MENU_ORDER, Kind::Text),
     ("ContextMenuGroups", MENU_GROUPS, Kind::Text),
+    ("ContextMenuIcons", MENU_ICONS, Kind::Text),
     ("CustomCommands", COMMANDS, Kind::Text),
     ("ExplorerOpenFolders", "exp_folders", Kind::Bool),
     ("ExplorerWinE", "exp_win_e", Kind::Bool),
@@ -165,6 +166,8 @@ pub const MENU_HIDDEN: &str = "menu_hidden";
 pub const MENU_MORE: &str = "menu_more";
 pub const MENU_ORDER: &str = "menu_order";
 pub const MENU_GROUPS: &str = "menu_groups";
+/// one line per icon. A fixed one is for the item it names, and the person can still give others theirs
+pub const MENU_ICONS: &str = "menu_icons";
 pub const COMMANDS: &str = "custom_commands";
 // What search never finds. A fixed list adds to the person's own instead of replacing it.
 pub const SKIP_FOLDERS: &str = "search_skip_folders";
@@ -175,12 +178,12 @@ pub const SKIP_PATTERNS: &str = "search_skip_pattern";
 
 /// Is this settings file key a list an administrator adds to, rather than one they set?
 pub fn adds_to_own(key: &str) -> bool {
-    matches!(key, SKIP_FOLDERS | SKIP_NAMES | SKIP_TYPES | SKIP_PATTERNS)
+    matches!(key, SKIP_FOLDERS | SKIP_NAMES | SKIP_TYPES | SKIP_PATTERNS | MENU_ICONS)
 }
 
-/// A list policy's items: one per line, and for all but patterns also separated by `|`.
+/// A list policy's items: one per line, and for all but patterns and icons also separated by `|`.
 pub fn items(key: &str, text: &str) -> Vec<String> {
-    let split: &[char] = if key == SKIP_PATTERNS { &['\n'] } else { &['\n', '|'] };
+    let split: &[char] = if key == SKIP_PATTERNS || key == MENU_ICONS { &['\n'] } else { &['\n', '|'] };
     text.split(split).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
 }
 
@@ -493,6 +496,11 @@ pub fn menu_groups(text: &str) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
+/// Icons for the right-click menu: `item>icon` on each line, the icon being the name of one of Daleris's or an SVG.
+pub fn menu_icons(text: &str) -> Vec<(String, String)> {
+    items(MENU_ICONS, text).iter().filter_map(|l| l.split_once('>')).map(|(key, icon)| (key.trim().to_lowercase(), icon.trim().to_string())).filter(|(key, _)| !key.is_empty()).collect()
+}
+
 /// Custom commands: `name>command` items, or `name>which items>command`, where which items is all, files, folders,
 /// background or ext:jpg,png.
 pub fn commands(text: &str) -> Vec<(String, String, String)> {
@@ -540,7 +548,16 @@ fn reg_value(root: windows::Win32::System::Registry::HKEY, key: &str, name: &str
     let mut buf = vec![0u16; 32 * 1024];
     let mut len = (buf.len() * 2) as u32;
     let mut ty = REG_VALUE_TYPE(0);
-    let rc = unsafe { RegGetValueW(root, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), RRF_RT_REG_DWORD | RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ, Some(&mut ty), Some(buf.as_mut_ptr() as *mut _), Some(&mut len)) };
+    let mut get = |buf: &mut Vec<u16>, len: &mut u32| unsafe {
+        RegGetValueW(root, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), RRF_RT_REG_DWORD | RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ, Some(&mut ty), Some(buf.as_mut_ptr() as *mut _), Some(len))
+    };
+    let mut rc = get(&mut buf, &mut len);
+    // many icons can take more: `len` says how much, and a value has 1 MB at most
+    if rc == windows::Win32::Foundation::ERROR_MORE_DATA && len <= 1024 * 1024 {
+        buf.resize(len as usize / 2 + 2, 0);
+        len = (buf.len() * 2) as u32;
+        rc = get(&mut buf, &mut len);
+    }
     if rc.is_err() {
         return None;
     }
@@ -611,6 +628,12 @@ mod tests {
         let en = include_str!("../PolicyDefinitions/en-US/Daleris.adml");
         let de = include_str!("../PolicyDefinitions/de-DE/Daleris.adml");
         let it = include_str!("../PolicyDefinitions/it-IT/Daleris.adml");
+        for (name, text) in [("admx", ADMX), ("en-US", en), ("de-DE", de), ("it-IT", it)] {
+            // Windows takes none of it when a single character is wrong
+            if let Err(e) = resvg::usvg::roxmltree::Document::parse(text.trim_start_matches('\u{feff}')) {
+                panic!("{name} isn't valid XML: {e}");
+            }
+        }
         for (from, to) in [("$(string.", r#"<string id=""#), ("$(presentation.", r#"<presentation id=""#)] {
             for used in ADMX.split(from).skip(1).map(|s| &s[..s.find(')').unwrap()]) {
                 for (language, text) in [("en-US", en), ("de-DE", de), ("it-IT", it)] {
@@ -655,6 +678,16 @@ mod tests {
         let own = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(g, [("Rotate".to_string(), own(&["v:rotate90", "sep", "v:rotate270"])), ("Pack".to_string(), own(&["app:zip"]))]);
         assert!(Policy { fixed: vec![(MENU_GROUPS, "Pack>app:zip".into())], ..Default::default() }.menu_locked());
+    }
+
+    #[test]
+    fn menu_icons_take_a_line_each() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path id="a|b" d="M0 0h9v9z"/></svg>"##;
+        let (fixed, default) = parse_file(&format!("ContextMenuIcons=custom:Resize = 50%>{svg}\nContextMenuIcons = group:rotate > rotateright\nContextMenuIcons=nonsense\n[Recommended]\nContextMenuIcons=group:rotate>star\n"));
+        let p = build(|name| value_of(&fixed, name), |name| value_of(&default, name));
+        assert_eq!(menu_icons(p.fixed_value(MENU_ICONS).unwrap()), [("custom:resize = 50%".to_string(), svg.to_string()), ("group:rotate".to_string(), "rotateright".to_string())]);
+        assert_eq!(menu_icons(p.recommended_value(MENU_ICONS).unwrap()), [("group:rotate".to_string(), "star".to_string())]);
+        assert!(!p.menu_locked() && !p.is_fixed(MENU_ICONS), "an icon leaves the rest of the menu open");
     }
 
     #[test]

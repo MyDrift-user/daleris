@@ -42,6 +42,7 @@ mod menu_memory;
 mod miniatures;
 mod picker;
 mod openers;
+mod own_icons;
 mod media_view;
 mod panes;
 mod pdf_view;
@@ -719,6 +720,13 @@ struct CustomCmd {
     applies: String,
 }
 
+impl CustomCmd {
+    /// What the right-click menu knows it by.
+    fn key(&self) -> String {
+        format!("custom:{}", self.label.to_lowercase())
+    }
+}
+
 /// A sidebar section: built-in ones ("quick", "cloud", "pc", "network") list live
 /// places/drives plus pins, "searches" the saved searches; custom ones list only their pinned folders.
 #[derive(Clone)]
@@ -838,6 +846,9 @@ pub struct Settings {
     menu_order: Vec<String>,
     /// their own submenus there, or None while they haven't made or changed any
     menu_groups: Option<Vec<menu_layout::MenuGroup>>,
+    /// the icons they gave their commands and groups, by key: the name of one of Daleris's, the text of an SVG, or
+    /// nothing for the automatic one where an administrator has set another as the default
+    menu_icons: BTreeMap<String, String>,
     custom: Vec<CustomCmd>,
     /// 0 = follow Windows, 1 = dark, 2 = light
     theme: u8,
@@ -1120,6 +1131,7 @@ impl Settings {
             menu_rules: HashMap::new(),
             menu_order: Vec::new(),
             menu_groups: None,
+            menu_icons: BTreeMap::new(),
             custom: Vec::new(),
             theme: 0,
             language: "system".into(),
@@ -1836,6 +1848,11 @@ impl Settings {
                         let groups = s.menu_groups.get_or_insert_default();
                         groups.extend(menu_layout::MenuGroup::read(v).filter(|n| !groups.iter().any(|g| g.key == n.key)));
                     }
+                    "micon" => {
+                        if let Some((key, icon)) = v.split_once('\t').and_then(|(k, i)| Some((menu_layout::read_keys(k).pop()?, i))) {
+                            s.menu_icons.insert(key, icon.trim().to_string());
+                        }
+                    }
                     "server" => s.servers.extend(crate::remote::Place::read(v)),
                     "tab" => s.tabs.push(PathBuf::from(v)),
                     "menu" => {
@@ -2033,6 +2050,9 @@ impl Settings {
                 out += &format!("mgroup={}\n", g.line());
             }
         }
+        for (key, icon) in &self.menu_icons {
+            out += &format!("micon={}\t{}\n", menu_layout::write_keys(std::slice::from_ref(key)), icon.replace(['\n', '\r', '\t'], " "));
+        }
         let mut rules: Vec<_> = self.menu_rules.iter().collect();
         rules.sort_by_key(|(key, _)| key.as_str());
         for (key, (mode, label)) in rules {
@@ -2126,6 +2146,7 @@ pub struct App {
     /// Windows/app menu items seen this session (key, label), for the customiser
     seen_shell: std::collections::BTreeMap<String, String>,
     customizer: menu::Customizer,
+    own_icons: own_icons::OwnIcons,
     /// what's being dragged in the editors in Settings
     arrange: arrange::Dragging,
     settings_page: settings_page::Page,
@@ -2401,6 +2422,7 @@ impl App {
             shell_tex: HashMap::new(),
             seen_shell: Default::default(),
             customizer: menu::Customizer::default(),
+            own_icons: Default::default(),
             arrange: Default::default(),
             settings_page: settings_page::Page::General,
             history: Default::default(),
@@ -4399,10 +4421,12 @@ impl eframe::App for App {
                     }
                     continue;
                 }
-                "text" | "nav" | "newtab" | "tab" | "closetab" | "cancel" | "place" => {
+                // "paste:<file>": what's in a file, as if it was pasted
+                "text" | "paste" | "nav" | "newtab" | "tab" | "closetab" | "cancel" | "place" => {
                     if due {
                         match kind {
                             "text" => raw.events.push(egui::Event::Text(xy.to_string())),
+                            "paste" => raw.events.push(egui::Event::Paste(std::fs::read_to_string(xy).unwrap_or_default())),
                             "nav" => acts.push(Act::Navigate(if xy == "thispc" { Loc::ThisPc } else { Loc::Dir(PathBuf::from(xy)) })),
                             "newtab" => acts.push(Act::NavigateNewTab(Loc::Dir(PathBuf::from(xy)))),
                             "tab" => acts.push(Act::SwitchTab(xy.parse().unwrap_or(0))),
@@ -4705,7 +4729,7 @@ impl App {
         // while the shelf has the keys, the list doesn't get them
         let on_shelf = self.shelf.keys;
         // Esc has taken the keyboard from the field by now, and is meant for it alone
-        let typing = ctx.egui_wants_keyboard_input() || self.editing_address.is_some() || self.naming.is_some();
+        let typing = ctx.egui_wants_keyboard_input() || self.editing_address.is_some() || self.naming.is_some() || self.own_icons.picking(ctx);
         if on_shelf && !typing {
             self.shelf_keys(ctx, t);
         }

@@ -199,6 +199,8 @@ VALUES
                                       sep is a divider
   ContextMenuGroups         SZ        submenus of your own in the right-click menu, separated by |. Each is
                                       name>item>item, such as Rotate>v:rotate90>v:rotate270
+  ContextMenuIcons          MULTI_SZ  icons for custom commands and groups in the right-click menu, one per line, each
+                                      item>icon. See MENU ICONS below
   CustomCommands            SZ        commands in the right-click menu, separated by |. Each is name>command or
                                       name>items>command, items being all, files, folders, background or
                                       ext:jpg,png. {path}, {paths}, {name} and {dir} work in the command.
@@ -259,6 +261,26 @@ MENU ITEMS
   the name to use for any item. A fixed hidden or more-options list sets the whole menu: items it doesn't name go
   where Daleris puts them, and the menu can't be customized. Any of the first three as a default applies to each item
   until the person moves it, and default groups until the person changes one. Fixed groups replace people's own.
+
+MENU ICONS
+  ContextMenuIcons gives a command from CustomCommands or a group from ContextMenuGroups its icon. Each line is
+  item>icon. The item is custom: and the command's name, or group: and the group's, in lower case. The icon is the
+  name of one of Daleris's, or the whole text of an SVG on the same line. An example, with the command and the group:
+    CustomCommands     Resize>ext:jpg,png>magick {path} -resize 50% small.png
+    ContextMenuGroups  Pictures>custom:resize>v:rotate90>v:rotate270
+    ContextMenuIcons   group:pictures>background
+                       custom:resize><svg viewBox="0 0 16 16"><path fill="none" stroke="#00f" d="M2.5 2.5h11v11h-11z"/></svg>
+  Daleris's icons: star pin link library shelf stash newfolder newfile openfile openwith zip cut copy copypath paste
+                   rename delete add edit save print background rotateright rotateleft undo refresh history send
+                   share people cast download web terminal branch settings properties shield elevated eye sort
+                   filter list grid pane panes dotfile ending
+  In an SVG black stands for the colour of the text, #00f for the accent colour and #0f0 for what lies on that. One
+  with any other colour is shown in its own colours. An SVG can have 16 KB. It can't have text, pictures, filters or
+  dashed lines, nor anything from another file; one that can't be drawn is ignored, and the log says so.
+  The easiest way to one: choose it in Settings > Right-click menu, and copy it from its micon= line in the settings
+  file, where it's cleaned and on one line. Keep them small, as every PC gets them with the rest of the policy.
+  A fixed icon holds for the item it names, and people can still choose the others. A default one holds until the
+  person chooses another.
 
 SEARCH
   What search never finds isn't a result, and search doesn't look inside a folder it leaves out. A search
