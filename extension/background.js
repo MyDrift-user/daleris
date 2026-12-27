@@ -1,8 +1,8 @@
 // Offers each download to Daleris. The browser's own is only stopped after Daleris said it has it: whatever goes wrong
 // before that, the browser goes on as if this extension weren't there.
 
-// Chromium runs this file alone, Firefox after common.js
-if (typeof importScripts === "function") importScripts("common.js");
+// Chromium runs this file alone, Firefox after the other two
+if (typeof importScripts === "function") importScripts("common.js", "git.js");
 
 const FIREFOX = chrome.runtime.getURL("").startsWith("moz-");
 const withoutHash = (url) => url.split("#")[0];
@@ -126,6 +126,8 @@ chrome.runtime.onInstalled.addListener(async () => {
     contexts: ["link", "image", "video", "audio"],
     targetUrlPatterns: ["http://*/*", "https://*/*"],
   });
+  for (const id of GIT_MENU) chrome.contextMenus.create({ id, title: chrome.i18n.getMessage(id), contexts: ["page"], visible: false });
+  learnGit();
 });
 
 /** As browsers do it: another site is only told which site it was, and nothing over a connection that isn't secure. */
@@ -137,6 +139,11 @@ function referrerFor(page, url) {
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (GIT_MENU.includes(info.menuItemId)) {
+    const repo = repoOf(tab?.url, (await gitState()).hosts);
+    if (repo) await tell(gitMessage(info.menuItemId, repo)).catch(() => {});
+    return;
+  }
   // a picture that's also a link: the picture is what was clicked
   const url = [info.srcUrl, info.linkUrl].find(isWeb);
   if (!url) return;
@@ -152,4 +159,50 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   // Chromium would put it in the list of the windows that aren't private
   else if (hidden) chrome.tabs.create({ url, windowId: tab.windowId });
   else chrome.downloads.download({ url });
+});
+
+// ---------------------------------------------------------------- Git servers
+
+chrome.runtime.onStartup.addListener(learnGit);
+
+// Each question starts Daleris, and some sites load anew for every click. Forgotten when this script ends.
+const found = new Map();
+async function find(url, fresh) {
+  const [answer, when] = found.get(url) || [];
+  if (!fresh && Date.now() - when < 30_000) return { ...answer, when };
+  const now = await tell({ git: "find", url }).catch(() => null);
+  if (found.size > 100) found.clear();
+  found.set(url, [now, Date.now()]);
+  // switched on or off since
+  const on = !!now && now.reason !== "off";
+  if (on !== (await gitState()).on) learnGit().catch(() => {});
+  return { ...now, when: Date.now() };
+}
+
+/** What page.js asks for. It runs beside the page's own scripts, so what it says is checked against the tab's address. */
+async function fromPage(message, tab) {
+  const { on, hosts } = await gitState();
+  const repo = repoOf(tab.url, hosts);
+  if (message.git === "menu") {
+    const item = repo ? message.item : "";
+    for (const id of GIT_MENU) await chrome.contextMenus.update(id, { visible: id === item });
+    return null;
+  }
+  if (!repo || message.url !== repo.url) return null;
+  if (message.git === "find") {
+    // nobody is told what's looked at in a private window
+    if (tab.incognito) return { ok: on, when: Date.now() };
+    const answer = await find(repo.url, message.fresh === true);
+    return { ok: answer.ok === true, have: answer.have === true, when: answer.when };
+  }
+  const item = { clone: "gitClone", open: "gitOpen" }[message.git];
+  if (!item) return null;
+  const answer = await tell(gitMessage(item, repo));
+  return { ok: answer?.ok === true };
+}
+
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0) return;
+  fromPage(message, sender.tab).then(reply, () => reply(null));
+  return true;
 });

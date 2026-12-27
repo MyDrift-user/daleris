@@ -3,7 +3,7 @@
     "message": "Download con Daleris"
   },
   "description": {
-    "message": "I download avviati nel browser li fa Daleris, il gestore di file, con l'accesso al sito già effettuato."
+    "message": "I download avviati nel browser li fa Daleris, il gestore di file, che clona anche i repository con un clic."
   },
   "menu": {
     "message": "Scarica con Daleris"
@@ -25,5 +25,26 @@
   },
   "access": {
     "message": "Consenti su tutti i siti"
+  },
+  "gitClone": {
+    "message": "Clona con Daleris"
+  },
+  "gitOpen": {
+    "message": "Apri in Daleris"
+  },
+  "gitCopy": {
+    "message": "Apri la mia copia"
+  },
+  "gitCloning": {
+    "message": "Daleris sta clonando"
+  },
+  "gitNotTaken": {
+    "message": "Daleris non lo accetta"
+  },
+  "gitServer": {
+    "message": "Questo è un server Git"
+  },
+  "gitServerTip": {
+    "message": "Lo aggiunge ai server che Daleris conosce. I suoi menu con l'indirizzo per clonare hanno poi \"Clona con Daleris\"."
   }
 }

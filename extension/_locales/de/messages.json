@@ -3,7 +3,7 @@
     "message": "Daleris-Downloads"
   },
   "description": {
-    "message": "Downloads aus dem Browser übernimmt Daleris, der Datei-Explorer, mit der Anmeldung der Website."
+    "message": "Downloads aus dem Browser übernimmt Daleris, der Datei-Explorer, und Repositorys klont es mit einem Klick."
   },
   "menu": {
     "message": "Mit Daleris herunterladen"
@@ -15,7 +15,7 @@
     "message": "Nicht auf dieser Website"
   },
   "smallest": {
-    "message": "Mindestgröße"
+    "message": "Mindestgrösse"
   },
   "away": {
     "message": "Daleris antwortet nicht"
@@ -25,5 +25,26 @@
   },
   "access": {
     "message": "Auf allen Websites zulassen"
+  },
+  "gitClone": {
+    "message": "Mit Daleris klonen"
+  },
+  "gitOpen": {
+    "message": "In Daleris öffnen"
+  },
+  "gitCopy": {
+    "message": "Meine Kopie öffnen"
+  },
+  "gitCloning": {
+    "message": "Daleris klont"
+  },
+  "gitNotTaken": {
+    "message": "Daleris nimmt es nicht an"
+  },
+  "gitServer": {
+    "message": "Das ist ein Git-Server"
+  },
+  "gitServerTip": {
+    "message": "Nimmt ihn zu den Servern, die Daleris kennt. In seinen Menüs mit der Klon-Adresse steht dann \"Mit Daleris klonen\"."
   }
 }

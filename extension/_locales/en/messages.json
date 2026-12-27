@@ -3,7 +3,7 @@
     "message": "Daleris downloads"
   },
   "description": {
-    "message": "Downloads you start in the browser are done by Daleris, the file explorer, with the sign-in of the site."
+    "message": "Downloads you start in the browser are done by Daleris, the file explorer, and repositories are cloned with one click."
   },
   "menu": {
     "message": "Download with Daleris"
@@ -25,5 +25,26 @@
   },
   "access": {
     "message": "Allow on all sites"
+  },
+  "gitClone": {
+    "message": "Clone with Daleris"
+  },
+  "gitOpen": {
+    "message": "Open in Daleris"
+  },
+  "gitCopy": {
+    "message": "Open my copy"
+  },
+  "gitCloning": {
+    "message": "Cloning in Daleris"
+  },
+  "gitNotTaken": {
+    "message": "Daleris didn't take it"
+  },
+  "gitServer": {
+    "message": "This is a Git server"
+  },
+  "gitServerTip": {
+    "message": "Adds it to the servers Daleris knows. Its menus with the clone address then have \"Clone with Daleris\"."
   }
 }
