@@ -4,6 +4,8 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Large icons: names go to the next line between words, not in the middle of one
+- Space shows an item at once with what's in it, without an empty window for a moment
 - With File Explorer's look, the lines beside the sidebar and the preview pane and around the ribbon bar are as faint and thin as there
 - Settings > About & updates has "Factory settings", which sets everything back to how it is after installing. It asks first, and keeps the settings from before in a file. The FactoryReset policy takes the button away, as does `factory_reset=0` in the settings file
 - Your own commands and groups in the right-click menu can have an icon of their own: one of Daleris's, or an SVG from a file or pasted as text. "Copy prompt" gives you a text that asks an AI for one that matches, with the name filled in. An SVG in black and blue takes on the colours of the theme, any other keeps its own. It's kept in the settings file itself, and the ContextMenuIcons policy sets it for many PCs
