@@ -554,7 +554,19 @@ fn noted(ext: &str, what: ASSOCSTR) -> Option<String> {
 }
 
 /// The icon of an app from the store, by its id, as Start and File Explorer have it.
-fn store_app_icon(id: &str, px: i32) -> Option<RawImg> {
+/// The name of an app from the store.
+pub fn store_app_name(id: &str) -> Option<String> {
+    let item = wide(format!(r"shell:AppsFolder\{id}"));
+    unsafe {
+        let item: windows::Win32::UI::Shell::IShellItem = SHCreateItemFromParsingName(PCWSTR(item.as_ptr()), None).ok()?;
+        let name = item.GetDisplayName(windows::Win32::UI::Shell::SIGDN_NORMALDISPLAY).ok()?;
+        let text = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as *const _));
+        text
+    }
+}
+
+pub fn store_app_icon(id: &str, px: i32) -> Option<RawImg> {
     let item = wide(format!(r"shell:AppsFolder\{id}"));
     unsafe { SHCreateItemFromParsingName(PCWSTR(item.as_ptr()), None).ok().and_then(|f: IShellItemImageFactory| image_of(&f, px, SIIGBF(SIIGBF_RESIZETOFIT.0 | SIIGBF_ICONONLY.0))) }
 }
@@ -2294,24 +2306,27 @@ pub fn shrink(img: RawImg, px: u32) -> RawImg {
         return img;
     }
     let scale = img.w.max(img.h) as f32 / px as f32;
+    // how much of a pixel is under the new one, from `a` to `b`: with all of each counted, neighbours run into each other
+    let part = |i: usize, a: f32, b: f32| (((i + 1) as f32).min(b) - (i as f32).max(a)).clamp(0.0, 1.0);
     let (w, h) = (((img.w as f32 / scale).round() as usize).max(1), ((img.h as f32 / scale).round() as usize).max(1));
     let mut out = vec![0u8; w * h * 4];
     for y in 0..h {
         let (y0, y1) = ((y as f32 * scale) as usize, (((y + 1) as f32 * scale).ceil() as usize).min(img.h));
         for x in 0..w {
             let (x0, x1) = ((x as f32 * scale) as usize, (((x + 1) as f32 * scale).ceil() as usize).min(img.w));
-            let mut sum = [0u32; 4];
+            let (mut sum, mut all) = ([0f32; 4], 0f32);
             for sy in y0..y1 {
                 for sx in x0..x1 {
                     let i = (sy * img.w + sx) * 4;
+                    let p = part(sy, y as f32 * scale, (y + 1) as f32 * scale) * part(sx, x as f32 * scale, (x + 1) as f32 * scale);
+                    all += p;
                     for c in 0..4 {
-                        sum[c] += img.rgba[i + c] as u32;
+                        sum[c] += img.rgba[i + c] as f32 * p;
                     }
                 }
             }
-            let n = ((y1 - y0) * (x1 - x0)).max(1) as u32;
             for c in 0..4 {
-                out[(y * w + x) * 4 + c] = (sum[c] / n) as u8;
+                out[(y * w + x) * 4 + c] = (sum[c] / all.max(f32::EPSILON)).round() as u8;
             }
         }
     }
