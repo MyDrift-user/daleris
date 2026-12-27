@@ -2,6 +2,7 @@ pub const T: &[(&str, &str)] = &[
     // src/app/menu.rs
     ("Folder", "Cartella"),
     ("Text file", "File di testo"),
+    ("Buttons that run any program in the folder that's open. {dir} in the command is that folder, {paths} the selected items, or the folder with none.", "Pulsanti che avviano un programma qualsiasi nella cartella aperta. Nel comando {dir} è questa cartella, {paths} sono gli elementi selezionati o, senza selezione, la cartella."),
     ("Picture", "Immagine"),
     ("Program", "Programma"),
     ("Folder background", "Sfondo della cartella"),

@@ -663,7 +663,7 @@ impl Settings {
         // the icon of a command of one's own belongs to the command
         let mut dressed = HashSet::new();
         list.iter().for_each(|(e, _)| all_keys(e, &mut dressed));
-        self.menu_icons.retain(|k, _| !is_group(k) && (k.starts_with("custom:") || !dressed.contains(k.as_str())));
+        self.menu_icons.retain(|k, _| !is_group(k) && (k.starts_with("custom:") || k.starts_with(ON_BAR) || !dressed.contains(k.as_str())));
         self.menu_groups = None;
     }
 

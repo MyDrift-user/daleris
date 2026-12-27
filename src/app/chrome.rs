@@ -981,6 +981,7 @@ impl App {
     }
 
     pub(super) fn command_bar(&mut self, root: &mut Ui, t: &mut Tab) {
+        self.dress_bar();
         let left = self.settings.ribbon_shown(&self.settings.ribbon_left);
         let right = self.settings.ribbon_shown(&self.settings.ribbon_right);
         if left.is_empty() && right.is_empty() {
@@ -1023,6 +1024,20 @@ impl App {
         let has_sel = !t.sel.is_empty();
         let can_change = has_sel && !sealed;
         let command = |ui: &mut Ui, glyph: &'static str, tip: &str, enabled: bool| icon_button_in(ui, glyph, vec2(32.0, BAR_BUTTON_H), tip, enabled, true);
+        if let Some(e) = self.bar_commands.iter().find(|e| e.key == id) {
+            // it runs in the folder that's open, so it needs one that's on this PC
+            let on = !sealed && t.dir().is_some_and(|d| !fsx::is_remote(d) && !fsx::is_shell(d));
+            let (r, resp) = ui.allocate_exact_size(vec2(32.0, BAR_BUTTON_H), if on { Sense::click() } else { Sense::hover() });
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, &e.label));
+            if on && resp.hovered() {
+                ui.painter().rect_filled(r, CornerRadius::same(5), HOVER());
+            }
+            menu::entry_icon(ui.painter(), r.center(), e, 15.0, if on { TEXT() } else { FAINT() }, on);
+            if let (true, menu::MKind::Act(a)) = (resp.on_hover_text(&e.label).clicked(), &e.kind) {
+                self.acts.push(a.clone());
+            }
+            return;
+        }
         match id {
             "new" => {
                 ui.add_enabled_ui(in_dir, |ui| {
