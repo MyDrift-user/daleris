@@ -131,6 +131,7 @@ VALUES
   TitleBarLogo              DWORD     0 off, 1 on
   TitleBarName              DWORD     0 off, 1 on
   TitleBarSettingsButton    DWORD     0 off, 1 on
+  TitleBarDownloadsButton   DWORD     0 off, 1 on
   TitleBarBrandSettings     DWORD     1 on, 0 off: with TitleBarLogo or TitleBarName, they open Settings and the settings
                                       button isn't shown
   ReopenTabs                DWORD     0 off, 1 on

@@ -182,8 +182,9 @@ impl App {
             window_buttons(&p, row, 1.7, DIM(), false, &buttons);
             right -= 11.0 + 17.0 * buttons.1.len() as f32;
         }
-        if s.shows_gear() {
-            p.text(pos2(right - 14.0, row.center().y), Align2::CENTER_CENTER, ic(I_SETTINGS), icon_font(14.0), DIM());
+        for g in s.title_glyphs().rev() {
+            p.text(pos2(right - 14.0, row.center().y), Align2::CENTER_CENTER, ic(g), icon_font(14.0), DIM());
+            right -= 26.0;
         }
         ui.painter().rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
     }

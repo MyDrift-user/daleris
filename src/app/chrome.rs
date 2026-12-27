@@ -108,6 +108,9 @@ fn worded(word: &str) -> egui::RichText {
     egui::RichText::new(format!(" {word}")).font(icon_font(13.5))
 }
 
+/// How high the buttons in the ribbon bar are, of its 40.
+const BAR_BUTTON_H: f32 = 33.0;
+
 /// How far below the ribbon bar what its buttons open is.
 const BAR_GAP: f32 = 2.0;
 
@@ -162,7 +165,7 @@ impl App {
         let custom = self.settings.title_custom;
         // without tabs, the bar says which folder this is. Tabs from before that was chosen stay until they're closed
         let strip = !self.settings.no_tabs || self.tabs.len() > if self.panes.is_some() { 2 } else { 1 };
-        if !strip && !custom && !self.settings.shows_gear() {
+        if !strip && !custom && self.settings.title_glyphs().next().is_none() {
             return; // the system's title bar says it already
         }
         let buttons = crate::theme::window_buttons(&self.settings.window_buttons);
@@ -236,7 +239,7 @@ impl App {
                     }
                     left_w = r.width();
                 }
-                let right_w = if custom { WINDOW_BUTTON * buttons.1.len() as f32 + WINDOW_BUTTON_EDGE } else { 0.0 } + if !self.settings.shows_gear() { 0.0 } else if custom { WINDOW_BUTTON } else { 40.0 };
+                let right_w = if custom { WINDOW_BUTTON * buttons.1.len() as f32 + WINDOW_BUTTON_EDGE } else { 0.0 } + if custom { WINDOW_BUTTON } else { 40.0 } * self.settings.title_glyphs().count() as f32;
                 let tab_y = if custom { 8.0 } else { 0.0 };
                 let count = self.tabs.len();
                 let settings_tab = (0..count).find(|&i| (if i == self.active { &t.loc } else { &self.tabs[i].loc }) == &Loc::Settings);
@@ -357,16 +360,18 @@ impl App {
                 } else if rest.double_clicked() {
                     self.acts.push(Act::NewTab { same: false });
                 }
-                if self.settings.shows_gear() {
+                let pages: Vec<&'static str> = self.settings.title_glyphs().collect();
+                for (n, &g) in pages.iter().enumerate() {
+                    let (tip, act) = if g == I_SETTINGS { (tr("Settings (Ctrl+,)"), Act::OpenSettings(None)) } else { (tr("Downloads (Ctrl+J)"), Act::Downloads) };
                     // beside the window's buttons it's one of them: as large, and its icon on their line
                     let clicked = if custom {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        title_button(ui, TitleSign::Glyph(I_SETTINGS), tr("Settings (Ctrl+,)"), buttons.1.is_empty()).clicked()
+                        title_button(ui, TitleSign::Glyph(g), tip, buttons.1.is_empty() && n + 1 == pages.len()).clicked()
                     } else {
-                        icon_button(ui, I_SETTINGS, tr("Settings (Ctrl+,)"), true).clicked()
+                        icon_button(ui, g, tip, true).clicked()
                     };
                     if clicked {
-                        self.acts.push(Act::OpenSettings(None));
+                        self.acts.push(act);
                     }
                 }
                 if custom {
@@ -982,6 +987,8 @@ impl App {
             });
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
+                // what lights up under the pointer is as far from the bar's edges as from the next button
+                ui.spacing_mut().interact_size.y = BAR_BUTTON_H;
                 for id in &left {
                     self.ribbon_item(ui, t, id);
                 }
@@ -1006,7 +1013,7 @@ impl App {
         let in_dir = t.dir().is_some() && !t.searching() && !sealed;
         let has_sel = !t.sel.is_empty();
         let can_change = has_sel && !sealed;
-        let command = |ui: &mut Ui, glyph: &'static str, tip: &str, enabled: bool| icon_button_in(ui, glyph, vec2(32.0, 30.0), tip, enabled, true);
+        let command = |ui: &mut Ui, glyph: &'static str, tip: &str, enabled: bool| icon_button_in(ui, glyph, vec2(32.0, BAR_BUTTON_H), tip, enabled, true);
         match id {
             "new" => {
                 ui.add_enabled_ui(in_dir, |ui| {
@@ -1100,8 +1107,12 @@ impl App {
                 command_before(ui, b.rect, view_glyph, true);
             }
             "more" => {
-                if command(ui, I_MORE, tr("Windows menu for this folder"), t.dir().is_some()).clicked() {
-                    self.acts.push(Act::NativeMenu(false));
+                let r = command(ui, I_MORE, tr("Menu for this folder"), t.dir().is_some());
+                // a click on it while its menu is open only closes that
+                let shut = ui.input(|i| i.time) - self.popup_shut < 0.4;
+                if let (true, false, Some(dir)) = (r.clicked(), shut, t.dir().map(Path::to_path_buf)) {
+                    let (extended, m) = (ui.input(|i| i.modifiers.shift), self.menu_ctx(t, None));
+                    self.ask_for_popup(m, true, (Vec::new(), dir), extended, Some(pos2(r.rect.left(), under_bar(r.rect).bottom() + BAR_GAP)));
                 }
             }
             "terminal" => {

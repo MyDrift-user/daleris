@@ -1782,12 +1782,13 @@ unsafe fn invoke_id(cm: &IContextMenu, id: usize, dir: &Path) -> windows::core::
     Ok(MenuOutcome::Invoked)
 }}
 
-/// Show the full Windows context menu as a native popup ("Show more options").
-pub fn native_menu(items: &[PathBuf], dir: &Path) -> MenuOutcome {
-    unsafe { native_menu_inner(items, dir) }.unwrap_or(MenuOutcome::Nothing)
+/// Show the full Windows context menu as a native popup ("Show more options"), at a place in the window, in pixels, or
+/// where the pointer is.
+pub fn native_menu(items: &[PathBuf], dir: &Path, at: Option<(i32, i32)>) -> MenuOutcome {
+    unsafe { native_menu_inner(items, dir, at) }.unwrap_or(MenuOutcome::Nothing)
 }
 
-unsafe fn native_menu_inner(items: &[PathBuf], dir: &Path) -> windows::core::Result<MenuOutcome> { unsafe {
+unsafe fn native_menu_inner(items: &[PathBuf], dir: &Path, at: Option<(i32, i32)>) -> windows::core::Result<MenuOutcome> { unsafe {
     let owner = helper_window().ok_or_else(windows::core::Error::from_thread)?;
     let scm = context_menu_for(items, dir, owner)?;
     let menu = CreatePopupMenu()?;
@@ -1796,6 +1797,12 @@ unsafe fn native_menu_inner(items: &[PathBuf], dir: &Path) -> windows::core::Res
         ACTIVE_MENU.with(|m| *m.borrow_mut() = Some(scm.cm.clone()));
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
+        if let Some((x, y)) = at {
+            let mut p = POINT { x, y };
+            if ClientToScreen(main_hwnd(), &mut p).as_bool() {
+                pt = p;
+            }
+        }
         let _ = SetForegroundWindow(owner);
         let cmd = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, pt.x, pt.y, owner, None);
         let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));

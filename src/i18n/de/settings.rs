@@ -60,6 +60,8 @@ pub const T: &[(&str, &str)] = &[
     ("A small badge on a file for what it's about, by the words in its name: a log, an invoice, a backup. Not with the Windows icons or Phosphor.", "Ein kleines Zeichen an einer Datei für das, worum es darin geht, nach den Wörtern in ihrem Namen: ein Protokoll, eine Rechnung, eine Sicherung. Nicht mit den Windows-Symbolen oder Phosphor."),
     ("Show the settings button", "Einstellungsschaltfläche anzeigen"),
     ("Settings also opens with Ctrl+,", "Die Einstellungen öffnen sich auch mit Strg+,"),
+    ("Show the downloads button", "Downloads-Schaltfläche anzeigen"),
+    ("Downloads also open with Ctrl+J", "Die Downloads öffnen sich auch mit Strg+J"),
     ("Click them to open Settings", "Ein Klick darauf öffnet die Einstellungen"),
     ("Daleris title bar", "Titelleiste von Daleris"),
     ("Icon pack", "Symbolpaket"),

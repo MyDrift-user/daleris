@@ -73,6 +73,7 @@
       <string id="TitleBarLogo">Mostra il logo nella barra del titolo</string>
       <string id="TitleBarName">Mostra il nome dell'app nella barra del titolo</string>
       <string id="TitleBarSettingsButton">Mostra il pulsante delle impostazioni</string>
+      <string id="TitleBarDownloadsButton">Mostra il pulsante dei download</string>
       <string id="TitleBarBrandSettings">Il logo e il nome aprono Impostazioni, al posto del pulsante delle impostazioni</string>
       <string id="ReopenTabs">Riapri le schede all'avvio</string>
       <string id="NoTabs">Niente schede: ogni cartella in una finestra propria</string>

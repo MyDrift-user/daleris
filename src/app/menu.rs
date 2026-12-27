@@ -207,15 +207,15 @@ pub(super) struct PopupWanted {
 }
 
 impl App {
-    /// Opens the right-click menu at the pointer: at once with what Windows added the last time to one of this kind, and
+    /// Opens the right-click menu at the pointer, or `at` a place: at once with what Windows added the last time to one of this kind, and
     /// what it adds now takes that part's place. Without a last time it waits a moment, so that nothing moves.
-    pub(super) fn ask_for_popup(&mut self, m: MenuCtx, background: bool, target: (Vec<PathBuf>, PathBuf), extended: bool) {
+    pub(super) fn ask_for_popup(&mut self, m: MenuCtx, background: bool, target: (Vec<PathBuf>, PathBuf), extended: bool, at: Option<egui::Pos2>) {
         self.popup = None;
         self.shell_menu = None;
         self.shell_tex.clear();
         self.popup_serial += 1;
         let serial = self.popup_serial;
-        let pos = self.ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default();
+        let pos = at.or_else(|| self.ctx.input(|i| i.pointer.interact_pos())).unwrap_or_default();
         let sealed = fsx::is_remote(&target.1) || crate::archive::of(&target.1).is_some();
         let kind = menu_memory::kind_of_menu(&target.0, m.row.as_ref().is_some_and(|r| r.is_dir), extended);
         self.popup_wanted = Some(PopupWanted { at: self.ctx.input(|i| i.time), pos, ctx: m, background, target: target.clone() });
@@ -782,6 +782,7 @@ impl App {
         if pressed && now - pp.opened > 0.08 {
             if let Some(p) = ptr {
                 if !pp.rects.iter().any(|r| r.expand(2.0).contains(p)) {
+                    self.popup_shut = now;
                     return; // clicked somewhere else: close
                 }
             }
@@ -796,7 +797,10 @@ impl App {
         pp.rects.clear();
         let anchor = Rect::from_min_size(pp.pos, egui::Vec2::ZERO);
         self.popup_level(ctx, &mut pp, &main, 0, anchor);
-        if !pp.close {
+        if pp.close {
+            // a submenu is drawn, and noted, before the menu it belongs to
+            self.classic_at = pp.rects.last().map(|r| r.min);
+        } else {
             self.popup = Some(pp);
         }
     }
@@ -843,14 +847,19 @@ impl App {
         let shown = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).constrain(false).show(ctx, |ui| {
             egui::Frame::menu(ui.style()).show(ui, |ui| {
                 ui.set_width(width);
-                let mut last: Option<u32> = None;
-                for e in entries {
-                    if last.is_some_and(|g| g != e.group) && !(last >= Some(G_TAIL) && e.group >= G_TAIL) {
-                        ui.separator();
+                // one that's higher than the window scrolls
+                let most = screen.height() - frame;
+                egui::ScrollArea::vertical().max_height(most).min_scrolled_height(most).show(ui, |ui| {
+                    ui.set_width(width);
+                    let mut last: Option<u32> = None;
+                    for e in entries {
+                        if last.is_some_and(|g| g != e.group) && !(last >= Some(G_TAIL) && e.group >= G_TAIL) {
+                            ui.separator();
+                        }
+                        last = Some(e.group);
+                        self.popup_entry(ctx, ui, pp, e, depth);
                     }
-                    last = Some(e.group);
-                    self.popup_entry(ctx, ui, pp, e, depth);
-                }
+                });
             });
         });
         let r = shown.response.rect;
