@@ -225,7 +225,7 @@ pub fn set_two_colours(on: bool) {
 
 /// The icons there are in two colours, each with its name in `assets/icons/commands.svgs`, which the settings file and
 /// policies know it by too, and what it's called where somebody picks one.
-pub const COMMANDS: [(&str, &str, &str); 58] = [
+pub const COMMANDS: [(&str, &str, &str); 70] = [
     (I_STAR, "star", tx("Star")),
     (I_PIN, "pin", tx("Pin")),
     (I_LINK, "link", tx("Link")),
@@ -282,6 +282,18 @@ pub const COMMANDS: [(&str, &str, &str); 58] = [
     (I_NAVPANE, "sidebar", tx("Sidebar")),
     (I_PANE, "pane", tx("Window")),
     (I_PANES, "panes", tx("Two panes")),
+    (I_BACK, "back", tx("Arrow to the left")),
+    (I_FWD, "forward", tx("Arrow to the right")),
+    (I_UP, "up", tx("Arrow up")),
+    (I_DOWN, "down", tx("Arrow down")),
+    (I_HIDE, "hide", tx("Crossed out eye")),
+    (I_CLOUD, "cloud", tx("Cloud")),
+    (I_EJECT, "eject", tx("Eject")),
+    (I_NETDRIVE, "netdrive", tx("Network drive")),
+    (I_STOP, "stop", tx("Stop")),
+    (I_CLOSE, "close", tx("Cross")),
+    (I_CHECK, "check", tx("Tick")),
+    (I_MORE, "more", tx("Three dots")),
     (I_DOTFILE, "dotfile", tx("Dotfile")),
     (I_ENDING, "ending", tx("File ending")),
 ];
@@ -333,8 +345,8 @@ pub fn command(p: &egui::Painter, c: egui::Pos2, glyph: &'static str, size: f32,
 
 /// An icon in one colour, for what isn't a command.
 pub fn sign(p: &egui::Painter, c: egui::Pos2, glyph: &'static str, size: f32, col: Color32) {
-    // a plus alone is only that: the command's is in a circle
-    if glyph != I_ADD {
+    // a plus, a cross and a tick alone are only that: those of commands are in a circle
+    if ![I_ADD, I_CLOSE, I_CHECK].contains(&glyph) {
         command(p, c, glyph, size, col, false);
     } else {
         p.text(c, egui::Align2::CENTER_CENTER, ic(glyph), icon_font(size), col);

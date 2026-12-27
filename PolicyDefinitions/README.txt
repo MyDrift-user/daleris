@@ -280,7 +280,8 @@ MENU ICONS
   Daleris's icons: star pin link library shelf stash folder explorer picture palette search info same keyboard menu sidebar newfolder newfile openfile openwith zip cut copy copypath paste
                    rename delete add edit save print background rotateright rotateleft undo refresh history send
                    share people cast download web terminal branch settings properties shield elevated eye sort
-                   filter list grid pane panes dotfile ending
+                   filter list grid pane panes dotfile ending back forward up down hide cloud eject
+                   netdrive stop close check more
   In an SVG black stands for the colour of the text, #00f for the accent colour and #0f0 for what lies on that. One
   with any other colour is shown in its own colours. An SVG can have 16 KB. It can't have text, pictures, filters or
   dashed lines, nor anything from another file; one that can't be drawn is ignored, and the log says so.

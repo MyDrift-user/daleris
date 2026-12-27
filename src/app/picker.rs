@@ -624,15 +624,17 @@ impl Picker {
                 // a button as well, not loose text
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = RAISED();
                 ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0_f32, FAINT());
-                let menu = ui.menu_button(format!("{label}  ▾"), |ui| {
+                let arrow = egui::RichText::new(ic(I_CHEV_D)).font(icon_font(9.0)).color(DIM());
+                let button = ui.add(egui::Button::new((label, arrow)).min_size(vec2(84.0, 28.0)));
+                glass::show(egui::Popup::menu(&button).gap(0.0), &button.ctx, |ui| {
                     for item in &items {
-                        if ui.add_enabled(item.state & STATE_ENABLED != 0, egui::Button::new(plain(&item.label))).clicked() {
+                        if menu_row(ui, " ", &plain(&item.label), "", item.state & STATE_ENABLED != 0, None).clicked() {
                             self.do_item(id, item.id);
                             ui.close();
                         }
                     }
                 });
-                if menu.response.clicked() {
+                if button.clicked() {
                     tell(&PickReply::Activating { id });
                 }
             }

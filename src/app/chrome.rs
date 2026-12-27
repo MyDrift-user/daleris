@@ -826,18 +826,19 @@ impl App {
         let before = t.scope;
         let own_scope = if self.switches(t).subfolders { Scope::Subfolders } else { Scope::ThisFolder };
         let mut rescan = false;
-        child
-            .menu_button(egui::RichText::new("?").size(12.5).color(DIM()), |ui| {
+        let help = child.add(egui::Button::new(egui::RichText::new("?").size(12.5).color(DIM())).frame_when_inactive(false));
+        glass::show(egui::Popup::menu(&help).align(egui::RectAlign::BOTTOM_END), &help.ctx, |ui| {
                 ui.set_min_width(320.0);
                 if in_dir {
                     let mut all = t.scope == Scope::AllDrives;
-                    if ui.checkbox(&mut all, tr("Search all drives instead of this folder")).changed() {
+                    if choice(ui, all, true, Some(I_SEARCH), tr("Search all drives instead of this folder"), "", true) {
+                        all = !all;
                         t.scope = if all { Scope::AllDrives } else { own_scope };
                     }
                     ui.separator();
                 }
-                ui.label(egui::RichText::new(tr("Search syntax")).color(DIM()).small());
-                for (q, d) in [
+                ui.add_space(4.0);
+                egui::Grid::new("search-syntax").num_columns(2).spacing(vec2(16.0, 6.0)).show(ui, |ui| for (q, d) in [
                     ("report 2024", tx("name contains both words")),
                     ("*.rs   img_??.png", tx("wildcards")),
                     ("\"exact name.txt\"", tx("exact name")), // i18n-ignore: an example query, typed as it is
@@ -850,20 +851,22 @@ impl App {
                     (r"re:^img_\d+   /^img_\d+/", tx("regular expression (or switch on .* for the whole search)")),
                 ] {
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(q).monospace().color(ACCENT()));
-                        ui.label(egui::RichText::new(tr(d)).color(DIM()).small());
+                        ui.add_space(10.0);
+                        ui.label(egui::RichText::new(q).monospace().size(12.5).color(TEXT()));
                     });
-                }
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(tr(d)).size(12.5).color(DIM()));
+                        ui.add_space(10.0);
+                    });
+                    ui.end_row();
+                });
+                ui.add_space(4.0);
                 if t.search.is_some() {
                     ui.separator();
-                    if ui.button(tr("Rescan the index")).clicked() {
-                        rescan = true;
-                        ui.close();
-                    }
+                    rescan = menu_item(ui, I_REFRESH, tr("Rescan the index"), "");
                 }
-            })
-            .response
-            .on_hover_text(tr("Search syntax and options"));
+            });
+        help.on_hover_text(tr("Search syntax and options"));
         if rescan {
             if let Some(s) = &t.search {
                 s.index.cancel.store(true, Ordering::Relaxed);

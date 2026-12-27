@@ -25,7 +25,6 @@ pub const T: &[(&str, &str)] = &[
     ("Regular expression: off. Click to treat the search as a regex. You can also write re:pattern or /pattern/ in a normal search.", "Regulärer Ausdruck: aus. Klicken Sie, um die Suche als regex zu behandeln. In einer normalen Suche können Sie auch re:Muster oder /Muster/ schreiben."),
     ("Invalid regex: {e}", "Ungültiger regulärer Ausdruck: {e}"),
     ("Search all drives instead of this folder", "Alle Laufwerke statt dieses Ordners durchsuchen"),
-    ("Search syntax", "Suchsyntax"),
     ("name contains both words", "Name enthält beide Wörter"),
     ("wildcards", "Platzhalter"),
     ("exact name", "genauer Name"),
