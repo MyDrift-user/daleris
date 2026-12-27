@@ -32,6 +32,8 @@ pub(super) struct Erase {
     pub paths: Vec<PathBuf>,
     /// the server has a bin of its own, and which of them can be found in there afterwards
     pub server: Option<(crate::recycle::Server, Vec<PathBuf>)>,
+    /// for duplicates: the copies that stay, looked at again before these go
+    pub copies: Option<crate::duplicates::Plan>,
 }
 
 impl Erase {
@@ -41,7 +43,7 @@ impl Erase {
             let free = paths.iter().filter(|p| s.is_free(p)).cloned().collect();
             (s, free)
         });
-        Erase { paths, server }
+        Erase { paths, server, copies: None }
     }
 }
 
@@ -99,9 +101,11 @@ impl App {
                 self.toast(tr("The file transfer ended unexpectedly. What was done already stays done."), true);
             }
             self.did.retain(|d| !matches!(d, Did::Transfer(_)));
+            self.duplicates_erased(None);
             return;
         };
         let Some(f) = self.transfers.hear(news) else { return };
+        self.duplicates_erased(Some(f.id));
         // copies, moves and deletes change folder sizes
         self.sizer.clear();
         if f.can_undo {
@@ -180,7 +184,7 @@ impl App {
 
     pub(super) fn ask_delete(&mut self, paths: Vec<PathBuf>) {
         if !paths.is_empty() {
-            self.confirm_delete = Some(Erase { paths, server: None });
+            self.confirm_delete = Some(Erase { paths, ..Default::default() });
         }
     }
 
@@ -213,16 +217,26 @@ impl App {
                 cancel = ui.button(tr("Cancel")).clicked();
             });
         });
-        if go {
-            let id = self.start_job(Kind::Delete, erase.paths, None);
-            if let (Some(id), Some((server, free))) = (id, erase.server) {
-                if !free.is_empty() {
-                    self.kept_by_server.push((id, server, free));
-                }
-            }
+        if go && erase.copies.is_some() {
+            self.erase_duplicates(erase);
+        } else if go {
+            self.erase(erase);
         } else if !cancel && !modal.should_close() {
             self.confirm_delete = Some(erase);
+        } else if erase.copies.is_some() {
+            self.duplicates_over(erase.paths);
         }
+    }
+
+    /// Deletes for good, once that was said yes to. The number of the job that does.
+    pub(super) fn erase(&mut self, erase: Erase) -> Option<u64> {
+        let id = self.start_job(Kind::Delete, erase.paths, None);
+        if let (Some(id), Some((server, free))) = (id, erase.server) {
+            if !free.is_empty() {
+                self.kept_by_server.push((id, server, free));
+            }
+        }
+        id
     }
 }
 

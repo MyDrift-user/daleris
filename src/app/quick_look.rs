@@ -134,7 +134,7 @@ impl App {
 
     /// Shows the item the cursor is on now, when that's another one.
     fn follow_quick_look(&mut self, t: &Tab, open: bool) {
-        let row = t.cursor.and_then(|c| self.rows(t, c..c + 1).pop()).filter(|r| t.sel.contains(&r.key));
+        let row = if t.loc == Loc::Duplicates { self.duplicates.row() } else { t.cursor.and_then(|c| self.rows(t, c..c + 1).pop()).filter(|r| t.sel.contains(&r.key)) };
         let Some(row) = row else {
             self.quick_look = None;
             return;

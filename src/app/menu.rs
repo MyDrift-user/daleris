@@ -172,6 +172,8 @@ pub(super) struct MenuCtx {
     /// the icon of the app that opens it, once that's there
     opener: Option<egui::TextureId>,
     paths: Vec<PathBuf>,
+    /// all of them are folders
+    folders: bool,
     dir: Option<PathBuf>,
     cloud: Cloud,
     in_cloud: bool,
@@ -365,6 +367,7 @@ impl App {
             net_letter: row.and_then(|r| self.drives.iter().find(|d| d.kind == DriveKind::Network && fsx::same_path(&d.root, &r.path)).map(|d| d.letter)),
             row: row.cloned(),
             opener: None,
+            folders: row.is_some_and(|r| r.is_dir) && self.selected_kinds(t).iter().all(|s| s.1),
             paths,
             dir: t.dir().map(|d| d.to_path_buf()),
             cloud,
@@ -534,6 +537,9 @@ impl App {
             }
         }
         v.extend(self.archive_entries(&m.paths, row));
+        if m.folders {
+            v.extend(self.duplicates_entry(m.paths.clone()));
+        }
         if row.is_dir && single && !sealed {
             v.push(self.pin_entry(&row.path, m.pinned));
         }
@@ -607,6 +613,7 @@ impl App {
         }
         if let Some(d) = &m.dir {
             if !sealed {
+                v.extend(self.duplicates_entry(vec![d.clone()]));
                 v.push(self.pin_entry(d, m.pinned));
                 v.extend(self.custom_entries(None));
             }
@@ -940,6 +947,7 @@ impl App {
         MenuCtx {
             opener: None,
             paths: if background { Vec::new() } else { items.to_vec() },
+            folders: row.as_ref().is_some_and(|r| r.is_dir),
             dir: Some(dir.to_path_buf()),
             cloud: Cloud::None,
             in_cloud: false,

@@ -350,6 +350,9 @@ impl App {
             Loc::Downloads => {
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_DOWNLOAD), icon_font(14.0), ACCENT());
             }
+            Loc::Duplicates => {
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_SAME), icon_font(14.0), ACCENT());
+            }
             Loc::Dir(path) => {
                 self.draw_icon(ui, r, path, "", true, 0);
             }
@@ -836,7 +839,7 @@ impl App {
     }
 
     /// How hard searching may read `root`: gently on servers, USB sticks and hard disks.
-    fn lanes_for(&self, root: &Path) -> search::Lanes {
+    pub(super) fn lanes_for(&self, root: &Path) -> search::Lanes {
         if fsx::is_network_path(root) {
             return search::Lanes::NETWORK;
         }
@@ -972,9 +975,9 @@ impl App {
                     self.acts.push(Act::Delete(ui.input(|i| i.modifiers.shift)));
                 }
             }
-            // the downloads have an order of their own
+            // the downloads and duplicates have an order of their own
             "sort" => {
-                ui.add_enabled_ui(t.loc != Loc::Downloads, |ui| self.sort_button(ui, t));
+                ui.add_enabled_ui(!t.loc.is_page(), |ui| self.sort_button(ui, t));
             }
             "filter" => self.filter_button(ui, t),
             "view" => {
@@ -1063,6 +1066,17 @@ impl App {
             "downloads" => {
                 if icon_button(ui, I_DOWNLOAD, tr("Downloads (Ctrl+J)"), true).clicked() {
                     self.acts.push(Act::Downloads);
+                }
+            }
+            "duplicates" => {
+                if icon_button(ui, I_SAME, tr("Find duplicates"), true).clicked() {
+                    // in the folders that are selected, or else in this one
+                    let mut folders: Vec<PathBuf> = self.selected_kinds(t).into_iter().filter(|s| s.1).map(|s| s.0).collect();
+                    if folders.is_empty() {
+                        folders.extend(t.dir().map(Path::to_path_buf));
+                    }
+                    folders.retain(|f| duplicates_page::may_look_in(f));
+                    self.acts.push(Act::Duplicates(folders));
                 }
             }
             _ => {
@@ -1493,6 +1507,8 @@ impl App {
                     }
                 } else if t.loc == Loc::Downloads {
                     ui.label(small(trn!(self.downloads.count(), "{n} download", "{n} downloads")));
+                } else if t.loc == Loc::Duplicates {
+                    self.duplicates_status(ui);
                 } else if t.loc == Loc::ThisPc {
                     ui.label(small(trn!(self.drives.len(), "{n} drive", "{n} drives")));
                 } else {

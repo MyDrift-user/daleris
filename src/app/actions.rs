@@ -101,6 +101,8 @@ impl App {
                     let roots = s.index.roots.clone();
                     self.indexes.retain(|i| !search::roots_equal(&i.roots, &roots));
                     self.query_changed(&mut t);
+                } else if t.loc == Loc::Duplicates {
+                    self.look_for_duplicates();
                 } else {
                     self.refresh_clouds();
                     if let Some(d) = t.dir() {
@@ -314,6 +316,12 @@ impl App {
             Act::Downloads => {
                 self.tabs[ai] = t;
                 self.show_page(Loc::Downloads);
+                return;
+            }
+            Act::Duplicates(folders) => {
+                self.tabs[ai] = t;
+                self.show_page(Loc::Duplicates);
+                self.find_duplicates(folders);
                 return;
             }
             Act::KeepLocal(keep) => {
@@ -592,28 +600,33 @@ impl App {
         let kind = match op {
             Op::Copy => crate::fileops::Kind::Copy,
             Op::Move => crate::fileops::Kind::Move,
-            Op::Recycle => {
-                let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-                bg::spawn("recycle", move || {
-                    // a phone or camera has no bin Daleris knows of: Windows asks and deletes
-                    let sent = if files.iter().any(|f| fsx::is_shell(f)) { crate::recycle::Sent { rest: files, ..Default::default() } } else { crate::recycle::send(&files) };
-                    let no_bin = super::ops::Erase::on_its_drive(sent.no_bin);
-                    if sent.rest.is_empty() {
-                        let _ = tx.send(Msg::Recycled { gone: sent.gone, no_bin, result: Ok(()) });
-                        ctx.request_repaint();
-                        return;
-                    }
-                    log::info!("{} left for the system to put in the bin", sent.rest.len());
-                    shell::file_op(Op::Recycle, sent.rest.clone(), None, move |result| {
-                        let gone = if result.is_ok() { [sent.gone, sent.rest].concat() } else { sent.gone };
-                        let _ = tx.send(Msg::Recycled { gone, no_bin, result });
-                        ctx.request_repaint();
-                    });
-                });
-                return;
-            }
+            Op::Recycle => return self.recycle(files, None),
         };
         self.start_job(kind, files, dest);
+    }
+
+    /// To the Recycle Bin or Trash. With `copies`, only those of `files` go that can while a copy of each stays.
+    pub(super) fn recycle(&self, files: Vec<PathBuf>, copies: Option<crate::duplicates::Plan>) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        bg::spawn("recycle", move || {
+            let (files, left) = copies.as_ref().map_or((files, Vec::new()), crate::duplicates::last_look);
+            let asked = files.clone();
+            // a phone or camera has no bin Daleris knows of: Windows asks and deletes
+            let sent = if files.iter().any(|f| fsx::is_shell(f)) { crate::recycle::Sent { rest: files, ..Default::default() } } else { crate::recycle::send(&files) };
+            let mut no_bin = super::ops::Erase::on_its_drive(sent.no_bin);
+            no_bin.copies = copies;
+            if sent.rest.is_empty() {
+                let _ = tx.send(Msg::Recycled { asked, left, gone: sent.gone, no_bin, result: Ok(()) });
+                ctx.request_repaint();
+                return;
+            }
+            log::info!("{} left for the system to put in the bin", sent.rest.len());
+            shell::file_op(Op::Recycle, sent.rest.clone(), None, move |result| {
+                let gone = if result.is_ok() { [sent.gone, sent.rest].concat() } else { sent.gone };
+                let _ = tx.send(Msg::Recycled { asked, left, gone, no_bin, result });
+                ctx.request_repaint();
+            });
+        });
     }
 
     fn commit_rename(&mut self, t: &mut Tab, r: Rename) {
@@ -902,7 +915,7 @@ impl App {
         let request = match &loc {
             Loc::Dir(p) => Request::Open(p.clone().into_os_string()),
             Loc::ThisPc => Request::ThisPc,
-            Loc::Settings | Loc::Downloads => return,
+            Loc::Settings | Loc::Downloads | Loc::Duplicates => return,
         };
         match crate::integration::tab_landing() {
             TabLanding::Here => {}
@@ -997,7 +1010,7 @@ impl App {
             Loc::ThisPc => {
                 c.arg("--this-pc");
             }
-            Loc::Settings | Loc::Downloads => return false,
+            Loc::Settings | Loc::Downloads | Loc::Duplicates => return false,
         }
         if let Some(p) = at {
             c.arg("--at").arg(format!("{},{}", p.x.round(), p.y.round()));
