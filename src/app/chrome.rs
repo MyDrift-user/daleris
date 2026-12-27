@@ -468,35 +468,11 @@ impl App {
         let (rect, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
         text_field(ui, rect);
         if self.editing_address.is_some() {
-            ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(10.0, 6.0))));
-            let buf = self.editing_address.as_mut().unwrap();
-            let te = egui::TextEdit::singleline(buf)
-                .frame(egui::Frame::NONE)
-                .desired_width(rect.width() - 20.0)
-                .hint_text(tr("Type a path, e.g. C:\\Users, %APPDATA% or \\\\server\\share"))
-                .font(FontId::proportional(13.5));
-            let r = child.add(te);
-            // while its right-click menu is open, the typing goes on
-            let menu = text_menu(ui, &r, buf);
-            if self.focus_address {
-                r.request_focus();
-                let len = buf.chars().count();
-                if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), r.id) {
-                    st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(len))));
-                    st.store(ui.ctx(), r.id);
-                }
-                self.focus_address = false;
-            }
-            if r.lost_focus() && !menu {
-                let text = expand_env(buf.trim().trim_matches('"'));
-                self.editing_address = None;
-                if ui.input(|i| i.key_pressed(Key::Enter)) {
-                    self.go_to_typed(&text);
-                }
-            }
+            self.edit_address(ui, t, rect);
             return;
         }
+        let arrow = self.address_arrow(ui, rect);
+        let rect = arrow.as_ref().map_or(rect, |a| rect.with_max_x(a.rect.left()));
         // breadcrumbs
         let mut crumbs: Vec<(String, Loc)> = if t.loc.is_page() { vec![(loc_title(&t.loc), t.loc.clone())] } else { vec![(tr("This PC").into(), Loc::ThisPc)] };
         if let Some(p) = t.dir().filter(|p| fsx::is_shell(p)).map(Path::to_path_buf) {
@@ -550,15 +526,16 @@ impl App {
                 }
             }
         }
-        if resp.clicked() {
+        if resp.clicked() || arrow.is_some_and(|a| a.clicked()) {
             self.start_address_edit(t);
         }
     }
 
-    fn go_to_typed(&mut self, text: &str) {
+    pub(super) fn go_to_typed(&mut self, text: &str) {
         let lower = text.to_lowercase();
         // smb://, sftp://, ftp://, dav(s)://, nfs://, afp://: connect (Linux/macOS)
         if !cfg!(windows) && ["smb://", "sftp://", "ssh://", "ftp://", "ftps://", "dav://", "davs://", "nfs://", "afp://", "webdav://"].iter().any(|s| lower.starts_with(s)) {
+            self.remember_place(text);
             self.acts.push(Act::ConnectServer(text.to_string(), String::new(), String::new()));
             return;
         }
@@ -583,6 +560,9 @@ impl App {
         }
         // no answer yet may be a server that's down: going there says what's wrong, without stopping here to find out
         let kind = if fsx::is_server_root(&p).is_some() { target::PathKind::Dir } else { target::kind_within(&p, Duration::from_millis(200)) };
+        if kind != target::PathKind::Missing {
+            self.remember_place(&p.to_string_lossy());
+        }
         match kind {
             target::PathKind::Dir | target::PathKind::Unknown => self.acts.push(Act::Navigate(Loc::Dir(p))),
             target::PathKind::File => self.acts.push(Act::Open(p)),
@@ -614,8 +594,11 @@ impl App {
         let chip_r = slot(files && !self.settings.search_hide_sub, if help_r.is_some() || regex_r.is_some() || inside_r.is_some() { 14.0 } else { 12.0 });
         let clear_r = Rect::from_center_size(pos2(edge - 14.0, cy), vec2(20.0, 20.0));
         let in_dir = matches!(t.loc, Loc::Dir(_));
-        let nested = self.settings.nested_search;
-        let text_right = if t.query.is_empty() { edge - 6.0 } else { clear_r.left() - 2.0 };
+        let on = self.switches(t);
+        let nested = on.subfolders;
+        // beside clear, and like it only there with a text
+        let save_r = self.can_save_search(t).then(|| clear_r.translate(vec2(-22.0, 0.0)));
+        let text_right = if t.query.is_empty() { edge - 6.0 } else { save_r.unwrap_or(clear_r).left() - 2.0 };
 
         // the text field fills the bar's height and centres its text, so it lines up with the icon
         let edit_r = Rect::from_min_max(pos2(rect.left() + 30.0, rect.top() + 2.0), pos2(text_right, rect.bottom() - 2.0));
@@ -634,7 +617,8 @@ impl App {
             .font(FontId::proportional(13.5))
             .hint_text(egui::RichText::new(place).color(FAINT()))
             .id_salt("search");
-        let r = child.add(te);
+        let keys = self.search_keys(ui);
+        let r = self.hold_search(ui, || child.add(te.event_filter(self.recents.search.filter(false))));
         let before = t.query.clone();
         text_menu(ui, &r, &mut t.query);
         if t.query != before {
@@ -656,6 +640,11 @@ impl App {
         }
         if r.changed() {
             self.query_changed(t);
+        }
+        self.offer_searches(ui, t, &r, rect, &keys);
+        match save_r {
+            Some(save_r) => self.save_search_ui(ui, t, rect, save_r),
+            None => self.naming = None,
         }
         if !t.query.is_empty() {
             let x = ui.interact(clear_r, ui.scope_id().with("clear-search"), Sense::click());
@@ -681,36 +670,46 @@ impl App {
         let tip = if sub_fixed { format!("{tip}\n\n{}", tr(settings_page::MANAGED)) } else { tip.to_string() };
         // one setting for every tab, like the regex switch next to it; only "all drives" is a tab's own
         let all_drives = t.scope == Scope::AllDrives;
-        let sub_clicked = chip_r.is_some_and(|chip_r| square_toggle(ui, chip_r, "nested-search", self.settings.nested_search || all_drives, !sub_fixed && !all_drives, &tip, |p, r, col| {
+        let sub_clicked = chip_r.is_some_and(|chip_r| square_toggle(ui, chip_r, "nested-search", nested || all_drives, !sub_fixed && !all_drives, &tip, |p, r, col| {
             miniatures::subfolders_sign(p, r.center(), col);
         }));
         // square switch: the text of files too
-        let in_tip = if self.settings.search_inside {
+        let in_tip = if on.inside {
             tr("Inside files: on. Finds words in names and in the text of files. Files that are only in the cloud aren't opened. Click to search names only.")
         } else {
             tr("Inside files: off. Click to find words in the text of files too. You can also write content:word in a normal search.")
         };
         let in_fixed = policy::is_fixed("search_inside");
         let in_tip = if in_fixed { format!("{in_tip}\n\n{}", tr(settings_page::MANAGED)) } else { in_tip.to_string() };
-        if inside_r.is_some_and(|r| square_toggle(ui, r, "search-inside", self.settings.search_inside, !in_fixed, &in_tip, |p, r, col| miniatures::inside_sign(p, r.center(), col))) {
-            self.settings.search_inside = !self.settings.search_inside;
-            self.save_settings();
+        if inside_r.is_some_and(|r| square_toggle(ui, r, "search-inside", on.inside, !in_fixed, &in_tip, |p, r, col| miniatures::inside_sign(p, r.center(), col))) {
+            match &mut t.saved {
+                Some(o) => o.switches.inside = !on.inside,
+                None => {
+                    self.settings.search_inside = !on.inside;
+                    self.save_settings();
+                }
+            }
             self.query_changed(t);
         }
         // square switch: regular expressions
         let rx_tip = match &t.query_error {
-            Some(e) if self.settings.regex_search => trf!("Regular expression: on\n\nInvalid: {e}", e = e),
+            Some(e) if on.regex => trf!("Regular expression: on\n\nInvalid: {e}", e = e),
             Some(e) => trf!("Regular expression: off\n\nInvalid: {e}", e = e),
-            None if self.settings.regex_search => tr("Regular expression: on. The whole search is a regex (case-insensitive), e.g. ^img_\\d+\\.jpg$").into(),
+            None if on.regex => tr("Regular expression: on. The whole search is a regex (case-insensitive), e.g. ^img_\\d+\\.jpg$").into(),
             None => tr("Regular expression: off. Click to treat the search as a regex. You can also write re:pattern or /pattern/ in a normal search.").into(),
         };
         let rx_fixed = policy::is_fixed("regex_search");
         let rx_tip = if rx_fixed { format!("{rx_tip}\n\n{}", tr(settings_page::MANAGED)) } else { rx_tip };
-        if regex_r.is_some_and(|regex_r| square_toggle(ui, regex_r, "regex-search", self.settings.regex_search, !rx_fixed, &rx_tip, |p, r, col| {
+        if regex_r.is_some_and(|regex_r| square_toggle(ui, regex_r, "regex-search", on.regex, !rx_fixed, &rx_tip, |p, r, col| {
             p.text(r.center() + vec2(0.0, -1.0), Align2::CENTER_CENTER, ".*", FontId::monospace(15.0), col);
         })) {
-            self.settings.regex_search = !self.settings.regex_search;
-            self.save_settings();
+            match &mut t.saved {
+                Some(o) => o.switches.regex = !on.regex,
+                None => {
+                    self.settings.regex_search = !on.regex;
+                    self.save_settings();
+                }
+            }
             self.query_changed(t);
         }
         if let Some(e) = t.query_error.clone().filter(|_| !t.query.trim().is_empty()) {
@@ -722,8 +721,13 @@ impl App {
             painter.galley(r.min + vec2(8.0, 4.0), g, Color32::WHITE);
         }
         if sub_clicked {
-            self.settings.nested_search = !self.settings.nested_search;
-            self.save_settings();
+            match &mut t.saved {
+                Some(o) => o.switches.subfolders = !nested,
+                None => {
+                    self.settings.nested_search = !nested;
+                    self.save_settings();
+                }
+            }
             self.follow_subfolder_setting(t);
         }
 
@@ -731,7 +735,7 @@ impl App {
         let Some(help_r) = help_r else { return };
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(help_r).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let before = t.scope;
-        let own_scope = if self.settings.nested_search { Scope::Subfolders } else { Scope::ThisFolder };
+        let own_scope = if self.switches(t).subfolders { Scope::Subfolders } else { Scope::ThisFolder };
         let mut rescan = false;
         child
             .menu_button(egui::RichText::new("?").size(12.5).color(DIM()), |ui| {
@@ -783,9 +787,11 @@ impl App {
         }
     }
 
-    /// Puts a tab's search in line with "Search subfolders too", unless the tab searches every drive.
+    /// Puts a tab's search in line with "Search subfolders too", or with its saved search, unless the tab searches every
+    /// drive.
     pub(super) fn follow_subfolder_setting(&mut self, t: &mut Tab) {
-        let wanted = if self.settings.nested_search { Scope::Subfolders } else { Scope::ThisFolder };
+        self.follow_search(t);
+        let wanted = if self.switches(t).subfolders { Scope::Subfolders } else { Scope::ThisFolder };
         if t.scope != Scope::AllDrives && t.scope != wanted {
             t.scope = wanted;
             self.query_changed(t);
@@ -794,7 +800,8 @@ impl App {
 
     pub(super) fn query_changed(&mut self, t: &mut Tab) {
         let q = t.query.trim().to_string();
-        let query = if self.settings.regex_search { Query::regex_whole(&q, self.settings.search_inside) } else { Query::parse(&q, self.settings.search_inside) };
+        let on = self.switches(t);
+        let query = if on.regex { Query::regex_whole(&q, on.inside) } else { Query::parse(&q, on.inside) };
         t.query_error = query.error.clone().filter(|_| !t.loc.is_page());
         t.sel.clear();
         t.sel_info = (0, 0);
@@ -1139,7 +1146,8 @@ impl App {
     fn filter_button(&mut self, ui: &mut Ui, t: &mut Tab) {
         let n = t.filter.count();
         let label = if n > 0 { format!("{}  {}", ic(I_FILTER), trf!("Filter ({n})", n = n)) } else { format!("{}  {}", ic(I_FILTER), tr("Filter")) };
-        let b = ui.add_enabled(t.dir().is_some(), egui::Button::new(egui::RichText::new(label).font(icon_font(13.5))).selected(t.filter_open || n > 0));
+        // a saved search of all drives brings a filter to a tab without a folder
+        let b = ui.add_enabled(t.dir().is_some() || t.saved.is_some(), egui::Button::new(egui::RichText::new(label).font(icon_font(13.5))).selected(t.filter_open || n > 0));
         if b.clicked() {
             t.filter_open = !t.filter_open;
             // the panel offers what's in this folder
@@ -1164,7 +1172,7 @@ impl App {
         if !t.filter_open {
             return;
         }
-        if t.dir().is_none() {
+        if t.dir().is_none() && t.saved.is_none() {
             t.filter_open = false;
             return;
         }

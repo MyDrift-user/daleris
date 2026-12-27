@@ -16,6 +16,8 @@ pub struct Wanted {
     pub this_pc: bool,
     /// magnet links and paths of .torrent files
     pub torrents: Vec<String>,
+    /// the id of a saved search
+    pub search: Option<String>,
 }
 
 impl Settings {

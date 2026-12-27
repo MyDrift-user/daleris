@@ -39,7 +39,7 @@ pub const SHARES: &[&str] = &["off", "ratio", "always"];
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 99] = [
+const VALUES: [(&str, &str, Kind); 100] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -51,6 +51,7 @@ const VALUES: [(&str, &str, Kind); 99] = [
     ("ShareTransferNotes", "share_marks", Kind::Bool),
     ("KeepHistory", "history", Kind::Bool),
     ("HistoryDays", "history_days", Kind::Max(3650)),
+    ("RememberRecent", "recents", Kind::Bool),
     ("DownloadsFolder", "downloads_folder", Kind::Text),
     ("DownloadsByType", "downloads_by_type", Kind::Bool),
     ("DownloadsAtOnce", "downloads_at_once", Kind::Max(10)),

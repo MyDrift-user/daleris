@@ -15,8 +15,18 @@ impl App {
             self.tabs[ai] = t;
             return;
         }
+        if self.opens_found(&a, &t) {
+            self.remember_search(&t);
+        }
         match a {
             Act::Navigate(loc) => self.navigate(&mut t, loc),
+            Act::OpenSearch(id, false) => self.open_search(&mut t, &id),
+            Act::OpenSearch(id, true) => {
+                self.tabs[ai] = t;
+                self.open_search_apart(&id);
+                return;
+            }
+            Act::ChangeSearch(id) => self.change_search(&mut t, &id),
             Act::OpenAt(dir, name) => {
                 self.tabs[ai] = t;
                 self.open_tab(Loc::Dir(dir), true);
@@ -455,7 +465,7 @@ impl App {
                 });
             }
             Act::NewWindow(p) => {
-                self.new_window_with(&Loc::Dir(p), None);
+                self.new_window_with(&Loc::Dir(p), None, None);
             }
             Act::RunCustom(i) => {
                 if let (Some(c), Some(dir)) = (self.settings.commands().get(i).cloned(), t.dir().map(|d| d.to_path_buf())) {
@@ -929,7 +939,7 @@ impl App {
             }
             TabLanding::Desktop(x, y) => {
                 let ppp = self.ctx.pixels_per_point();
-                if self.tabs.len() > 1 && self.new_window_with(&loc, Some(pos2(x as f32 / ppp, y as f32 / ppp))) {
+                if self.tabs.len() > 1 && self.new_window_with(&loc, Some(pos2(x as f32 / ppp, y as f32 / ppp)), None) {
                     self.tab_left(i);
                 }
             }
@@ -949,7 +959,7 @@ impl App {
     #[cfg(not(windows))]
     fn tab_out(&mut self, i: usize, loc: Loc) {
         let outside = self.ctx.input(|inp| inp.pointer.latest_pos()).is_none_or(|p| !self.ctx.content_rect().contains(p));
-        if outside && self.tabs.len() > 1 && !loc.is_page() && self.new_window_with(&loc, None) {
+        if outside && self.tabs.len() > 1 && !loc.is_page() && self.new_window_with(&loc, None, None) {
             self.tab_left(i);
         }
     }
@@ -993,13 +1003,13 @@ impl App {
         }
         // one that couldn't get a window stays a tab
         let rest = std::mem::take(&mut self.tabs);
-        self.tabs = rest.into_iter().filter(|t| !self.new_window_with(&t.loc, None)).collect();
+        self.tabs = rest.into_iter().filter(|t| !self.new_window_with(&t.loc, None, None)).collect();
         self.tabs.insert(0, front);
         self.active = 0;
     }
 
     /// Starts another Daleris window showing `loc`, its top left near `at`, in points, when given.
-    pub(super) fn new_window_with(&self, loc: &Loc, at: Option<egui::Pos2>) -> bool {
+    pub(super) fn new_window_with(&self, loc: &Loc, at: Option<egui::Pos2>, search: Option<&str>) -> bool {
         let Ok(exe) = std::env::current_exe() else { return false };
         let mut c = std::process::Command::new(exe);
         c.arg("--new-window");
@@ -1014,6 +1024,9 @@ impl App {
         }
         if let Some(p) = at {
             c.arg("--at").arg(format!("{},{}", p.x.round(), p.y.round()));
+        }
+        if let Some(id) = search {
+            c.arg("--search").arg(id);
         }
         let Ok(mut window) = c.spawn() else { return false };
         // off Windows, one that was closed stays in the process list until someone asks how it ended

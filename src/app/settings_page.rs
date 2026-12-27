@@ -695,7 +695,7 @@ impl App {
             let found = ui.data_mut(|d| d.remove_temp::<Gather>(gather_id())).map_or(Vec::new(), |g| g.found);
             out.extend(found.into_iter().map(|(section, name, tip)| Hit { page, text: format!("{name} {section} {tip}").to_lowercase(), section, name }));
         }
-        for (page, section, name) in [(Page::Ribbon, "", tr("Commands in colour")), (Page::ContextMenu, "", tr("Your own commands"))] {
+        for (page, section, name) in [(Page::History, "", tr("Remember addresses and searches")), (Page::Ribbon, "", tr("Commands in colour")), (Page::ContextMenu, "", tr("Your own commands"))] {
             out.push(Hit { page, section: section.into(), text: name.to_lowercase(), name: name.into() });
         }
         self.settings_index = out;

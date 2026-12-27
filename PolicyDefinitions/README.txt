@@ -54,6 +54,8 @@ VALUES
   KeepHistory               DWORD     1 on (the default), 0 off: what's done to files is written down, on this PC only, for
                                       Settings > History
   HistoryDays               DWORD     how many days that's kept, 90 by default, 0 for good
+  RememberRecent            DWORD     1 on (the default), 0 off: the last 50 addresses gone to and the last 50 searches are
+                                      remembered, on this PC only, for the lists under the address bar and the search box
   DownloadsFolder           SZ        the folder downloads go to, the person's Downloads folder unless set. %USERPROFILE%
                                       and other environment variables work, and on Linux and macOS ~
   DownloadsByType           DWORD     1 on, 0 off (the default): pictures, videos, music, documents, archives and programs
@@ -162,13 +164,13 @@ VALUES
   RibbonHidden              SZ        ribbon items that are switched off, separated by |
   RibbonColours             DWORD     1 on, 0 off: cut, copy, paste, rename and delete in colour, in the ribbon bar and
                                       in the right-click menu
-  SidebarHiddenSections     SZ        any of quick, cloud, pc, network, separated by |
+  SidebarHiddenSections     SZ        any of quick, cloud, pc, network, searches, separated by |
                                       (as a default this only applies the first time the app runs)
   SidebarPins               SZ        folders pinned to the sidebar, separated by |. section>folder pins to a
                                       section (quick, cloud, pc, network), a plain folder to Quick access.
                                       %USERPROFILE% and other environment variables work, and on Linux and macOS ~
                                       (as a default this only applies the first time the app runs)
-  SidebarOrder              SZ        sections in order, any of quick, cloud, pc, network, separated by |
+  SidebarOrder              SZ        sections in order, any of quick, cloud, pc, network, searches, separated by |
                                       (as a default this only applies the first time the app runs)
   ContextMenuHidden         SZ        right-click menu items never shown, separated by |. See MENU ITEMS below
   ContextMenuMoreOptions    SZ        right-click menu items moved into Show more options, separated by |

@@ -7,5 +7,6 @@ mod list;
 mod base;
 mod system;
 mod duplicates;
+mod searches;
 
-pub const ALL: &[&[(&str, &str)]] = &[settings::T, chrome::T, menu::T, list::T, base::T, system::T, duplicates::T];
+pub const ALL: &[&[(&str, &str)]] = &[settings::T, chrome::T, menu::T, list::T, base::T, system::T, duplicates::T, searches::T];

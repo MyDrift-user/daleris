@@ -80,6 +80,7 @@ enum Do {
     /// hide it, or show it again
     Toggle(String, String),
     Unpin(String, String),
+    DeleteSearch(String),
     MoveSection(String, i32),
     MoveItem(String, String, i32),
 }
@@ -170,10 +171,13 @@ impl App {
                         continue;
                     }
                     let r = Rect::from_min_size(at + vec2(0.0, tops[i]), vec2(area.width(), ROW));
+                    if item.search && name_field(ui, drag, &item.key, r, todo) {
+                        continue;
+                    }
                     let resp = ui.interact(r, ui.scope_id().with(key), Sense::click_and_drag());
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), &item.label));
                     arrange::grabbable(ui, &resp, r);
-                    self.place_look(ui, r, item, None, if item.pinned { 58.0 } else { 32.0 });
+                    self.place_look(ui, r, item, None, if item.search { 84.0 } else if item.pinned { 58.0 } else { 32.0 });
                     let lit = resp.contains_pointer();
                     drag.pick_up(&resp, key, r, false);
                     if arrange::end_button(ui, r, 0, I_HIDE, tr("Hide"), lit) {
@@ -181,6 +185,14 @@ impl App {
                     }
                     if item.pinned && arrange::end_button(ui, r, 1, I_CLOSE, tr("Unpin"), lit) {
                         todo.push(Do::Unpin(sec.id.clone(), item.key.clone()));
+                    }
+                    if item.search {
+                        if arrange::end_button(ui, r, 1, I_RENAME, tr("Rename"), lit) || resp.double_clicked() {
+                            drag.renaming = Some((item.key.clone(), item.label.clone()));
+                        }
+                        if arrange::end_button(ui, r, 2, I_DELETE, tr("Delete"), lit) {
+                            todo.push(Do::DeleteSearch(item.key.clone()));
+                        }
                     }
                     let (by, gone) = Dragging::keys(&resp, false);
                     if by != 0 {
@@ -198,26 +210,8 @@ impl App {
     }
 
     fn section_head(&mut self, ui: &mut Ui, drag: &mut Dragging, sec: &SideSection, r: Rect, todo: &mut Vec<Do>) {
-        if let Some((id, text)) = &mut drag.renaming {
-            if *id == sec.id {
-                let field = ui.put(r.shrink2(vec2(4.0, 2.0)), egui::TextEdit::singleline(text).font(FontId::proportional(13.0)).align(Align2::LEFT_CENTER));
-                field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Section name")));
-                if !field.has_focus() && !field.lost_focus() {
-                    field.request_focus();
-                    // all of it, to type a name right over it
-                    let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()));
-                    let mut state = egui::TextEdit::load_state(ui.ctx(), field.id).unwrap_or_default();
-                    state.cursor.set_char_range(Some(all));
-                    state.store(ui.ctx(), field.id);
-                }
-                if field.lost_focus() {
-                    let (id, text) = drag.renaming.take().unwrap_or_default();
-                    if !ui.input(|i| i.key_pressed(Key::Escape)) && !text.trim().is_empty() {
-                        todo.push(Do::Rename(id, text.trim().to_string()));
-                    }
-                }
-                return;
-            }
+        if name_field(ui, drag, &sec.id, r, todo) {
+            return;
         }
         let key = sec_key(&sec.id);
         let resp = ui.interact(r, ui.scope_id().with(&key), Sense::click_and_drag());
@@ -302,7 +296,7 @@ impl App {
     /// A place as the sidebar draws it, `keep` free at its right end; with `under`, the section it belongs to.
     fn place_look(&mut self, ui: &mut Ui, r: Rect, item: &SideItem, under: Option<&str>, keep: f32) {
         self.side_icon(ui, Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), vec2(18.0, 18.0)), item);
-        let label = if item.pinned { item.label.clone() } else { tr_dyn(&item.label) };
+        let label = if item.pinned || item.search { item.label.clone() } else { tr_dyn(&item.label) };
         let label = match under {
             Some(s) => trf!("{item}   (in {submenu})", item = label, submenu = s),
             None => label,
@@ -320,7 +314,12 @@ impl App {
                 self.save_settings();
             }
             Do::AddFolder(id) => self.pick_folder(move |app, p| app.pin_to(&id, p)),
-            Do::Rename(id, title) => self.set_section(&id, |s| s.title = title),
+            Do::Rename(id, title) => {
+                if !self.rename_search(&id, &title) {
+                    self.set_section(&id, |s| s.title = title);
+                }
+            }
+            Do::DeleteSearch(id) => self.delete_search(&id),
             Do::Toggle(sec, key) => self.toggle_side_item(&sec, &key),
             Do::Unpin(sec, key) => self.set_section(&sec, |s| s.pins.retain(|p| side_key(p) != key)),
             Do::MoveSection(id, by) => self.move_section(&id, by),
@@ -595,6 +594,25 @@ impl App {
 /// The three dots open Windows's own menu, which only Windows has.
 fn on_this_system(id: &str) -> bool {
     id != "more" || cfg!(windows)
+}
+
+/// The field for a new name at `r`, while the section or saved search `id` is being given one. False when it isn't.
+fn name_field(ui: &mut Ui, drag: &mut Dragging, id: &str, r: Rect, todo: &mut Vec<Do>) -> bool {
+    let Some((_, text)) = drag.renaming.as_mut().filter(|(i, _)| i == id) else { return false };
+    let field = ui.put(r.shrink2(vec2(4.0, 2.0)), egui::TextEdit::singleline(text).font(FontId::proportional(13.0)).align(Align2::LEFT_CENTER));
+    field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Name")));
+    if !field.has_focus() && !field.lost_focus() {
+        field.request_focus();
+        // all of it, to type a name right over it
+        recents::select(ui.ctx(), field.id, 0, text.chars().count());
+    }
+    if field.lost_focus() {
+        let (id, text) = drag.renaming.take().unwrap_or_default();
+        if !ui.input(|i| i.key_pressed(Key::Escape)) && !text.trim().is_empty() {
+            todo.push(Do::Rename(id, text.trim().to_string()));
+        }
+    }
+    true
 }
 
 /// A section's title as the sidebar draws it.

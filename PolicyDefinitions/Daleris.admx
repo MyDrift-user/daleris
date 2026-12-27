@@ -82,6 +82,12 @@
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><decimal id="HistoryDays" valueName="HistoryDays" minValue="0" maxValue="3650" /></elements>
     </policy>
+    <policy name="Fixed_RememberRecent" class="Both" displayName="$(string.RememberRecent)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="RememberRecent">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="Fixed_DownloadsFolder" class="Both" displayName="$(string.DownloadsFolder)" explainText="$(string.ExplainFixed)" presentation="$(presentation.DownloadsFolder)" key="Software\Policies\Daleris">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -741,6 +747,12 @@
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><decimal id="HistoryDays" valueName="HistoryDays" minValue="0" maxValue="3650" /></elements>
+    </policy>
+    <policy name="Rec_RememberRecent" class="Both" displayName="$(string.RememberRecent)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="RememberRecent">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
     </policy>
     <policy name="Rec_DownloadsFolder" class="Both" displayName="$(string.DownloadsFolder)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.DownloadsFolder)" key="Software\Policies\Daleris\Recommended">
       <parentCategory ref="Recommended" />
