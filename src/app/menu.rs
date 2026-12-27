@@ -9,8 +9,9 @@ use super::sidebar::apply_order;
 use super::*;
 use crate::shell::{ShellEntry, ShellMenu};
 
-/// Windows items that duplicate one of ours: hidden unless the person turns them on.
+/// Windows items that duplicate one of ours, and what's only for some: hidden unless the person turns them on.
 const DEFAULT_HIDDEN: &[&str] = &[
+    "app:gitclone",
     "v:open", "v:opennewwindow", "v:opennewprocess", "v:opennewtab", "v:explore", "v:cut", "v:copy", "v:paste", "v:delete", "v:rename",
     "v:properties", "v:pintohome", "v:unpinfromhome", "v:copyaspath", "v:refresh", "v:find", "l:open", "l:cut", "l:copy", "l:paste",
     "l:delete", "l:rename", "l:properties", "l:copy as path", "l:pin to quick access", "l:unpin from quick access", "l:open in new window", // i18n-ignore: keys of Windows's menu items
