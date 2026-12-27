@@ -716,19 +716,26 @@ impl MenuMode {
     }
 }
 
-/// A user-defined right-click command, e.g. `"C:\Tools\app.exe" {path}`.
+/// A command of the person's own, in the right-click menu or on the ribbon bar, e.g. `"C:\Tools\app.exe" {path}`.
 #[derive(Clone)]
 struct CustomCmd {
     label: String,
     command: String,
-    /// all | files | folders | background | ext:jpg,png
+    /// all | files | folders | background | ext:jpg,png, or ribbon for one on the ribbon bar
     applies: String,
 }
 
 impl CustomCmd {
-    /// What the right-click menu knows it by.
+    /// What the right-click menu or the ribbon bar knows it by.
     fn key(&self) -> String {
+        if self.on_bar() {
+            return format!("{ON_BAR}{}", self.label.to_lowercase().replace('|', " "));
+        }
         format!("custom:{}", self.label.to_lowercase())
+    }
+
+    fn on_bar(&self) -> bool {
+        self.applies == "ribbon"
     }
 }
 
@@ -986,6 +993,14 @@ const RIBBON_ITEMS: [(&str, &str, &str); 20] = [
     ("duplicates", I_SAME, tx("Find duplicates")),
     ("clone", I_BRANCH, tx("Clone repository")),
 ];
+/// The key of one's own command on the ribbon bar begins with this.
+const ON_BAR: &str = "bar:";
+
+/// A divider of the ribbon bar. The first two are always there, on it or not; the others come and go.
+fn is_bar_divider(id: &str) -> bool {
+    id.strip_prefix("sep").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Not on the bar until someone puts them there, see `fix_ribbon`.
 const RIBBON_EXTRA: [&str; 3] = ["duplicates", "clone", "downloads"];
 const RIBBON_LEFT: [&str; 11] = ["new", "sep1", "cut", "copy", "paste", "rename", "delete", "sep2", "sort", "filter", "view"];
@@ -1236,7 +1251,8 @@ impl Settings {
     /// Keep each item on the bar exactly once, whatever the settings file says.
     /// A layout fixed by policy shows only what it lists.
     fn fix_ribbon(&mut self) {
-        let known = |id: &String| RIBBON_ITEMS.iter().any(|(k, _, _)| k == id);
+        let own: Vec<String> = if policy::current().no_custom_commands { Vec::new() } else { self.commands().iter().filter(|c| c.on_bar()).map(CustomCmd::key).collect() };
+        let known = |id: &String| RIBBON_ITEMS.iter().any(|(k, _, _)| k == id) || is_bar_divider(id) || own.contains(id);
         let mut seen: HashSet<String> = HashSet::new();
         self.ribbon_left.retain(|id| known(id) && seen.insert(id.clone()));
         self.ribbon_right.retain(|id| known(id) && seen.insert(id.clone()));
@@ -1249,6 +1265,9 @@ impl Settings {
                 self.ribbon_left.push(id.to_string());
             }
         }
+        // one's own go to the end of the left side
+        self.ribbon_left.extend(own.iter().filter(|id| seen.insert(id.to_string())).cloned());
+        self.ribbon_hidden.retain(|id| RIBBON_ITEMS.iter().any(|(k, _, _)| k == id) || own.contains(id));
         // new ones go before the preview pane's button where that's the last
         let add = |right: &mut Vec<String>, id: &str| {
             let at = right.len() - usize::from(right.last().is_some_and(|l| l == "preview"));
@@ -1745,7 +1764,7 @@ impl Settings {
                 self.ribbon_hidden = b.ribbon_hidden;
             }
         }
-        if pol.ribbon_locked() {
+        if pol.ribbon_locked() || pol.has_fixed(policy::COMMANDS) || pol.no_custom_commands {
             self.fix_ribbon();
         }
         if let Some(v) = pol.fixed_value(policy::SIDEBAR_PINS) {
@@ -2145,6 +2164,8 @@ pub struct App {
     /// since when the window has had the focus, so the click that gave it doesn't count as one on an item
     focused_since: Option<Instant>,
     acts: Vec<Act>,
+    /// one's own commands on the ribbon bar, as they look now
+    bar_commands: Vec<menu::MEntry>,
     started: Instant,
     /// the Windows menu behind the right-click menu that's open now
     shell_menu: Option<shell::ShellMenu>,
@@ -2442,6 +2463,7 @@ impl App {
             ready: None,
             focused_since: None,
             acts: Vec::new(),
+            bar_commands: Vec::new(),
             started: Instant::now(),
             shell_menu: None,
             menu_memory: Default::default(),
@@ -5044,6 +5066,24 @@ mod tests {
         s.title_custom = false;
         s.title_gear = false;
         assert!(!s.brand_opens_settings() && s.shows_gear(), "the standard title bar has no logo, so the button can't go");
+    }
+
+    #[test]
+    fn the_bar_takes_dividers_and_commands_of_ones_own() {
+        let mut s = Settings::load_from(Some("version=3\nrleft=new|sep7|cut|sepx|bar:gone\ncmd=ribbon\tOpen | here\tcode {dir}\ncmd=all\tEdit\tcode {path}\n".into()));
+        let key = s.custom[0].key();
+        assert_eq!(key, "bar:open   here");
+        assert_eq!(s.ribbon_left[..3], ["new", "sep7", "cut"]);
+        assert_eq!(s.ribbon_left.last(), Some(&key), "a new one is at the end");
+        assert!(!s.ribbon_left.iter().any(|id| id == "sepx" || id == "bar:gone" || id.starts_with("custom:")));
+        s.ribbon_left.retain(|id| *id != key);
+        s.ribbon_left.insert(0, key.clone());
+        s.ribbon_hidden.insert(key.clone());
+        let again = Settings::load_from(Some(format!("version=3\n{}", s.body())));
+        assert!(again.ribbon_left[0] == key && again.ribbon_hidden.contains(&key), "it stays where it was put");
+        s.custom.remove(0);
+        s.fix_ribbon();
+        assert!(!s.ribbon_left.contains(&key) && !s.ribbon_hidden.contains(&key));
     }
 
     #[test]

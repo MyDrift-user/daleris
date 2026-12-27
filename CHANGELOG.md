@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Ribbon bar: commands of one's own as buttons that run in the open folder, each with an icon, and as many dividers as you like
 - Settings > Keyboard shortcuts lists every command with its keys. Click a key to press another one, or + for a second, and the button beside it brings the usual ones back. A key another command has can be taken over from there, so none ever does two things. Tooltips and menus show the keys you chose. The settings file has a line for each command you changed, and the KeyboardShortcuts policy sets them for many PCs
 - More of File Explorer's keys work: Ctrl+E for the search, F4 for the address bar, Ctrl+R to refresh, Ctrl+D to delete, Ctrl+Shift+C to copy the path, Ctrl+Insert and Shift+Insert to copy and paste, Ctrl+F4 to close a tab, Ctrl+Shift+2 and Ctrl+Shift+6 for large icons and details, F11 for the largest window, and the menu key for the right-click menu
 - Linux and macOS: the icons are Daleris's own everywhere, also in one colour, and the buttons beside the tabs line up with them under the system's title bar

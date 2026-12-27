@@ -180,6 +180,13 @@ impl App {
         self.dressed(MEntry::command(i, cmd), pol)
     }
 
+    /// One's own commands for the ribbon bar, with their icons.
+    pub(super) fn dress_bar(&mut self) {
+        let pol = policy::current();
+        let all = if pol.no_custom_commands { Vec::new() } else { self.settings.commands() };
+        self.bar_commands = all.iter().enumerate().filter(|(_, c)| c.on_bar()).map(|(i, c)| self.command_entry(i, c, &pol)).collect();
+    }
+
     /// The command that's being written, with the icon chosen for it so far.
     pub(super) fn new_command_entry(&mut self, name: &str, pol: &Policy) -> MEntry {
         let mut e = MEntry::command(0, &CustomCmd { label: name.into(), command: String::new(), applies: String::new() });
@@ -312,7 +319,7 @@ impl App {
                 shell::clipboard_set_text(&prompt(&e.label));
                 self.toast(tr("Prompt copied"), false);
             }
-            if menu_line(ui, I_UNDO, tr("Automatic icon"), "", if is_group(&e.key) { tr("The icon of the first item in the group") } else if e.key.starts_with("custom:") || e.key == NEW_COMMAND { tr("The icon every command has at first") } else { tr("The icon it comes with") }) {
+            if menu_line(ui, I_UNDO, tr("Automatic icon"), "", if is_group(&e.key) { tr("The icon of the first item in the group") } else if e.key.starts_with("custom:") || e.key.starts_with(ON_BAR) || e.key == NEW_COMMAND { tr("The icon every command has at first") } else { tr("The icon it comes with") }) {
                 take = Some(None);
             }
         });
