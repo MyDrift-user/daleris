@@ -72,6 +72,8 @@
       <string id="SearchRegex">Tratta le ricerche come espressioni regolari</string>
       <string id="SearchHideSubfolders">Nascondi l'interruttore delle sottocartelle nella casella di ricerca</string>
       <string id="SearchHideRegex">Nascondi l'interruttore delle espressioni regolari nella casella di ricerca</string>
+      <string id="SearchInsideFiles">Cerca anche dentro i file</string>
+      <string id="SearchHideInsideFiles">Nascondi l'interruttore per la ricerca dentro i file nella casella di ricerca</string>
       <string id="SearchHideHelp">Nascondi il pulsante della guida (?) nella casella di ricerca</string>
       <string id="CatSearch">Ricerca</string>
       <string id="SearchSkipAppData">Non trovare mai i dati delle app nella ricerca</string>

@@ -186,6 +186,15 @@ fn work(path: &Path, password: Option<&str>, wanted: &(Mutex<Wanted>, Condvar), 
     }
 }
 
+/// The text of one page after the other, for the search inside files, until `each` has had enough. False when the file
+/// can't be read, or needs a password.
+pub fn texts(bytes: Vec<u8>, mut each: impl FnMut(&str) -> bool) -> bool {
+    let Ok(pdf) = Pdf::new_with_password(bytes, "") else { return false };
+    let settings = interpret::InterpreterSettings::default();
+    pdf.pages().iter().all(|p| each(&letters(p, &settings).into_iter().map(|l| l.text).collect::<String>()));
+    true
+}
+
 /// The text of a page in the order it's written there, with the spaces and line ends it only shows by its gaps.
 fn letters<'a>(page: &'a hayro::hayro_syntax::page::Page<'a>, settings: &interpret::InterpreterSettings) -> Vec<Letter> {
     let (w, h) = page.render_dimensions();

@@ -1,16 +1,19 @@
 //! Search: a parallel crawler builds a compact in-memory index (names in one arena,
 //! parent links instead of full paths) and queries scan it on all cores. The first
 //! search of a folder streams matches while crawling; every later keystroke re-queries
-//! the finished index in milliseconds.
+//! the finished index in milliseconds. A search for what's written inside files (see `inside`) opens those the index
+//! leaves in question, a few at a time, and forgets what it read.
 
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::fsx::{for_each_raw, A_DIR, A_HIDDEN, A_REPARSE, A_SYSTEM};
 use crate::i18n::{tr, tx};
+use crate::inside::{self, Find, Found, Want};
 use crate::util::*;
 
 pub const NO_PARENT: u32 = u32::MAX;
@@ -58,6 +61,15 @@ impl Data {
         false
     }
 
+    /// Which of the search's roots it's below.
+    fn root_of(&self, i: u32) -> u32 {
+        let mut cur = i;
+        while self.items[cur as usize].parent != NO_PARENT {
+            cur = self.items[cur as usize].parent;
+        }
+        cur
+    }
+
     pub fn full_path(&self, i: u32) -> PathBuf {
         let mut chain = Vec::with_capacity(16);
         let mut cur = i;
@@ -103,6 +115,8 @@ impl Data {
 
 pub struct Index {
     pub roots: Vec<PathBuf>,
+    /// how hard each of them may be read
+    lanes: Vec<Lanes>,
     /// what this index leaves out
     pub skip: Skip,
     pub data: RwLock<Data>,
@@ -119,7 +133,7 @@ pub struct Index {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lanes {
     pub threads: usize,
-    /// the least time between two folder listings, for servers
+    /// the least time between two folder listings, or two files looked into, for servers
     pub pace: Option<Duration>,
 }
 
@@ -143,6 +157,7 @@ impl Index {
     pub fn build(roots: Vec<PathBuf>, lanes: Vec<Lanes>, skip: Skip, ctx: eframe::egui::Context) -> Arc<Index> {
         let idx = Arc::new(Index {
             roots: roots.clone(),
+            lanes: lanes.clone(),
             skip,
             data: RwLock::new(Data::default()),
             len: AtomicUsize::new(0),
@@ -255,8 +270,9 @@ fn crawl_worker(idx: &Index, shared: &Shared, pace: Option<Duration>) {
             for_each_raw(&path, |d| {
                 local.push(Raw { name: d.name.into_owned(), os: d.raw, attrs: d.attrs, size: d.size, mtime: d.mtime });
             });
-            // what search never finds stays out of the index, and a folder it skips isn't crawled
-            local.retain(|r| !idx.skip.skips(&path, &r.name, r.attrs));
+            // what search never finds stays out of the index, and a folder it skips isn't crawled. Nor are Daleris's own
+            // notes on shares for anybody to find
+            local.retain(|r| !idx.skip.skips(&path, &r.name, r.attrs) && !crate::marks::is_mark(&r.name));
         }));
         if read.is_err() {
             local.clear();
@@ -274,7 +290,7 @@ fn crawl_worker(idx: &Index, shared: &Shared, pace: Option<Duration>) {
                     d.raw.insert(i, os.clone());
                 }
                 // don't follow junctions/symlinks (loops, duplicate trees)
-                if r.attrs & A_DIR != 0 && r.attrs & A_REPARSE == 0 {
+                if r.attrs & A_DIR != 0 && r.attrs & A_REPARSE == 0 && !idx.skip.shallow {
                     subdirs.push((i, path.join(r.os.as_deref().unwrap_or(std::ffi::OsStr::new(&r.name)))));
                 }
             }
@@ -324,6 +340,8 @@ pub struct Skip {
     patterns: Vec<regex::Regex>,
     hidden: bool,
     system: bool,
+    /// what's in the folders below the one searched
+    pub shallow: bool,
     /// all of it as text, to tell whether an index left out the same things
     pub key: String,
 }
@@ -376,7 +394,7 @@ impl Skip {
 
     fn write_key(&mut self) {
         let patterns: Vec<&str> = self.patterns.iter().map(|p| p.as_str()).collect();
-        self.key = format!("{:?} {:?} {:?} {patterns:?} {} {}", self.folders, self.names, self.types, self.hidden, self.system);
+        self.key = format!("{:?} {:?} {:?} {patterns:?} {} {} {}", self.folders, self.names, self.types, self.hidden, self.system, self.shallow);
     }
 
     /// The same without the rules someone went past on purpose: a search started in a folder that's left out, or in one
@@ -470,6 +488,8 @@ fn short_error(e: &regex::Error) -> String {
 
 #[derive(Clone, Debug)]
 enum Term {
+    /// something in the text of a file, or as well in its name when there's a `name` to match
+    Text { find: Find, neg: bool, name: Option<Box<Term>> },
     Sub(Vec<u8>, bool),
     Glob(Vec<u8>, bool),
     Exact(Vec<u8>),
@@ -490,7 +510,8 @@ enum Term {
 /// `report final`: names containing both words, `*.rs` / `img_??.png`: wildcards,
 /// `"exact name.txt"`, `-draft`: exclude, `ext:pdf,docx`, `kind:image|video|audio|doc|code|archive|app|folder`,
 /// `size:>10mb` `size:<1k` `size:1mb..1gb`, `modified:today|yesterday|week|month|year|>2026-01-01|2025`,
-/// `hidden:no`, `re:^img_\d+` or `/^img_\d+/`: regular expression (case-insensitive)
+/// `hidden:no`, `re:^img_\d+` or `/^img_\d+/`: regular expression (case-insensitive),
+/// `content:word` `content:"two words"`: written inside the file
 #[derive(Clone, Debug, Default)]
 pub struct Query {
     terms: Vec<Term>,
@@ -503,8 +524,18 @@ pub struct Query {
     pub extra: Option<crate::listing::CompiledFilter>,
 }
 
+/// What a file's name, type, size and date say about whether a query finds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Verdict {
+    No,
+    Yes,
+    /// its text has to be looked at
+    Look,
+}
+
 impl Query {
-    pub fn parse(q: &str) -> Query {
+    /// With `inside`, words, exact names and regular expressions find files with them in their text too.
+    pub fn parse(q: &str, inside: bool) -> Query {
         let mut out = Query::default();
         for tok in tokenize(q) {
             let (neg, t) = match tok.strip_prefix('-') {
@@ -512,7 +543,13 @@ impl Query {
                 _ => (false, tok.clone()),
             };
             if let Some(p) = regex_token(&t) {
-                out.push_regex(p, neg);
+                out.push_regex(p, neg, inside);
+                continue;
+            }
+            if let Some((k, v)) = t.split_once(':')
+                && k.eq_ignore_ascii_case("content")
+            {
+                out.push_text(v, neg, None);
                 continue;
             }
             let lower = t.to_lowercase();
@@ -525,17 +562,52 @@ impl Query {
             if tok.starts_with('"') {
                 let inner = lower.trim_matches('"').to_string();
                 out.highlight.push(inner.clone());
-                out.terms.push(Term::Exact(inner.into_bytes()));
+                let name = Term::Exact(inner.into_bytes());
+                if inside {
+                    out.push_text(&t, neg, Some(name));
+                } else {
+                    out.terms.push(name);
+                }
             } else if lower.contains('*') || lower.contains('?') {
                 out.terms.push(Term::Glob(lower.into_bytes(), neg));
             } else if !lower.is_empty() {
                 if !neg {
                     out.highlight.push(lower.clone());
                 }
-                out.terms.push(Term::Sub(lower.into_bytes(), neg));
+                if inside {
+                    out.push_text(&t, neg, Some(Term::Sub(lower.into_bytes(), false)));
+                } else {
+                    out.terms.push(Term::Sub(lower.into_bytes(), neg));
+                }
             }
         }
         out
+    }
+
+    /// Something in the text: quotes hold words together, and nothing yet, as in `content:`, finds nothing.
+    fn push_text(&mut self, text: &str, neg: bool, name: Option<Term>) {
+        let text = text.trim_matches('"').trim();
+        self.terms.push(match Find::words(text) {
+            Ok(find) if !text.is_empty() => Term::Text { find, neg, name: name.map(Box::new) },
+            _ => Term::Never,
+        });
+    }
+
+    /// Does it take a look inside files?
+    pub fn reads(&self) -> bool {
+        self.terms.iter().any(|t| matches!(t, Term::Text { .. }))
+    }
+
+    /// What's left to look for in the text of a file with this name.
+    fn wants(&self, lower_name: &[u8], attrs: u32, size: u64, mtime: u64) -> Vec<Want<'_>> {
+        let left = |t| match t {
+            &Term::Text { ref find, neg, ref name } => {
+                let named = name.as_deref().is_some_and(|n| n.hit(lower_name, attrs, size, mtime));
+                (!named).then_some(Want { find, not: neg, text_only: name.is_none() })
+            }
+            _ => None,
+        };
+        self.terms.iter().filter_map(left).collect()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -543,17 +615,18 @@ impl Query {
     }
 
     /// Regex mode: the whole search text is one regular expression.
-    pub fn regex_whole(q: &str) -> Query {
+    pub fn regex_whole(q: &str, inside: bool) -> Query {
         let mut out = Query::default();
         let p = q.trim();
         if !p.is_empty() {
-            out.push_regex(p, false);
+            out.push_regex(p, false, inside);
         }
         out
     }
 
-    fn push_regex(&mut self, pattern: &str, neg: bool) {
+    fn push_regex(&mut self, pattern: &str, neg: bool, inside: bool) {
         match regex::bytes::RegexBuilder::new(pattern).case_insensitive(true).size_limit(1 << 22).build() {
+            Ok(r) if inside => self.terms.push(Term::Text { find: Find::lines(r.clone()), neg, name: Some(Box::new(Term::Regex(r, false))) }),
             Ok(r) => self.terms.push(Term::Regex(r, neg)),
             Err(e) => {
                 self.error = Some(short_error(&e));
@@ -562,48 +635,74 @@ impl Query {
         }
     }
 
+    /// Does it fit without a look inside?
     pub fn matches(&self, lower_name: &[u8], attrs: u32, size: u64, mtime: u64) -> bool {
-        let is_dir = attrs & A_DIR != 0;
+        self.judge(lower_name, attrs, size, mtime) == Verdict::Yes
+    }
+
+    fn judge(&self, lower_name: &[u8], attrs: u32, size: u64, mtime: u64) -> Verdict {
+        let mut look = false;
         for t in &self.terms {
             let ok = match t {
-                Term::Sub(s, neg) => contains(lower_name, s) != *neg,
-                Term::Glob(g, neg) => glob_match(g, lower_name) != *neg,
-                Term::Exact(s) => lower_name == s.as_slice(),
-                Term::Ext(list) => {
-                    !is_dir
-                        && match lower_name.iter().rposition(|&c| c == b'.') {
-                            Some(p) => list.iter().any(|e| e.as_bytes() == &lower_name[p + 1..]),
-                            None => false,
-                        }
-                }
-                Term::Kind(k) => {
-                    let ext = match lower_name.iter().rposition(|&c| c == b'.') {
-                        Some(p) if !is_dir => std::str::from_utf8(&lower_name[p + 1..]).unwrap_or(""),
-                        _ => "",
-                    };
-                    kind_of(ext, is_dir) == *k
-                }
-                Term::SizeMin(n) => !is_dir && size >= *n,
-                Term::SizeMax(n) => !is_dir && size <= *n,
-                Term::After(t) => mtime >= *t,
-                Term::Before(t) => mtime < *t,
-                Term::Hidden(want) => (attrs & (A_HIDDEN | A_SYSTEM) != 0) == *want,
-                Term::Regex(r, neg) => r.is_match(lower_name) != *neg,
-                Term::Never => false,
+                Term::Text { neg, name, .. } => match name {
+                    Some(n) if n.hit(lower_name, attrs, size, mtime) => !*neg,
+                    _ if inside::may_open(attrs) => {
+                        look = true;
+                        true
+                    }
+                    // there's no text to look at: its name has to do, where that counts
+                    _ => name.is_some() && *neg,
+                },
+                t => t.hit(lower_name, attrs, size, mtime),
             };
             if !ok {
-                return false;
+                return Verdict::No;
             }
         }
         if self.hide_dots && lower_name.first() == Some(&b'.') {
-            return false;
+            return Verdict::No;
         }
         if let Some(f) = &self.extra {
+            let is_dir = attrs & A_DIR != 0;
             let name = std::str::from_utf8(lower_name).unwrap_or("");
             let ext = if is_dir { "" } else { name.rsplit_once('.').map_or("", |(_, e)| e) };
-            return f.matches(name, ext, is_dir, size, mtime);
+            if !f.matches(name, ext, is_dir, size, mtime) {
+                return Verdict::No;
+            }
         }
-        true
+        if look { Verdict::Look } else { Verdict::Yes }
+    }
+}
+
+impl Term {
+    fn hit(&self, lower_name: &[u8], attrs: u32, size: u64, mtime: u64) -> bool {
+        let is_dir = attrs & A_DIR != 0;
+        match self {
+            Term::Sub(s, neg) => contains(lower_name, s) != *neg,
+            Term::Glob(g, neg) => glob_match(g, lower_name) != *neg,
+            Term::Exact(s) => lower_name == s.as_slice(),
+            Term::Ext(list) => {
+                !is_dir
+                    && match lower_name.iter().rposition(|&c| c == b'.') {
+                        Some(p) => list.iter().any(|e| e.as_bytes() == &lower_name[p + 1..]),
+                        None => false,
+                    }
+            }
+            Term::Kind(k) => {
+                let ext = match lower_name.iter().rposition(|&c| c == b'.') {
+                    Some(p) if !is_dir => std::str::from_utf8(&lower_name[p + 1..]).unwrap_or(""),
+                    _ => "",
+                };
+                kind_of(ext, is_dir) == *k
+            }
+            Term::SizeMin(n) => !is_dir && size >= *n,
+            Term::SizeMax(n) => !is_dir && size <= *n,
+            Term::After(t) => mtime >= *t,
+            Term::Before(t) => mtime < *t,
+            Term::Hidden(want) => (attrs & (A_HIDDEN | A_SYSTEM) != 0) == *want,
+            Term::Regex(r, neg) => r.is_match(lower_name) != *neg,
+            Term::Text { .. } | Term::Never => false,
+        }
     }
 }
 
@@ -691,10 +790,6 @@ fn parse_filter(k: &str, v: &str) -> Option<Vec<Term>> {
 }
 
 impl Query {
-    pub fn new(q: &str) -> Query {
-        Query::parse(q)
-    }
-
     /// Hide hidden/system items unless the query asks about them explicitly.
     pub fn without_hidden(mut self) -> Query {
         if !self.terms.iter().any(|t| matches!(t, Term::Hidden(_))) {
@@ -757,21 +852,111 @@ fn parse_ymd(s: &str) -> Option<u64> {
 
 pub const MAX_RESULTS: usize = 250_000;
 
+/// What a scan of the index found, and the files it couldn't tell about, each with the root it's below.
+struct Scanned {
+    found: Vec<u32>,
+    look: Vec<(u32, u32)>,
+}
+
 pub struct Search {
     pub index: Arc<Index>,
     pub text: String,
     query: Arc<Query>,
     pub results: Vec<u32>,
+    /// where in their text the results were found that weren't by their name
+    found: HashMap<u32, Found>,
+    reading: Reading,
+    began: Instant,
     scanned: usize,
-    rx: Option<Receiver<(Vec<u32>, usize, Duration)>>,
+    rx: Option<Receiver<(Scanned, usize, Duration)>>,
     pub query_time: Duration,
     pub sorted: bool,
 }
 
+/// Somebody still typing has the next letter in by then: no file is opened for half a word.
+const TYPING: Duration = Duration::from_millis(250);
+
+/// The files a search looks into: a queue for each root, read by as many threads as its lane allows.
+struct Reading {
+    stop: Arc<AtomicBool>,
+    /// what's waiting, and how many threads are at it
+    queues: HashMap<u32, Arc<Mutex<(VecDeque<u32>, usize)>>>,
+    tx: Sender<(u32, Option<Option<Found>>)>,
+    rx: Receiver<(u32, Option<Option<Found>>)>,
+    asked: usize,
+    done: usize,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Reading {
+    fn new() -> Reading {
+        let (tx, rx) = channel();
+        Reading { stop: Arc::default(), queues: HashMap::new(), tx, rx, asked: 0, done: 0 }
+    }
+
+    fn add(&mut self, index: &Arc<Index>, query: &Arc<Query>, began: Instant, files: Vec<(u32, u32)>) {
+        self.asked += files.len();
+        let mut by_root: HashMap<u32, Vec<u32>> = HashMap::new();
+        files.into_iter().for_each(|(root, i)| by_root.entry(root).or_default().push(i));
+        for (root, files) in by_root {
+            let lane = index.lanes.get(root as usize).copied().unwrap_or(Lanes::ONE);
+            let queue = self.queues.entry(root).or_default();
+            let mut q = queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            q.0.extend(files);
+            while q.1 < lane.threads.max(1).min(q.0.len()) {
+                let (index, query, queue, stop, tx) = (index.clone(), query.clone(), queue.clone(), self.stop.clone(), self.tx.clone());
+                if !crate::bg::spawn("look-inside", move || read_worker(&index, &query, &queue, &stop, &tx, began, lane.pace)) {
+                    break;
+                }
+                q.1 += 1;
+            }
+            // not one thread to be had: these stay unread, or the search would never end
+            if q.1 == 0 {
+                self.done += q.0.len();
+                q.0.clear();
+            }
+        }
+    }
+}
+
+fn read_worker(index: &Index, query: &Query, queue: &Mutex<(VecDeque<u32>, usize)>, stop: &AtomicBool, tx: &Sender<(u32, Option<Option<Found>>)>, began: Instant, pace: Option<Duration>) {
+    crate::fsx::background_io();
+    std::thread::sleep(TYPING.saturating_sub(began.elapsed()));
+    loop {
+        let next = {
+            let mut q = queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let next = if stop.load(Ordering::Relaxed) { None } else { q.0.pop_front() };
+            if next.is_none() {
+                q.1 -= 1;
+            }
+            next
+        };
+        let Some(i) = next else { return };
+        let opened = Instant::now();
+        // a file whose reading panics isn't found, and holds up nothing else
+        let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (path, name, it) = {
+                let data = index.data.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let it = data.items[i as usize];
+                (data.full_path(i), data.lower(&it).to_vec(), it)
+            };
+            inside::look(&path, &query.wants(&name, it.attrs, it.size, it.mtime), stop)
+        }));
+        let _ = tx.send((i, found.unwrap_or(None)));
+        if let Some(pace) = pace {
+            std::thread::sleep(pace.saturating_sub(opened.elapsed()));
+        }
+    }
+}
+
 impl Search {
-    pub fn new(index: Arc<Index>, text: &str, show_hidden: bool, regex: bool, hide_dots: bool, extra: Option<crate::listing::CompiledFilter>) -> Search {
-        let q = if regex { Query::regex_whole(text) } else { Query::new(text) };
-        let mut q = if show_hidden { q } else { q.without_hidden() };
+    pub fn new(index: Arc<Index>, text: &str, query: Query, show_hidden: bool, hide_dots: bool, extra: Option<crate::listing::CompiledFilter>) -> Search {
+        let mut q = if show_hidden { query } else { query.without_hidden() };
         q.hide_dots = hide_dots;
         q.extra = extra;
         Search {
@@ -779,6 +964,9 @@ impl Search {
             text: text.to_string(),
             query: Arc::new(q),
             results: Vec::new(),
+            found: HashMap::new(),
+            reading: Reading::new(),
+            began: Instant::now(),
             scanned: 0,
             rx: None,
             query_time: Duration::ZERO,
@@ -790,26 +978,64 @@ impl Search {
         &self.query.highlight
     }
 
-    pub fn busy(&self) -> bool {
-        self.rx.is_some() || !self.index.is_done() || self.scanned < self.index.count()
+    /// Does it look inside files?
+    pub fn reads(&self) -> bool {
+        self.query.reads()
     }
 
-    /// Advance: collect finished scans, start a scan over newly indexed items.
-    pub fn pump(&mut self) -> bool {
+    /// Where in its text the result in row `i` was found, unless it was by its name.
+    pub fn found(&self, i: usize) -> Option<&Found> {
+        self.found.get(self.results.get(i)?)
+    }
+
+    /// How many files have been looked into, of how many, while that goes on.
+    pub fn looking(&self) -> Option<(usize, usize)> {
+        let r = &self.reading;
+        (r.done < r.asked).then_some((r.done, r.asked))
+    }
+
+    pub fn busy(&self) -> bool {
+        self.rx.is_some() || !self.index.is_done() || self.looking().is_some() || (self.scanned < self.index.count() && self.results.len() < MAX_RESULTS)
+    }
+
+    /// What has been read since the last time.
+    fn collect(&mut self) -> bool {
         let mut changed = false;
+        while let Ok((i, fits)) = self.reading.rx.try_recv() {
+            self.reading.done += 1;
+            if let Some(found) = fits.filter(|_| self.results.len() < MAX_RESULTS) {
+                self.results.push(i);
+                self.found.extend(found.map(|f| (i, f)));
+                changed = true;
+            }
+            if self.reading.done == self.reading.asked {
+                self.query_time = self.began.elapsed().saturating_sub(TYPING);
+            }
+        }
+        if self.results.len() >= MAX_RESULTS {
+            self.reading.stop.store(true, Ordering::Relaxed);
+            self.reading.asked = self.reading.done;
+        }
+        changed
+    }
+
+    /// Advance: collect finished scans and what was read, start a scan over newly indexed items.
+    pub fn pump(&mut self) -> bool {
+        let mut changed = self.collect();
         if let Some(rx) = &self.rx {
             match rx.try_recv() {
-                Ok((mut found, upto, took)) => {
+                Ok((Scanned { mut found, look }, upto, took)) => {
                     let room = MAX_RESULTS.saturating_sub(self.results.len());
                     found.truncate(room);
                     self.results.extend(found);
+                    self.reading.add(&self.index, &self.query, self.began, look);
                     self.scanned = upto;
                     self.rx = None;
                     // time spent matching only (not crawling)
                     self.query_time += took;
                     changed = true;
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return changed,
                 Err(_) => self.rx = None,
             }
         }
@@ -830,11 +1056,12 @@ impl Search {
     }
 }
 
-fn scan(idx: &Index, q: &Query, from: usize, to: usize) -> Vec<u32> {
+fn scan(idx: &Index, q: &Query, from: usize, to: usize) -> Scanned {
+    let mut all = Scanned { found: Vec::new(), look: Vec::new() };
     let data = idx.data.read().unwrap();
     let to = to.min(data.items.len());
     if from >= to || q.is_empty() {
-        return Vec::new();
+        return all;
     }
     let n = to - from;
     let threads = if n < 50_000 { 1 } else { std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(16) };
@@ -846,29 +1073,37 @@ fn scan(idx: &Index, q: &Query, from: usize, to: usize) -> Vec<u32> {
                 s.spawn(move || {
                     let a = from + t * chunk;
                     let b = (a + chunk).min(to);
-                    let mut out = Vec::new();
+                    let mut out = Scanned { found: Vec::new(), look: Vec::new() };
                     for i in a..b {
                         let it = &data.items[i];
                         if it.parent == NO_PARENT {
                             continue;
                         }
-                        if q.matches(data.lower(it), it.attrs, it.size, it.mtime) && !(q.hide_dots && data.under_dot_folder(i as u32)) {
-                            out.push(i as u32);
-                            if out.len() >= MAX_RESULTS {
-                                break;
-                            }
+                        let verdict = q.judge(data.lower(it), it.attrs, it.size, it.mtime);
+                        if verdict == Verdict::No || (q.hide_dots && data.under_dot_folder(i as u32)) {
+                            continue;
+                        }
+                        if verdict == Verdict::Look {
+                            out.look.push((data.root_of(i as u32), i as u32));
+                            continue;
+                        }
+                        out.found.push(i as u32);
+                        if out.found.len() >= MAX_RESULTS {
+                            break;
                         }
                     }
                     out
                 })
             })
             .collect();
-        let mut all = Vec::new();
         for h in handles {
-            all.extend(h.join().unwrap_or_default());
+            if let Ok(o) = h.join() {
+                all.found.extend(o.found);
+                all.look.extend(o.look);
+            }
         }
-        all
-    })
+    });
+    all
 }
 
 /// Filter for the current folder only (no index needed).
@@ -890,7 +1125,7 @@ mod dot_tests {
 
     #[test]
     fn hiding_dotfiles_reaches_search() {
-        let mut q = Query::new("env");
+        let mut q = Query::parse("env", false);
         assert!(q.matches(b".env", 0, 1, 1));
         q.hide_dots = true;
         assert!(!q.matches(b".env", 0, 1, 1));
@@ -917,7 +1152,7 @@ mod dot_tests {
 
     #[test]
     fn the_filter_panel_reaches_search() {
-        let mut q = Query::new("a");
+        let mut q = Query::parse("a", false);
         let f = crate::listing::ListFilter { kinds: vec![crate::util::Kind::Image], ..Default::default() };
         q.extra = Some(f.compile(1));
         assert!(q.matches(b"a.png", 0, 1, 1));
@@ -1111,5 +1346,113 @@ mod skip_tests {
         names.sort();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(names, ["main.rs", "notes.txt", "src"]);
+    }
+}
+
+#[cfg(test)]
+mod inside_tests {
+    use super::*;
+
+    fn run(s: &mut Search) -> Vec<String> {
+        let start = Instant::now();
+        while (s.pump() || s.busy()) && start.elapsed() < Duration::from_secs(600) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let data = s.index.data.read().unwrap();
+        let mut names: Vec<String> = s.results.iter().map(|&i| data.name(i).to_string()).collect();
+        names.sort();
+        names
+    }
+
+    fn index(dir: &Path, shallow: bool) -> Arc<Index> {
+        Index::build(vec![dir.to_path_buf()], vec![Lanes::local(None)], Skip { shallow, ..Default::default() }, eframe::egui::Context::default())
+    }
+
+    #[test]
+    fn a_query_says_what_has_to_be_read() {
+        let judge = |q: &str, inside: bool, name: &str, attrs: u32| Query::parse(q, inside).judge(name.as_bytes(), attrs, 1, 1);
+        use Verdict::*;
+        assert_eq!(judge("ext:rs content:\"fn main\"", false, "a.rs", 0), Look);
+        assert_eq!(judge("ext:rs content:main", false, "a.txt", 0), No, "nothing is opened that can't fit");
+        assert_eq!(judge("content:main", false, "main", A_DIR), No);
+        assert_eq!(judge("-content:main", false, "main", crate::fsx::A_OFFLINE), No, "nobody knows what's in it");
+        assert_eq!(judge("content:", true, "content", 0), No, "still being typed");
+        assert_eq!(judge("main", true, "main.rs", 0), Yes, "the name says it already");
+        assert_eq!(judge("main", true, "a.rs", 0), Look);
+        assert_eq!(judge("main", true, "a.rs", A_DIR), No);
+        assert_eq!(judge("a -main", true, "a", A_DIR), Yes);
+        assert_eq!((judge("-main", true, "main.rs", 0), judge("-main", true, "a.rs", 0)), (No, Look));
+        assert_eq!(judge("main", false, "a.rs", 0), No);
+        assert!(!Query::parse("main ext:rs *.rs", false).reads() && !Query::parse("ext:rs *.rs", true).reads());
+        assert_eq!(Query::regex_whole("^fn", true).judge(b"a.rs", 0, 1, 1), Look);
+        assert!(Query::regex_whole("(", true).error.is_some());
+    }
+
+    #[test]
+    fn words_are_found_in_names_and_in_files() {
+        let dir = std::env::temp_dir().join(format!("daleris-content-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("below")).unwrap();
+        for (name, text) in [("a.rs", "// one\nfn main() {}\n"), ("b.rs", "fn other() {} // draft"), ("main.txt", "nothing"), ("below/c.md", "The fn  MAIN\nis here"), ("below/d.bin", "\0main")] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let find = |q: Query, shallow: bool| {
+            let mut s = Search::new(index(&dir, shallow), "", q, true, false, None);
+            (run(&mut s), s)
+        };
+        let names = |q: &str, inside: bool, shallow: bool| find(Query::parse(q, inside), shallow).0;
+        assert_eq!(names("content:\"fn main\"", false, false), ["a.rs", "c.md"]);
+        assert_eq!(names("content:\"fn main\"", false, true), ["a.rs"], "this folder only");
+        assert_eq!(names("ext:rs -content:draft", false, false), ["a.rs"]);
+        assert_eq!(names("main", true, false), ["a.rs", "c.md", "main.txt"]);
+        assert_eq!(names("main -here", true, false), ["a.rs", "main.txt"]);
+        assert_eq!(names("main", false, false), ["main.txt"]);
+        assert_eq!(find(Query::regex_whole(r"^fn \w+\(\) \{\}$", true), false).0, ["a.rs"], "a line of its own");
+        let (_, s) = find(Query::parse("content:main ext:rs", false), false);
+        assert_eq!(s.found(0).unwrap().line, "fn main() {}");
+        // one that's no longer wanted stops
+        let mut s = Search::new(index(&dir, false), "", Query::parse("content:main", false), true, false, None);
+        s.pump();
+        let stop = s.reading.stop.clone();
+        drop(s);
+        assert!(stop.load(Ordering::Relaxed));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `cargo test measure_inside -- --ignored --nocapture`: 20 000 small files and one of 2 GB.
+    #[test]
+    #[ignore]
+    fn measure_inside() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join("daleris-measure");
+        let _ = std::fs::remove_dir_all(&dir);
+        let line = "The quick brown fox jumps over the lazy dog, and nobody knows why.\n";
+        for i in 0..20_000 {
+            let d = dir.join(format!("small/{}", i / 200));
+            std::fs::create_dir_all(&d).unwrap();
+            let end = if i % 1000 == 7 { "needle" } else { "" };
+            std::fs::write(d.join(format!("{i}.txt")), line.repeat(60) + end).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("big")).unwrap();
+        let mut f = std::fs::File::create(dir.join("big/huge.log")).unwrap();
+        let block = line.repeat(15_000);
+        for _ in 0..(2usize << 30) / block.len() {
+            f.write_all(block.as_bytes()).unwrap();
+        }
+        f.write_all("the needle ends it".as_bytes()).unwrap();
+        drop(f);
+        let peak = || std::fs::read_to_string("/proc/self/status").unwrap_or_default().lines().find(|l| l.starts_with("VmHWM")).unwrap_or_default().to_string();
+        eprintln!("before: {}", peak());
+        for (what, q, n) in [("small", Query::parse("content:needle", false), 20), ("big", Query::parse("content:needle", false), 1), ("big", Query::regex_whole("needle ends it$", true), 1)] {
+            let idx = index(&dir.join(what), false);
+            while !idx.is_done() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let start = Instant::now();
+            let mut s = Search::new(idx, "", q, true, false, None);
+            assert_eq!(run(&mut s).len(), n);
+            eprintln!("{what}: {:?}, of which 250 ms are waiting for the next letter, {}", start.elapsed(), peak());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

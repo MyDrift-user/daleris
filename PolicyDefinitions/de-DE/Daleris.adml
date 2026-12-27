@@ -72,6 +72,8 @@
       <string id="SearchRegex">Suche als regulären Ausdruck behandeln</string>
       <string id="SearchHideSubfolders">Unterordner-Schalter im Suchfeld ausblenden</string>
       <string id="SearchHideRegex">Schalter für reguläre Ausdrücke im Suchfeld ausblenden</string>
+      <string id="SearchInsideFiles">Auch in Dateien suchen</string>
+      <string id="SearchHideInsideFiles">Schalter für die Suche in Dateien im Suchfeld ausblenden</string>
       <string id="SearchHideHelp">Hilfe-Schaltfläche (?) im Suchfeld ausblenden</string>
       <string id="CatSearch">Suche</string>
       <string id="SearchSkipAppData">App-Daten nie in der Suche finden</string>

@@ -529,7 +529,7 @@ impl App {
         ui.add_space(BETWEEN - 12.0);
         if let Some(explorer) = chosen {
             self.settings.apply_look(explorer);
-            self.settings.regex_off_if_hidden();
+            self.settings.off_if_hidden();
             self.refilter_tabs();
             self.apply_theme();
         }
@@ -1468,6 +1468,10 @@ impl App {
                 self.refilter_tabs();
                 ch = true;
             }
+            if switch_row(ui, 0.0, &mut self.settings.search_inside, "search_inside", tr("Search inside files too"), tr("Finds words in the text of files as well as in names: text files, Word, Excel, PowerPoint and OpenDocument files, and PDFs. Files that are only in the cloud aren't opened."), None) {
+                self.refilter_tabs();
+                ch = true;
+            }
             if switch_row(ui, 0.0, &mut self.settings.regex_search, "regex_search", tr("Regular expressions"), tr("Treat searches as regular expressions"), None) {
                 self.refilter_tabs();
                 ch = true;
@@ -1485,12 +1489,13 @@ impl App {
                 hit
             };
             shown(ui, &mut self.settings.search_hide_sub, "search_hide_sub", tr("Subfolders"), "");
-            let regex = shown(ui, &mut self.settings.search_hide_regex, "search_hide_regex", tr("Regular expressions"), tr("Without its button, regular expressions are turned off."));
+            let inside = shown(ui, &mut self.settings.search_hide_inside, "search_hide_inside", tr("Inside files"), tr("Without its button, searching inside files is turned off. Writing content:word still works."));
+            let regex = shown(ui, &mut self.settings.search_hide_regex,"search_hide_regex", tr("Regular expressions"), tr("Without its button, regular expressions are turned off."));
             shown(ui, &mut self.settings.search_hide_help, "search_hide_help", tr("Help"), tr("It has the search syntax, Search all drives and Rescan the index."));
-            if regex {
-                let was = self.settings.regex_search;
-                self.settings.regex_off_if_hidden();
-                if was != self.settings.regex_search {
+            if regex || inside {
+                let was = (self.settings.regex_search, self.settings.search_inside);
+                self.settings.off_if_hidden();
+                if was != (self.settings.regex_search, self.settings.search_inside) {
                     self.refilter_tabs();
                 }
             }

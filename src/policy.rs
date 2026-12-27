@@ -39,7 +39,7 @@ pub const SHARES: &[&str] = &["off", "ratio", "always"];
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 97] = [
+const VALUES: [(&str, &str, Kind); 99] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -99,8 +99,10 @@ const VALUES: [(&str, &str, Kind); 97] = [
     ("FolderSizesNetwork", "folder_sizes_network", Kind::Bool),
     ("SearchSubfolders", "nested_search", Kind::Bool),
     ("SearchNetworkSubfolders", "nested_search_network", Kind::Bool),
+    ("SearchInsideFiles", "search_inside", Kind::Bool),
     ("SearchRegex", "regex_search", Kind::Bool),
     ("SearchHideSubfolders", "search_hide_sub", Kind::Bool),
+    ("SearchHideInsideFiles", "search_hide_inside", Kind::Bool),
     ("SearchHideRegex", "search_hide_regex", Kind::Bool),
     ("SearchHideHelp", "search_hide_help", Kind::Bool),
     ("SearchSkipAppData", "search_skip_appdata", Kind::Bool),

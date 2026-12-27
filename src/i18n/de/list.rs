@@ -37,7 +37,8 @@ pub const T: &[(&str, &str)] = &[
     ("its lock file", "Sperrdatei"),
     // app/list.rs
     ("Folder", "Ordner"),
-    ("Status", "Status"),
+    ("Found in the text", "Fundstelle im Text"),
+    ("Status","Status"),
     ("Drag to resize, or double-click to fit the longest name", "Ziehen, um die Breite zu ändern, oder doppelklicken, um sie an den längsten Namen anzupassen"),
     ("Drag to resize, or double-click to fit the longest entry", "Ziehen, um die Breite zu ändern, oder doppelklicken, um sie an den längsten Eintrag anzupassen"),
     ("The filter is hiding the only item in this folder.", "Der Filter blendet das einzige Element in diesem Ordner aus."),

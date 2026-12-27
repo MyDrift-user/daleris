@@ -72,6 +72,8 @@
       <string id="SearchRegex">Treat searches as regular expressions</string>
       <string id="SearchHideSubfolders">Hide the subfolders switch in the search box</string>
       <string id="SearchHideRegex">Hide the regular expression switch in the search box</string>
+      <string id="SearchInsideFiles">Search inside files too</string>
+      <string id="SearchHideInsideFiles">Hide the switch for searching inside files in the search box</string>
       <string id="SearchHideHelp">Hide the help button (?) in the search box</string>
       <string id="CatSearch">Search</string>
       <string id="SearchSkipAppData">Never find app data in search</string>
