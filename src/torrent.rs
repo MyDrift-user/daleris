@@ -723,7 +723,7 @@ fn exchange(w: &Want, now: &mut Now, at: &Path, hold: &Hold, swarm: &Swarm, shar
         Some(Err(e)) => return Err(End::Failed(e.root_cause().to_string())),
         _ => return Err(End::Failed(unreadable())),
     };
-    let before = now.up;
+    let (before, had) = (now.up, now.got);
     let mut told = Instant::now() - Duration::from_secs(9);
     let mut path: std::collections::VecDeque<(Instant, u64)> = Default::default();
     let mut waits = sharing;
@@ -739,6 +739,8 @@ fn exchange(w: &Want, now: &mut Now, at: &Path, hold: &Hold, swarm: &Swarm, shar
                 now.tag = CLEAN.into();
             }
             now.up = before + s.uploaded_bytes;
+            // not how far the look at what's there had come, which can be all of it
+            now.got = if checks { had } else { there(false, fresh, s.progress_bytes, s.total_bytes, now.size) };
             return Err(End::Stopped);
         }
         if waits && !checks {
@@ -762,8 +764,7 @@ fn exchange(w: &Want, now: &mut Now, at: &Path, hold: &Hold, swarm: &Swarm, shar
             }
         } else {
             now.state = if checks && !fresh { State::Checking } else { State::Running };
-            // counted in whole pieces, of which the first and last can be another file's in part
-            now.got = (u128::from(s.progress_bytes) * u128::from(now.size) / u128::from(s.total_bytes.max(1))) as u64;
+            now.got = there(checks, fresh, s.progress_bytes, s.total_bytes, now.size);
             if s.finished && !checks {
                 finish(w, now, d, pick, disk).map_err(|e| End::Failed(e.to_string()))?;
                 let _ = write(at, now.lines());
@@ -784,6 +785,16 @@ fn exchange(w: &Want, now: &mut Now, at: &Path, hold: &Hold, swarm: &Swarm, shar
         }
         std::thread::sleep(Duration::from_millis(if cfg!(test) { 20 } else { 200 }));
     }
+}
+
+/// How much of what's wanted is there. While the library looks at the files first, it says how much it has looked at: of a
+/// new torrent there's nothing yet, whatever it says.
+fn there(checks: bool, fresh: bool, progress: u64, total: u64, size: u64) -> u64 {
+    if checks && fresh {
+        return 0;
+    }
+    // counted in whole pieces, of which the first and last can be another file's in part
+    (u128::from(progress) * u128::from(size) / u128::from(total.max(1))) as u64
 }
 
 /// Everything is there: marks where it's from, and gives it its name. It's shared from then on.
@@ -1005,14 +1016,21 @@ mod tests {
     }
 
     #[test]
+    fn a_new_one_is_not_all_there_while_it_is_looked_at() {
+        assert_eq!(there(true, true, 1000, 1000, 1000), 0);
+        assert_eq!(there(true, false, 500, 1000, 1000), 500, "how far the look at one from before has come");
+        assert_eq!(there(false, true, 250, 1000, 800), 200);
+        assert_eq!(there(false, true, 0, 0, 0), 0);
+    }
+
+    #[test]
     fn a_pause_keeps_what_is_there_also_when_the_process_ends() {
         let dir = folder("pause");
         let has = dir.join("film.bin");
         let data = bytes(12 << 20);
         std::fs::write(&has, &data).unwrap();
         let (them, file) = somebody(&dir, &has, false);
-        // slow enough that a busy machine still has something left when the pause gets through
-        them.limit(0, 1 << 20);
+        them.limit(0, 3 << 20);
         let mut t = new(&dir, &file);
         let mut s = alone(&dir.join("torrents"), &[them.address()]);
         for (part, ends) in [(3 << 20, false), (6 << 20, true)] {

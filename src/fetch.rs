@@ -1221,7 +1221,7 @@ mod tests {
         for (n, site) in [Site { no_pieces: true, ..Default::default() }, Site { no_pieces: true, no_size: true, ..Default::default() }].into_iter().enumerate() {
             let s = serve_it(data.clone(), site);
             new(&format!("whole{n}"), &s.url).all_there(&data, "a file.bin");
-            assert_eq!(s.asked.lock().unwrap().len(), 1);
+            assert_eq!(s.peak.load(Relaxed), 1, "one connection, and another only after it broke off");
         }
         let s = serve_it(Vec::new(), Site { no_pieces: true, ..Default::default() });
         new("empty", &s.url).all_there(&[], "a file.bin");
