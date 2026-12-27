@@ -15,7 +15,7 @@ use crate::fscommon::{Entry, FailKind, FolderError, RawEntry, A_DIR, lower_of};
 use crate::i18n::tr;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Format {
+pub enum Format {
     Zip,
     SevenZ,
     Rar,
@@ -23,7 +23,7 @@ enum Format {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Packed {
+pub enum Packed {
     Not,
     Gz,
     Bz2,
@@ -57,6 +57,10 @@ fn ending(name: &str) -> Option<(Format, usize)> {
 /// Is it an archive that opens like a folder, going by its name?
 pub fn is_name(name: &str) -> bool {
     ending(name).is_some()
+}
+
+pub fn format(name: &str) -> Option<Format> {
+    ending(name).map(|e| e.0)
 }
 
 /// "photos.tar.gz" is "photos".
@@ -94,6 +98,21 @@ pub fn of(path: &Path) -> Option<(PathBuf, String)> {
         }
     }
     None
+}
+
+/// How an archive is packed. Which format it is, its name says.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Packing {
+    /// how strongly, one of the three steps from fast to small
+    pub strength: usize,
+    /// only for ZIP and 7z
+    pub password: Option<String>,
+}
+
+impl Default for Packing {
+    fn default() -> Packing {
+        Packing { strength: 1, password: None }
+    }
 }
 
 /// Is it something in an archive, rather than on the disk?
@@ -161,6 +180,8 @@ pub struct Archive {
     /// which file this is the list of
     stamp: (u64, Option<std::time::SystemTime>),
     password: Option<String>,
+    /// the password as `check` found it's written in a ZIP, when that's not UTF-8
+    written: Mutex<Option<Vec<u8>>>,
     /// by folder: the names in it, and the item each is; a folder the archive only implies is none
     tree: HashMap<String, Vec<(String, Option<usize>)>>,
     zip: Option<zip::ZipArchive<Shared>>,
@@ -175,6 +196,26 @@ pub fn set_password(file: &Path, password: &str) {
 
 pub fn password(file: &Path) -> Option<String> {
     PASSWORDS.lock().unwrap_or_else(PoisonError::into_inner).as_ref()?.get(file).cloned()
+}
+
+/// A password as programs write it into a ZIP, which doesn't say how: UTF-8, then the code pages of DOS (437 and 850) and
+/// Windows (1252) for whichever has all its letters.
+fn in_code_pages(word: &str) -> Vec<Vec<u8>> {
+    // from 0x80 on
+    const DOS_437: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡\u{ab}\u{bb}░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙\u{b7}√ⁿ²■\u{a0}";
+    const DOS_850: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡\u{ab}\u{bb}░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u{ad}±‗¾¶§÷¸°¨\u{b7}¹³²■\u{a0}";
+    // up to 0x9F, and the rest is as in Unicode
+    const WINDOWS_1252: &str = "€\u{81}‚ƒ„…†‡ˆ‰Š\u{2039}Œ\u{8d}Ž\u{8f}\u{90}‘’“”\u{2022}\u{2013}\u{2014}˜™š\u{203a}œ\u{9d}žŸ";
+    let high = |page: &str, c: char| page.chars().position(|p| p == c).map(|i| 0x80 + i as u8);
+    let write = |of: &dyn Fn(char) -> Option<u8>| word.chars().map(|c| if c.is_ascii() { Some(c as u8) } else { of(c) }).collect::<Option<Vec<u8>>>();
+    let pages = [write(&|c| high(DOS_437, c)), write(&|c| high(DOS_850, c)), write(&|c| high(WINDOWS_1252, c).or(u8::try_from(c).ok().filter(|b| *b >= 0xa0)))];
+    let mut all = vec![word.as_bytes().to_vec()];
+    for bytes in pages.into_iter().flatten() {
+        if !all.contains(&bytes) {
+            all.push(bytes);
+        }
+    }
+    all
 }
 
 /// Reads one file from many places at once: each copy has a place of its own.
@@ -370,7 +411,7 @@ impl Archive {
             }
         }
         let tree = tree(&items);
-        Ok(Archive { file: file.to_path_buf(), format, items, stamp, password, tree, zip })
+        Ok(Archive { file: file.to_path_buf(), format, items, stamp, password, written: Mutex::new(None), tree, zip })
     }
 
     /// The names at the top.
@@ -412,13 +453,22 @@ impl Archive {
         match self.format {
             Format::Zip => {
                 let mut z = self.zip.clone().ok_or_else(|| Problem::Broken(String::new()))?;
-                let mut f = z.by_index_decrypt(first, word.as_bytes()).map_err(zip_problem)?;
-                // the old way of ZIP lets one wrong password in 256 through, and then what comes out is no sense
-                match io::copy(&mut f, &mut io::sink()) {
-                    Err(e) if e.raw_os_error().is_none() => Err(Problem::Password { wrong: true }),
-                    Err(e) => Err(Problem::Io(e)),
-                    Ok(_) => Ok(()),
+                for bytes in in_code_pages(word) {
+                    let mut f = match z.by_index_decrypt(first, &bytes).map_err(zip_problem) {
+                        Err(Problem::Password { .. }) => continue,
+                        f => f?,
+                    };
+                    // the old way of ZIP lets one wrong password in 256 through, and then what comes out is no sense
+                    match io::copy(&mut f, &mut io::sink()) {
+                        Err(e) if e.raw_os_error().is_none() => {}
+                        Err(e) => return Err(Problem::Io(e)),
+                        Ok(_) => {
+                            *self.written.lock().unwrap_or_else(PoisonError::into_inner) = Some(bytes);
+                            return Ok(());
+                        }
+                    }
                 }
+                Err(Problem::Password { wrong: true })
             }
             Format::Rar => rarchive::Archive::open_with_password(&self.file, Some(word)).and_then(|a| a.verify_password()).map_err(rar_problem),
             _ => Ok(()),
@@ -432,9 +482,11 @@ impl Archive {
                 let mut z = self.zip.clone().ok_or_else(|| Problem::Broken(String::new()))?;
                 let mut order: Vec<usize> = wanted.iter().copied().collect();
                 order.sort_unstable();
+                let written = self.written.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                let word = written.or_else(|| self.password.as_ref().map(|w| w.as_bytes().to_vec()));
                 for i in order {
-                    let f = match &self.password {
-                        Some(word) if self.items[i].locked => z.by_index_decrypt(i, word.as_bytes()),
+                    let f = match &word {
+                        Some(word) if self.items[i].locked => z.by_index_decrypt(i, word),
                         _ => z.by_index(i),
                     };
                     match f {
@@ -912,6 +964,30 @@ pub mod tests {
         assert_eq!(std::fs::read_to_string(&t).unwrap(), "secret");
         assert!(std::fs::metadata(&t).unwrap().permissions().readonly());
         assert_eq!(to_temp(&z.join("x.txt")).map_err(|p| p.say()).unwrap(), t, "not taken out twice");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_zip_locked_in_an_old_code_page_opens() {
+        let bytes = |w: &str| in_code_pages(w);
+        assert_eq!(bytes("abc"), [b"abc".to_vec()]);
+        assert_eq!(bytes("wört ß"), ["wört ß".as_bytes().to_vec(), b"w\x94rt \xe1".to_vec(), b"w\xf6rt \xdf".to_vec()]);
+        assert_eq!(bytes("ø€"), ["ø€".as_bytes().to_vec(), b"\xf8\x80".to_vec()], "the euro is in Windows's only");
+        assert_eq!(bytes("ø\u{a0}"), ["ø\u{a0}".as_bytes().to_vec(), b"\x9b\xff".to_vec(), b"\xf8\xa0".to_vec()], "each page has all of its 128");
+        assert_eq!(bytes("дом").len(), 1);
+        let d = scratch("pages");
+        for (i, word) in [&b"w\x94rt"[..], b"w\xf6rt", "wört".as_bytes()].into_iter().enumerate() {
+            let z = d.join(format!("{i}.zip"));
+            let mut w = zip::ZipWriter::new(File::create(&z).unwrap());
+            w.start_file("x.txt", zip::write::SimpleFileOptions::default().with_aes_encryption_bytes(zip::AesMode::Aes256, word)).unwrap();
+            w.write_all(b"secret").unwrap();
+            w.finish().unwrap();
+            set_password(&z, "wört!");
+            assert!(matches!(to_temp(&z.join("x.txt")), Err(Problem::Password { wrong: true })), "{i}");
+            set_password(&z, "wört");
+            let t = to_temp(&z.join("x.txt")).map_err(|p| p.say()).unwrap();
+            assert_eq!(std::fs::read_to_string(t).unwrap(), "secret", "{i}");
+        }
         let _ = std::fs::remove_dir_all(d);
     }
 

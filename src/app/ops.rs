@@ -55,6 +55,11 @@ impl App {
 
     /// `shelf`: the files are from the shelf, which those that are moved leave.
     pub(super) fn start_job_from(&mut self, kind: Kind, files: Vec<PathBuf>, dest: Option<PathBuf>, shelf: bool) -> Option<u64> {
+        self.start_job_as(kind, files, dest, shelf, Default::default())
+    }
+
+    /// `packing`: for `Kind::Pack`.
+    pub(super) fn start_job_as(&mut self, kind: Kind, files: Vec<PathBuf>, dest: Option<PathBuf>, shelf: bool, packing: crate::archive::Packing) -> Option<u64> {
         let sites: HashSet<crate::remote::Site> = files.iter().chain(dest.iter()).filter(|p| fsx::is_remote(p)).filter_map(|p| Some(crate::remote::of(p)?.0)).collect();
         // Daleris's own copy can't reach a phone or camera: Windows does it, with its own progress
         #[cfg(windows)]
@@ -89,7 +94,7 @@ impl App {
         for s in sites {
             self.transfers.access(&s, &self.tx, &self.ctx);
         }
-        match self.transfers.start(kind, files, dest, self.settings.share_marks, shelf, !["float", "none"].contains(&self.settings.transfer_window.as_str()), &self.tx, &self.ctx) {
+        match self.transfers.start(kind, files, dest, packing, self.settings.share_marks, shelf, !["float", "none"].contains(&self.settings.transfer_window.as_str()), &self.tx, &self.ctx) {
             Ok(id) => Some(id),
             Err(e) => {
                 log::error!("the process for file transfers didn't start: {e}");
@@ -101,7 +106,7 @@ impl App {
 
     /// True while a check is up, so the list's shortcuts stay out of its way.
     pub(super) fn op_dialog_open(&self) -> bool {
-        self.confirm_delete.is_some() || self.rename_many.is_some() || self.password_asked.is_some() || self.downloads.dialog_open() || self.servers.adding.is_some() || self.servers.asked.is_some() || !self.servers.back.is_empty() || self.git.sync.dialog_open()
+        self.confirm_delete.is_some() || self.rename_many.is_some() || self.compressing.is_some() || self.password_asked.is_some() || self.downloads.dialog_open() || self.servers.adding.is_some() || self.servers.asked.is_some() || !self.servers.back.is_empty() || self.git.sync.dialog_open()
     }
 
     pub(super) fn transfer_news(&mut self, news: Option<TransferNews>) {
@@ -122,6 +127,9 @@ impl App {
         if f.can_undo && !to_open {
             self.did(Did::Transfer(f.id));
         }
+        if let (Kind::Pack, true, Some(to)) = (f.kind, f.can_undo, &f.dest) {
+            self.show_packed(to, &f.sources);
+        }
         if let Some(i) = self.kept_by_server.iter().position(|k| k.0 == f.id) {
             let (_, server, paths) = self.kept_by_server.remove(i);
             if f.failed == 0 {
@@ -140,7 +148,7 @@ impl App {
             (Kind::Move, _) => trn!(n, "{n} item couldn't be moved: {first}", "{n} items couldn't be moved. The first: {first}", first = first),
             (Kind::Delete, _) => trn!(n, "{n} item couldn't be deleted: {first}", "{n} items couldn't be deleted. The first: {first}", first = first),
             (Kind::Pack, 1) => trf!("Couldn't compress {name}", name = first),
-            (Kind::Pack, _) => trn!(n, "{n} item isn't in the ZIP: {first}", "{n} items aren't in the ZIP. The first: {first}", first = first),
+            (Kind::Pack, _) => trn!(n, "{n} item isn't in the archive: {first}", "{n} items aren't in the archive. The first: {first}", first = first),
             (Kind::Undo, _) => return,
         };
         self.toast(text, true);
@@ -428,7 +436,7 @@ impl App {
                 return Some(Transit { way: Way::Arriving, kind: j.kind, frac: Some(h.frac()), who: None, there, info: info(&h, true) });
             }
             if let Some((h, working)) = j.leaving(path) {
-                let way = if j.kind == Kind::Copy { Way::Source } else { Way::Leaving };
+                let way = if matches!(j.kind, Kind::Copy | Kind::Pack) { Way::Source } else { Way::Leaving };
                 return Some(Transit { way, kind: j.kind, frac: working.then(|| h.frac()), who: None, there: j.dest.clone(), info: info(&h, working) });
             }
         }
@@ -700,7 +708,7 @@ pub(super) fn note_job(job: &Job) {
                 }
             }
             for s in &job.sources {
-                note(s, if job.kind == Kind::Copy { marks::Way::Source } else { marks::Way::Leaving }, hands.iter().find(|h| h.src == *s));
+                note(s, if matches!(job.kind, Kind::Copy | Kind::Pack) { marks::Way::Source } else { marks::Way::Leaving }, hands.iter().find(|h| h.src == *s));
             }
         }
         for (dir, list) in &by_dir {

@@ -21,6 +21,8 @@ const DEFAULT_HIDDEN: &[&str] = &[
     "l:umbenennen", "l:eigenschaften", "l:als pfad kopieren", "l:an schnellzugriff anheften", "l:vom schnellzugriff lösen", "l:aktualisieren", // i18n-ignore: keys of Windows's menu items
     "l:ansicht", "l:sortieren nach", "l:gruppieren nach", "l:immer auf diesem gerät beibehalten", "l:speicherplatz freigeben", // i18n-ignore: keys of Windows's menu items
     "l:im terminal öffnen", "l:alles auswählen", // i18n-ignore: keys of Windows's menu items
+    // the submenu for archives of Windows 11, and the one entry it was before
+    "l:compress to", "l:compress to zip file", "l:komprimieren in", "l:in zip-datei komprimieren", "l:comprimi in", "l:comprimi in file zip", // i18n-ignore: keys of Windows's menu items
     // Windows' "Run as administrator" duplicates ours
     // in the row at the top
     "v:windows.modernshare",
@@ -107,7 +109,7 @@ impl MEntry {
     pub(super) fn act(key: &str, glyph: &'static str, label: impl Into<String>, shortcut: &'static str, group: u32, act: Act) -> MEntry {
         MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, shortcut, enabled: true, group, kind: MKind::Act(act), alt_key: None }
     }
-    fn sub(key: &str, glyph: &'static str, label: impl Into<String>, group: u32, kids: Vec<MEntry>) -> MEntry {
+    pub(super) fn sub(key: &str, glyph: &'static str, label: impl Into<String>, group: u32, kids: Vec<MEntry>) -> MEntry {
         MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, shortcut: "", enabled: true, group, kind: MKind::Sub(kids), alt_key: None }
     }
     /// Grayed out while a policy fixes this settings value.

@@ -964,7 +964,7 @@ impl App {
         let not = match a {
             Act::Terminal | Act::NativeMenu(_) | Act::KeepLocal(_) | Act::RunCustom(_) => far,
             Act::TerminalAt(p) | Act::RunAdmin(p) | Act::OpenTarget(p) | Act::Extract(p) => fsx::is_remote(p),
-            Act::ExtractTo(p) | Act::Pack(p) => p.iter().any(|p| fsx::is_remote(p)),
+            Act::ExtractTo(p) | Act::Pack(p, _) | Act::PackAs(p) => p.iter().any(|p| fsx::is_remote(p)),
             _ => false,
         };
         if not {

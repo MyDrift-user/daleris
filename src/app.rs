@@ -24,6 +24,7 @@ mod actions;
 mod archives;
 mod arrange;
 mod chrome;
+mod compress;
 mod editors;
 mod file_icons;
 mod git_page;
@@ -604,8 +605,10 @@ enum Act {
     Extract(PathBuf),
     /// an archive, or things in one, into a folder that's asked for
     ExtractTo(Vec<PathBuf>),
-    /// into a ZIP beside them
-    Pack(Vec<PathBuf>),
+    /// into an archive beside them, with this ending
+    Pack(Vec<PathBuf>, &'static str),
+    /// into one the dialog asks about
+    PackAs(Vec<PathBuf>),
     /// the archive in front needs its password
     Unseal,
     CommitRename,
@@ -2143,6 +2146,7 @@ pub struct App {
     /// what's about to be deleted for good, once the person says so
     confirm_delete: Option<ops::Erase>,
     rename_many: Option<rename_many::RenameMany>,
+    compressing: Option<compress::Compressing>,
     password_asked: Option<archives::PasswordAsked>,
     quick_look: Option<quick_look::QuickLook>,
     /// how loud films and music play there, from 0 to 1, and less than 0 while muted
@@ -2390,6 +2394,7 @@ impl App {
             did: Vec::new(),
             confirm_delete: None,
             rename_many: None,
+            compressing: None,
             password_asked: None,
             quick_look: None,
             volume: 1.0,
@@ -4222,6 +4227,7 @@ impl App {
         self.update_notice(ctx);
         self.delete_check(ctx);
         self.rename_many_dialog(ctx);
+        self.compress_dialog(ctx);
         self.password_dialog(ctx);
         self.downloads_dialogs(ctx);
         self.git_dialogs(ctx);

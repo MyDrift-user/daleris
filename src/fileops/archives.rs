@@ -1,8 +1,10 @@
-//! Taking things out of archives, and packing a ZIP. Like the other jobs these can be paused, stopped and taken back.
+//! Taking things out of archives, and packing a ZIP; `packing` has the other formats. Like the other jobs these can be
+//! paused, stopped and taken back.
 
 use super::*;
-use crate::archive::{self, Archive, Found, Out, Problem};
+use crate::archive::{self, Archive, Format, Found, Out, Problem};
 use std::collections::{BTreeMap, HashSet};
+use crate::i18n::tx;
 use std::io::Write;
 
 /// Where an item goes.
@@ -43,7 +45,7 @@ fn stop() -> std::io::Error {
 
 impl Job {
     /// False once it was stopped. Waits while it's paused.
-    fn goes_on(&self) -> bool {
+    pub(super) fn goes_on(&self) -> bool {
         while self.paused() && !self.cancelled() {
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -416,23 +418,50 @@ pub(super) fn is_as_unpacked(src: &Path, dst: &std::fs::Metadata, len: u64) -> b
 /// A file up to this size is packed in memory, by one of many; a bigger one straight into the ZIP.
 /// ponytail: so big files go one after the other. Packing them in blocks at the same time would use every core for one
 /// too, which needs a deflate that can put blocks together.
-const IN_MEMORY: u64 = 16 << 20;
+pub(super) const IN_MEMORY: u64 = 16 << 20;
 
-struct ToPack {
-    path: PathBuf,
+/// A ZIP doesn't say how its password is written, and each program takes another code page for what isn't ASCII.
+pub const ODD_PASSWORD: &str = tx("In a ZIP, programs read letters like ä or é in a password differently, so some couldn't open it. Leave them out, or make a 7z, which takes any letter");
+
+pub(super) struct ToPack {
+    pub path: PathBuf,
     /// with `/` between the parts
-    name: String,
-    item: usize,
-    md: std::fs::Metadata,
+    pub name: String,
+    /// for a tar on Unix, which takes names that aren't Unicode: the name just as it is
+    pub raw: Option<PathBuf>,
+    pub item: usize,
+    pub md: std::fs::Metadata,
+}
+
+impl ToPack {
+    /// Pictures, films, music and archives are packed already, and only take time.
+    pub fn is_packed(&self) -> bool {
+        use crate::util::Kind as K;
+        let ending = crate::util::ext_of(&self.name, false);
+        matches!(crate::util::kind_of(&ending, false), K::Image | K::Video | K::Audio | K::Archive) && !matches!(ending.as_str(), "bmp" | "svg" | "tif" | "tiff" | "wav" | "aiff" | "ico" | "tar")
+    }
+}
+
+/// `name`, or with a number when something in the archive has it: things from several folders can be called the same, and
+/// names that aren't Unicode can become the same.
+fn unlike(taken: &mut HashSet<String>, name: String) -> String {
+    if taken.insert(name.clone()) {
+        return name;
+    }
+    let cut = name.rfind('/').map_or(0, |i| i + 1);
+    let (stem, ending) = name.split_at(name[cut..].rfind('.').filter(|i| *i > 0).map_or(name.len(), |i| cut + i));
+    (2..).map(|n| format!("{stem} ({n}){ending}")).find(|n| taken.insert(n.clone())).unwrap()
 }
 
 impl Job {
-    /// Packs the items into the ZIP `dest`, which only gets its name once it's whole.
+    /// Packs the items into the archive `dest`, which only gets its name once it's whole.
     pub(super) fn pack(&self) {
+        // two can be on their way to the same name
+        static NTH: AtomicUsize = AtomicUsize::new(0);
         let Some(dest) = self.dest.clone() else { return };
         let mut part = OsString::from(".");
         part.push(dest.file_name().unwrap_or_default());
-        part.push(format!(".{}.part", std::process::id()));
+        part.push(format!(".{}-{}.part", std::process::id(), NTH.fetch_add(1, Ordering::Relaxed)));
         let part = dest.with_file_name(part);
         match self.pack_into(&part, &dest) {
             Ok(()) => {}
@@ -447,12 +476,45 @@ impl Job {
     }
 
     fn pack_into(&self, part: &Path, dest: &Path) -> std::io::Result<()> {
-        let list = self.to_pack();
+        let format = archive::format(&dest.file_name().unwrap_or_default().to_string_lossy());
+        if format == Some(Format::Zip) && self.packing.password.as_ref().is_some_and(|w| !w.is_ascii()) {
+            return Err(std::io::Error::other(tr(ODD_PASSWORD)));
+        }
+        let list = self.to_pack(cfg!(unix) && matches!(format, Some(Format::Tar(_))));
         self.counted.store(true, Ordering::Relaxed);
         for i in &self.items {
             let _ = i.dst.set(dest.to_path_buf());
         }
+        let failed = || self.outcome.lock().unwrap().failed.len();
+        if list.is_empty() && failed() == 0 && !self.cancelled() {
+            return Err(std::io::Error::other(tr("There's nothing in it to compress")));
+        }
         let out = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(part)?;
+        let file = match format {
+            Some(Format::SevenZ) => self.pack_7z(out, &list)?,
+            // nobody may take one for locked that can't be
+            Some(Format::Tar(_) | Format::Rar) if self.packing.password.is_some() => return Err(std::io::ErrorKind::Unsupported.into()),
+            Some(Format::Tar(packed)) => self.pack_tar(out, &list, packed)?,
+            Some(Format::Zip) => self.pack_zip(out, &list)?,
+            Some(Format::Rar) | None => return Err(std::io::ErrorKind::Unsupported.into()),
+        };
+        if self.cancelled() {
+            return Err(stop());
+        }
+        let len = file.metadata()?.len();
+        drop(file);
+        if failed() >= list.len() {
+            // nothing got in, which has been said
+            return std::fs::remove_file(part);
+        }
+        rename_no_replace(part, dest)?;
+        let up = dest.parent().unwrap_or(dest).to_path_buf();
+        let dir = Folder { src: up.clone(), dst: up, fresh: false, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: 0, one: OnceLock::new() };
+        self.made.lock().unwrap().push(Made { dir: Arc::new(dir), name: dest.file_name().unwrap_or_default().into(), as_name: None, len, how: How::Packed });
+        Ok(())
+    }
+
+    fn pack_zip(&self, out: std::fs::File, list: &[ToPack]) -> std::io::Result<std::fs::File> {
         let mut zip = zip::ZipWriter::new(std::io::BufWriter::with_capacity(1 << 20, out));
         let small: Vec<&ToPack> = list.iter().filter(|f| f.md.is_dir() || f.md.len() <= IN_MEMORY).collect();
         let next = AtomicUsize::new(0);
@@ -480,12 +542,12 @@ impl Job {
             Ok(())
         })?;
         for f in list.iter().filter(|f| !f.md.is_dir() && f.md.len() > IN_MEMORY) {
-            let packed = self.pack_file(f, &mut zip);
+            let packed = match self.pack_file(f, &mut zip) {
+                Err(e) if e.kind() == std::io::ErrorKind::StorageFull => return Err(e),
+                packed => packed,
+            };
             if self.cancelled() {
                 return Err(stop());
-            }
-            if packed.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::StorageFull) {
-                return packed;
             }
             if self.or_failed(f, packed).is_none() {
                 let _ = zip.abort_file();
@@ -494,28 +556,25 @@ impl Job {
         if self.cancelled() {
             return Err(stop());
         }
-        let file = zip.finish().map_err(zip_io)?.into_inner().map_err(|e| e.into_error())?;
-        let len = file.metadata()?.len();
-        drop(file);
-        rename_no_replace(part, dest)?;
-        let up = dest.parent().unwrap_or(dest).to_path_buf();
-        let dir = Folder { src: up.clone(), dst: up, fresh: false, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: 0, one: OnceLock::new() };
-        self.made.lock().unwrap().push(Made { dir: Arc::new(dir), name: dest.file_name().unwrap_or_default().into(), as_name: None, len, how: How::Packed });
-        Ok(())
+        zip.finish().map_err(zip_io)?.into_inner().map_err(|e| e.into_error())
     }
 
-    /// Everything there is to pack, counted.
-    fn to_pack(&self) -> Vec<ToPack> {
+    /// Everything there is to pack, counted. `links`: as links, instead of what they lead to.
+    fn to_pack(&self, links: bool) -> Vec<ToPack> {
         let mut out = Vec::new();
+        let (mut taken, mut raws) = (HashSet::new(), HashSet::new());
         for (item, src) in self.sources.iter().enumerate() {
-            let name = src.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let mut open = vec![(src.clone(), name)];
-            while let Some((path, name)) = open.pop() {
+            let own = src.file_name().unwrap_or_default();
+            let name = own.to_string_lossy().into_owned();
+            // a number is never put after a name that isn't Unicode as it is, so no two become the same
+            let as_it_is = links && raws.insert(own) && (taken.insert(name.clone()) || own.to_str().is_none());
+            let mut open = vec![if as_it_is { (src.clone(), name, Some(PathBuf::from(own))) } else { (src.clone(), unlike(&mut taken, name), None) }];
+            while let Some((path, name, raw)) = open.pop() {
                 if !self.goes_on() {
                     return out;
                 }
                 // what a link leads to is packed, except a folder, which could lead round in a circle
-                let md = match std::fs::symlink_metadata(&path).and_then(|m| if m.file_type().is_symlink() { std::fs::metadata(&path).map(|t| (t, true)) } else { Ok((m, false)) }) {
+                let md = match std::fs::symlink_metadata(&path).and_then(|m| if m.file_type().is_symlink() && !links { std::fs::metadata(&path).map(|t| (t, true)) } else { Ok((m, false)) }) {
                     Ok((m, true)) if m.is_dir() => continue,
                     Ok((m, _)) => m,
                     Err(e) => {
@@ -525,23 +584,28 @@ impl Job {
                 };
                 if md.is_dir() {
                     match std::fs::read_dir(&path) {
-                        Ok(rd) => open.extend(rd.flatten().map(|e| (e.path(), format!("{name}/{}", e.file_name().to_string_lossy())))),
+                        Ok(rd) => open.extend(rd.flatten().map(|e| {
+                            let own = e.file_name();
+                            let in_archive = format!("{name}/{}", own.to_string_lossy());
+                            let raw = raw.as_ref().map(|r| r.join(&own));
+                            (e.path(), if own.to_str().is_some() || raw.is_some() { in_archive } else { unlike(&mut taken, in_archive) }, raw)
+                        })),
                         Err(e) => self.fail(&path, &reason(&path, &e)),
                     }
-                } else if md.is_file() {
+                } else if md.is_file() || md.is_symlink() {
                     self.files_total.fetch_add(1, Ordering::Relaxed);
                     self.bytes_total.fetch_add(md.len(), Ordering::Relaxed);
                     self.items[item].total.fetch_add(md.len(), Ordering::Relaxed);
                 } else {
                     continue;
                 }
-                out.push(ToPack { path, name, item, md });
+                out.push(ToPack { path, name, raw, item, md });
             }
         }
         out
     }
 
-    fn or_failed<T>(&self, f: &ToPack, packed: std::io::Result<T>) -> Option<T> {
+    pub(super) fn or_failed<T>(&self, f: &ToPack, packed: std::io::Result<T>) -> Option<T> {
         if !f.md.is_dir() {
             self.files_done.fetch_add(1, Ordering::Relaxed);
         }
@@ -549,14 +613,16 @@ impl Job {
     }
 
     fn pack_file<W: Write + std::io::Seek>(&self, f: &ToPack, zip: &mut zip::ZipWriter<W>) -> std::io::Result<()> {
-        use crate::util::Kind as K;
-        let ending = crate::util::ext_of(&f.name, false);
-        // pictures, films, music and archives are packed already, and only take time
-        let packed = matches!(crate::util::kind_of(&ending, false), K::Image | K::Video | K::Audio | K::Archive) && !matches!(ending.as_str(), "bmp" | "svg" | "tif" | "tiff" | "wav" | "aiff" | "ico" | "tar");
         let changed = f.md.modified().ok();
-        let mut o = zip::write::FileOptions::<zip::write::ExtendedFileOptions>::default()
-            .compression_method(if packed { zip::CompressionMethod::Stored } else { zip::CompressionMethod::Deflated })
-            .large_file(f.md.len() >= 0xF000_0000);
+        let mut o = zip::write::FileOptions::<zip::write::ExtendedFileOptions>::default().large_file(f.md.len() >= 0xF000_0000);
+        o = if f.is_packed() {
+            o.compression_method(zip::CompressionMethod::Stored)
+        } else {
+            o.compression_method(zip::CompressionMethod::Deflated).compression_level(Some([1, 6, 9][self.packing.strength]))
+        };
+        if let Some(word) = &self.packing.password {
+            o = o.with_aes_encryption(zip::AesMode::Aes256, word);
+        }
         #[cfg(unix)]
         {
             o = o.unix_permissions(std::os::unix::fs::PermissionsExt::mode(&f.md.permissions()) & 0o777);
@@ -575,8 +641,7 @@ impl Job {
         if f.md.is_dir() {
             return zip.add_directory(f.name.as_str(), o).map_err(zip_io);
         }
-        self.items[f.item].begun.store(true, Ordering::Relaxed);
-        *self.current.lock().unwrap() = f.path.file_name().unwrap_or_default().to_os_string();
+        self.taking_up(f);
         let mut from = std::fs::File::open(&f.path)?;
         zip.start_file(f.name.as_str(), o).map_err(zip_io)?;
         let mut buf = vec![0u8; 256 << 10];
@@ -589,10 +654,19 @@ impl Job {
                 return Ok(());
             }
             zip.write_all(&buf[..n])?;
-            self.bytes_done.fetch_add(n as u64, Ordering::Relaxed);
-            self.items[f.item].done.fetch_add(n as u64, Ordering::Relaxed);
-            self.sample();
+            self.packed(f.item, n as u64);
         }
+    }
+
+    pub(super) fn taking_up(&self, f: &ToPack) {
+        self.items[f.item].begun.store(true, Ordering::Relaxed);
+        *self.current.lock().unwrap() = f.path.file_name().unwrap_or_default().to_os_string();
+    }
+
+    pub(super) fn packed(&self, item: usize, bytes: u64) {
+        self.bytes_done.fetch_add(bytes, Ordering::Relaxed);
+        self.items[item].done.fetch_add(bytes, Ordering::Relaxed);
+        self.sample();
     }
 }
 
