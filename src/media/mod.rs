@@ -174,7 +174,9 @@ mod tests {
                     eprintln!("not tested: {:?}", s.trouble);
                     return None;
                 }
-                assert!(s.trouble.is_none() && begun.elapsed() < Duration::from_secs(20), "{what}: {s:?}");
+                // Windows loading its player for the first time can take longer than anything after it
+                let patience = Duration::from_secs(if what == "ready" { 120 } else { 20 });
+                assert!(s.trouble.is_none() && begun.elapsed() < patience, "{what}: {s:?}");
                 std::thread::sleep(Duration::from_millis(5));
             }
         };
