@@ -45,6 +45,8 @@ pub const T: &[(&str, &str)] = &[
     ("Prompt copied", "Prompt copiato"),
     ("Automatic icon", "Icona automatica"),
     ("The icon of the first item in the group", "L'icona della prima voce del gruppo"),
+    ("Icon", "Icona"),
+    ("The icon it comes with", "L'icona che ha di suo"),
     ("The icon every command has at first", "L'icona che ogni comando ha all'inizio"),
     (
         "Draw an icon for the right-click menu of a file manager. It stands for: {name}\n\nAnswer with the SVG alone, in one code block.\n\n- Begin with <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\">. It's seen at 16 by 16 pixels, so draw one simple thing, with about 1 free on every side.\n- Draw with lines: stroke-width 1, stroke-linecap and stroke-linejoin round, fill none.\n- Put straight lines on half positions, such as 2.5 or 13.5, so that they're sharp.\n- Use three colours only. They're replaced by those of the program: #000 for the lines, #00f for the one part that stands out, and #0f0 only for what lies on a part filled with full #00f.\n- The #00f part can also have a fill of #00f, with a fill-opacity of 0.4 or less.\n- Use only path, circle, rect and line. No text, gradients, filters, masks, pictures, styles or scripts, and nothing from other files.\n\nTwo icons of the same set, to match:\n{examples}",

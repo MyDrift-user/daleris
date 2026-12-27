@@ -201,7 +201,7 @@ VALUES
                                       sep is a divider
   ContextMenuGroups         SZ        submenus of your own in the right-click menu, separated by |. Each is
                                       name>item>item, such as Rotate>v:rotate90>v:rotate270
-  ContextMenuIcons          MULTI_SZ  icons for custom commands and groups in the right-click menu, one per line, each
+  ContextMenuIcons          MULTI_SZ  icons for items and groups in the right-click menu, one per line, each
                                       item>icon. See MENU ICONS below
   CustomCommands            SZ        commands in the right-click menu, separated by |. Each is name>command or
                                       name>items>command, items being all, files, folders, background or
@@ -265,7 +265,7 @@ MENU ITEMS
   until the person moves it, and default groups until the person changes one. Fixed groups replace people's own.
 
 MENU ICONS
-  ContextMenuIcons gives a command from CustomCommands or a group from ContextMenuGroups its icon. Each line is
+  ContextMenuIcons gives an item of the menu, a command from CustomCommands or a group from ContextMenuGroups its icon. Each line is
   item>icon. The item is custom: and the command's name, or group: and the group's, in lower case. The icon is the
   name of one of Daleris's, or the whole text of an SVG on the same line. An example, with the command and the group:
     CustomCommands     Resize>ext:jpg,png>magick {path} -resize 50% small.png
