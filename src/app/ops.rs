@@ -106,7 +106,7 @@ impl App {
 
     /// True while a check is up, so the list's shortcuts stay out of its way.
     pub(super) fn op_dialog_open(&self) -> bool {
-        self.confirm_delete.is_some() || self.rename_many.is_some() || self.compressing.is_some() || self.password_asked.is_some() || self.downloads.dialog_open() || self.servers.adding.is_some() || self.servers.asked.is_some() || !self.servers.back.is_empty() || self.git.sync.dialog_open()
+        self.confirm_delete.is_some() || self.reset_asked || self.rename_many.is_some() || self.compressing.is_some() || self.password_asked.is_some() || self.downloads.dialog_open() || self.servers.adding.is_some() || self.servers.asked.is_some() || !self.servers.back.is_empty() || self.git.sync.dialog_open()
     }
 
     pub(super) fn transfer_news(&mut self, news: Option<TransferNews>) {

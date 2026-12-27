@@ -74,6 +74,7 @@
       <string id="TitleBarName">Show the app name in the title bar</string>
       <string id="TitleBarSettingsButton">Show the settings button</string>
       <string id="TitleBarDownloadsButton">Show the downloads button</string>
+      <string id="FactoryReset">Offer to reset the settings</string>
       <string id="TitleBarBrandSettings">The logo and name open Settings, in place of the settings button</string>
       <string id="ReopenTabs">Reopen tabs at startup</string>
       <string id="NoTabs">No tabs: every folder in a window of its own</string>

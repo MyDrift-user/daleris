@@ -39,7 +39,7 @@ pub const SHARES: &[&str] = &["off", "ratio", "always"];
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 116] = [
+const VALUES: [(&str, &str, Kind); 117] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -103,6 +103,7 @@ const VALUES: [(&str, &str, Kind); 116] = [
     ("TitleBarName", "title_name2", Kind::Bool),
     ("TitleBarSettingsButton", "title_gear", Kind::Bool),
     ("TitleBarDownloadsButton", "title_downloads", Kind::Bool),
+    ("FactoryReset", "factory_reset", Kind::Bool),
     ("TitleBarBrandSettings", "title_brand_settings", Kind::Bool),
     ("ReopenTabs", "restore_tabs2", Kind::Bool),
     ("NewTabOpens", "new_tab", Kind::Text),

@@ -74,6 +74,7 @@
       <string id="TitleBarName">App-Namen in der Titelleiste anzeigen</string>
       <string id="TitleBarSettingsButton">Einstellungen-Schaltfläche anzeigen</string>
       <string id="TitleBarDownloadsButton">Downloads-Schaltfläche anzeigen</string>
+      <string id="FactoryReset">Zurücksetzen der Einstellungen anbieten</string>
       <string id="TitleBarBrandSettings">Logo und Name öffnen die Einstellungen, statt der Einstellungen-Schaltfläche</string>
       <string id="ReopenTabs">Registerkarten beim Start wieder öffnen</string>
       <string id="NoTabs">Keine Registerkarten: jeder Ordner in einem eigenen Fenster</string>

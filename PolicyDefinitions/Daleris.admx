@@ -306,6 +306,12 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
+    <policy name="Fixed_FactoryReset" class="Both" displayName="$(string.FactoryReset)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="FactoryReset">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="Fixed_TitleBarBrandSettings" class="Both" displayName="$(string.TitleBarBrandSettings)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="TitleBarBrandSettings">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -1059,6 +1065,12 @@
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
     <policy name="Rec_TitleBarDownloadsButton" class="Both" displayName="$(string.TitleBarDownloadsButton)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="TitleBarDownloadsButton">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_FactoryReset" class="Both" displayName="$(string.FactoryReset)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="FactoryReset">
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <enabledValue><decimal value="1" /></enabledValue>

@@ -1373,7 +1373,45 @@ impl App {
                     self.acts.push(Act::NavigateNewTab(Loc::Dir(dir.to_path_buf())));
                 }
             }
+            if self.settings.factory_reset && self.writes_settings() {
+                let (_, b) = row(ui, 0.0, tr("Factory settings"), None, tr("Sets everything back to how it is after installing"), |ui| button(ui, None, tr("Reset…"), true));
+                if b.clicked() {
+                    self.reset_asked = true;
+                }
+            }
         });
+    }
+
+    /// Asks before the settings are reset, and says what goes with them.
+    pub(super) fn reset_dialog(&mut self, ctx: &egui::Context) {
+        if !self.reset_asked {
+            return;
+        }
+        let (mut go, mut cancel) = (false, false);
+        let modal = egui::Modal::new(egui::Id::unique("factory_reset")).frame(ops::dialog_frame(ctx)).show(ctx, |ui| {
+            ui.set_width(440.0_f32.min(ctx.content_rect().width() - 80.0));
+            ui.label(egui::RichText::new(tr("Reset to factory settings?")).size(16.0).strong());
+            ui.add_space(6.0);
+            ui.label(tr("Everything you set in Daleris goes, also pinned folders, saved searches, your own commands, groups and icons, and network places with their passwords. Your files, downloads and the history stay."));
+            ui.add_space(6.0);
+            ui.label(trf!("The settings you have now are kept in {file}, in the same folder, but not the passwords.", file = BEFORE_RESET));
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                let reset = egui::Button::new(egui::RichText::new(tr("Reset")).color(Color32::WHITE)).fill(Color32::from_rgb(0xc4, 0x2b, 0x1c));
+                go = ui.add(reset).clicked();
+                let c = ui.button(tr("Cancel"));
+                if ui.ctx().memory(|m| m.focused().is_none()) {
+                    c.request_focus();
+                }
+                cancel = c.clicked();
+            });
+        });
+        if go {
+            self.factory_reset();
+        }
+        if go || cancel || modal.should_close() {
+            self.reset_asked = false;
+        }
     }
 
     /// How files are shown: a few of them, as the switches under them have it.
