@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- The offer to search a network folder with its subfolders this once is on one line with the rest of the bottom bar, which it made taller
 - Linux: closing Daleris while a film is open no longer ends in a crash now and then
 - Ctrl+Shift+T opens the last closed tab again, as in browsers: where it was, with its Back and Forward, and the ones closed before it after that. Another tab with the same folder is now Ctrl+Shift+K, or still Shift with the + button
 - The search finds words inside files. Write `content:word` or `content:"two words"`, together with anything else (`ext:rs content:"fn main"`, `-content:draft`), or switch on the page sign in the search box and every word is looked for in names and in the text. In text files of any type and encoding, Word, Excel, PowerPoint and OpenDocument files, and PDFs up to 64 MB. The results show the line it's in. No index of what's in your files is kept, and files that are only in the cloud are never downloaded for it. Settings > Search has the switch and its button. Policies: SearchInsideFiles and SearchHideInsideFiles

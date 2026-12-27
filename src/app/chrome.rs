@@ -1546,7 +1546,7 @@ impl App {
                 if t.net_shallow && t.dir().is_some() && !t.query.trim().is_empty() {
                     ui.add_space(14.0);
                     ui.label(small(tr("Subfolders on network drives aren't searched").into()));
-                    if ui.add(egui::Button::new(egui::RichText::new(tr("Search them this time")).size(12.0).color(ACCENT())).frame(false)).on_hover_text(tr("Lists every folder below this one on the server, slowly, one at a time")).clicked() {
+                    if ui.link(egui::RichText::new(tr("Search them this time")).size(12.0).color(ACCENT())).on_hover_text(tr("Lists every folder below this one on the server, slowly, one at a time")).clicked() {
                         self.net_deep_asked = true;
                     }
                 }
