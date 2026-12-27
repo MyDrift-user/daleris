@@ -277,7 +277,7 @@ impl App {
                     ui.vertical(|ui| {
                         // its hover the same height as an inactive tab's, clear of the line under the strip
                         ui.add_space(tab_y + 1.0 + TAB_HOVER_INSET);
-                        if icon_button_sized(ui, I_ADD, vec2(32.0, TAB_H - 2.0 - 2.0 * TAB_HOVER_INSET), tr("New tab (Ctrl+T)\nWith Shift: the same folder again (Ctrl+Shift+T)"), true).clicked() {
+                        if icon_button_sized(ui, I_ADD, vec2(32.0, TAB_H - 2.0 - 2.0 * TAB_HOVER_INSET), tr("New tab (Ctrl+T)\nWith Shift: the same folder again (Ctrl+Shift+K)\nReopen the last closed tab: Ctrl+Shift+T"), true).clicked() {
                             self.acts.push(Act::NewTab { same: ui.input(|i| i.modifiers.shift) });
                         }
                     });

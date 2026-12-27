@@ -157,7 +157,8 @@ You can manage every setting as a fixed value or a default, including the langua
 | Keys | Action |
 |---|---|
 | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
-| `Ctrl+Shift+T` | New tab in the same folder |
+| `Ctrl+Shift+T` | Open the last closed tab again |
+| `Ctrl+Shift+K` | New tab in the same folder |
 | `Ctrl+Tab` | Next tab |
 | `Ctrl+1`…`Ctrl+9` | Jump to a tab (`9` is the last one) |
 | `Ctrl+F` or `F3` | Search |

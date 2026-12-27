@@ -4,6 +4,9 @@
 use super::*;
 use crate::newitems::{How, Template};
 
+/// How many closed tabs a window remembers.
+const CLOSED_KEPT: usize = 25;
+
 impl App {
     pub(super) fn apply(&mut self, a: Act) {
         let ai = self.active;
@@ -118,13 +121,36 @@ impl App {
                 if i >= self.tabs.len() {
                     // a second close in the same frame, from when the list was longer
                 } else if self.tabs.len() > 1 {
-                    self.tabs.remove(i);
+                    let gone = self.tabs.remove(i);
+                    if self.closed.len() == CLOSED_KEPT {
+                        self.closed.remove(0);
+                    }
+                    self.closed.push(ClosedTab { at: i, loc: gone.loc, back: gone.back, fwd: gone.fwd });
                     if self.active > i || self.active >= self.tabs.len() {
                         self.active = self.active.saturating_sub(1);
                     }
                 } else {
                     self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
+                return;
+            }
+            Act::ReopenTab => {
+                self.tabs[ai] = t;
+                if self.settings.no_tabs {
+                    return;
+                }
+                let Some(c) = self.closed.pop() else { return };
+                // a page there's a tab of already is only shown
+                if c.loc.is_page() && self.tabs.iter().any(|x| x.loc == c.loc) {
+                    self.show_page(c.loc);
+                    return;
+                }
+                self.open_tab(c.loc, true);
+                let mut tab = self.tabs.pop().expect("just opened");
+                (tab.back, tab.fwd) = (c.back, c.fwd);
+                let at = c.at.min(self.tabs.len());
+                self.tabs.insert(at, tab);
+                self.active = at;
                 return;
             }
             Act::MoveTab(from, to) => {
@@ -874,7 +900,7 @@ impl App {
             TabLanding::Window(pid) => {
                 if crate::integration::hand_tab_to(pid, &request) {
                     // the last tab leaving takes the window with it
-                    self.apply(Act::CloseTab(i));
+                    self.tab_left(i);
                 } else {
                     self.toast(tr("That window didn't take the tab. It may be running as administrator."), true);
                 }
@@ -882,9 +908,18 @@ impl App {
             TabLanding::Desktop(x, y) => {
                 let ppp = self.ctx.pixels_per_point();
                 if self.tabs.len() > 1 && self.new_window_with(&loc, Some(pos2(x as f32 / ppp, y as f32 / ppp))) {
-                    self.apply(Act::CloseTab(i));
+                    self.tab_left(i);
                 }
             }
+        }
+    }
+
+    /// A tab that went to another window leaves this one. It isn't closed: there's nothing to open again.
+    fn tab_left(&mut self, i: usize) {
+        let more = self.tabs.len() > 1;
+        self.apply(Act::CloseTab(i));
+        if more {
+            self.closed.pop();
         }
     }
 
@@ -893,7 +928,7 @@ impl App {
     fn tab_out(&mut self, i: usize, loc: Loc) {
         let outside = self.ctx.input(|inp| inp.pointer.latest_pos()).is_none_or(|p| !self.ctx.content_rect().contains(p));
         if outside && self.tabs.len() > 1 && !loc.is_page() && self.new_window_with(&loc, None) {
-            self.apply(Act::CloseTab(i));
+            self.tab_left(i);
         }
     }
 

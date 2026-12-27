@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Ctrl+Shift+T opens the last closed tab again, as in browsers: where it was, with its Back and Forward, and the ones closed before it after that. Another tab with the same folder is now Ctrl+Shift+K, or still Shift with the + button
 - Showing others your activity on network shares, and the button for regular expressions in the search box, are off until you switch them on, in Settings > General and Settings > Search. A Daleris that has been used before keeps what it has
 - "Check for updates" says so when there's nothing newer
 - Cut, copy, paste, rename and delete are in colour in the right-click menu too, as in the ribbon bar. One switch for both, in Settings > Ribbon bar and Settings > Right-click menu

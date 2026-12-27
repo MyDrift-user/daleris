@@ -841,7 +841,7 @@ impl App {
             let mut items: Vec<(String, bool)> = [tr("This PC"), tr("Home"), tr("The current tab's folder")].iter().map(|l| (l.to_string(), true)).collect();
             items.push((folder_name, true));
             let at = kinds.iter().position(|k| *k == now).unwrap_or(3);
-            let mut tip = tr("With Shift, the + button and Ctrl+Shift+T open the same folder as the tab in front, whatever is set here.").to_string();
+            let mut tip = tr("The + button with Shift and Ctrl+Shift+K open the same folder as the tab in front, whatever is set here.").to_string();
             if folder {
                 tip = format!("{now}\n\n{tip}");
             }
