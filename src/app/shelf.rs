@@ -683,7 +683,7 @@ impl App {
             tr.draw(ui, Rect::from_center_size(img.right_top() + vec2(-6.0, 12.0), vec2(16.0, 16.0)));
         }
         let colour = if gone { FAINT() } else { TEXT() };
-        let g = truncated(ui, &name, FontId::proportional(12.0), colour, r.width() - 10.0);
+        let g = both_ends(ui, &name, FontId::proportional(12.0), colour, r.width() - 10.0);
         let at = pos2(r.center().x - g.size().x / 2.0, img.bottom() + 6.0);
         if gone {
             let y = at.y + g.size().y * 0.55;
@@ -739,6 +739,20 @@ impl App {
         let place = fsx::readable(&p);
         resp.on_hover_text(if gone { format!("{place}\n\n{}", tr("It isn't there any more, or its drive can't be reached")) } else { place });
     }
+}
+
+/// A name with as much of it as there's room for, cut in its middle: what tells "Invoice 11.pdf" from "Invoice 12.pdf" is
+/// at the end.
+fn both_ends(ui: &Ui, name: &str, font: FontId, colour: Color32, room: f32) -> Arc<egui::Galley> {
+    let lay = |s: String| ui.painter().layout_no_wrap(s, font.clone(), colour);
+    let whole = lay(name.to_string());
+    let chars: Vec<char> = name.chars().collect();
+    let end = chars.len().saturating_sub(7).max(chars.len() / 2);
+    if whole.size().x <= room {
+        return whole;
+    }
+    let cut = |n: usize| format!("{}…{}", chars[..n].iter().collect::<String>().trim_end(), chars[end..].iter().collect::<String>());
+    (1..end).rev().map(|n| lay(cut(n))).find(|g| g.size().x <= room).unwrap_or_else(|| truncated(ui, name, font.clone(), colour, room))
 }
 
 /// The folder in front, if things can be put into it: the pane in use, when there are two.
