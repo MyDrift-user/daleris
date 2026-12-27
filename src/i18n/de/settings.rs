@@ -377,7 +377,7 @@ pub const T: &[(&str, &str)] = &[
     ("Open its folder", "Ordner öffnen"),
     ("Copy the download address", "Download-Adresse kopieren"),
     ("and {n} more", "und {n} weitere"),
-    ("Cut, copy, paste, rename and delete in colour, in the ribbon bar and in the right-click menu", "Ausschneiden, Kopieren, Einfügen, Umbenennen und Löschen farbig, in der Befehlsleiste und im Kontextmenü"),
+    ("A part of each icon in the accent colour, as File Explorer has them, in the ribbon bar and in the right-click menu", "Ein Teil jedes Symbols in der Akzentfarbe, wie im Explorer, in der Befehlsleiste und im Kontextmenü"),
     ("Windows icons for personal folders and drives", "Windows-Symbole für persönliche Ordner und Laufwerke"),
     ("Files with an icon of their own", "Dateien mit eigenem Symbol"),
     ("Icon from the pack", "Symbol aus dem Paket"),

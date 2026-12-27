@@ -337,7 +337,7 @@ impl App {
                 }
                 let path = git::plain(&String::from_utf8_lossy(&f.path));
                 // the name is at the end of a path
-                let g = shelf::both_ends(ui, &path, FontId::proportional(13.0), colour, end - r.left() - 32.0);
+                let g = shelf::both_ends(ui, &path, FontId::proportional(13.0), colour, end - r.left() - 32.0, 7);
                 ui.painter().galley(pos2(r.left() + 32.0, r.center().y - g.size().y / 2.0), g, colour);
                 let _ = resp.on_hover_text(path);
             }

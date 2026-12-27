@@ -4040,19 +4040,23 @@ fn icon_button(ui: &mut Ui, glyph: &'static str, tip: &str, enabled: bool) -> Re
 }
 
 fn icon_button_sized(ui: &mut Ui, glyph: &'static str, size: egui::Vec2, tip: &str, enabled: bool) -> Response {
-    icon_button_in(ui, glyph, size, tip, enabled, None)
+    icon_button_in(ui, glyph, size, tip, enabled, false)
 }
 
-/// An icon button whose icon has a colour of its own while it can be used.
-fn icon_button_in(ui: &mut Ui, glyph: &'static str, size: egui::Vec2, tip: &str, enabled: bool, colour: Option<Color32>) -> Response {
+/// An icon button, in the ribbon bar with a part of its icon in colour.
+fn icon_button_in(ui: &mut Ui, glyph: &'static str, size: egui::Vec2, tip: &str, enabled: bool, ribbon: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     // named by its tooltip for a screen reader
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
     if enabled && resp.hovered() {
         ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER());
     }
-    let col = if enabled { colour.unwrap_or(TEXT()) } else { FAINT() };
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(15.0), col);
+    let col = if enabled { TEXT() } else { FAINT() };
+    if ribbon {
+        command(ui.painter(), rect.center(), glyph, 15.0, col, enabled);
+    } else {
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(15.0), col);
+    }
     resp.on_hover_text(tip)
 }
 
@@ -4064,7 +4068,7 @@ fn menu_item(ui: &mut Ui, glyph: &'static str, label: &str, shortcut: &str) -> b
     if resp.hovered() {
         ui.painter().rect_filled(rect, CornerRadius::same(4), HOVER());
     }
-    ui.painter().text(rect.left_center() + vec2(14.0, 0.0), Align2::CENTER_CENTER, ic(glyph), icon_font(14.0), DIM());
+    command(ui.painter(), rect.left_center() + vec2(14.0, 0.0), glyph, 14.0, DIM(), true);
     ui.painter().text(rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT());
     if !shortcut.is_empty() {
         ui.painter().text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, shortcut, FontId::proportional(12.0), FAINT());
@@ -4231,6 +4235,7 @@ impl App {
         }
         self.tend_duplicates();
         self.follow_logo(ctx);
+        set_two_colours(self.settings.ribbon_colours);
         self.look_for_openers();
         // the file dialog writes down what other programs save, too
         crate::history::keep(self.settings.history && (self.writes_settings() || (self.picker.is_some() && self.shot.is_none())));

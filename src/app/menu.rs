@@ -44,8 +44,8 @@ const GLYPHS: &[(&[&str], &str, bool)] = &[
     (&["v:setdesktopwallpaper"], I_BACKGROUND, true),
     (&["v:print"], I_PRINT, true),
     (&["v:edit"], I_EDIT, true),
-    (&["v:rotate90"], I_REDO, true),
-    (&["v:rotate270"], I_UNDO, true),
+    (&["v:rotate90"], I_TURN_R, true),
+    (&["v:rotate270"], I_TURN_L, true),
     (&["v:pintohomefile", "v:unpinfromhomefile"], I_STAR, true),
     (&["l:send to", "l:senden an", "l:invia a"], I_SEND, true), // i18n-ignore: keys of Windows's menu items
     (&["l:new", "l:neu", "l:nuovo"], I_ADD, true), // i18n-ignore: keys of Windows's menu items
@@ -555,7 +555,7 @@ impl App {
         if !sealed && !is_root && self.picker.is_none() && !fsx::is_shell(&row.path) {
             v.push(MEntry::act("app:shelf", I_SHELF, tr("Put on shelf"), tr("Shift+F7"), G_ORG, Act::Shelf(shelf::Do::Put(m.paths.clone()))));
         }
-        v.push(MEntry::act("app:copypath", I_COPY, if single { tr("Copy as path") } else { tr("Copy as paths") }, "", G_ORG, Act::CopyPath));
+        v.push(MEntry::act("app:copypath", I_PATH, if single { tr("Copy as path") } else { tr("Copy as paths") }, "", G_ORG, Act::CopyPath));
         if single && !sealed && !far {
             v.extend(self.git_entries(&row.path, row.is_dir));
         }
@@ -568,7 +568,7 @@ impl App {
         if cfg!(windows) && !sealed && !far {
             v.push(MEntry::act("app:more", I_MORE, tr("Classic Windows menu"), tr("Shift+F10"), G_TAIL, Act::NativeMenu(true)));
         }
-        v.push(MEntry::act("app:properties", I_INFO, tr("Properties"), tr("Alt+Enter"), G_TAIL + 1, Act::Properties(row.path.clone())));
+        v.push(MEntry::act("app:properties", I_PROPS, tr("Properties"), tr("Alt+Enter"), G_TAIL + 1, Act::Properties(row.path.clone())));
         v.sort_by_key(|e| e.group);
         v
     }
@@ -630,7 +630,7 @@ impl App {
             if cfg!(windows) && !sealed && !far {
                 v.push(MEntry::act("app:more", I_MORE, tr("Classic Windows menu"), tr("Shift+F10"), G_TAIL, Act::NativeMenu(false)));
             }
-            v.push(MEntry::act("app:properties", I_INFO, tr("Properties"), "", G_TAIL + 1, Act::Properties(d.clone())));
+            v.push(MEntry::act("app:properties", I_PROPS, tr("Properties"), "", G_TAIL + 1, Act::Properties(d.clone())));
         }
         v.sort_by_key(|e| e.group);
         v
@@ -791,29 +791,7 @@ impl App {
 
     fn popup_level(&mut self, ctx: &egui::Context, pp: &mut Popup, entries: &[MEntry], depth: usize, anchor: Rect) {
         let key = format!("{depth}:{}", if depth == 0 { "" } else { pp.open.get(depth - 1).map(|s| s.as_str()).unwrap_or("") });
-        let size = pp.sizes.get(&key).copied().unwrap_or(vec2(320.0, 200.0));
         let screen = ctx.content_rect().shrink(4.0);
-        let pos = if depth == 0 {
-            let mut p = anchor.min;
-            if p.x + size.x > screen.right() {
-                p.x = (p.x - size.x).max(screen.left());
-            }
-            if p.y + size.y > screen.bottom() {
-                p.y = (screen.bottom() - size.y).max(screen.top());
-            }
-            p
-        } else {
-            let mut x = anchor.right() + 9.0;
-            if x + size.x > screen.right() {
-                x = (anchor.left() - 9.0 - size.x).max(screen.left());
-            }
-            let mut y = anchor.top() - 7.0;
-            if y + size.y > screen.bottom() {
-                y = (screen.bottom() - size.y).max(screen.top());
-            }
-            pos2(x, y)
-        };
-        let id = egui::Id::unique(("ctxpop", pp.serial, key.clone()));
         // as wide as its widest row, with its shortcut or the arrow of a submenu in the language shown
         let row = |e: &MEntry| match e.kind {
             MKind::Quick(ref q) => {
@@ -824,6 +802,32 @@ impl App {
             _ => 44.0 + text_width(ctx, &e.label, 13.5) + shortcut_room(ctx, e.shortcut).max(10.0) + 4.0,
         };
         let width = entries.iter().map(row).fold(150.0, f32::max).min(520.0);
+        // a submenu is beside the row it belongs to, never over it: on the right if it fits there, or else on the side with
+        // more room, and no wider than that. An app's names can be long, with a file's in them
+        const BESIDE: f32 = 9.0;
+        let frame = egui::Frame::menu(&ctx.global_style()).total_margin().sum().x;
+        let (right, left) = (screen.right() - anchor.right() - BESIDE, anchor.left() - BESIDE - screen.left());
+        let on_right = right >= width + frame || right >= left;
+        let width = if depth == 0 { width.min(screen.width() - frame) } else { width.min(if on_right { right } else { left } - frame) }.max(120.0);
+        let size = vec2(width + frame, pp.sizes.get(&key).map_or(200.0, |s| s.y));
+        let pos = if depth == 0 {
+            let mut p = anchor.min;
+            if p.x + size.x > screen.right() {
+                p.x = (p.x - size.x).max(screen.left());
+            }
+            if p.y + size.y > screen.bottom() {
+                p.y = (screen.bottom() - size.y).max(screen.top());
+            }
+            p
+        } else {
+            let x = if on_right { anchor.right() + BESIDE } else { anchor.left() - BESIDE - size.x };
+            let mut y = anchor.top() - 7.0;
+            if y + size.y > screen.bottom() {
+                y = (screen.bottom() - size.y).max(screen.top());
+            }
+            pos2(x, y)
+        };
+        let id = egui::Id::unique(("ctxpop", pp.serial, key.clone()));
         let shown = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).constrain(false).show(ctx, |ui| {
             egui::Frame::menu(ui.style()).show(ui, |ui| {
                 ui.set_width(width);
@@ -871,11 +875,8 @@ impl App {
                     if n > 0 {
                         ui.painter().vline(r.left().round(), r.shrink2(vec2(0.0, 8.0)).y_range(), Stroke::new(1.0_f32, LINE()));
                     }
-                    let (sign, text) = match act {
-                        Some(_) => (command_colour(id).filter(|_| self.settings.ribbon_colours).unwrap_or(TEXT()), TEXT()),
-                        None => (FAINT(), FAINT()),
-                    };
-                    ui.painter().text(r.center() - vec2(0.0, 9.0), Align2::CENTER_CENTER, ic(glyph), icon_font(15.0), sign);
+                    let text = if act.is_some() { TEXT() } else { FAINT() };
+                    command(ui.painter(), r.center() - vec2(0.0, 9.0), glyph, 15.0, text, act.is_some());
                     ui.painter().text(r.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, name, FontId::proportional(QUICK_TEXT), text);
                     let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
                     if resp.clicked() && ctx.input(|i| i.time) >= pp.settles {
@@ -1031,7 +1032,7 @@ impl App {
         let held = drag.held().and_then(|h| find_entry(&list, &h.key));
         let dropped = drag.finish(ui, |ui, r| {
             if let Some(e) = &held {
-                entry_look(ui, r, e, None, 0.0, 1.0, self.settings.ribbon_colours);
+                entry_look(ui, r, e, None, 0.0, 1.0);
             }
         });
         self.arrange = drag;
@@ -1233,7 +1234,7 @@ impl App {
         arrange::grabbable(ui, &row, rect);
         let label = parent.map(|p| trf!("{item}   (in {submenu})", item = e.label, submenu = p));
         let open = self.customizer.expanded.contains(&e.key);
-        entry_look(ui, rect, e, label.as_deref(), 30.0, if zone == MenuMode::Hide { 0.75 } else { 1.0 }, self.settings.ribbon_colours);
+        entry_look(ui, rect, e, label.as_deref(), 30.0, if zone == MenuMode::Hide { 0.75 } else { 1.0 });
         if matches!(e.kind, MKind::Sub(_)) {
             ui.painter().text(rect.right_center() - vec2(42.0, 0.0), Align2::CENTER_CENTER, ic(if open { I_CHEV_D } else { I_CHEV_R }), icon_font(10.0), DIM());
         }
@@ -1417,16 +1418,17 @@ fn find_entry(list: &[(MEntry, MenuMode)], key: &str) -> Option<MEntry> {
 }
 
 /// An entry as the menu draws it, `keep` free at its right end, `fade` for one that isn't shown.
-fn entry_look(ui: &mut Ui, rect: Rect, e: &MEntry, label: Option<&str>, keep: f32, fade: f32, colours: bool) {
+fn entry_look(ui: &mut Ui, rect: Rect, e: &MEntry, label: Option<&str>, keep: f32, fade: f32) {
+    let mut faded = ui.painter().clone();
+    faded.multiply_opacity(fade);
     let mid = rect.center().y;
     if let (MKind::Quick(q), None) = (&e.kind, label) {
         let cells = quick_cells(q);
         let named = rect.height() > EDIT_ROW;
         let w = if named { ((rect.width() - keep) / cells.len() as f32).min(74.0) } else { 34.0 };
-        for (n, (id, g, name, ..)) in cells.into_iter().enumerate() {
-            let col = command_colour(id).filter(|_| colours).unwrap_or(TEXT());
+        for (n, (_, g, name, ..)) in cells.into_iter().enumerate() {
             let c = pos2(rect.left() + if named { w / 2.0 } else { 18.0 } + w * n as f32, mid);
-            ui.painter().text(c - vec2(0.0, if named { 9.0 } else { 0.0 }), Align2::CENTER_CENTER, ic(g), icon_font(15.0), col.gamma_multiply(fade));
+            command(&faded, c - vec2(0.0, if named { 9.0 } else { 0.0 }), g, 15.0, TEXT(), true);
             if named {
                 ui.painter().text(c + vec2(0.0, 12.0), Align2::CENTER_CENTER, name, FontId::proportional(QUICK_TEXT), TEXT().gamma_multiply(fade));
             }
@@ -1435,9 +1437,9 @@ fn entry_look(ui: &mut Ui, rect: Rect, e: &MEntry, label: Option<&str>, keep: f3
     }
     let at = pos2(rect.left() + 18.0, mid);
     if let Some(t) = e.tex {
-        ui.painter().image(t, Rect::from_center_size(at, vec2(16.0, 16.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(fade));
+        small_picture(&faded, at, t);
     } else if let Some(gl) = e.glyph {
-        ui.painter().text(at, Align2::CENTER_CENTER, ic(gl), icon_font(13.0), DIM().gamma_multiply(fade));
+        command(&faded, at, gl, 13.0, DIM(), true);
     }
     let col = TEXT().gamma_multiply(fade);
     let sub = matches!(e.kind, MKind::Sub(_));
@@ -1506,18 +1508,21 @@ fn pop_row(ui: &mut Ui, e: &MEntry, chevron: bool, open: bool) -> Response {
     }
     let c = rect.left_center() + vec2(14.0, 0.0);
     if let Some(t) = e.tex {
-        ui.painter().image(t, Rect::from_center_size(c, vec2(16.0, 16.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        small_picture(ui.painter(), c, t);
     } else if let Some(g) = e.glyph {
-        ui.painter().text(c, Align2::CENTER_CENTER, ic(g), icon_font(14.0), if e.enabled { DIM() } else { FAINT() });
+        command(ui.painter(), c, g, 14.0, if e.enabled { DIM() } else { FAINT() }, e.enabled);
     }
     let col = if e.enabled { TEXT() } else { FAINT() };
-    let g = truncated(ui, &e.label, FontId::proportional(13.5), col, w - 44.0 - shortcut_room(ui.ctx(), e.shortcut));
+    // with its end when there's no room for all of it, as what an app adds often ends in what it does or the file's ending
+    let room = w - 44.0 - if chevron { 16.0 } else { shortcut_room(ui.ctx(), e.shortcut) };
+    let g = shelf::both_ends(ui, &e.label, FontId::proportional(13.5), col, room, 16);
+    let cut = text_width(ui.ctx(), &e.label, 13.5) > room + 0.5;
     let pos = rect.left_center() + vec2(32.0, -g.size().y / 2.0);
     ui.painter().galley(pos, g, col);
     if !e.shortcut.is_empty() && !chevron {
         ui.painter().text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, e.shortcut, FontId::proportional(12.0), FAINT());
     }
-    resp
+    if cut { resp.on_hover_text(&e.label) } else { resp }
 }
 
 fn applies_text(a: &str) -> String {

@@ -98,6 +98,64 @@ fn slider_value(at: f32, (min, max): (u16, u16)) -> u16 {
 /// How wide the zoom slider in the bottom bar is, with its number and the way back.
 const ZOOM_ROOM: f32 = 180.0;
 
+/// A command's icon in front of the word on a button in the ribbon bar: out of sight when `command_before` draws it.
+fn room_for(glyph: &'static str) -> egui::RichText {
+    let t = egui::RichText::new(ic(glyph)).font(icon_font(13.5));
+    if in_two_colours(glyph) { t.color(Color32::TRANSPARENT) } else { t }
+}
+
+fn worded(word: &str) -> egui::RichText {
+    egui::RichText::new(format!(" {word}")).font(icon_font(13.5))
+}
+
+/// How far below the ribbon bar what its buttons open is.
+const BAR_GAP: f32 = 2.0;
+
+/// A button's place in the ribbon bar, as high as the bar: the buttons aren't all alike, and what they open is on one line.
+fn under_bar(button: Rect) -> Rect {
+    Rect::from_x_y_ranges(button.x_range(), button.center().y - 20.0..=button.center().y + 20.0)
+}
+
+/// A button in the ribbon bar that opens a menu.
+fn bar_menu<'a>(ui: &mut Ui, label: impl egui::IntoAtoms<'a>, add: impl FnOnce(&mut Ui)) -> Response {
+    let b = ui.add(egui::Button::new(label));
+    egui::Popup::menu(&b).anchor(under_bar(b.rect)).align(egui::RectAlign::BOTTOM_START).align_alternatives(&[egui::RectAlign::BOTTOM_END]).gap(BAR_GAP).show(add);
+    b
+}
+
+/// A line of a menu to choose with: a dot before the one of several that's on, or with `many` a tick before each that is.
+fn choice(ui: &mut Ui, on: bool, many: bool, glyph: Option<&'static str>, label: &str, shortcut: &str, enabled: bool) -> bool {
+    let start = if glyph.is_some() { 56.0 } else { 30.0 };
+    let need = start + text_w(ui, label, 13.5) + if shortcut.is_empty() { 14.0 } else { 34.0 + text_w(ui, shortcut, 12.0) };
+    let w = if ui.is_sizing_pass() { need.max(140.0) } else { ui.available_width().max(need) };
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), if enabled { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| egui::WidgetInfo::selected(if many { egui::Role::CheckBox } else { egui::Role::RadioButton }, enabled, on, label));
+    if enabled && (resp.hovered() || resp.has_focus()) {
+        ui.painter().rect_filled(rect, CornerRadius::same(4), HOVER());
+    }
+    let (strong, weak) = if enabled { (TEXT(), DIM()) } else { (FAINT(), FAINT()) };
+    let at = |x: f32| rect.left_center() + vec2(x, 0.0);
+    if on && many {
+        ui.painter().text(at(14.0), Align2::CENTER_CENTER, ic(I_CHECK), icon_font(12.0), strong);
+    } else if on {
+        ui.painter().circle_filled(at(14.0), 2.5, strong);
+    }
+    if let Some(g) = glyph {
+        command(ui.painter(), at(38.0), g, 14.0, weak, enabled);
+    }
+    ui.painter().text(at(start), Align2::LEFT_CENTER, label, FontId::proportional(13.5), strong);
+    if !shortcut.is_empty() {
+        ui.painter().text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, shortcut, FontId::proportional(12.0), FAINT());
+    }
+    resp.clicked()
+}
+
+fn command_before(ui: &Ui, button: Rect, glyph: &'static str, on: bool) {
+    if in_two_colours(glyph) {
+        command(ui.painter(), pos2(button.left() + ui.spacing().button_padding.x + 13.5 / 2.0, button.center().y), glyph, 13.5, FAINT(), on);
+    }
+}
+
 impl App {
     pub(super) fn tab_bar(&mut self, root: &mut Ui, t: &mut Tab) {
         let ctx = &root.ctx().clone();
@@ -948,23 +1006,18 @@ impl App {
         let in_dir = t.dir().is_some() && !t.searching() && !sealed;
         let has_sel = !t.sel.is_empty();
         let can_change = has_sel && !sealed;
-        let colour = if self.settings.ribbon_colours { command_colour(id) } else { None };
-        let command = |ui: &mut Ui, glyph: &'static str, tip: &str, enabled: bool| icon_button_in(ui, glyph, vec2(32.0, 30.0), tip, enabled, colour);
+        let command = |ui: &mut Ui, glyph: &'static str, tip: &str, enabled: bool| icon_button_in(ui, glyph, vec2(32.0, 30.0), tip, enabled, true);
         match id {
             "new" => {
                 ui.add_enabled_ui(in_dir, |ui| {
                     // the arrow says it opens a list, as Explorer's does
-                    let mut plus = egui::RichText::new(ic(I_ADD)).font(icon_font(13.5));
-                    if let (Some(c), true) = (colour, in_dir) {
-                        plus = plus.color(c);
-                    }
-                    let label = (plus, egui::RichText::new(format!(" {}", tr("New"))).font(icon_font(13.5)), egui::RichText::new(ic(I_CHEV_D)).font(icon_font(9.0)).color(DIM()));
-                    ui.menu_button(label, |ui| {
+                    let label = (room_for(I_ADD), egui::RichText::new(format!(" {}", tr("New"))).font(icon_font(13.5)), egui::RichText::new(ic(I_CHEV_D)).font(icon_font(9.0)).color(DIM()));
+                    let b = bar_menu(ui, label, |ui| {
                         ui.set_max_width(280.0);
                         if menu_item(ui, I_NEWFOLDER, tr("Folder"), tr("Ctrl+Shift+N")) {
                             self.acts.push(Act::NewFolder);
                         }
-                        if menu_item(ui, I_RENAME, tr("Text document"), "") {
+                        if menu_item(ui, I_NEWFILE, tr("Text document"), "") {
                             self.acts.push(Act::NewTextFile);
                         }
                         // what the system offers too: Explorer's list on Windows, the Templates folder on Linux
@@ -983,6 +1036,7 @@ impl App {
                             }
                         }
                     });
+                    command_before(ui, b.rect, I_ADD, in_dir);
                 });
             }
             "cut" => {
@@ -1017,43 +1071,47 @@ impl App {
             "filter" => self.filter_button(ui, t),
             "view" => {
                 let view_glyph = if self.settings.view == View::Details { I_LIST } else { I_GRID };
-                ui.menu_button(egui::RichText::new(format!("{}  {}", ic(view_glyph), tr("View"))).font(icon_font(13.5)), |ui| {
+                let b = bar_menu(ui, (room_for(view_glyph), worded(tr("View"))), |ui| {
                     let free = |key: &str| !policy::is_fixed(key);
-                    if ui.add_enabled(free("view"), egui::RadioButton::new(self.settings.view == View::Details, tr("Details"))).clicked() {
-                        self.settings.view = View::Details;
-                    }
-                    if ui.add_enabled(free("view"), egui::RadioButton::new(self.settings.view == View::Icons, tr("Large icons"))).clicked() {
-                        self.settings.view = View::Icons;
+                    for (view, glyph, label) in [(View::Details, I_LIST, tr("Details")), (View::Icons, I_GRID, tr("Large icons"))] {
+                        if choice(ui, self.settings.view == view, false, Some(glyph), label, "", free("view")) {
+                            self.settings.view = view;
+                        }
                     }
                     ui.separator();
-                    ui.add_enabled(free("preview"), egui::Checkbox::new(&mut self.settings.show_preview, tr("Preview pane  (Alt+P)")));
-                    if ui.add_enabled(free("hidden"), egui::Checkbox::new(&mut self.settings.show_hidden, tr("Hidden items"))).changed() {
+                    if choice(ui, self.settings.show_preview, true, Some(I_PANE), tr("Preview pane"), tr("Alt+P"), free("preview")) {
+                        self.settings.show_preview = !self.settings.show_preview;
+                    }
+                    if choice(ui, self.settings.show_hidden, true, Some(I_EYE), tr("Hidden items"), "", free("hidden")) {
+                        self.settings.show_hidden = !self.settings.show_hidden;
                         t.dirty = true;
                         self.tabs.iter_mut().for_each(|o| o.dirty = true);
                         if t.searching() {
                             self.query_changed(t);
                         }
                     }
-                    let mut show_dots = !self.settings.hide_dotfiles;
-                    if cfg!(windows) && ui.add_enabled(free("hide_dots"), egui::Checkbox::new(&mut show_dots, tr("Dotfiles  (Ctrl+Shift+.)"))).changed() {
+                    if cfg!(windows) && choice(ui, !self.settings.hide_dotfiles, true, Some(I_DOTFILE), tr("Dotfiles"), tr("Ctrl+Shift+."), free("hide_dots")) {
                         self.acts.push(Act::ToggleDotfiles);
                     }
-                    ui.add_enabled(free("ext"), egui::Checkbox::new(&mut self.settings.show_ext, tr("File name extensions")));
+                    if choice(ui, self.settings.show_ext, true, Some(I_ENDING), tr("File name extensions"), "", free("ext")) {
+                        self.settings.show_ext = !self.settings.show_ext;
+                    }
                 });
+                command_before(ui, b.rect, view_glyph, true);
             }
             "more" => {
-                if icon_button(ui, I_MORE, tr("Windows menu for this folder"), t.dir().is_some()).clicked() {
+                if command(ui, I_MORE, tr("Windows menu for this folder"), t.dir().is_some()).clicked() {
                     self.acts.push(Act::NativeMenu(false));
                 }
             }
             "terminal" => {
-                if icon_button(ui, I_TERMINAL, tr("Open in Terminal"), t.dir().is_some_and(|d| !fsx::is_remote(d))).clicked() {
+                if command(ui, I_TERMINAL, tr("Open in Terminal"), t.dir().is_some_and(|d| !fsx::is_remote(d))).clicked() {
                     self.acts.push(Act::Terminal);
                 }
             }
             "hidden" => {
                 let fixed = policy::is_fixed("hidden");
-                let hid = icon_button(ui, I_EYE, if fixed { tr(settings_page::MANAGED) } else { tr("Show hidden items") }, !fixed);
+                let hid = command(ui, I_EYE, if fixed { tr(settings_page::MANAGED) } else { tr("Show hidden items") }, !fixed);
                 if self.settings.show_hidden {
                     ui.painter().rect_stroke(hid.rect, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
                 }
@@ -1068,7 +1126,7 @@ impl App {
             }
             "panes" => {
                 let there = self.panes.is_some();
-                let r = icon_button(ui, I_PANES, tr("Two panes (F6 goes to the other one)"), !t.loc.is_page());
+                let r = command(ui, I_PANES, tr("Two panes (F6 goes to the other one)"), !t.loc.is_page());
                 if there {
                     ui.painter().rect_stroke(r.rect, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
                 }
@@ -1078,7 +1136,7 @@ impl App {
             }
             "preview" => {
                 let fixed = policy::is_fixed("preview");
-                let pv = icon_button(ui, I_PANE, if fixed { tr(settings_page::MANAGED) } else { tr("Preview pane (Alt+P)") }, !fixed);
+                let pv = command(ui, I_PANE, if fixed { tr(settings_page::MANAGED) } else { tr("Preview pane (Alt+P)") }, !fixed);
                 if self.settings.show_preview {
                     ui.painter().rect_stroke(pv.rect, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
                 }
@@ -1087,7 +1145,7 @@ impl App {
                 }
             }
             "shelf" => {
-                let r = icon_button(ui, I_SHELF, tr("Shelf (F7): keeps files from several places at hand, to copy or move them together later"), true);
+                let r = command(ui, I_SHELF, tr("Shelf (F7): keeps files from several places at hand, to copy or move them together later"), true);
                 // files can be let go of on it while the shelf is closed
                 let over = self.shelf_zone(ui.ctx(), &r);
                 if self.shelf.is_open() || over {
@@ -1099,12 +1157,12 @@ impl App {
                 }
             }
             "downloads" => {
-                if icon_button(ui, I_DOWNLOAD, tr("Downloads (Ctrl+J)"), true).clicked() {
+                if command(ui, I_DOWNLOAD, tr("Downloads (Ctrl+J)"), true).clicked() {
                     self.acts.push(Act::Downloads);
                 }
             }
             "duplicates" => {
-                if icon_button(ui, I_SAME, tr("Find duplicates"), true).clicked() {
+                if command(ui, I_SAME, tr("Find duplicates"), true).clicked() {
                     // in the folders that are selected, or else in this one
                     let mut folders: Vec<PathBuf> = self.selected_kinds(t).into_iter().filter(|s| s.1).map(|s| s.0).collect();
                     if folders.is_empty() {
@@ -1115,7 +1173,7 @@ impl App {
                 }
             }
             "clone" => {
-                if icon_button(ui, I_BRANCH, tr("Clone repository…"), true).clicked() {
+                if command(ui, I_BRANCH, tr("Clone repository…"), true).clicked() {
                     self.acts.push(Act::Git(git_ui::Do::Clone(None, None)));
                 }
             }
@@ -1130,28 +1188,26 @@ impl App {
     /// The Sort menu: what by, which way round, whether folders stay on top, and whether this folder has its own.
     fn sort_button(&mut self, ui: &mut Ui, t: &mut Tab) {
         let caret = if t.asc { I_CHEV_U } else { I_CHEV_D };
-        let label = format!("{}  {}  {}", ic(I_SORT), tr(t.sort.label()), ic(caret));
-        ui.menu_button(egui::RichText::new(label).font(icon_font(13.5)), |ui| {
+        let b = bar_menu(ui, (room_for(I_SORT), worded(&format!("{}  {}", tr(t.sort.label()), ic(caret)))), |ui| {
             ui.set_min_width(250.0);
             ui.set_max_width(280.0);
             ui.label(egui::RichText::new(tr("Sort by")).size(12.0).color(DIM()));
             for k in SortKey::ALL {
-                if ui.radio(t.sort == k, tr(k.label())).clicked() {
+                if choice(ui, t.sort == k, false, None, tr(k.label()), "", true) {
                     self.acts.push(Act::Sort(k, None));
                 }
             }
             ui.separator();
             let words = |asc: bool| tr(SortSpec { key: t.sort, asc, dirs_first: true }.direction());
-            if ui.radio(t.asc, words(true)).clicked() {
+            if choice(ui, t.asc, false, None, words(true), "", true) {
                 self.acts.push(Act::Sort(t.sort, Some(true)));
             }
-            if ui.radio(!t.asc, words(false)).clicked() {
+            if choice(ui, !t.asc, false, None, words(false), "", true) {
                 self.acts.push(Act::Sort(t.sort, Some(false)));
             }
             ui.separator();
-            let mut first = t.dirs_first;
-            if ui.checkbox(&mut first, tr("Folders first")).changed() {
-                self.acts.push(Act::FoldersFirst(first));
+            if choice(ui, t.dirs_first, true, None, tr("Folders first"), "", true) {
+                self.acts.push(Act::FoldersFirst(!t.dirs_first));
             }
             if t.dir().is_some() && !t.searching() {
                 ui.separator();
@@ -1170,17 +1226,18 @@ impl App {
                     ui.close();
                 }
             }
-        })
-        .response
-        .on_hover_text(tr("How this folder is sorted"));
+        });
+        command_before(ui, b.rect, I_SORT, ui.is_enabled());
+        b.on_hover_text(tr("How this folder is sorted"));
     }
 
     /// The Filter button, and while something's filtered, how much of the folder is showing.
     fn filter_button(&mut self, ui: &mut Ui, t: &mut Tab) {
         let n = t.filter.count();
-        let label = if n > 0 { format!("{}  {}", ic(I_FILTER), trf!("Filter ({n})", n = n)) } else { format!("{}  {}", ic(I_FILTER), tr("Filter")) };
+        let label = if n > 0 { trf!("Filter ({n})", n = n) } else { tr("Filter").to_string() };
         // a saved search of all drives brings a filter to a tab without a folder
-        let b = ui.add_enabled(t.dir().is_some() || t.saved.is_some(), egui::Button::new(egui::RichText::new(label).font(icon_font(13.5))).selected(t.filter_open || n > 0));
+        let b = ui.add_enabled(t.dir().is_some() || t.saved.is_some(), egui::Button::new((room_for(I_FILTER), worded(&label))).selected(t.filter_open || n > 0));
+        command_before(ui, b.rect, I_FILTER, b.enabled());
         if b.clicked() {
             t.filter_open = !t.filter_open;
             // the panel offers what's in this folder
@@ -1209,7 +1266,7 @@ impl App {
             t.filter_open = false;
             return;
         }
-        let at = t.filter_anchor.map_or(pos2(200.0, 100.0), |r| r.left_bottom() + vec2(0.0, 6.0));
+        let at = t.filter_anchor.map_or(pos2(200.0, 100.0), |r| pos2(r.left(), under_bar(r).bottom() + BAR_GAP));
         let screen = ctx.content_rect();
         let width = 400.0_f32.min(screen.width() - 24.0);
         let at = pos2(at.x.min(screen.right() - width - 12.0).max(screen.left() + 12.0), at.y);

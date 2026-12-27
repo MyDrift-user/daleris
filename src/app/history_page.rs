@@ -302,7 +302,7 @@ impl App {
                     if menu_item(ui, I_FOLDER, tr("Show in its folder"), "") {
                         open = Some((p.clone(), true));
                     }
-                    if menu_item(ui, I_COPY, tr("Copy as path"), "") {
+                    if menu_item(ui, I_PATH, tr("Copy as path"), "") {
                         shell::clipboard_set_text(&p.display().to_string());
                     }
                 } else if let Some(f) = e.folder() {

@@ -208,22 +208,120 @@ colour_fns!(BG => bg, PANEL => panel, TOP => top, CHROME => chrome, RAISED => ra
     ACCENT => accent, TEXT => text, DIM => dim, FAINT => faint, LINE => line, GREEN => green, CLOUD_BLUE => cloud, WARN => warn, CAUTION => caution,
     RIBBON => ribbon,     SIDE => side, STATUS => status, TILE => tile, ROW_HOVER => row_hover, ROW_SEL => row_sel, ROW_CURSOR => row_cursor, FIELD => field, FIELD_LINE => field_line);
 
-/// The colour of a command's icon in the ribbon bar, as Explorer colours its own: blue for New, cutting and copying,
-/// amber for pasting, green for renaming, red for deleting. None for the ones it leaves plain, such as Sort and View.
-pub fn command_colour(id: &str) -> Option<Color32> {
-    let dark = pal().dark;
-    let rgb = |d: u32, l: u32| {
-        let v = if dark { d } else { l };
-        Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
-    };
-    Some(match id {
-        "new" => ACCENT(),
-        "cut" | "copy" | "share" => rgb(0x60cdff, 0x0067c0),
-        "paste" => rgb(0xf2c55c, 0xa86d00),
-        "rename" => rgb(0x6ccb5f, 0x0f7b0f),
-        "delete" => rgb(0xff99a4, 0xc42b1c),
+/// A picture as large as an icon in a menu, on whole pixels so that it stays sharp.
+pub fn small_picture(p: &egui::Painter, c: egui::Pos2, tex: egui::TextureId) {
+    let ppp = p.ctx().pixels_per_point();
+    let side = (16.0 * ppp).round() / ppp;
+    let at = egui::pos2(((c.x - side / 2.0) * ppp).round() / ppp, ((c.y - side / 2.0) * ppp).round() / ppp);
+    p.image(tex, egui::Rect::from_min_size(at, egui::Vec2::splat(side)), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+}
+
+/// Whether commands are drawn in two colours, which is a setting.
+static TWO_COLOURS: AtomicBool = AtomicBool::new(true);
+
+pub fn set_two_colours(on: bool) {
+    TWO_COLOURS.store(on, Ordering::Relaxed);
+}
+
+/// The drawing of a command's icon in two colours, as File Explorer has them: lines as dark as the text (black in the
+/// file), and one part in the accent colour (blue), with what's on that in green.
+fn command_icon(glyph: &str) -> Option<&'static str> {
+    static ALL: std::sync::LazyLock<std::collections::HashMap<&str, &str>> =
+        std::sync::LazyLock::new(|| include_str!("../assets/icons/commands.svgs").lines().filter_map(|l| l.split_once('\t')).collect());
+    let name = match glyph {
+        I_CUT => "cut",
+        I_COPY => "copy",
+        I_PATH => "copypath",
+        I_PASTE => "paste",
+        I_RENAME => "rename",
+        I_SHARE => "share",
+        I_DELETE => "delete",
+        I_ADD => "add",
+        I_NEWFOLDER => "newfolder",
+        I_NEWFILE => "newfile",
+        I_OPENWITH => "openwith",
+        I_OPENFILE => "openfile",
+        I_BACKGROUND => "background",
+        I_ZIP => "zip",
+        I_PROPS => "properties",
+        I_REPAIR => "properties",
+        I_SORT => "sort",
+        I_FILTER => "filter",
+        I_LIST => "list",
+        I_GRID => "grid",
+        I_LINK => "link",
+        I_BRANCH => "branch",
+        I_SHIELDUP => "elevated",
+        I_SHIELD => "shield",
+        I_STAR => "star",
+        I_PIN => "pin",
+        I_PRINT => "print",
+        I_EDIT => "edit",
+        I_TURN_R => "rotateright",
+        I_TURN_L => "rotateleft",
+        I_UNDO => "undo",
+        I_SEND => "send",
+        I_PEOPLE => "people",
+        I_HISTORY => "history",
+        I_LIBRARY => "library",
+        I_CAST => "cast",
+        I_REFRESH => "refresh",
+        I_SETTINGS => "settings",
+        I_TERMINAL => "terminal",
+        I_DOWNLOAD => "download",
+        I_WEB => "web",
+        I_EYE => "eye",
+        I_PANE => "pane",
+        I_PANES => "panes",
+        I_SHELF => "shelf",
+        I_STASH => "stash",
+        I_SAVE => "save",
+        I_DOTFILE => "dotfile",
+        I_ENDING => "ending",
         _ => return None,
-    })
+    };
+    ALL.get(name).copied()
+}
+
+/// Whether `command` draws it in two colours.
+pub fn in_two_colours(glyph: &str) -> bool {
+    TWO_COLOURS.load(Ordering::Relaxed) && command_icon(glyph).is_some()
+}
+
+/// A command's icon with its middle at `c`: in two colours when it can be used (`on`), or else as the font has it, at
+/// `size` points in `plain`.
+pub fn command(p: &egui::Painter, c: egui::Pos2, glyph: &'static str, size: f32, plain: Color32, on: bool) {
+    /// what's drawn in one colour each: lines, the part in colour, and what's on that
+    type Parts = [Option<egui::TextureHandle>; 3];
+    let Some(svg) = command_icon(glyph).filter(|_| TWO_COLOURS.load(Ordering::Relaxed)) else {
+        p.text(c, egui::Align2::CENTER_CENTER, ic(glyph), icon_font(size), plain);
+        return;
+    };
+    let ctx = p.ctx();
+    let ppp = ctx.pixels_per_point();
+    let side = (16.0 * ppp).round().clamp(8.0, 256.0) as u32;
+    let id = egui::Id::unique(("command", glyph, side));
+    let parts = ctx.data(|d| d.get_temp::<Parts>(id)).unwrap_or_else(|| {
+        let marks = ["#000", "#00f", "#0f0"];
+        let parts = marks.map(|m| {
+            // the others left out, and this one white, to be given its colour when it's drawn
+            let one = marks.iter().fold(svg.to_string(), |s, o| s.replace(&format!("\"{o}\""), if *o == m { "\"#fff\"" } else { "\"none\"" }));
+            svg.contains(&format!("\"{m}\"")).then(|| render_svg(&one, side)).flatten().map(|i| ctx.load_texture("command", i, egui::TextureOptions::LINEAR))
+        });
+        ctx.data_mut(|d| d.insert_temp(id, parts.clone()));
+        parts
+    });
+    let on_accent = if pal().dark { Color32::BLACK } else { Color32::WHITE };
+    let colours = if on { [TEXT().gamma_multiply(0.86), ACCENT(), on_accent] } else { [plain, plain, BG()] };
+    let half = side as f32 / ppp / 2.0;
+    // on whole pixels, so that its lines are sharp
+    let at = egui::pos2(((c.x - half) * ppp).round() / ppp, ((c.y - half) * ppp).round() / ppp);
+    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    for (part, colour) in parts.iter().zip(colours) {
+        if let Some(t) = part {
+            p.image(t.id(), egui::Rect::from_min_size(at, egui::Vec2::splat(half * 2.0)), uv, colour);
+        }
+    }
 }
 
 /// Is Windows itself in dark mode (apps setting)?
@@ -481,6 +579,14 @@ pub fn file_icon_font(size: f32) -> FontId {
 /// The glyph to draw: a Segoe Fluent / MDL2 one on Windows, its counterpart from the bundled set elsewhere.
 pub fn ic(glyph: &'static str) -> &'static str {
     use egui_phosphor::regular as ph;
+    let glyph = match glyph {
+        I_TURN_R => I_REDO,
+        I_TURN_L => I_UNDO,
+        I_PROPS => I_REPAIR,
+        I_PATH => I_COPY,
+        I_DOTFILE | I_ENDING | I_NEWFILE => I_FILE,
+        g => g,
+    };
     if !BUNDLED_ICONS.load(Ordering::Relaxed) {
         return glyph;
     }
@@ -564,6 +670,7 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_WEB => ph::GLOBE_SIMPLE,
         I_DOWN => ph::ARROW_DOWN,
         I_STASH => ph::ARCHIVE,
+        I_FILE => ph::FILE,
         other => other,
     }
 }
@@ -638,6 +745,15 @@ pub const I_SHARE: &str = "\u{E72D}";
 pub const I_PRINT: &str = "\u{E749}";
 pub const I_STAR: &str = "\u{E734}";
 pub const I_REDO: &str = "\u{E7A6}";
+// drawn in two colours of their own, see `command_icon`, and as another's sign where everything is in one
+pub const I_TURN_R: &str = "turn-right";
+pub const I_TURN_L: &str = "turn-left";
+pub const I_PROPS: &str = "properties";
+pub const I_PATH: &str = "path";
+pub const I_DOTFILE: &str = "dotfile";
+pub const I_NEWFILE: &str = "newfile";
+pub const I_ENDING: &str = "ending";
+pub const I_FILE: &str = "\u{E8A5}";
 pub const I_SEND: &str = "\u{E724}";
 pub const I_CAST: &str = "\u{EC15}";
 pub const I_SHIELD: &str = "\u{EA18}";
