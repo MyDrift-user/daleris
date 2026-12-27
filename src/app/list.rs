@@ -865,6 +865,9 @@ impl App {
     /// item selected renames it.
     #[allow(clippy::too_many_arguments)]
     fn row_interact(&mut self, ui: &Ui, t: &mut Tab, resp: &Response, row: &Row, i: usize, grab: Rect, name: Rect) {
+        if t.cursor == Some(i) {
+            self.cursor_at = Some((ui.ctx().cumulative_pass_nr(), name.left_bottom()));
+        }
         if let Some(tr) = self.transit(t, &row.path) {
             // at the pointer, as under the row it sat against the sidebar
             resp.clone().on_hover_ui_at_pointer(|ui| tr.tip_ui(ui));
@@ -940,7 +943,7 @@ impl App {
             if let Some(base) = base {
                 let extended = ui.input(|i| i.modifiers.shift);
                 let m = self.menu_ctx(t, Some(row));
-                self.ask_for_popup(m, false, (paths, base), extended);
+                self.ask_for_popup(m, false, (paths, base), extended, None);
             }
         }
     }
@@ -1057,7 +1060,7 @@ impl App {
             self.update_sel_info(t);
             let extended = ui.input(|i| i.modifiers.shift);
             let m = self.menu_ctx(t, None);
-            self.ask_for_popup(m, true, (Vec::new(), dir), extended);
+            self.ask_for_popup(m, true, (Vec::new(), dir), extended, None);
         }
     }
 

@@ -866,6 +866,7 @@ pub struct Settings {
     window_buttons: String,
     title_name: bool,
     title_gear: bool,
+    title_downloads: bool,
     /// the logo and name in the title bar open Settings, in place of the settings button
     title_brand_settings: bool,
     /// where a new tab opens: "thispc" (the default), "home", "same" (the folder of the tab in front) or a folder's path
@@ -952,7 +953,7 @@ const RIBBON_ITEMS: [(&str, &str, &str); 20] = [
     ("sort", I_SORT, tx("Sort")),
     ("filter", I_FILTER, tx("Filter")),
     ("view", I_LIST, tx("View")),
-    ("more", I_MORE, tx("Three dots (Windows menu for this folder)")),
+    ("more", I_MORE, tx("Three dots (menu for this folder)")),
     ("terminal", I_TERMINAL, tx("Open in Terminal")),
     ("hidden", I_EYE, tx("Show hidden items")),
     ("panes", I_PANES, tx("Two panes")),
@@ -963,10 +964,10 @@ const RIBBON_ITEMS: [(&str, &str, &str); 20] = [
     ("clone", I_BRANCH, tx("Clone repository")),
 ];
 /// Not on the bar until someone puts them there, see `fix_ribbon`.
-const RIBBON_EXTRA: [&str; 2] = ["duplicates", "clone"];
+const RIBBON_EXTRA: [&str; 3] = ["duplicates", "clone", "downloads"];
 const RIBBON_LEFT: [&str; 11] = ["new", "sep1", "cut", "copy", "paste", "rename", "delete", "sep2", "sort", "filter", "view"];
 /// The preview pane's button is over the pane, at the window's edge.
-const RIBBON_RIGHT: [&str; 7] = ["more", "terminal", "hidden", "panes", "shelf", "downloads", "preview"];
+const RIBBON_RIGHT: [&str; 6] = ["more", "terminal", "hidden", "panes", "shelf", "preview"];
 
 /// The smallest and the largest the files can be drawn, in percent.
 const ZOOM: (u16, u16) = (60, 300);
@@ -1133,6 +1134,7 @@ impl Settings {
             title_logo: true,
             title_name: false,
             title_gear: true,
+            title_downloads: true,
             title_brand_settings: false,
             new_tab: "thispc".into(),
             sections: default_sections(),
@@ -1333,6 +1335,11 @@ impl Settings {
         self.title_gear && !self.brand_opens_settings()
     }
 
+    /// The buttons for pages, beside the window's own.
+    fn title_glyphs(&self) -> impl DoubleEndedIterator<Item = &'static str> {
+        [(self.title_downloads, I_DOWNLOAD), (self.shows_gear(), I_SETTINGS)].into_iter().filter(|b| b.0).map(|b| b.1)
+    }
+
     /// "Hide dotfiles" only means something on Windows: on Linux and macOS a leading dot is what makes a name hidden,
     /// so "Show hidden items" already covers them there.
     fn hides_dotfiles(&self) -> bool {
@@ -1524,6 +1531,7 @@ impl Settings {
             "title_logo" => self.title_logo = on,
             "title_name2" => self.title_name = on,
             "title_gear" => self.title_gear = on,
+            "title_downloads" => self.title_downloads = on,
             "title_brand_settings" => self.title_brand_settings = on,
             "new_tab" => self.new_tab = if v.trim().is_empty() { "thispc".into() } else { v.trim().to_string() },
             "restore_tabs2" => self.restore_tabs = on,
@@ -1614,6 +1622,7 @@ impl Settings {
             ("title_logo", b(self.title_logo)),
             ("title_name2", b(self.title_name)),
             ("title_gear", b(self.title_gear)),
+            ("title_downloads", b(self.title_downloads)),
             ("title_brand_settings", b(self.title_brand_settings)),
             ("new_tab", self.new_tab.clone()),
             ("restore_tabs2", b(self.restore_tabs)),
@@ -1717,7 +1726,7 @@ impl Settings {
     /// The settings file's form, written as `version=` under its first line. A file without one is version 0, whose
     /// old lines (`explorer_look`, `pin`) `load` turns into today's. A new form adds one here and its step in `load`.
     /// A file from a newer Daleris is read as far as this one understands it, and saving it drops the rest.
-    const VERSION: u32 = 2;
+    const VERSION: u32 = 3;
 
     fn load() -> Settings {
         // what's still on its way to the disk is newer than what's there
@@ -1880,6 +1889,11 @@ impl Settings {
         }
         if version < 2 && !pol.has_fixed("rright") {
             s.preview_to_the_edge();
+        }
+        // their button has gone from here to the title bar
+        if version < 3 && !pol.has_fixed("rright") && !pol.has_fixed("rleft") {
+            s.ribbon_right.retain(|id| id != "downloads");
+            s.ribbon_left.retain(|id| id != "downloads");
         }
         s.fix_ribbon();
         s.enforce(&pol);
@@ -2085,6 +2099,12 @@ pub struct App {
     shell_waits: Option<(u64, String)>,
     /// a right-click menu that opens as soon as Windows has said what goes into it
     popup_wanted: Option<menu::PopupWanted>,
+    /// where Windows's own menu opens: in the place of the menu or below the button it was asked for in
+    classic_at: Option<egui::Pos2>,
+    /// when a click beside the menu closed it
+    popup_shut: f64,
+    /// below the name of the item the arrow keys are on, and when that was drawn
+    cursor_at: Option<(u64, egui::Pos2)>,
     shell_tex: HashMap<u32, TextureHandle>,
     /// Windows/app menu items seen this session (key, label), for the customiser
     seen_shell: std::collections::BTreeMap<String, String>,
@@ -2358,6 +2378,9 @@ impl App {
             menu_kind: String::new(),
             shell_waits: None,
             popup_wanted: None,
+            classic_at: None,
+            popup_shut: 0.0,
+            cursor_at: None,
             shell_tex: HashMap::new(),
             seen_shell: Default::default(),
             customizer: menu::Customizer::default(),
@@ -4814,7 +4837,12 @@ impl App {
                         Key::Delete => self.acts.push(Act::Delete(m.shift)),
                         Key::F2 => self.acts.push(Act::StartRename),
                         Key::Comma if m.command => self.acts.push(Act::OpenSettings(None)),
-                        Key::F10 if m.shift =>self.acts.push(Act::NativeMenu(!t.sel.is_empty())),
+                        Key::F10 if m.shift => {
+                            // not when it's scrolled out of sight
+                            let now = ctx.cumulative_pass_nr();
+                            self.classic_at = self.cursor_at.filter(|c| now.saturating_sub(c.0) < 3).map(|c| c.1);
+                            self.acts.push(Act::NativeMenu(!t.sel.is_empty()));
+                        }
                         Key::A if m.command => self.acts.push(Act::SelectAll),
                         Key::Z if m.command && !m.shift => self.acts.push(Act::Undo),
                         Key::Escape if self.quick_look.is_some() => self.quick_look = None,
@@ -4962,7 +4990,7 @@ mod tests {
             let shown = |s: &Settings| s.ribbon_shown(&s.ribbon_right).iter().any(|id| id == extra);
             let mut s = Settings::defaults();
             // as an older Daleris left it
-            assert!(s.set_value("rright", "terminal|downloads") && s.set_value("rhide", "terminal"));
+            assert!(s.set_value("rright", "terminal|shelf") && s.set_value("rhide", "terminal"));
             s.fix_ribbon();
             assert!(!shown(&s) && s.ribbon_hidden.contains(extra) && s.ribbon_hidden.contains("terminal"));
             s.ribbon_hidden.remove(extra);
@@ -4974,13 +5002,13 @@ mod tests {
     #[test]
     fn the_preview_button_is_at_the_edge_unless_it_was_moved() {
         let load = |version: u32, right: &str| Settings::load_from(Some(format!("version={version}\nrright={right}\n"))).ribbon_right.join("|");
-        let now = "more|terminal|hidden|panes|shelf|downloads|duplicates|clone|preview";
+        let now = "more|terminal|hidden|panes|shelf|duplicates|clone|downloads|preview";
         assert_eq!(load(1, "more|terminal|hidden|panes|preview"), now);
-        assert_eq!(load(1, "more|terminal|hidden|panes|preview|downloads"), "more|terminal|hidden|panes|downloads|shelf|duplicates|clone|preview");
+        assert_eq!(load(1, "more|terminal|hidden|panes|preview|downloads"), now, "the downloads are in the title bar now");
         assert_eq!(load(1, "more|terminal|hidden|panes|preview|shelf|downloads|duplicates|clone"), now);
-        assert_eq!(load(1, "preview|terminal|more|hidden|panes|shelf|downloads|duplicates|clone"), "preview|terminal|more|hidden|panes|shelf|downloads|duplicates|clone", "somebody's own order");
+        assert_eq!(load(1, "preview|terminal|more|hidden|panes|shelf|downloads|duplicates|clone"), "preview|terminal|more|hidden|panes|shelf|duplicates|clone|downloads", "somebody's own order");
         let own = "more|terminal|hidden|panes|preview|shelf|downloads|duplicates|clone";
-        assert_eq!(load(2, own), own, "moved there since");
+        assert_eq!(load(3, own), own, "moved there since");
     }
 
     #[test]

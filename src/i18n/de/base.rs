@@ -15,7 +15,7 @@ pub const T: &[(&str, &str)] = &[
     ("Sort", "Sortieren"),
     ("Filter", "Filtern"),
     ("View", "Anzeigen"),
-    ("Three dots (Windows menu for this folder)", "Drei Punkte (Windows-Menü für diesen Ordner)"),
+    ("Three dots (menu for this folder)", "Drei Punkte (Menü für diesen Ordner)"),
     ("Open in Terminal", "Im Terminal öffnen"),
     ("Show hidden items", "Ausgeblendete Elemente anzeigen"),
     ("Preview pane", "Vorschaufenster"),

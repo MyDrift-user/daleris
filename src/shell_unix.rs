@@ -640,7 +640,7 @@ pub enum MenuOutcome {
     Delete(bool),
 }
 
-pub fn native_menu(_items: &[PathBuf], _dir: &Path) -> MenuOutcome {
+pub fn native_menu(_items: &[PathBuf], _dir: &Path, _at: Option<(i32, i32)>) -> MenuOutcome {
     MenuOutcome::Nothing
 }
 

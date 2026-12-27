@@ -4,6 +4,11 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- A right-click menu that's higher than the window scrolls. Its last lines couldn't be reached
+- Windows: the classic menu opens in the place of the menu it was chosen in, and at the selected item with Shift+F10. It was wherever the pointer happened to be
+- The three dots in the ribbon bar open Daleris's own menu for the folder, right below the bar. Windows's classic one is in there under "Show more options"
+- Downloads have their button in the title bar beside the one for Settings, as both open a page. Settings > Appearance > Title bar hides it, as does the TitleBarDownloadsButton policy, and Settings > Ribbon bar has one for the ribbon bar too
+- What lights up under the pointer in the ribbon bar is nearly as high as the bar, for buttons with a word too
 - Windows: "Share with" in the right-click menu of files has the apps to share them with, as in File Explorer, and Share opens Windows's window for sharing. It did nothing before
 - The menus of the ribbon bar all open right below the bar, at the same distance, and the lines of the View menu have icons
 - The icons in the ribbon bar and the menus are drawn as in File Explorer: dark lines with one part in the accent colour, every one of them, where before a few were all in colour and the others all grey. The switch for it is the same, in Settings > Ribbon bar and Settings > Right-click menu

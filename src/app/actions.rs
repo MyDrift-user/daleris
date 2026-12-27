@@ -281,7 +281,8 @@ impl App {
                     let paths = if items { self.selected_paths(&t) } else { Vec::new() };
                     let base = if items { paths.first().and_then(|p| p.parent()).map(|p| p.to_path_buf()).unwrap_or(dir) } else { dir };
                     let items = paths.clone();
-                    self.aside("windows-menu", move || shell::native_menu(&items, &base), move |app, chosen| app.acts.extend(own_act(chosen, &paths)));
+                    let at = self.classic_at.take().map(|p| p * self.ctx.pixels_per_point()).map(|p| (p.x.round() as i32, p.y.round() as i32));
+                    self.aside("windows-menu", move || shell::native_menu(&items, &base, at), move |app, chosen| app.acts.extend(own_act(chosen, &paths)));
                 }
             }
             Act::PinTo(..) | Act::NewSectionWith(_) | Act::Unpin(_) if policy::current().sidebar_locked() => {}

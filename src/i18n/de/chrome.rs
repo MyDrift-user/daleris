@@ -56,7 +56,7 @@ pub const T: &[(&str, &str)] = &[
     ("Large icons", "Große Symbole"),
     ("Hidden items", "Ausgeblendete Elemente"),
     ("File name extensions", "Dateinamenerweiterungen"),
-    ("Windows menu for this folder", "Windows-Menü für diesen Ordner"),
+    ("Menu for this folder", "Menü für diesen Ordner"),
     ("Open in Terminal", "Im Terminal öffnen"),
     ("Show hidden items", "Ausgeblendete Elemente anzeigen"),
     ("Preview pane (Alt+P)", "Vorschaufenster (Alt+P)"),
