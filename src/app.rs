@@ -4247,11 +4247,14 @@ impl App {
             self.picker_top(root, &mut t);
             self.picker_bar(root, &mut t);
             self.sidebar(root, &t);
+            chrome::edge_line(root, chrome::Edge::Left);
         } else {
             self.tab_bar(root, &mut t);
             self.toolbar(root, &mut t);
+            chrome::edge_line(root, chrome::Edge::Above);
             if !in_settings {
                 self.command_bar(root, &mut t);
+                chrome::edge_line(root, chrome::Edge::Above);
             }
             // Settings has the window to itself: its own list of pages is where the sidebar is
             if !in_settings {
@@ -4263,11 +4266,13 @@ impl App {
             }
             if !in_settings {
                 self.sidebar(root, &t);
+                chrome::edge_line(root, chrome::Edge::Left);
             }
             // two lists and a preview beside them need the room
             let room = other.is_none() || ctx.content_rect().width() >= 1000.0;
             if self.settings.show_preview && !t.loc.is_page() && room {
                 self.preview_panel(root, &t);
+                chrome::edge_line(root, chrome::Edge::Right);
             }
             self.shelf_ui(root, &t);
         }

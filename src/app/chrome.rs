@@ -505,7 +505,7 @@ impl App {
 
     pub(super) fn toolbar(&mut self, root: &mut Ui, t: &mut Tab) {
         let frame = egui::Frame::new().fill(TOP()).inner_margin(egui::Margin::symmetric(8, 7));
-        egui::Panel::top("toolbar").exact_size(46.0).frame(frame).show_separator_line(pal().explorer).show(root, |ui| {
+        egui::Panel::top("toolbar").exact_size(46.0).frame(frame).show_separator_line(false).show(root, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 if icon_button(ui, I_BACK, tr("Back (Alt+Left)"), !t.back.is_empty()).clicked() {
@@ -978,7 +978,7 @@ impl App {
             return;
         }
         let frame = egui::Frame::new().fill(RIBBON()).inner_margin(egui::Margin { left: 8, right: 8, top: 3, bottom: 3 });
-        egui::Panel::top("commands").exact_size(40.0).frame(frame).show(root, |ui| {
+        egui::Panel::top("commands").exact_size(40.0).frame(frame).show_separator_line(!pal().explorer).show(root, |ui| {
             // right-click the empty part of the bar to customize it
             ui.interact(ui.max_rect(), ui.scope_id().with("ribbon_bg"), Sense::click()).context_menu(|ui| {
                 if menu_item(ui, I_SETTINGS, tr("Customize ribbon bar…"), "") {
@@ -2012,6 +2012,29 @@ const TAB_HOVER_INSET: f32 = 3.0;
 /// the line under the strip (each a point thick, see `tab_outline`), so it touches neither.
 fn tab_hover_box(tab: Rect) -> Rect {
     Rect::from_min_max(pos2(tab.left(), tab.top() + 1.0 + TAB_HOVER_INSET), pos2(tab.right(), tab.bottom() - 1.0 - TAB_HOVER_INSET))
+}
+
+/// Where a panel that was just drawn meets what's still free of the window.
+pub(super) enum Edge {
+    Above,
+    Left,
+    Right,
+}
+
+/// Explorer's lines between the parts of its window, as faint as there: under the bars, and hardly there beside the list.
+/// On whole pixels, as between them they'd be twice as thick.
+pub(super) fn edge_line(root: &Ui, at: Edge) {
+    if !pal().explorer {
+        return;
+    }
+    let (free, ppp) = (root.available_rect_before_wrap(), root.ctx().pixels_per_point());
+    let (one, whole) = (ppp.floor().max(1.0) / ppp, |v: f32| (v * ppp).round() / ppp);
+    let (r, strong) = match at {
+        Edge::Above => (Rect::from_x_y_ranges(free.x_range(), whole(free.top()) - one..=whole(free.top())), 0.065),
+        Edge::Left => (Rect::from_x_y_ranges(whole(free.left()) - one..=whole(free.left()), free.y_range()), 0.035),
+        Edge::Right => (Rect::from_x_y_ranges(whole(free.right())..=whole(free.right()) + one, free.y_range()), 0.035),
+    };
+    root.painter().rect_filled(r, CornerRadius::ZERO, crate::theme::mix(BG(), TEXT(), strong));
 }
 
 /// The line along the bottom of the tab strip, going up and around the tab in front, as Explorer draws it.
