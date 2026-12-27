@@ -1352,6 +1352,10 @@ impl Settings {
                 self.set_value(k, look_value(k, if explorer { look } else { own }));
             }
         }
+        // its Mica, which there's none of behind a window one can see through
+        if cfg!(windows) && explorer && !pol.is_fixed("window_clear") {
+            self.window_clear = 0;
+        }
     }
 
     /// Whether everything a look sets is as it sets it.
