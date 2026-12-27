@@ -91,6 +91,7 @@ pub const T: &[(&str, &str)] = &[
     ("Copied {n} item. Paste here or in any app", "{n} elemento copiato. Incolla qui o in qualsiasi app"),
     ("Copied {n} items. Paste here or in any app", "{n} elementi copiati. Incolla qui o in qualsiasi app"),
     ("Path copied", "Percorso copiato"),
+    ("Pin to {section}", "Aggiungi a {section}"),
     ("Pinned to {section}", "Aggiunto a {section}"),
     ("{n} item couldn't be changed", "Impossibile modificare {n} elemento"),
     ("{n} items couldn't be changed", "Impossibile modificare {n} elementi"),

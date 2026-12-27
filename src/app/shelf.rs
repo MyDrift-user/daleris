@@ -409,6 +409,11 @@ impl Shelf {
         self.chosen().into_iter().filter(|p| !matches!(looks.get(p), Some(None))).collect()
     }
 
+    fn folders(&self, of: &[PathBuf]) -> Vec<PathBuf> {
+        let looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
+        of.iter().filter(|p| matches!(looks.get(*p), Some(Some(l)) if l.is_dir)).cloned().collect()
+    }
+
     /// A click on the item at `i`, or the arrow keys going there.
     fn select(&mut self, i: usize, toggle: bool, range: bool) {
         let Some(p) = self.items.get(i).cloned() else { return };
@@ -738,7 +743,8 @@ impl App {
         if resp.drag_started() {
             let files = self.shelf.usable();
             if !files.is_empty() {
-                resp.dnd_set_drag_payload(DragFiles(files, true));
+                let folders = self.shelf.folders(&files);
+                resp.dnd_set_drag_payload(DragFiles(files, true, folders));
             }
         }
         glass::context_menu(&resp, |ui| {

@@ -312,8 +312,11 @@ impl App {
             }
         }
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
-        let drop_hover = sec.accepts_pins && resp.dnd_hover_payload::<DragFiles>().is_some();
-        if drop_hover {
+        // only folders can be pinned, and only once
+        let pinned = |p: &PathBuf| self.settings.sections.iter().any(|s| s.id == sec.id && s.pins.iter().any(|x| fsx::same_path(x, p)));
+        let pins: Vec<PathBuf> = resp.dnd_hover_payload::<DragFiles>().filter(|_| sec.accepts_pins && !policy::current().sidebar_locked()).map(|d| d.2.iter().filter(|p| !pinned(p)).cloned().collect()).unwrap_or_default();
+        if !pins.is_empty() {
+            self.pin_hint = Some(tr_dyn(&sec.title).to_string());
             ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
         }
         let chev = if sec.collapsed { I_CHEV_R } else { I_CHEV_D };
@@ -329,13 +332,8 @@ impl App {
         if sec.custom && resp.double_clicked() && !policy::current().sidebar_locked() {
             self.renaming_section = Some((sec.id.clone(), sec.title.clone()));
         }
-        if sec.accepts_pins {
-            if let Some(drag) = resp.dnd_release_payload::<DragFiles>() {
-                if let Some(first) = drag.0.first().cloned() {
-                    let (paths, id) = (drag.0.clone(), sec.id.clone());
-                    self.away(&first, "pin", move || paths.into_iter().filter(|p| p.is_dir() || (fsx::is_remote(p) && fsx::check_folder(p).is_ok())).collect::<Vec<_>>(), move |app, dirs| dirs.into_iter().for_each(|p| app.pin_to(&id, p)));
-                }
-            }
+        if !pins.is_empty() && resp.dnd_release_payload::<DragFiles>().is_some() {
+            pins.into_iter().for_each(|p| self.pin_to(&sec.id, p));
         }
         let id = sec.id.clone();
         let (custom, title) = (sec.custom, sec.title.clone());
