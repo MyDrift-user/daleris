@@ -196,7 +196,8 @@ impl App {
                 let mut brand_rect: Option<Rect> = None;
                 if custom && (self.settings.shows_logo() || self.settings.shows_name()) {
                     let name_w = if self.settings.shows_name() { ui.fonts_mut(|f| f.layout_no_wrap("Daleris".into(), FontId::proportional(13.0), TEXT()).size().x) + 10.0 } else { 0.0 }; // i18n-ignore: the app's name
-                    let logo_w = if self.settings.shows_logo() { 26.0 } else { 0.0 };
+                    // the logo in the middle between the edge and the first tab, or the name after it
+                    let logo_w = if !self.settings.shows_logo() { 0.0 } else if self.settings.shows_name() { 30.0 } else { 26.0 };
                     let (r, resp) = ui.allocate_exact_size(vec2(logo_w + name_w + 8.0, 40.0), Sense::click_and_drag());
                     window_menu |= custom && resp.secondary_clicked();
                     let button = brand_tab;
@@ -216,7 +217,7 @@ impl App {
                     }
                     let cy = if button && strip { tab_r.center().y } else { r.center().y };
                     if self.settings.shows_logo() {
-                        paint_logo(ui.painter(), Rect::from_center_size(pos2(r.left() + 11.0, cy), vec2(18.0, 18.0)));
+                        paint_logo(ui.painter(), Rect::from_center_size(pos2(r.left() + 14.0, cy), vec2(18.0, 18.0)));
                     }
                     if self.settings.shows_name() {
                         ui.painter().text(pos2(r.left() + logo_w, cy), Align2::LEFT_CENTER, "Daleris", FontId::proportional(13.0), if button && (resp.hovered() || open) { TEXT() } else { DIM() }); // i18n-ignore: the app's name
