@@ -553,11 +553,16 @@ fn noted(ext: &str, what: ASSOCSTR) -> Option<String> {
     hr.is_ok().then(|| from_wide(&buf)).filter(|s| !s.is_empty())
 }
 
+/// The icon of an app from the store, by its id, as Start and File Explorer have it.
+fn store_app_icon(id: &str, px: i32) -> Option<RawImg> {
+    let item = wide(format!(r"shell:AppsFolder\{id}"));
+    unsafe { SHCreateItemFromParsingName(PCWSTR(item.as_ptr()), None).ok().and_then(|f: IShellItemImageFactory| image_of(&f, px, SIIGBF(SIIGBF_RESIZETOFIT.0 | SIIGBF_ICONONLY.0))) }
+}
+
 fn opener_icon(ext: &str, px: u32) -> Option<RawImg> {
     // an app from the store is no file one could ask for its icon, but has a place in the folder of all apps
     if let Some(app) = noted(ext, ASSOCSTR_APPID).filter(|a| a.contains('!')) {
-        let item = wide(format!(r"shell:AppsFolder\{app}"));
-        let img = unsafe { SHCreateItemFromParsingName(PCWSTR(item.as_ptr()), None).ok().and_then(|f: IShellItemImageFactory| image_of(&f, px as i32, SIIGBF(SIIGBF_RESIZETOFIT.0 | SIIGBF_ICONONLY.0))) };
+        let img = store_app_icon(&app, px as i32);
         if img.is_some() {
             return img;
         }
@@ -1930,7 +1935,10 @@ impl LiveMenu {
             live.scm.cm.QueryContextMenu(live.menu, 0, 1, 0x7FFF, flags).ok().ok()?;
             let cm3 = live.scm.cm.cast::<IContextMenu3>().ok();
             let cm2 = live.scm.cm.cast::<IContextMenu2>().ok();
-            let entries = read_menu(&live.scm.cm, cm3.as_ref(), cm2.as_ref(), live.menu, 0);
+            let mut entries = read_menu(&live.scm.cm, cm3.as_ref(), cm2.as_ref(), live.menu, 0);
+            if let [item] = items {
+                bare_app_icons(item, &mut entries);
+            }
             Some((live, entries))
         }
     }
@@ -2080,6 +2088,59 @@ unsafe fn read_menu(cm: &IContextMenu, cm3: Option<&IContextMenu3>, cm2: Option<
     }
     out
 }}
+
+/// Gives the apps in "Open with" the icons File Explorer shows. The ones that come with the menu stand on a tile in the
+/// accent colour, for apps from the store.
+unsafe fn bare_app_icons(item: &Path, entries: &mut [ShellEntry]) { unsafe {
+    use windows::Win32::UI::Shell::{IObjectWithAppUserModelID, SHAssocEnumHandlers, ASSOC_FILTER_NONE};
+    // an app's name and its icon, and the size they're all for
+    static KNOWN: std::sync::Mutex<(i32, Vec<(String, Option<RawImg>)>)> = std::sync::Mutex::new((0, Vec::new()));
+    let ext = crate::util::ext_of(&item.file_name().unwrap_or_default().to_string_lossy(), false);
+    let Some(menu) = entries.iter_mut().find(|e| e.children.iter().any(|c| c.icon.is_some()) && is_open_with(&e.key, &e.label)).filter(|_| !ext.is_empty()) else { return };
+    // as large as it's drawn: the ones in the menu are for a screen without scaling
+    let px = WAKE.get().map_or(16, |c| (16.0 * c.pixels_per_point()).round() as i32);
+    let mut known = KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if known.0 != px {
+        *known = (px, Vec::new());
+    }
+    let known = &mut known.1;
+    if menu.children.iter().any(|c| c.icon.is_some() && !known.iter().any(|k| k.0 == c.label)) {
+        let w = wide(format!(".{ext}"));
+        let Ok(all) = SHAssocEnumHandlers(PCWSTR(w.as_ptr()), ASSOC_FILTER_NONE) else { return };
+        loop {
+            let mut next = [None];
+            if all.Next(&mut next, None).is_err() {
+                break;
+            }
+            let Some(app) = next[0].take() else { break };
+            let own = |s: windows::core::Result<windows::core::PWSTR>| s.ok().map(|p| {
+                let text = p.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(p.0 as *const _));
+                text
+            });
+            let Some(name) = own(app.GetUIName()) else { continue };
+            if known.iter().any(|k| k.0 == name) {
+                continue;
+            }
+            let id = app.cast::<IObjectWithAppUserModelID>().ok().and_then(|a| own(a.GetAppID())).filter(|a| a.contains('!'));
+            let img = match id {
+                Some(id) => store_app_icon(&id, px),
+                None => own(app.GetName()).filter(|exe| exe.contains('\\')).and_then(|exe| file_icon(&exe, false, false, px as u32).0),
+            };
+            known.push((name, img));
+        }
+    }
+    for c in &mut menu.children {
+        if let Some((_, Some(img))) = known.iter().find(|k| k.0 == c.label) {
+            c.icon = Some(img.clone());
+        }
+    }
+}}
+
+fn is_open_with(key: &str, label: &str) -> bool {
+    let l = menu_key("", label);
+    ["l:open with", "v:openas", "l:öffnen mit", "l:apri con"].iter().any(|k| *k == key || *k == l) // i18n-ignore: keys of Windows's menu items
+}
 
 unsafe fn menu_bitmap(bmp: HBITMAP) -> Option<RawImg> { unsafe {
     // the first few numbers stand for pictures of Windows's own. Any other is a handle, and half of those are negative.

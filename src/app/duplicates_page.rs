@@ -642,7 +642,7 @@ impl App {
             if menu_item(ui, I_FOLDER, tr("Show in its folder"), "") {
                 self.show_duplicate(path);
             }
-            if menu_item(ui, I_COPY, tr("Copy as path"), "") {
+            if menu_item(ui, I_PATH, tr("Copy as path"), "") {
                 shell::clipboard_set_text(&path.display().to_string());
             }
             ui.separator();

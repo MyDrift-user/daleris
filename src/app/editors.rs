@@ -402,7 +402,7 @@ impl App {
     /// On the ribbon bar's page and on the right-click menu's, as it's one switch for both.
     pub(super) fn colours_card(&mut self, ui: &mut Ui) {
         settings_page::group(ui, |ui| {
-            if settings_page::switch_row(ui, 0.0, &mut self.settings.ribbon_colours, "ribbon_colours", tr("Commands in colour"), tr("Cut, copy, paste, rename and delete in colour, in the ribbon bar and in the right-click menu"), None) {
+            if settings_page::switch_row(ui, 0.0, &mut self.settings.ribbon_colours, "ribbon_colours", tr("Commands in colour"), tr("A part of each icon in the accent colour, as File Explorer has them, in the ribbon bar and in the right-click menu"), None) {
                 self.save_settings();
             }
         });
@@ -416,7 +416,6 @@ impl App {
 
     /// A command as the bar draws it. How wide it is, or with `at` drawn there.
     fn command_look(&self, ui: &Ui, id: &str, words: bool, at: Option<Rect>) -> f32 {
-        let colour = if self.settings.ribbon_colours { command_colour(id) } else { None }.unwrap_or(TEXT());
         let word = match id {
             "new" => tr("New"),
             "sort" => tr("Sort: Name"),
@@ -432,17 +431,19 @@ impl App {
         let glyph = RIBBON_ITEMS.iter().find(|(k, ..)| *k == id).map_or(I_MORE, |(_, g, _)| *g);
         if word.is_empty() || !words {
             if let Some(r) = at {
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(15.0), colour);
+                command(ui.painter(), r.center(), glyph, 15.0, TEXT(), true);
             }
             return 34.0;
         }
         let mut job = egui::text::LayoutJob::default();
-        job.append(ic(glyph), 0.0, egui::TextFormat::simple(icon_font(13.5), colour));
+        job.append(ic(glyph), 0.0, egui::TextFormat::simple(icon_font(13.5), Color32::TRANSPARENT));
         job.append(&format!("  {word}"), 0.0, egui::TextFormat::simple(icon_font(13.5), TEXT()));
         let g = ui.fonts_mut(|f| f.layout_job(job));
         let w = g.size().x + 16.0;
         if let Some(r) = at {
+            let left = r.center().x - g.size().x / 2.0;
             ui.painter().galley(r.center() - g.size() / 2.0, g, TEXT());
+            command(ui.painter(), pos2(left + 13.5 / 2.0, r.center().y), glyph, 13.5, TEXT(), true);
         }
         w
     }
