@@ -411,6 +411,7 @@ impl App {
                 self.update_sel_info(&mut t);
             }
             Act::Shelf(what) => self.shelf_act(&t, what),
+            Act::Git(what) => self.git_act(what),
             Act::Drop { srcs, dest, mode, elevate, shelf } => {
                 if let Ok((op, srcs)) = drop_plan(&srcs, &dest, mode) {
                     if elevate {

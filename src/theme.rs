@@ -561,6 +561,8 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_BACKGROUND => ph::DESKTOP,
         I_ZIP => ph::FILE_ZIP,
         I_SHIELDUP => ph::SHIELD_CHECK,
+        I_WEB => ph::GLOBE_SIMPLE,
+        I_DOWN => ph::ARROW_DOWN,
         other => other,
     }
 }
@@ -647,6 +649,10 @@ pub const I_OPENWITH: &str = "\u{E7AC}";
 pub const I_BACKGROUND: &str = "\u{E771}";
 pub const I_ZIP: &str = "\u{F012}";
 pub const I_SHIELDUP: &str = "\u{E7EF}";
+pub const I_WEB: &str = "\u{E774}";
+pub const I_DOWN: &str = "\u{E74B}";
+/// Git's branches. Windows's fonts have none, so it's the bundled set's everywhere
+pub const I_BRANCH: &str = egui_phosphor::regular::GIT_BRANCH;
 
 /// How far down a font's letters go, as a part of their size, so that capitals are in the middle of their line, and with
 /// `icon`, one that's as high as it's wide, so that icons are. A line leaves room for accents above and tails below,
@@ -732,7 +738,12 @@ pub fn install(ctx: &egui::Context) {
     // go after the text fonts, but before the emoji fonts that use the same private character codes.
     let at = if bundled { fam.iter().position(|f| f == "NotoEmoji-Regular").unwrap_or(fam.len()) } else { 0 };
     fam.insert(at, "icons".to_string());
-    fonts.families.insert(icon_family(), fam.clone());
+    let mut with_own = fam.clone();
+    if !bundled {
+        // for the few that Windows's font hasn't got
+        with_own.insert(with_own.iter().position(|f| f == "NotoEmoji-Regular").unwrap_or(with_own.len()), "file-icons".to_string());
+    }
+    fonts.families.insert(icon_family(), with_own);
     fam[at] = "file-icons".to_string();
     fonts.families.insert(FontFamily::Name("file-icons".into()), fam);
     for (name, data) in &mut fonts.font_data {

@@ -247,16 +247,18 @@ pub struct ListFilter {
     pub size_min: String,
     pub size_max: String,
     pub name: String,
+    /// only what has changed since the last commit, in a Git repository. The list itself sees to it
+    pub changed: bool,
 }
 
 impl ListFilter {
     pub fn is_active(&self) -> bool {
-        !self.kinds.is_empty() || !self.exts.is_empty() || self.date != DateRange::Any || self.size != SizeRange::Any || !self.name.trim().is_empty()
+        !self.kinds.is_empty() || !self.exts.is_empty() || self.date != DateRange::Any || self.size != SizeRange::Any || !self.name.trim().is_empty() || self.changed
     }
 
     /// How many things it's narrowing down by.
     pub fn count(&self) -> usize {
-        usize::from(!self.kinds.is_empty() || !self.exts.is_empty()) + usize::from(self.date != DateRange::Any) + usize::from(self.size != SizeRange::Any) + usize::from(!self.name.trim().is_empty())
+        usize::from(!self.kinds.is_empty() || !self.exts.is_empty()) + usize::from(self.date != DateRange::Any) + usize::from(self.size != SizeRange::Any) + usize::from(!self.name.trim().is_empty()) + usize::from(self.changed)
     }
 
     pub fn toggle_kind(&mut self, k: Kind) {

@@ -34,7 +34,16 @@ impl App {
         let status_w = if t.in_cloud || (search && !self.clouds.is_empty()) { 60.0 } else { 0.0 };
         let modified = user("modified").unwrap_or(140.0);
         let size = user("size").unwrap_or(90.0);
-        let mut fixed = modified + size + status_w;
+        // about the last commit of each item, in a repository
+        let mut commits: Vec<ColSpec> = Vec::new();
+        if !search && self.in_git(t) {
+            for (on, id, label, w) in [(self.settings.git_col_message, "gitmsg", tx("Last commit"), 260.0), (self.settings.git_col_author, "gitwho", tx("Commit by"), 130.0), (self.settings.git_col_date, "gitdate", tx("Commit date"), 140.0)] {
+                if on {
+                    commits.push(ColSpec { id, label, sort: None, w: user(id).unwrap_or(w) });
+                }
+            }
+        }
+        let mut fixed = modified + size + status_w + commits.iter().map(|c| c.w).sum::<f32>();
         let ty = if search {
             0.0
         } else {
@@ -77,6 +86,7 @@ impl App {
             v.push(ColSpec { id: "type", label: tx("Type"), sort: Some(SortKey::Type), w: ty });
         }
         v.push(ColSpec { id: "size", label: tx("Size"), sort: Some(SortKey::Size), w: size });
+        v.extend(commits);
         v
     }
 
@@ -96,7 +106,7 @@ impl App {
     }
 
     /// The width that shows every entry of column `id` in full (double-click on its right edge).
-    fn fit_width(&self, ui: &Ui, t: &Tab, id: &str) -> f32 {
+    fn fit_width(&mut self, ui: &Ui, t: &Tab, id: &str) -> f32 {
         let n = self.row_count(t);
         // long lists: an even sample across all of it, as building every row of a huge folder holds up the window
         // (the longest names are found by length first)
@@ -129,6 +139,7 @@ impl App {
                     .collect();
                 widest(sizes, 12.5) + 26.0
             }
+            "gitmsg" | "gitwho" | "gitdate" => (widest(rows.iter().map(|r| self.git_known(&r.path, id)).collect(), 12.5) + 24.0).min(700.0),
             _ => 60.0,
         }
         .max(48.0)
@@ -177,6 +188,9 @@ impl App {
             }
             x += c.w;
             edges.push((c.id, c.w, x));
+        }
+        if self.in_git(t) {
+            self.git_column_menu(ui, rect);
         }
         // resize handles on each column's right edge (registered last, so they win over the titles)
         for (id, w, ex) in edges {
@@ -474,6 +488,7 @@ impl App {
                 sa = sa.vertical_scroll_offset(y + row_h - view_h + 4.0);
             }
         }
+        let git = self.git_rows(t).filter(|_| self.settings.git_marks);
         let highlight: Vec<String> = t.search.as_ref().map(|s| s.highlight().to_vec()).unwrap_or_default();
         // one spare line at the end, so even a full folder has empty space to right-click
         let out = sa.show_rows(ui, row_h, n + 1, |ui, range| {
@@ -508,8 +523,13 @@ impl App {
                         "name" => {
                             let icon = Rect::from_center_size(pos2(x + 17.0 * z, cy), vec2(18.0, 18.0) * z);
                             self.in_hand = selected || resp.hovered();
-                            self.draw_icon(ui, icon, &row.path, &row.ext, row.is_dir, row.attrs);
+                            let mark = git.as_ref().map_or(0, |g| g.mark(&row.path));
+                            let faint = mark & crate::git::IGNORED != 0;
+                            self.draw_icon(ui, icon, &row.path, &row.ext, row.is_dir, if faint { row.attrs | fsx::A_HIDDEN } else { row.attrs });
                             self.in_hand = false;
+                            if let Some(g) = &git {
+                                self.draw_git(ui, g, &row.path, mark, icon.left_bottom() + vec2(1.0, -2.5), icon.expand2(vec2(6.0, 4.0)));
+                            }
                             // on its way here, away or being copied: a ring and a badge on its icon; pointing at it says more
                             let transit = self.transit(t, &row.path);
                             if let Some(tr) = &transit {
@@ -518,7 +538,7 @@ impl App {
                             let tx = x + 36.0 * z;
                             let name_col = match &transit {
                                 Some(tr) => tr.text(),
-                                None if row.attrs & fsx::A_HIDDEN != 0 => DIM(),
+                                None if faint || row.attrs & fsx::A_HIDDEN != 0 => DIM(),
                                 None => TEXT(),
                             };
                             let shown = display_name(&row, self.settings.show_ext);
@@ -599,6 +619,7 @@ impl App {
                                     DirSize::Counting(b) if b > 0 => format!("{}…", fmt_size(b)),
                                     _ => "…".into(),
                                 },
+                                "gitmsg" | "gitwho" | "gitdate" => self.git_cell(&row.path, id),
                                 _ => String::new(),
                             };
                             // a folder still being counted is shown fainter
@@ -709,6 +730,7 @@ impl App {
                 sa = sa.vertical_scroll_offset(y + tile_h - vh);
             }
         }
+        let git = self.git_rows(t).filter(|_| self.settings.git_marks);
         let out = sa.show_rows(ui, tile_h, lines, |ui, range| {
             for line in range {
                 let rows = self.rows(t, line * cols..((line + 1) * cols).min(n));
@@ -731,7 +753,9 @@ impl App {
                         }
                         let img = Rect::from_min_size(inner.min + vec2(10.0, 6.0), vec2(inner.width() - 20.0, 76.0 * z));
                         self.in_hand = t.sel.contains(&row.key) || resp.hovered();
-                        self.draw_thumb(ui, img, &row.path, &row.ext, row.is_dir, row.attrs, row.mtime);
+                        let mark = git.as_ref().map_or(0, |g| g.mark(&row.path));
+                        let faint = mark & crate::git::IGNORED != 0;
+                        self.draw_thumb(ui, img, &row.path, &row.ext, row.is_dir, if faint { row.attrs | fsx::A_HIDDEN } else { row.attrs }, row.mtime);
                         self.in_hand = false;
                         let transit = self.transit(t, &row.path);
                         if let Some(tr) = &transit {
@@ -739,6 +763,11 @@ impl App {
                             tr.draw(ui, Rect::from_center_size(img.right_top() + vec2(-14.0, 14.0), vec2(16.0, 16.0)));
                         }
                         cloud_badge(ui.painter(), pos2(img.left() + 6.0, img.bottom() - 6.0), self.cloud_of(&row.path, row.attrs, t));
+                        if let Some(g) = &git {
+                            // on the icon's corner, as in the list
+                            let icon = Rect::from_center_size(img.center(), egui::Vec2::splat(img.width().min(img.height()) * 0.8));
+                            self.draw_git(ui, g, &row.path, mark, icon.left_bottom() + vec2(2.0, -5.0), icon.expand(6.0));
+                        }
                         // who has it open, along the picture's top left
                         let openers = self.openers(t, &row.path);
                         if !openers.is_empty() {
@@ -746,7 +775,7 @@ impl App {
                             self.draw_openers(ui, &openers, right, img.top() + 12.0, 18.0);
                         }
                         let shown = display_name(&row, self.settings.show_ext);
-                        let mut job = egui::text::LayoutJob::simple(shown, FontId::proportional(12.5), transit.as_ref().map_or(TEXT(), |tr| tr.text()), inner.width() - 8.0);
+                        let mut job = egui::text::LayoutJob::simple(shown, FontId::proportional(12.5), transit.as_ref().map_or(if faint { DIM() } else { TEXT() }, |tr| tr.text()), inner.width() - 8.0);
                         job.halign = egui::Align::Center;
                         job.wrap = egui::text::TextWrapping { max_width: inner.width() - 8.0, max_rows: 2, break_anywhere: true, overflow_character: Some('…') };
                         let g = ui.fonts_mut(|f| f.layout_job(job));

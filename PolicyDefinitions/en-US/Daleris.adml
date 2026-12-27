@@ -36,6 +36,16 @@
       <string id="TorrentsOpenLinks">Open magnet links and .torrent files with Daleris</string>
       <string id="DisableTorrents">Turn off torrents</string>
       <string id="DisableTorrentsExplain">Daleris takes no magnet links and .torrent files and shows nothing about them. Torrents that are in the list already stop, and come back once this is off again. A .torrent file on a website is downloaded like any other file.</string>
+      <string id="ShowGit">Show Git in folders</string>
+      <string id="GitMarks">Git: marks on files</string>
+      <string id="GitBranch">Git: branch in the bottom bar</string>
+      <string id="GitHideIgnored">Git: hide ignored files</string>
+      <string id="GitNetwork">Git: on network drives too</string>
+      <string id="GitColumnMessage">Git: column with the last commit</string>
+      <string id="GitColumnAuthor">Git: column with who made the last commit</string>
+      <string id="GitColumnDate">Git: column with the date of the last commit</string>
+      <string id="GitProjectsFolder">Git: folder for projects</string>
+      <string id="GitServers">Git: what runs on which server (server=github, gitlab, forgejo or other, separated by |)</string>
       <string id="TransferWindow">Window for file transfers</string>
       <string id="TransferStatusBar">File transfers in the bottom bar</string>
       <string id="PlaceFloat">Floating</string>
@@ -262,6 +272,8 @@
       <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Percent, from 60 to 300</decimalTextBox></presentation>
       <presentation id="HistoryDays"><decimalTextBox refId="HistoryDays" defaultValue="90" spinStep="30">Days, 0 for good</decimalTextBox></presentation>
+      <presentation id="GitProjectsFolder"><textBox refId="GitProjectsFolder"><label>Git: folder for projects</label></textBox></presentation>
+      <presentation id="GitServers"><textBox refId="GitServers"><label>Git: what runs on which server (server=github, gitlab, forgejo or other, separated by |)</label></textBox></presentation>
       <presentation id="DownloadsFolder"><textBox refId="DownloadsFolder"><label>Folder for downloads</label></textBox></presentation>
       <presentation id="DownloadsAtOnce"><decimalTextBox refId="DownloadsAtOnce" defaultValue="3" spinStep="1">From 1 to 10</decimalTextBox></presentation>
       <presentation id="DownloadsConnections"><decimalTextBox refId="DownloadsConnections" defaultValue="6" spinStep="1">From 1 to 16</decimalTextBox></presentation>

@@ -11,6 +11,7 @@ pub enum Page {
     Search,
     History,
     Downloads,
+    Git,
     Sidebar,
     Ribbon,
     ContextMenu,
@@ -21,7 +22,7 @@ pub enum Page {
 /// The pages in the order they're listed, in groups with a title each.
 const PAGES: [(&str, &[(Page, &str, &str)]); 4] = [
     (tx("Basics"), &[(Page::General, I_SETTINGS, tx("General")), (Page::Appearance, I_PALETTE, tx("Appearance")), (Page::Icons, I_PICTURE, tx("Icons"))]),
-    (tx("Files"), &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search")), (Page::History, I_HISTORY, tx("History")), (Page::Downloads, I_DOWNLOAD, tx("Downloads")), (Page::Explorer, I_EXPLORER, tx("Windows Explorer"))]),
+    (tx("Files"), &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search")), (Page::History, I_HISTORY, tx("History")), (Page::Downloads, I_DOWNLOAD, tx("Downloads")), (Page::Git, I_BRANCH, tx("Git")), (Page::Explorer, I_EXPLORER, tx("Windows Explorer"))]),
     (tx("Layout"), &[(Page::Sidebar, I_NAVPANE, tx("Sidebar")), (Page::Ribbon, I_GRID, tx("Ribbon bar")), (Page::ContextMenu, I_MORE, tx("Right-click menu"))]),
     ("Daleris", &[(Page::About, I_INFO, tx("About & updates"))]), // i18n-ignore: the app's name
 ];
@@ -777,6 +778,7 @@ impl App {
                     Page::Search => self.page_search(ui),
                     Page::History => self.page_history(ui),
                     Page::Downloads => self.page_downloads(ui),
+                    Page::Git => self.page_git(ui),
                     _ => {
                         self.about_card(ui);
                         ui.add_space(BETWEEN);

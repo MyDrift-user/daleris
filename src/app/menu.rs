@@ -65,7 +65,7 @@ const GLYPHS: &[(&[&str], &str, bool)] = &[
 /// Group numbers decide where separators go: how to open it, what can be done with it, what apps add. 90+ is the bottom
 /// block.
 const G_QUICK: u32 = 0;
-const G_OPEN: u32 = 10;
+pub(super) const G_OPEN: u32 = 10;
 const G_EDIT: u32 = 15;
 pub(super) const G_ORG: u32 = G_EDIT;
 const G_SHELL: u32 = 20;
@@ -554,6 +554,9 @@ impl App {
             v.push(MEntry::act("app:shelf", I_SHELF, tr("Put on shelf"), tr("Shift+F7"), G_ORG, Act::Shelf(shelf::Do::Put(m.paths.clone()))));
         }
         v.push(MEntry::act("app:copypath", I_COPY, if single { tr("Copy as path") } else { tr("Copy as paths") }, "", G_ORG, Act::CopyPath));
+        if single && !sealed {
+            v.extend(self.git_entries(&row.path, row.is_dir));
+        }
         if !sealed {
             v.extend(self.custom_entries(Some(row)));
         }
@@ -615,6 +618,7 @@ impl App {
             if !sealed {
                 v.extend(self.duplicates_entry(vec![d.clone()]));
                 v.push(self.pin_entry(d, m.pinned));
+                v.extend(self.git_entries(d, true));
                 v.extend(self.custom_entries(None));
             }
             if cfg!(windows) && !sealed {
