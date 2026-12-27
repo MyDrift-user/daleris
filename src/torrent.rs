@@ -1011,7 +1011,8 @@ mod tests {
         let data = bytes(12 << 20);
         std::fs::write(&has, &data).unwrap();
         let (them, file) = somebody(&dir, &has, false);
-        them.limit(0, 3 << 20);
+        // slow enough that a busy machine still has something left when the pause gets through
+        them.limit(0, 1 << 20);
         let mut t = new(&dir, &file);
         let mut s = alone(&dir.join("torrents"), &[them.address()]);
         for (part, ends) in [(3 << 20, false), (6 << 20, true)] {
