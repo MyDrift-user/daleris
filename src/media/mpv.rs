@@ -4,7 +4,7 @@
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
@@ -13,11 +13,43 @@ use crate::i18n::tr;
 
 pub struct System(Sender<Tell>);
 
+/// How many players there are, those still putting things away included.
+static PLAYERS: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+struct Counted;
+
+impl Counted {
+    fn new() -> Counted {
+        *super::hold(&PLAYERS.0) += 1;
+        Counted
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        *super::hold(&PLAYERS.0) -= 1;
+        PLAYERS.1.notify_all();
+    }
+}
+
+/// Waits, but not for long, until every player that was let go of has put its things away. One that still does while the
+/// program ends uses libraries that are gone by then, and crashes.
+pub fn finish() {
+    let _ = PLAYERS.1.wait_timeout_while(super::hold(&PLAYERS.0), Duration::from_secs(2), |n| *n > 0);
+}
+
+#[cfg(test)]
+pub fn none_left() -> bool {
+    *super::hold(&PLAYERS.0) == 0
+}
+
 impl System {
     pub fn open(path: &Path, volume: f64, shared: Arc<Shared>) -> System {
         let (tx, rx) = channel();
         let path = path.to_path_buf();
+        let counted = Counted::new();
         crate::bg::spawn("player", move || {
+            let _counted = counted;
             if let Err(why) = play(&path, volume, &shared, &rx) {
                 shared.fail(why);
             }
