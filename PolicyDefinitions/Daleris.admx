@@ -686,6 +686,11 @@
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><text id="CustomCommands" valueName="CustomCommands" maxLength="2000" /></elements>
     </policy>
+    <policy name="Fixed_KeyboardShortcuts" class="Both" displayName="$(string.KeyboardShortcuts)" explainText="$(string.KeyboardShortcutsExplain_ExplainFixed)" presentation="$(presentation.KeyboardShortcuts)" key="Software\Policies\Daleris">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><multiText id="KeyboardShortcuts" valueName="KeyboardShortcuts" maxLength="1000" /></elements>
+    </policy>
     <policy name="Fixed_ExplorerOpenFolders" class="Both" displayName="$(string.ExplorerOpenFolders)" explainText="$(string.ExplorerOpenFoldersExplain_ExplainFixed)" key="Software\Policies\Daleris" valueName="ExplorerOpenFolders">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -1449,6 +1454,11 @@
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><text id="CustomCommands" valueName="CustomCommands" maxLength="2000" /></elements>
+    </policy>
+    <policy name="Rec_KeyboardShortcuts" class="Both" displayName="$(string.KeyboardShortcuts)" explainText="$(string.KeyboardShortcutsExplain_ExplainRecommended)" presentation="$(presentation.KeyboardShortcuts)" key="Software\Policies\Daleris\Recommended">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><multiText id="KeyboardShortcuts" valueName="KeyboardShortcuts" maxLength="1000" /></elements>
     </policy>
     <policy name="Rec_ExplorerOpenFolders" class="Both" displayName="$(string.ExplorerOpenFolders)" explainText="$(string.ExplorerOpenFoldersExplain_ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="ExplorerOpenFolders">
       <parentCategory ref="Recommended" />

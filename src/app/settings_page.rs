@@ -15,6 +15,7 @@ pub enum Page {
     Sidebar,
     Ribbon,
     ContextMenu,
+    Shortcuts,
     Explorer,
     About,
 }
@@ -23,7 +24,7 @@ pub enum Page {
 const PAGES: [(&str, &[(Page, &str, &str)]); 4] = [
     (tx("Basics"), &[(Page::General, I_SETTINGS, tx("General")), (Page::Appearance, I_PALETTE, tx("Appearance")), (Page::Icons, I_PICTURE, tx("Icons"))]),
     (tx("Files"), &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search")), (Page::History, I_HISTORY, tx("History")), (Page::Downloads, I_DOWNLOAD, tx("Downloads")), (Page::Git, I_BRANCH, tx("Git")), (Page::Explorer, I_EXPLORER, tx("Windows Explorer"))]),
-    (tx("Layout"), &[(Page::Sidebar, I_NAVPANE, tx("Sidebar")), (Page::Ribbon, I_GRID, tx("Ribbon bar")), (Page::ContextMenu, I_MENU, tx("Right-click menu"))]),
+    (tx("Layout"), &[(Page::Sidebar, I_NAVPANE, tx("Sidebar")), (Page::Ribbon, I_GRID, tx("Ribbon bar")), (Page::ContextMenu, I_MENU, tx("Right-click menu")), (Page::Shortcuts, I_KEYBOARD, tx("Keyboard shortcuts"))]),
     ("Daleris", &[(Page::About, I_INFO, tx("About & updates"))]), // i18n-ignore: the app's name
 ];
 
@@ -780,6 +781,10 @@ impl App {
                 page_title(ui, title, tr("Your menu as it will look. Drag items to where you want them, into \"Show more options\" or to \"Not shown\". What Windows and installed apps add (7-Zip, Git, VS Code, Photos…) is here too. Dividers can be moved and removed as well, and \"Add\" has new ones, and groups to put items in. With the keyboard, Ctrl with the up and down arrows moves what has the focus, and Delete hides it."), policy::current().menu_locked());
                 self.menu_editor(ui);
             }
+            Page::Shortcuts => {
+                page_title(ui, title, tr("Click a key to press another for it, or + for one more. While a text field has the keyboard, the keys for writing are its own."), false);
+                self.page_shortcuts(ui);
+            }
             _ => {
                 page_title(ui, title, "", false);
                 match page {
@@ -855,7 +860,10 @@ impl App {
             let mut items: Vec<(String, bool)> = [tr("This PC"), tr("Home"), tr("The current tab's folder")].iter().map(|l| (l.to_string(), true)).collect();
             items.push((folder_name, true));
             let at = kinds.iter().position(|k| *k == now).unwrap_or(3);
-            let mut tip = tr("The + button with Shift and Ctrl+Shift+K open the same folder as the tab in front, whatever is set here.").to_string();
+            let mut tip = match self.keys.text("sametab") {
+                k if k.is_empty() => tr("The + button with Shift opens the same folder as the tab in front, whatever is set here.").to_string(),
+                k => trf!("The + button with Shift and {keys} open the same folder as the tab in front, whatever is set here.", keys = k),
+            };
             if folder {
                 tip = format!("{now}\n\n{tip}");
             }
@@ -1007,7 +1015,9 @@ impl App {
                     ch = true;
                 }
             }
-            ch |= switch_row(ui, 0.0, &mut s.title_downloads, "title_downloads", tr("Show the downloads button"), tr("Downloads also open with Ctrl+J"), None);
+            let keys = self.keys.text("downloads");
+            let also = if keys.is_empty() { keys } else { trf!("Also opens with {keys}", keys = keys) };
+            ch |= switch_row(ui, 0.0, &mut s.title_downloads, "title_downloads", tr("Show the downloads button"), &also, None);
             if ch {
                 self.save_settings();
             }
@@ -1432,13 +1442,17 @@ impl App {
             }
             ch |= switch_row(ui, 0.0, &mut self.settings.show_preview, "preview", tr("Preview pane"), "", None);
             ch |= switch_row(ui, 0.0, &mut self.settings.show_ext, "ext", tr("File name extensions"), "", None);
-            let (hidden_label, hidden_tip) = if cfg!(windows) { (tr("Hidden and system items"), String::new()) } else { (tr("Hidden items"), format!("{}\n{}", tr("Names starting with a dot."), tr("Ctrl+Shift+. switches it for now."))) };
+            let switches = match self.keys.text("dotfiles") {
+                k if k.is_empty() => String::new(),
+                k => trf!("{keys} switches it for now.", keys = k),
+            };
+            let (hidden_label, hidden_tip) = if cfg!(windows) { (tr("Hidden and system items"), String::new()) } else { (tr("Hidden items"), format!("{}\n{switches}", tr("Names starting with a dot.")).trim_end().to_string()) };
             if switch_row(ui, 0.0, &mut self.settings.show_hidden, "hidden", hidden_label, &hidden_tip, None) {
                 self.refilter_tabs();
                 ch = true;
             }
             // on Linux and macOS a leading dot is what makes a name hidden, so the switch above covers them
-            if cfg!(windows) && switch_row(ui, 0.0, &mut self.settings.hide_dotfiles, "hide_dots", tr("Hide dotfiles and dotfolders"), tr("Names starting with a dot, such as .git or .env. This works on top of the setting above: an item stays hidden if either one hides it. Ctrl+Shift+. switches it for now."), None) {
+            if cfg!(windows) && switch_row(ui, 0.0, &mut self.settings.hide_dotfiles, "hide_dots", tr("Hide dotfiles and dotfolders"), format!("{} {switches}", tr("Names starting with a dot, such as .git or .env. This works on top of the setting above: an item stays hidden if either one hides it.")).trim_end(), None) {
                 self.refilter_tabs();
                 ch = true;
             }

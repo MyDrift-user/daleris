@@ -102,7 +102,7 @@ pub(super) struct MEntry {
     pub tex: Option<egui::TextureId>,
     /// an icon somebody brought along, which comes before the others
     pub own: Option<OwnIcon>,
-    pub shortcut: &'static str,
+    pub shortcut: String,
     pub enabled: bool,
     pub group: u32,
     pub kind: MKind,
@@ -111,11 +111,11 @@ pub(super) struct MEntry {
 }
 
 impl MEntry {
-    pub(super) fn act(key: &str, glyph: &'static str, label: impl Into<String>, shortcut: &'static str, group: u32, act: Act) -> MEntry {
-        MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, own: None, shortcut, enabled: true, group, kind: MKind::Act(act), alt_key: None }
+    pub(super) fn act(key: &str, glyph: &'static str, label: impl Into<String>, shortcut: impl Into<String>, group: u32, act: Act) -> MEntry {
+        MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, own: None, shortcut: shortcut.into(), enabled: true, group, kind: MKind::Act(act), alt_key: None }
     }
     pub(super) fn sub(key: &str, glyph: &'static str, label: impl Into<String>, group: u32, kids: Vec<MEntry>) -> MEntry {
-        MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, own: None, shortcut: "", enabled: true, group, kind: MKind::Sub(kids), alt_key: None }
+        MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, own: None, shortcut: String::new(), enabled: true, group, kind: MKind::Sub(kids), alt_key: None }
     }
     /// A command of the person's own.
     pub(super) fn command(i: usize, c: &CustomCmd) -> MEntry {
@@ -493,7 +493,7 @@ impl App {
                 glyph: known.map(|k| k.1),
                 tex: tex.get(&e.id).map(|t| t.id()),
                 own: None,
-                shortcut: "",
+                shortcut: String::new(),
                 enabled: !e.disabled,
                 group,
                 kind,
@@ -560,6 +560,7 @@ impl App {
 
     pub(super) fn item_entries(&self, m: &MenuCtx, shell: Option<(&ShellMenu, &HashMap<u32, TextureHandle>)>) -> Vec<MEntry> {
         let Some(row) = &m.row else { return Vec::new() };
+        let k = |id: &str| self.keys.text(id);
         let mut v: Vec<MEntry> = Vec::new();
         let n = m.paths.len().max(1);
         let single = n == 1;
@@ -575,7 +576,7 @@ impl App {
             glyph: Some(I_CUT),
             tex: None,
             own: None,
-            shortcut: "",
+            shortcut: String::new(),
            
             enabled: true,
             group: G_QUICK,
@@ -584,15 +585,15 @@ impl App {
         });
         let open_label = if kind == Kind::App && row.ext != "lnk" { tr("Run") } else { tr("Open") };
         let open = if row.is_dir { Act::Navigate(Loc::Dir(row.path.clone())) } else { Act::OpenMany(m.paths.clone()) };
-        let mut e = MEntry::act("app:open", if row.is_dir { I_FOLDER } else { I_OPENFILE }, open_label, tr("Enter"), G_OPEN, open);
+        let mut e = MEntry::act("app:open", if row.is_dir { I_FOLDER } else { I_OPENFILE }, open_label, k("open"), G_OPEN, open);
         e.tex = m.opener;
         v.push(e);
         if row.is_dir {
             let tabs = !self.settings.no_tabs;
             if tabs {
-                v.push(MEntry::act("app:newtab", I_ADD, tr("Open in new tab"), tr("Ctrl+Enter"), G_OPEN, Act::NavigateNewTab(Loc::Dir(row.path.clone()))));
+                v.push(MEntry::act("app:newtab", I_ADD, tr("Open in new tab"), k("openapart"), G_OPEN, Act::NavigateNewTab(Loc::Dir(row.path.clone()))));
             }
-            v.push(MEntry::act("app:newwindow", I_PANE, tr("Open in new window"), if tabs { "" } else { tr("Ctrl+Enter") }, G_OPEN, Act::NewWindow(row.path.clone())));
+            v.push(MEntry::act("app:newwindow", I_PANE, tr("Open in new window"), if tabs { String::new() } else { k("openapart") }, G_OPEN, Act::NewWindow(row.path.clone())));
             if single && !sealed && !far {
                 v.push(MEntry::act("app:terminal", I_TERMINAL, tr("Open in Terminal"), "", G_OPEN, Act::TerminalAt(row.path.clone())));
             }
@@ -642,9 +643,9 @@ impl App {
             }
         }
         if !sealed && !is_root && self.picker.is_none() && !fsx::is_shell(&row.path) {
-            v.push(MEntry::act("app:shelf", I_SHELF, tr("Put on shelf"), tr("Shift+F7"), G_ORG, Act::Shelf(shelf::Do::Put(m.paths.clone()))));
+            v.push(MEntry::act("app:shelf", I_SHELF, tr("Put on shelf"), k("shelfput"), G_ORG, Act::Shelf(shelf::Do::Put(m.paths.clone()))));
         }
-        v.push(MEntry::act("app:copypath", I_PATH, if single { tr("Copy as path") } else { tr("Copy as paths") }, "", G_ORG, Act::CopyPath));
+        v.push(MEntry::act("app:copypath", I_PATH, if single { tr("Copy as path") } else { tr("Copy as paths") }, k("copypath"), G_ORG, Act::CopyPath));
         if single && !sealed && !far {
             v.extend(self.git_entries(&row.path, row.is_dir));
         }
@@ -652,12 +653,12 @@ impl App {
             v.extend(self.custom_entries(Some(row)));
         }
         if !is_root && !sealed {
-            v.push(MEntry::act("app:deleteperm", I_DELETE, tr("Delete permanently"), tr("Shift+Del"), G_ORG, Act::Delete(true)));
+            v.push(MEntry::act("app:deleteperm", I_DELETE, tr("Delete permanently"), k("deleteperm"), G_ORG, Act::Delete(true)));
         }
         if cfg!(windows) && !sealed && !far {
-            v.push(MEntry::act("app:more", I_MORE, tr("Classic Windows menu"), tr("Shift+F10"), G_TAIL, Act::NativeMenu(true)));
+            v.push(MEntry::act("app:more", I_MORE, tr("Classic Windows menu"), k("classicmenu"), G_TAIL, Act::NativeMenu(true)));
         }
-        v.push(MEntry::act("app:properties", I_PROPS, tr("Properties"), tr("Alt+Enter"), G_TAIL + 1, Act::Properties(row.path.clone())));
+        v.push(MEntry::act("app:properties", I_PROPS, tr("Properties"), k("properties"), G_TAIL + 1, Act::Properties(row.path.clone())));
         v.sort_by_key(|e| e.group);
         v
     }
@@ -665,17 +666,18 @@ impl App {
     pub(super) fn background_entries(&self, m: &MenuCtx, shell: Option<(&ShellMenu, &HashMap<u32, TextureHandle>)>) -> Vec<MEntry> {
         let mut v: Vec<MEntry> = Vec::new();
         let check = |on: bool| if on { I_CHECK } else { " " };
+        let k = |id: &str| self.keys.text(id);
         let mut view = vec![
-            MEntry::act("view:details", check(m.view == View::Details), tr("Details"), "", 0, Act::SetView(View::Details)).managed("view"),
-            MEntry::act("view:icons", check(m.view == View::Icons), tr("Large icons"), "", 0, Act::SetView(View::Icons)).managed("view"),
-            MEntry::act("view:preview", check(self.settings.show_preview), tr("Preview pane"), tr("Alt+P"), 1, Act::TogglePreview).managed("preview"),
+            MEntry::act("view:details", check(m.view == View::Details), tr("Details"), k("details"), 0, Act::SetView(View::Details)).managed("view"),
+            MEntry::act("view:icons", check(m.view == View::Icons), tr("Large icons"), k("icons"), 0, Act::SetView(View::Icons)).managed("view"),
+            MEntry::act("view:preview", check(self.settings.show_preview), tr("Preview pane"), k("preview"), 1, Act::TogglePreview).managed("preview"),
         ];
         // on Linux and macOS a leading dot is what makes a name hidden, so Ctrl+Shift+. belongs to hidden items there
         if cfg!(windows) {
             view.push(MEntry::act("view:hidden", check(self.settings.show_hidden), tr("Hidden items"), "", 1, Act::ToggleHidden).managed("hidden"));
-            view.push(MEntry::act("view:dots", check(!self.settings.hide_dotfiles), tr("Dotfiles"), tr("Ctrl+Shift+."), 1, Act::ToggleDotfiles).managed("hide_dots"));
+            view.push(MEntry::act("view:dots", check(!self.settings.hide_dotfiles), tr("Dotfiles"), k("dotfiles"), 1, Act::ToggleDotfiles).managed("hide_dots"));
         } else {
-            view.push(MEntry::act("view:hidden", check(self.settings.show_hidden), tr("Hidden items"), tr("Ctrl+Shift+."), 1, Act::ToggleHidden).managed("hidden"));
+            view.push(MEntry::act("view:hidden", check(self.settings.show_hidden), tr("Hidden items"), k("dotfiles"), 1, Act::ToggleHidden).managed("hidden"));
         }
         v.push(MEntry::sub("app:view", I_LIST, tr("View"), G_OPEN, view));
         // the key stays English: the person's menu rules are saved under it
@@ -687,13 +689,13 @@ impl App {
             sort.push(MEntry::act("sort:reset", I_REFRESH, tr("Reset this folder to default"), "", 2, Act::ResetSort));
         }
         v.push(MEntry::sub("app:sort", I_SORT, tr("Sort by"), G_OPEN, sort));
-        v.push(MEntry::act("app:refresh", I_REFRESH, tr("Refresh"), "F5", G_OPEN, Act::Refresh));
-        let mut paste = MEntry::act("app:paste", I_PASTE, tr("Paste"), tr("Ctrl+V"), G_EDIT, Act::Paste);
+        v.push(MEntry::act("app:refresh", I_REFRESH, tr("Refresh"), k("refresh"), G_OPEN, Act::Refresh));
+        let mut paste = MEntry::act("app:paste", I_PASTE, tr("Paste"), k("paste"), G_EDIT, Act::Paste);
         let sealed = m.dir.as_deref().is_some_and(|d| crate::archive::of(d).is_some());
         paste.enabled = !sealed && shell::clipboard_has_files();
         v.push(paste);
         if !sealed {
-            v.push(MEntry::act("app:new", I_NEWFOLDER, tr("New folder"), tr("Ctrl+Shift+N"), G_EDIT, Act::NewFolder));
+            v.push(MEntry::act("app:new", I_NEWFOLDER, tr("New folder"), k("newfolder"), G_EDIT, Act::NewFolder));
             if shell.is_none() {
                 v.push(MEntry::act("app:newtext", I_RENAME, tr("New text document"), "", G_EDIT, Act::NewTextFile));
             }
@@ -701,7 +703,7 @@ impl App {
                 v.push(MEntry::act("app:terminal", I_TERMINAL, tr("Open in Terminal"), "", G_EDIT, Act::TerminalAt(d.clone())));
             }
         }
-        v.push(MEntry::act("app:selectall", I_COPY, tr("Select all"), tr("Ctrl+A"), G_EDIT, Act::SelectAll));
+        v.push(MEntry::act("app:selectall", I_COPY, tr("Select all"), k("selectall"), G_EDIT, Act::SelectAll));
         if let Some((sm, tex)) = shell {
             v.extend(self.shell_entries(&sm.entries, tex, true));
         }
@@ -717,7 +719,7 @@ impl App {
                 v.extend(self.custom_entries(None));
             }
             if cfg!(windows) && !sealed && !far {
-                v.push(MEntry::act("app:more", I_MORE, tr("Classic Windows menu"), tr("Shift+F10"), G_TAIL, Act::NativeMenu(false)));
+                v.push(MEntry::act("app:more", I_MORE, tr("Classic Windows menu"), k("classicmenu"), G_TAIL, Act::NativeMenu(false)));
             }
             v.push(MEntry::act("app:properties", I_PROPS, tr("Properties"), "", G_TAIL + 1, Act::Properties(d.clone())));
         }
@@ -822,12 +824,12 @@ impl App {
         // as wide as its widest row, with its shortcut or the arrow of a submenu in the language shown
         let row = |e: &MEntry| match e.kind {
             MKind::Quick(ref q) => {
-                let cells = quick_cells(q);
+                let cells = quick_cells(q, &self.keys);
                 cells.len() as f32 * (cells.iter().map(|c| text_width(ctx, c.2, QUICK_TEXT)).fold(34.0, f32::max) + 14.0)
             }
             MKind::Sub(_) => 44.0 + text_width(ctx, &e.label, 13.5) + 28.0,
             MKind::Divider => 0.0,
-            _ => 44.0 + text_width(ctx, &e.label, 13.5) + shortcut_room(ctx, e.shortcut).max(10.0) + 4.0,
+            _ => 44.0 + text_width(ctx, &e.label, 13.5) + shortcut_room(ctx, &e.shortcut).max(10.0) + 4.0,
         };
         let width = entries.iter().map(row).fold(150.0, f32::max).min(520.0);
         // a submenu is beside the row it belongs to, never over it: on the right if it fits there, or else on the side with
@@ -890,7 +892,7 @@ impl App {
     fn popup_entry(&mut self, ctx: &egui::Context, ui: &mut Ui, pp: &mut Popup, e: &MEntry, depth: usize) {
         match &e.kind {
             MKind::Quick(q) => {
-                let cells = quick_cells(q);
+                let cells = quick_cells(q, &self.keys);
                 let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), QUICK_H), Sense::hover());
                 let w = row.width() / cells.len() as f32;
                 for (n, (id, glyph, name, tip, act)) in cells.into_iter().enumerate() {
@@ -1532,7 +1534,7 @@ impl App {
         let modes = [(MenuMode::Show, tr("In menu")), (MenuMode::More, tr("In \"Show more options\"")), (MenuMode::Hide, tr("Not shown"))];
         let items: Vec<(String, bool)> = modes.iter().map(|(_, w)| (w.to_string(), true)).collect();
         for (key, label) in self.all_shell_items() {
-            let probe = MEntry { key: key.clone(), alt_key: None, label: label.clone(), glyph: None, tex: None, own: None, shortcut: "", enabled: true, group: 0, kind: MKind::Shell(0) };
+            let probe = MEntry { key: key.clone(), alt_key: None, label: label.clone(), glyph: None, tex: None, own: None, shortcut: String::new(), enabled: true, group: 0, kind: MKind::Shell(0) };
             let at = modes.iter().position(|(m, _)| *m == self.entry_mode(&probe)).unwrap_or(0);
             // two items can have the same name: each keeps its own dropdown
             let picked = ui.push_id(&key, |ui| settings_page::dropdown_row(ui, settings_page::SUB, "", &label, "", modes[at].1, &items, Some(at))).inner;
@@ -1625,7 +1627,7 @@ fn entry_look(ui: &mut Ui, rect: Rect, e: &MEntry, label: Option<&str>, keep: f3
         return;
     }
     if let (MKind::Quick(q), None) = (&e.kind, label) {
-        let cells = quick_cells(q);
+        let cells = quick_cells(q, &shortcuts::Keys::default());
         let named = rect.height() > EDIT_ROW;
         let w = if named { ((rect.width() - keep) / cells.len() as f32).min(74.0) } else { 34.0 };
         for (n, (_, g, name, ..)) in cells.into_iter().enumerate() {
@@ -1640,11 +1642,11 @@ fn entry_look(ui: &mut Ui, rect: Rect, e: &MEntry, label: Option<&str>, keep: f3
     entry_icon(&faded, pos2(rect.left() + 18.0, mid), e, 13.0, DIM(), true);
     let col = TEXT().gamma_multiply(fade);
     let sub = matches!(e.kind, MKind::Sub(_));
-    let gal = truncated(ui, label.unwrap_or(&e.label), FontId::proportional(13.5), col, rect.width() - 42.0 - keep - if sub { 22.0 } else { shortcut_room(ui.ctx(), e.shortcut) });
+    let gal = truncated(ui, label.unwrap_or(&e.label), FontId::proportional(13.5), col, rect.width() - 42.0 - keep - if sub { 22.0 } else { shortcut_room(ui.ctx(), &e.shortcut) });
     let pos = pos2(rect.left() + 36.0, mid - gal.size().y / 2.0);
     ui.painter().galley(pos, gal, col);
     if !e.shortcut.is_empty() && !sub {
-        ui.painter().text(rect.right_center() - vec2(10.0 + keep, 0.0), Align2::RIGHT_CENTER, e.shortcut, FontId::proportional(12.0), FAINT().gamma_multiply(fade));
+        ui.painter().text(rect.right_center() - vec2(10.0 + keep, 0.0), Align2::RIGHT_CENTER, &e.shortcut, FontId::proportional(12.0), FAINT().gamma_multiply(fade));
     }
 }
 
@@ -1681,16 +1683,16 @@ const QUICK_H: f32 = 50.0;
 const QUICK_TEXT: f32 = 11.5;
 
 /// The commands of the row at the top: id, icon, name, tooltip, and what it does, if it can now.
-fn quick_cells(q: &QuickRow) -> Vec<(&'static str, &'static str, &'static str, &'static str, Option<Act>)> {
-    let mut v = vec![("cut", I_CUT, tr("Cut"), tr("Cut (Ctrl+X)"), q.cut.then_some(Act::Cut)), ("copy", I_COPY, tr("Copy"), tr("Copy (Ctrl+C)"), Some(Act::Copy))];
+fn quick_cells(q: &QuickRow, keys: &shortcuts::Keys) -> Vec<(&'static str, &'static str, &'static str, String, Option<Act>)> {
+    let mut v = vec![("cut", I_CUT, tr("Cut"), keys.tip(tr("Cut"), "cut"), q.cut.then_some(Act::Cut)), ("copy", I_COPY, tr("Copy"), keys.tip(tr("Copy"), "copy"), Some(Act::Copy))];
     if let Some(dest) = &q.paste_into {
-        v.push(("paste", I_PASTE, tr("Paste"), tr("Paste into this folder"), Some(Act::PasteInto(dest.clone()))));
+        v.push(("paste", I_PASTE, tr("Paste"), tr("Paste into this folder").into(), Some(Act::PasteInto(dest.clone()))));
     }
-    v.push(("rename", I_RENAME, tr("Rename"), tr("Rename (F2)"), q.rename.then_some(Act::StartRename)));
+    v.push(("rename", I_RENAME, tr("Rename"), keys.tip(tr("Rename"), "rename"), q.rename.then_some(Act::StartRename)));
     if let Some(id) = q.share {
-        v.push(("share", I_SHARE, tr("Share"), "", Some(Act::ShellInvoke(id))));
+        v.push(("share", I_SHARE, tr("Share"), String::new(), Some(Act::ShellInvoke(id))));
     }
-    v.push(("delete", I_DELETE, tr("Delete"), tr("Delete (Del)"), q.delete.then_some(Act::Delete(false))));
+    v.push(("delete", I_DELETE, tr("Delete"), keys.tip(tr("Delete"), "delete"), q.delete.then_some(Act::Delete(false))));
     v
 }
 
@@ -1707,13 +1709,13 @@ fn pop_row(ui: &mut Ui, e: &MEntry, chevron: bool, open: bool) -> Response {
     entry_icon(ui.painter(), c, e, 14.0, if e.enabled { DIM() } else { FAINT() }, e.enabled);
     let col = if e.enabled { TEXT() } else { FAINT() };
     // with its end when there's no room for all of it, as what an app adds often ends in what it does or the file's ending
-    let room = w - 44.0 - if chevron { 16.0 } else { shortcut_room(ui.ctx(), e.shortcut) };
+    let room = w - 44.0 - if chevron { 16.0 } else { shortcut_room(ui.ctx(), &e.shortcut) };
     let g = shelf::both_ends(ui, &e.label, FontId::proportional(13.5), col, room, 16);
     let cut = text_width(ui.ctx(), &e.label, 13.5) > room + 0.5;
     let pos = rect.left_center() + vec2(32.0, -g.size().y / 2.0);
     ui.painter().galley(pos, g, col);
     if !e.shortcut.is_empty() && !chevron {
-        ui.painter().text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, e.shortcut, FontId::proportional(12.0), FAINT());
+        ui.painter().text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, &e.shortcut, FontId::proportional(12.0), FAINT());
     }
     if cut { resp.on_hover_text(&e.label) } else { resp }
 }

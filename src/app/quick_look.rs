@@ -215,10 +215,10 @@ impl App {
             let bar = Rect::from_min_size(all.min, vec2(size.x, 48.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(16.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if icon_button(ui, I_CLOSE, tr("Close (Space)"), true).clicked() {
+                if icon_button(ui, I_CLOSE, &self.keys.tip(tr("Close"), "quicklook"), true).clicked() {
                     keep = false;
                 }
-                if icon_button(ui, I_FWD, tr("Open (Enter)"), true).clicked() {
+                if icon_button(ui, I_FWD, &self.keys.tip(tr("Open"), "open"), true).clicked() {
                     self.acts.push(if q.is_dir { Act::Navigate(Loc::Dir(q.path.clone())) } else { Act::Open(q.path.clone()) });
                     keep = false;
                 }

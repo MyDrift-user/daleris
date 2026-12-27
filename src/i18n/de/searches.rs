@@ -4,7 +4,6 @@ pub const T: &[(&str, &str)] = &[
     ("Searches", "Suchen"),
     ("All drives", "Alle Laufwerke"),
     ("{text} in {place}", "{text} in {place}"),
-    ("Save this search (Ctrl+S)", "Diese Suche speichern (Strg+S)"),
     ("Replace with the current search", "Durch die aktuelle Suche ersetzen"),
     ("Recent addresses", "Letzte Adressen"),
     ("Forget", "Vergessen"),
