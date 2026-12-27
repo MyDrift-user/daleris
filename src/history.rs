@@ -165,16 +165,26 @@ fn read_from(file: &Path, days: u32, now: u64) -> Vec<Entry> {
         kept.drain(..kept.len() / 2);
     }
     if kept.len() < all.len() {
-        let part = file.with_extension("part");
         let lines: String = kept.iter().map(Entry::line).collect();
-        let mut o = std::fs::OpenOptions::new();
-        o.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        let _ = o.open(&part).and_then(|mut f| f.write_all(lines.as_bytes())).and_then(|()| std::fs::rename(&part, file));
+        let _ = rewrite(file, &lines);
     }
     kept.reverse();
     kept
+}
+
+/// Puts `text` in the place of what's in `file`, in one go, for nobody else to read.
+pub fn rewrite(file: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(d) = file.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    // one per process, as several windows can do this at once
+    let part = file.with_extension(format!("{}.part", std::process::id()));
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(&part)?.write_all(text.as_bytes())?;
+    std::fs::rename(&part, file)
 }
 
 /// When it last changed, to know whether to read it again.

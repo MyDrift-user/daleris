@@ -43,7 +43,9 @@ mod pdf_view;
 mod ops;
 mod props;
 mod quick_look;
+mod recents;
 mod rename_many;
+mod saved_searches;
 mod settings_page;
 mod shelf;
 mod sidebar;
@@ -210,6 +212,8 @@ struct Tab {
     rename: Option<Rename>,
     query: String,
     scope: Scope,
+    /// the saved search it shows
+    saved: Option<saved_searches::Opened>,
     /// searching only this network folder, as subfolders on network drives aren't searched
     net_shallow: bool,
     /// the network folder whose subfolders were searched anyway, this once
@@ -291,6 +295,7 @@ impl Tab {
             rename: None,
             query: String::new(),
             scope: Scope::Subfolders,
+            saved: None,
             net_shallow: false,
             net_deep_for: None,
             search: None,
@@ -557,6 +562,10 @@ enum Act {
     CustomizeMenu,
     Navigate(Loc),
     NavigateNewTab(Loc),
+    /// a saved search, by its id; true for a tab of its own
+    OpenSearch(String, bool),
+    /// the search that's on takes the place of a saved one
+    ChangeSearch(String),
     /// a folder in a new tab, with the item of that name selected
     OpenAt(PathBuf, Option<String>),
     Open(PathBuf),
@@ -692,7 +701,7 @@ struct CustomCmd {
 }
 
 /// A sidebar section: built-in ones ("quick", "cloud", "pc", "network") list live
-/// places/drives plus pins; custom ones list only their pinned folders.
+/// places/drives plus pins, "searches" the saved searches; custom ones list only their pinned folders.
 #[derive(Clone)]
 struct SectionCfg {
     id: String,
@@ -704,7 +713,7 @@ struct SectionCfg {
 
 impl SectionCfg {
     fn builtin(&self) -> bool {
-        matches!(self.id.as_str(), "quick" | "cloud" | "pc" | "network")
+        matches!(self.id.as_str(), "quick" | "cloud" | "pc" | "network" | saved_searches::SECTION)
     }
     fn accepts_pins(&self) -> bool {
         self.id == "quick" || !self.builtin()
@@ -714,7 +723,7 @@ impl SectionCfg {
 /// The built-in sections and their titles. The settings file keeps these in English; where a title is shown, one
 /// the person hasn't renamed shows in the language shown (`tr_dyn`).
 fn default_sections() -> Vec<SectionCfg> {
-    [("quick", tx("Quick access")), ("cloud", tx("Cloud drives")), ("pc", tx("This PC")), ("network", tx("Network"))]
+    [("quick", tx("Quick access")), ("cloud", tx("Cloud drives")), ("pc", tx("This PC")), ("network", tx("Network")), (saved_searches::SECTION, tx("Searches"))]
         .iter()
         .map(|(id, t)| SectionCfg { id: id.to_string(), title: t.to_string(), visible: true, collapsed: false, pins: Vec::new() })
         .collect()
@@ -744,6 +753,9 @@ pub struct Settings {
     /// what's done to files is written down, and for how many days that's kept, 0 for good
     history: bool,
     history_days: u32,
+    /// addresses gone to and searches made are remembered, see `recents`
+    recents: bool,
+    searches: Vec<crate::saved_search::SavedSearch>,
     /// where downloads go, the system's Downloads folder when empty, and whether each type gets a folder in there
     downloads_folder: String,
     downloads_by_type: bool,
@@ -1018,6 +1030,8 @@ impl Settings {
             share_marks: false,
             history: true,
             history_days: 90,
+            recents: true,
+            searches: Vec::new(),
             downloads_folder: String::new(),
             downloads_by_type: false,
             downloads_at_once: 3,
@@ -1364,6 +1378,7 @@ impl Settings {
             "share_marks" => self.share_marks = on,
             "history" => self.history = on,
             "history_days" => self.history_days = v.parse().unwrap_or(90),
+            "recents" => self.recents = on,
             // an administrator's can have %USERPROFILE% in it
             "downloads_folder" => self.downloads_folder = policy::expand(v.trim()),
             "downloads_by_type" => self.downloads_by_type = on,
@@ -1463,6 +1478,7 @@ impl Settings {
             ("share_marks", b(self.share_marks)),
             ("history", b(self.history)),
             ("history_days", self.history_days.to_string()),
+            ("recents", b(self.recents)),
             ("downloads_folder", self.downloads_folder.clone()),
             ("downloads_by_type", b(self.downloads_by_type)),
             ("downloads_at_once", self.downloads_at_once.to_string()),
@@ -1677,6 +1693,7 @@ impl Settings {
                             }
                         }
                     }
+                    "search" => s.searches.extend(crate::saved_search::SavedSearch::read(v).filter(|n| !s.searches.iter().any(|o| o.id == n.id))),
                     "pin" => legacy_pins.push(PathBuf::from(v)),
                     "section" => {
                         let f: Vec<&str> = v.splitn(4, '\t').collect();
@@ -1847,6 +1864,9 @@ impl Settings {
                 }
             }
         }
+        for s in &self.searches {
+            out += &format!("search={}\n", s.line());
+        }
         for (folder, spec) in &self.folder_sorts {
             out += &format!("fsort={folder}\t{}\n", spec.encode());
         }
@@ -1922,6 +1942,11 @@ pub struct App {
     focus_search: bool,
     editing_address: Option<String>,
     focus_address: bool,
+    recents: recents::Recents,
+    /// the search in front is being given a name
+    naming: Option<saved_searches::Naming>,
+    /// a saved search this window was started for, until it knows the drives
+    first_search: Option<String>,
     shot: Option<Shot>,
     updater: Option<crate::update::Updater>,
     auto_update_on: Arc<AtomicBool>,
@@ -2192,6 +2217,9 @@ impl App {
             focus_search: false,
             editing_address: None,
             focus_address: false,
+            recents: Default::default(),
+            naming: None,
+            first_search: wanted.search.take(),
             shot: screenshot.map(|path| Shot {
                 path,
                 frames: 0,
@@ -2433,7 +2461,7 @@ impl App {
                 self.navigate(&mut t, loc);
                 self.tabs[ai] = t;
             } else {
-                self.new_window_with(&loc, None);
+                self.new_window_with(&loc, None, None);
             }
             return;
         }
@@ -3179,7 +3207,7 @@ impl App {
 
     fn rebuild_view(&self, t: &mut Tab) {
         let begun = Instant::now();
-        let filter = ((t.scope == Scope::ThisFolder || t.net_shallow) && !t.query.trim().is_empty()).then(|| if self.settings.regex_search { Query::regex_whole(&t.query, false) } else { Query::parse(&t.query, false) });
+        let filter = ((t.scope == Scope::ThisFolder || t.net_shallow) && !t.query.trim().is_empty()).then(|| if self.switches(t).regex { Query::regex_whole(&t.query, false) } else { Query::parse(&t.query, false) });
         self.ensure_order(t);
         let (show_hidden, hide_dots) = (self.settings.show_hidden, self.settings.hides_dotfiles());
         let picker = self.picker.as_ref();
@@ -3941,6 +3969,12 @@ impl App {
         self.explorer_tick(ctx);
         #[cfg(windows)]
         self.ready_window(ctx);
+        if !self.drives.is_empty() || self.started.elapsed() > Duration::from_secs(3) {
+            if let Some(id) = self.first_search.take() {
+                self.apply(Act::OpenSearch(id, false));
+            }
+        }
+        self.remember_stay();
         let other = self.other_pane(ctx);
         let mut t = std::mem::replace(&mut self.tabs[self.active], Tab::new(0, Loc::ThisPc));
         // Settings changes every other tab; this one is out of the list while it's drawn, so it catches up here
@@ -4460,7 +4494,8 @@ impl App {
         }
         // while the shelf has the keys, the list doesn't get them
         let on_shelf = self.shelf.keys;
-        let typing = ctx.egui_wants_keyboard_input();
+        // Esc has taken the keyboard from the field by now, and is meant for it alone
+        let typing = ctx.egui_wants_keyboard_input() || self.editing_address.is_some() || self.naming.is_some();
         if on_shelf && !typing {
             self.shelf_keys(ctx, t);
         }
@@ -4543,6 +4578,7 @@ impl App {
                         }
                         Key::F if m.command => self.focus_search = true,
                         Key::F3 => self.focus_search = true,
+                        Key::S if m.command && !m.shift => self.ask_search_name(t),
                         Key::J if m.command && self.picker.is_none() => self.acts.push(Act::Downloads),
                         Key::F6 if self.picker.is_none() && !on_shelf => self.acts.push(Act::NextPane),
                         Key::F7 if self.picker.is_none() => self.acts.push(Act::Shelf(if m.shift { shelf::Do::Put(self.selected_paths(t)) } else { shelf::Do::Go })),
@@ -4666,6 +4702,7 @@ impl App {
             _ => String::new(),
         });
         self.focus_address = true;
+        self.begin_address();
     }
 }
 
@@ -4977,6 +5014,15 @@ mod tests {
         let new = Settings::load_from(Some(format!("{SETTINGS_HEADER}version={}\nexplorer_look=1\npin=/srv/work\n", Settings::VERSION)));
         assert_eq!(new.explorer_colours, Settings::defaults().explorer_colours, "lines from before mean nothing in a newer file");
         assert!(!new.sections.iter().any(|s| s.pins.contains(&PathBuf::from("/srv/work"))));
+    }
+
+    #[test]
+    fn saved_searches_survive_the_settings_file() {
+        let line = "search1\tname=Bills\ttext=invoice\tin=/srv\tregex=1";
+        let s = Settings::load_from(Some(format!("version=1\nsection=quick\t1\t0\tQuick access\nsearch={line}\nsearch={line}\nsearch=nonsense\n")));
+        assert_eq!(s.searches.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Bills"], "each once");
+        assert!(s.sections.iter().any(|s| s.id == saved_searches::SECTION && s.builtin() && !s.accepts_pins()), "an older file gets their section");
+        assert_eq!(Settings::load_from(Some(s.body())).searches, s.searches);
     }
 
     #[test]

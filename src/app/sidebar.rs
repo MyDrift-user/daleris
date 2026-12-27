@@ -15,6 +15,8 @@ pub(super) struct SideItem {
     pub net: Option<char>,
     /// a drive that can be taken out
     pub eject: Option<char>,
+    /// a saved search, whose id is the key
+    pub search: bool,
     pub tip: Option<String>,
 }
 
@@ -74,9 +76,13 @@ impl App {
     pub(super) fn sidebar_model(&self) -> Vec<SideSection> {
         let mut out = Vec::new();
         for sec in &self.settings.sections {
+            let searches = sec.id == saved_searches::SECTION;
+            if searches && self.settings.searches.is_empty() {
+                continue;
+            }
             let mut items: Vec<SideItem> = Vec::new();
             let mut push = |key: String, label: String, loc: Option<Loc>, usage, pinned, net, tip| {
-                items.push(SideItem { visible: !self.settings.side_hidden.contains(&format!("{}|{key}", sec.id)), key, label, loc, usage, pinned, net, eject: None, tip });
+                items.push(SideItem { visible: !self.settings.side_hidden.contains(&format!("{}|{key}", sec.id)), key, label, loc, usage, pinned, net, eject: None, search: searches, tip });
             };
             match sec.id.as_str() {
                 "quick" => {
@@ -110,9 +116,14 @@ impl App {
                         push(side_key(&d.root), d.title(), Some(Loc::Dir(d.root.clone())), None, false, Some(d.letter), tip);
                     }
                 }
+                saved_searches::SECTION => {
+                    for s in &self.settings.searches {
+                        push(s.id.clone(), s.name.clone(), None, None, false, None, Some(saved_searches::about(s)));
+                    }
+                }
                 _ => {}
             }
-            for p in &sec.pins {
+            for p in sec.pins.iter().filter(|_| !searches) {
                 let name = Loc::Dir(p.clone()).title();
                 if self.settings.hides_dotfiles() && fsx::is_dot_name(&name) {
                     continue;
@@ -180,11 +191,17 @@ impl App {
         if policy::current().sidebar_locked() {
             return;
         }
+        // past the next one that's there: hidden ones, and searches while there are none, would only take the step
+        let there: Vec<String> = self.sidebar_model().into_iter().filter(|s| s.visible).map(|s| s.id).collect();
         let secs = &mut self.settings.sections;
-        if let Some(i) = secs.iter().position(|s| s.id == id) {
-            let j = (i as i32 + delta).clamp(0, secs.len() as i32 - 1) as usize;
+        let Some(i) = secs.iter().position(|s| s.id == id) else { return };
+        let mut j = i as i32 + delta;
+        while secs.get(j as usize).is_some_and(|s| !there.contains(&s.id)) {
+            j += delta;
+        }
+        if (0..secs.len() as i32).contains(&j) {
             let s = secs.remove(i);
-            secs.insert(j, s);
+            secs.insert(j as usize, s);
             self.save_settings();
         }
     }
@@ -227,7 +244,12 @@ impl App {
         egui::Panel::left("sidebar").resizable(true).default_size(if self.picker.is_some() { 190.0 } else { 236.0 }).size_range(140.0..=420.0).frame(frame).show_separator_line(pal().explorer).show(root, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                let cur = t.loc.clone();
+                // what's open: a saved search, or else the place
+                let cur = match &t.saved {
+                    Some(o) => Err(o.id.as_str()),
+                    None => Ok(&t.loc),
+                };
+                let now = self.search_now(t);
                 let model = self.sidebar_model();
                 let visible: Vec<&SideSection> = model.iter().filter(|s| s.visible).collect();
                 let n = visible.len();
@@ -245,7 +267,7 @@ impl App {
                     }
                     let count = shown.len();
                     for (ii, item) in shown.into_iter().enumerate() {
-                        self.side_row(ui, sec, item, &cur, ii, count);
+                        self.side_row(ui, sec, item, cur, now.as_ref(), ii, count);
                     }
                 }
             });
@@ -257,6 +279,9 @@ impl App {
         match &item.loc {
             Some(Loc::ThisPc) => self.draw_this_pc(ui, r),
             Some(Loc::Dir(p)) => self.draw_icon(ui, r, p, "", true, fsx::A_READONLY),
+            None if item.search => {
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_SEARCH), icon_font(14.0), ACCENT());
+            }
             _ => {}
         }
     }
@@ -361,12 +386,20 @@ impl App {
         });
     }
 
-    fn side_row(&mut self, ui: &mut Ui, sec: &SideSection, item: &SideItem, cur: &Loc, index: usize, count: usize) {
+    /// `cur`: the place that's open, or the id of the saved search. `now`: what's looked for in the tab.
+    #[allow(clippy::too_many_arguments)]
+    fn side_row(&mut self, ui: &mut Ui, sec: &SideSection, item: &SideItem, cur: Result<&Loc, &str>, now: Option<&crate::saved_search::SavedSearch>, index: usize, count: usize) {
         // a drive that's just come and is still being looked at: a place for its bar, so nothing jumps when it's known
         let loading = matches!(&item.loc, Some(Loc::Dir(p)) if self.drives.iter().any(|d| !d.checked && d.kind != DriveKind::Network && fsx::same_path(&d.root, p)));
         let h = if item.usage.is_some() || loading { 38.0 } else { 28.0 };
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
-        let active = item.loc.as_ref() == Some(cur);
+        if item.search && self.search_name_field(ui, rect, &item.key) {
+            return;
+        }
+        let active = match cur {
+            Ok(loc) => item.loc.as_ref() == Some(loc),
+            Err(id) => item.search && item.key == id,
+        };
         let files_hover = item.loc.as_ref().is_some_and(|l| matches!(l, Loc::Dir(_))) && resp.dnd_hover_payload::<DragFiles>().is_some();
         let reorder_hover = resp.dnd_hover_payload::<SideDrag>().is_some_and(|d| d.section == sec.id && d.key != item.key);
         if active {
@@ -419,8 +452,12 @@ impl App {
         if resp.clicked() {
             self.acts.push(match &item.loc {
                 Some(l) => Act::Navigate(l.clone()),
+                None if item.search => Act::OpenSearch(item.key.clone(), false),
                 None => Act::MapDrive,
             });
+        }
+        if resp.middle_clicked() && item.search {
+            self.acts.push(Act::OpenSearch(item.key.clone(), true));
         }
         if let (true, Some(l)) = (resp.middle_clicked(), &item.loc) {
             self.acts.push(Act::NavigateNewTab(l.clone()));
@@ -450,6 +487,20 @@ impl App {
             if let Some(l) = &loc {
                 if self.open_apart_item(ui) {
                     self.acts.push(Act::NavigateNewTab(l.clone()));
+                }
+            }
+            if item.search {
+                if self.open_apart_item(ui) {
+                    self.acts.push(Act::OpenSearch(key.clone(), true));
+                }
+                if menu_item(ui, I_RENAME, tr("Rename"), "") {
+                    self.renaming_section = Some((key.clone(), item.label.clone()));
+                }
+                if now.is_some_and(|n| self.search_differs(&key, n)) && menu_item(ui, I_SAVE, tr("Replace with the current search"), "") {
+                    self.acts.push(Act::ChangeSearch(key.clone()));
+                }
+                if menu_item(ui, I_DELETE, tr("Delete"), "") {
+                    self.delete_search(&key);
                 }
             }
             if locked {

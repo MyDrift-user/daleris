@@ -21,6 +21,8 @@ mod fsx;
 mod fsx;
 mod history;
 mod inside;
+mod recent;
+mod saved_search;
 mod integration;
 mod links;
 mod listing;
@@ -131,6 +133,7 @@ fn main() -> eframe::Result<()> {
             "--at" => at = lossy(args.next()).and_then(|v| v.split_once(',').and_then(|(x, y)| Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?)))),
             "--pick" => {}
             "--query" => query = lossy(args.next()),
+            "--search" => wanted.search = lossy(args.next()),
             // a magnet link or a .torrent file, from the system: nothing after it counts, as a website made it up
             "--torrent" => {
                 wanted.torrents.extend(lossy(args.next()));
@@ -174,7 +177,7 @@ fn main() -> eframe::Result<()> {
     // The window kept ready for Win + E is there for every other start too: from Start, the taskbar, another program
     // or Ctrl + N. Not for one that has to be somewhere or look for something, and not when the launcher just asked it.
     #[cfg(windows)]
-    if picker.is_none() && screenshot.is_none() && query.is_none() && at.is_none() && wanted.torrents.is_empty() && !waits_ready && !ready::FRONT_ON_START.load(std::sync::atomic::Ordering::SeqCst) && ready::took(&request_for(&wanted)) {
+    if picker.is_none() && screenshot.is_none() && query.is_none() && wanted.search.is_none() && at.is_none() && wanted.torrents.is_empty() && !waits_ready && !ready::FRONT_ON_START.load(std::sync::atomic::Ordering::SeqCst) && ready::took(&request_for(&wanted)) {
         std::process::exit(0);
     }
     let _ = new_window;

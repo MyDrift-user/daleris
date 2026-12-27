@@ -193,7 +193,6 @@ pub const T: &[(&str, &str)] = &[
     ("{n} folders are sorted your own way", "{n} cartelle sono ordinate a modo tuo"),
     ("Forget each folder's own sort", "Dimentica l'ordinamento proprio di ogni cartella"),
     ("Remove", "Rimuovi"),
-    ("Section name", "Nome della sezione"),
     ("Order", "Ordine"),
     ("Reset", "Reimposta"),
     ("Downloads newest first", "Download dal più recente"),

@@ -74,6 +74,8 @@ The **filter panel** narrows the folder by kind, extension, date, size and name,
 
 <p align="center"><img src="assets/screenshots/filter.png" width="411" alt="The filter panel, with kinds, the folder's extensions, dates and sizes"></p>
 
+**Saved searches** keep all of it under a name in the sidebar: the text, where it looks, its switches and the filter. Save one with the button in the search box or `Ctrl+S`; a click runs it afresh.
+
 ### 🎨 Make it yours
 - Daleris's look or Explorer's, dark, light or following Windows, with a choice of accent colours
 - Icon packs: Objects and Sheets, drawn for Daleris with icons for over 700 file types, for files known by name such as AGENTS.md or vite.config.ts, and for 1,700 folder names from AppData to node_modules, also as a word in a longer name (a switch turns the folder ones off), Phosphor, the real Windows icons on Windows, or your own pack made from PNG files
@@ -93,6 +95,7 @@ English, German and Italian, following the language Windows is shown in, or chos
 
 ### 🗂️ Everyday file management
 - Tabs that open This PC, Home or a folder of your choice, with back, forward and up, an editable address bar, and tabs you can drag into a window of their own
+- The address bar offers the places you were in lately and completes folders as you type, with `Tab`, and the search box your last searches
 - List and large icon views, with resizable columns, and Ctrl with the mouse wheel to make just the files larger or smaller
 - A Sort menu with name, dates, type, extension and size, and **Folders first** as its own switch. Each folder keeps the sort you choose for it, and Downloads opens newest first
 - A filter panel for kind, extension, date, size and name, per tab, showing how much of the folder it leaves on screen
@@ -165,6 +168,7 @@ You can manage every setting as a fixed value or a default, including the langua
 | `Ctrl+Tab` | Next tab |
 | `Ctrl+1`…`Ctrl+9` | Jump to a tab (`9` is the last one) |
 | `Ctrl+F` or `F3` | Search |
+| `Ctrl+S` | Save the search |
 | `Ctrl+L` or `Alt+D` | Edit the address |
 | `Alt+Left` / `Alt+Right` / `Alt+Up` | Back / forward / up, also the mouse's side buttons for back and forward |
 | `F5` | Refresh |

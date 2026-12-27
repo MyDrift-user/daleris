@@ -186,6 +186,8 @@ impl App {
         if ch {
             self.save_settings();
         }
+        ui.add_space(14.0);
+        settings_page::group(ui, |ui| self.recents_rows(ui));
         ui.add_space(22.0);
 
         // looking through it
