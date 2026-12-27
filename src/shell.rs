@@ -69,6 +69,8 @@ pub fn quiet_moves(hwnd: isize, ctx: &eframe::egui::Context) {
 }
 
 static DRAGGING: AtomicBool = AtomicBool::new(false);
+/// The window has frosted glass behind it, see `set_backdrop`.
+static FROSTED: AtomicBool = AtomicBool::new(false);
 /// A back (1) or forward (2) command waiting for the next frame, 0 for none.
 static APP_NAV: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static WAKE: std::sync::OnceLock<eframe::egui::Context> = std::sync::OnceLock::new();
@@ -171,6 +173,13 @@ unsafe extern "system" fn quiet_moves_proc(hwnd: HWND, msg: u32, wparam: WPARAM,
                     pos.flags |= SWP_NOMOVE;
                     return DefSubclassProc(hwnd, msg, wparam, LPARAM(&pos as *const WINDOWPOS as isize));
                 }
+            }
+            // Windows makes frosted glass a solid grey in a window that isn't in front. winit hears that it isn't, and
+            // Windows is told right after that it's to look as if it were.
+            WM_NCACTIVATE if wparam.0 == 0 && FROSTED.load(Ordering::Relaxed) => {
+                let r = DefSubclassProc(hwnd, msg, wparam, lparam);
+                DefWindowProcW(hwnd, msg, WPARAM(1), lparam);
+                return r;
             }
             _ => {}
         }
@@ -326,6 +335,7 @@ pub fn set_backdrop(hwnd: isize, behind: Behind, dark: bool) {
     use windows::Win32::UI::Controls::MARGINS;
     let hwnd = HWND(hwnd as *mut _);
     let dark = windows::core::BOOL::from(dark);
+    FROSTED.store(behind == Behind::Frost, Ordering::Relaxed);
     // Mica Alt, as Explorer uses behind its tabs: more of the wallpaper's colour comes through than plain Mica's
     let kind = match behind {
         Behind::Nothing => DWMSBT_NONE,
