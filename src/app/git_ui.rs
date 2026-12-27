@@ -101,8 +101,12 @@ pub(super) enum Do {
     Trust(PathBuf),
     /// the dialog that clones, into a folder and with an address when there are any
     Clone(Option<PathBuf>, Option<String>),
-    Switch(PathBuf, git::To),
+    /// and what becomes of the changes there are
+    Switch(PathBuf, git::To, git::Changes),
     Step(PathBuf, git::Step),
+    /// with what's changed in a stash meanwhile
+    PullAround(PathBuf),
+    Stash(PathBuf, git::Aside),
 }
 
 /// The marks of the folder a tab shows.
@@ -202,6 +206,10 @@ impl App {
         if let Some(r) = self.git.repos.get_mut(top) {
             r.due = Some(Instant::now());
         }
+    }
+
+    pub(super) fn git_state(&self, top: &Path) -> Option<Arc<Status>> {
+        self.git.repos.get(top)?.status.clone()
     }
 
     /// Nothing of it any more, as it was switched off.
@@ -471,8 +479,10 @@ impl App {
                 }
             }
             Do::Clone(folder, url) => self.clone_dialog(folder, url),
-            Do::Switch(top, to) => self.git_switch(top, to),
-            Do::Step(top, step) => self.git_step(top, step, false),
+            Do::Switch(top, to, changes) => self.git_switch(top, to, changes),
+            Do::Step(top, step) => self.git_step(top, step, false, false),
+            Do::PullAround(top) => self.git_step(top, git::Step::Pull, false, true),
+            Do::Stash(top, what) => self.git_stash(top, what),
         }
     }
 
@@ -548,6 +558,11 @@ impl App {
                 after.push((Some(glyph), line(ui, &fmt_count(n as usize), DIM())));
             }
         }
+        // changes of this branch that are put aside
+        let aside = self.own_stashes(&s).len();
+        if aside > 0 {
+            after.push((Some(I_STASH), line(ui, "", DIM())));
+        }
         if let Some(d) = doing {
             after.push((None, line(ui, d, CAUTION())));
         }
@@ -577,8 +592,8 @@ impl App {
             self.git_branches(&top, k, Arc::as_ptr(&s) as usize);
         }
         above_bar(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            if let Some(k) = &known {
-                self.branch_menu(ui, &top, k, &s.head);
+            if known.as_ref().is_some_and(|k| !self.branch_menu(ui, &top, k, &s)) {
+                return;
             }
             let (label, text) = match (&s.head.branch, &s.head.commit) {
                 (Some(b), _) => (tr("Copy branch name"), b.clone()),
@@ -603,6 +618,9 @@ impl App {
             if s.head.behind > 0 {
                 tip.push(trn!(s.head.behind as usize, "{n} commit in {branch} that isn't here", "{n} commits in {branch} that aren't here", branch = up));
             }
+        }
+        if aside > 0 {
+            tip.push(trn!(aside, "{n} stash of this branch", "{n} stashes of this branch"));
         }
         if !all {
             tip.push(tr("New files aren't marked: looking for them takes too long here").into());
@@ -691,9 +709,13 @@ fn cell(l: &Last, column: &str) -> String {
     match column {
         "gitmsg" => l.subject.clone(),
         "gitwho" => l.author.clone(),
-        // what a commit says about its time can be anything
-        _ => fmt_filetime(l.at.min(200_000_000_000).saturating_add(11_644_473_600) * 10_000_000),
+        _ => date(l.at),
     }
+}
+
+/// What a commit says about its time can be anything.
+pub(super) fn date(at: u64) -> String {
+    fmt_filetime(at.min(200_000_000_000).saturating_add(11_644_473_600) * 10_000_000)
 }
 
 /// The settings a repository asks a yes for.

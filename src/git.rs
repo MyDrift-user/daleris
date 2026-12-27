@@ -1,5 +1,5 @@
 //! What git says about a folder: asked of the installed `git` program, one short run at a time, never of the network. What
-//! goes to a server or changes files is in `sync`, and where copies of repositories are on this PC in `copies`.
+//! goes to a server or changes files is in `sync`, stashes are in `stash`, and where copies of repositories are on this PC in `copies`.
 //!
 //! A repository's own configuration can name programs that git starts by itself, already for `git status`, so one that
 //! somebody else made is not to be trusted. That's kept in check twice:
@@ -23,8 +23,10 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 mod copies;
+mod stash;
 mod sync;
 pub use copies::*;
+pub use stash::*;
 pub use sync::*;
 
 /// How long one run may take. After that it's ended.
@@ -334,6 +336,8 @@ impl Place {
         if self.common != self.dir {
             out.push(self.common.clone());
         }
+        // where the stash is, which nothing else tells of when one is taken off in a terminal
+        out.push(self.common.join("refs"));
         out.extend(std::fs::read_dir(self.common.join("refs/remotes")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).take(3));
         out
     }
@@ -347,6 +351,11 @@ impl Known {
 
     fn value(&self, key: &str) -> Option<&str> {
         self.values.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+
+    /// Whether new files are left alone here. A repository can have good reasons for that, such as one in the home folder.
+    fn tracked_only(&self) -> bool {
+        self.value("status.showuntrackedfiles").is_some_and(|v| matches!(v, "no" | "false"))
     }
 }
 
@@ -410,7 +419,8 @@ impl Git {
             }
         }
         if let Some(g) = &self.global {
-            c.env("GIT_CONFIG_GLOBAL", g);
+            // and nothing of what's set for the whole PC, as in the tests' own runs of git
+            c.env("GIT_CONFIG_GLOBAL", g).env("GIT_CONFIG_NOSYSTEM", "1");
         }
         c.current_dir(dir).envs([
             // never in the way of git in a terminal, and the index stays as it is
@@ -578,6 +588,12 @@ pub struct Status {
     marks: HashMap<Box<[u8]>, u8>,
     /// what renamed ones were called
     from: HashMap<Box<[u8]>, String>,
+    /// how many items have changed, also those that are gone
+    pub changes: usize,
+    /// something is staged
+    staged: bool,
+    /// the latest first
+    pub stashes: Vec<Stash>,
 }
 
 /// Windows and macOS take names in upper and lower case for the same.
@@ -637,6 +653,11 @@ impl Status {
         while let Some(p) = parts.next() {
             let nth = |n: usize| p.splitn(n + 1, |b| *b == b' ').nth(n);
             let xy = p.get(2..4).map_or((b'.', b'.'), |xy| (xy[0], xy[1]));
+            if matches!(p.first(), Some(b'1' | b'2' | b'u')) {
+                s.staged |= xy.0 != b'.';
+                // another commit in a submodule is none of a stash's business
+                s.changes += usize::from(xy.0 != b'.' || !nth(2).is_some_and(|sub| sub.starts_with(b"S")));
+            }
             match p.first() {
                 Some(b'#') => s.head.read(&String::from_utf8_lossy(p)),
                 Some(b'1') => {
@@ -657,7 +678,10 @@ impl Status {
                         s.add(path, CONFLICT);
                     }
                 }
-                Some(b'?') => s.add(p.get(2..).unwrap_or_default(), NEW),
+                Some(b'?') => {
+                    s.changes += 1;
+                    s.add(p.get(2..).unwrap_or_default(), NEW);
+                }
                 Some(b'!') => s.add(p.get(2..).unwrap_or_default(), IGNORED),
                 _ => {}
             }
@@ -749,7 +773,9 @@ impl Git {
             if !asks.is_empty() && trusted != Some(&trust(&asks)) {
                 return Err(Why::Asks(asks));
             }
-            let status = self.status(&k, all, stop)?;
+            let mut status = self.status(&k, all, stop)?;
+            // the marks are there without them
+            status.stashes = self.stashes(&k, stop).or_else(|f| if f == Fail::Stopped { Err(f) } else { Ok(Vec::new()) })?;
             now = self.web(&k, &status.head, web.filter(|_| kept), stop);
             Ok(status)
         })();
@@ -761,9 +787,7 @@ impl Git {
         // Not into submodules: a git of its own would run there, by a configuration nobody has looked at. Whether another
         // commit is checked out there is seen without.
         c.args(["status", "--porcelain=v2", "--branch", "-z", "--ignore-submodules=dirty"]);
-        // a repository can have good reasons for that, such as one in the home folder
-        let own = k.value("status.showuntrackedfiles").is_some_and(|v| matches!(v, "no" | "false"));
-        c.args(if all && !own { &["--untracked-files=normal", "--ignored=matching"][..] } else { &["--untracked-files=no"] });
+        c.args(if all && !k.tracked_only() { &["--untracked-files=normal", "--ignored=matching"][..] } else { &["--untracked-files=no"] });
         let mut s = Status::read(&output(c, None, STATUS, stop)?);
         s.head.doing(&k.place.dir);
         Ok(s)
@@ -1096,6 +1120,8 @@ mod tests {
         pub(super) git: Git,
         pub(super) base: PathBuf,
         pub(super) top: PathBuf,
+        /// git writes files with \r\n and commits them with \n, as it's set up on Windows
+        pub(super) crlf: bool,
     }
 
     impl Drop for Repo {
@@ -1118,9 +1144,25 @@ mod tests {
             // Windows's long form of it, which git doesn't take
             let base = PathBuf::from(base.to_string_lossy().trim_start_matches(r"\\?\"));
             std::fs::write(base.join("global"), "[user]\n\tname = T\n\temail = t@example.org\n[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n[commit]\n\tgpgSign = false\n").unwrap();
-            let r = Repo { git: Git { exe, old: None, global: Some(base.join("global")) }, top: base.join("repo"), base };
+            let r = Repo { git: Git { exe, old: None, global: Some(base.join("global")) }, top: base.join("repo"), base, crlf: false };
             r.git(&["init", "-q"]);
             Some(r)
+        }
+
+        /// Runs a test with line ends left alone and with git changing them, on every system.
+        pub(super) fn both_ways(name: &str, test: impl Fn(Repo)) {
+            for crlf in [false, true] {
+                let Some(mut r) = Repo::new(&format!("{name}-{crlf}")) else { return };
+                eprintln!("autocrlf {crlf}");
+                r.git(&["config", "--global", "core.autocrlf", &crlf.to_string()]);
+                r.crlf = crlf;
+                test(r);
+            }
+        }
+
+        /// A text as git writes it into a file.
+        pub(super) fn by_git(&self, text: &str) -> String {
+            if self.crlf { text.replace('\n', "\r\n") } else { text.into() }
         }
 
         /// Git as in a terminal.

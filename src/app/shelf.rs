@@ -779,7 +779,7 @@ impl App {
 
 /// A name with as much of it as there's room for, cut in its middle: what tells "Invoice 11.pdf" from "Invoice 12.pdf" is
 /// at the end.
-fn both_ends(ui: &Ui, name: &str, font: FontId, colour: Color32, room: f32) -> Arc<egui::Galley> {
+pub(super) fn both_ends(ui: &Ui, name: &str, font: FontId, colour: Color32, room: f32) -> Arc<egui::Galley> {
     let lay = |s: String| ui.painter().layout_no_wrap(s, font.clone(), colour);
     let whole = lay(name.to_string());
     let chars: Vec<char> = name.chars().collect();

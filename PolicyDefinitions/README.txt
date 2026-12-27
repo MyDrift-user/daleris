@@ -85,6 +85,8 @@ VALUES
                                       the folder for projects
   GitFetch                  DWORD     1 on, 0 off (the default): asks the server every ten minutes what's new, for the
                                       repository on screen
+  GitChangesStay            DWORD     1 on, 0 off (the default): switching branches stashes what's changed on the one that's
+                                      left, and brings back what was left on the other
   GitServers                SZ       what runs on which server, separated by |, as in
                                       git.example.org=forgejo|code.example.org=gitlab. One of github, gitlab, forgejo
                                       (also for Gitea) and other

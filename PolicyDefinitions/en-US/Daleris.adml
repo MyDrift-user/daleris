@@ -47,6 +47,7 @@
       <string id="GitProjectsFolder">Git: folder for projects</string>
       <string id="GitProjectsSorted">Git: clones sorted by server and owner</string>
       <string id="GitFetch">Git: fetch by itself</string>
+      <string id="GitChangesStay">Git: changes stay with their branch</string>
       <string id="GitServers">Git: what runs on which server (server=github, gitlab, forgejo or other, separated by |)</string>
       <string id="TransferWindow">Window for file transfers</string>
       <string id="TransferStatusBar">File transfers in the bottom bar</string>
