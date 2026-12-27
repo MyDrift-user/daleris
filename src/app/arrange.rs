@@ -256,10 +256,15 @@ pub(super) fn grabbable(ui: &Ui, resp: &Response, rect: Rect) {
     }
 }
 
+/// Where the `nth` small button from the right end of a row is.
+pub(super) fn end_rect(row: Rect, nth: usize) -> Rect {
+    Rect::from_center_size(pos2(row.right() - 15.0 - 26.0 * nth as f32, row.center().y), vec2(24.0, row.height().min(24.0)))
+}
+
 /// The small button at the right end of a row, over the row itself: takes it out, or puts it back. Seen when the row
 /// is pointed at (`lit`) or the button has the focus.
 pub(super) fn end_button(ui: &mut Ui, row: Rect, nth: usize, glyph: &'static str, tip: &str, lit: bool) -> bool {
-    let r = Rect::from_center_size(pos2(row.right() - 15.0 - 26.0 * nth as f32, row.center().y), vec2(24.0, row.height().min(24.0)));
+    let r = end_rect(row, nth);
     let resp = ui.interact(r, ui.scope_id().with(("end", nth, row.min.x as i32, row.min.y as i32, tip)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
     if resp.hovered() {

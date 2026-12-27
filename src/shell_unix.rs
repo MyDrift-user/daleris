@@ -304,14 +304,14 @@ pub fn pick_file() -> Option<PathBuf> {
     (out.status.success() && !s.is_empty()).then(|| PathBuf::from(s))
 }
 
-/// The same for a .torrent file.
-pub fn pick_torrent() -> Option<PathBuf> {
+/// The same for a file with this ending.
+pub fn pick_file_of(ending: &str) -> Option<PathBuf> {
     let out = if cfg!(target_os = "macos") {
-        Command::new("osascript").arg("-e").arg("POSIX path of (choose file of type {\"torrent\"})").output().ok()? // i18n-ignore: AppleScript
+        Command::new("osascript").arg("-e").arg(format!("POSIX path of (choose file of type {{\"{ending}\"}})")).output().ok()? // i18n-ignore: AppleScript
     } else if has("zenity") {
-        Command::new("zenity").args(["--file-selection", "--file-filter=*.torrent"]).output().ok()?
+        Command::new("zenity").arg("--file-selection").arg(format!("--file-filter=*.{ending}")).output().ok()?
     } else if has("kdialog") {
-        Command::new("kdialog").arg("--getopenfilename").arg(std::env::var("HOME").unwrap_or_default()).arg("*.torrent").output().ok()?
+        Command::new("kdialog").arg("--getopenfilename").arg(std::env::var("HOME").unwrap_or_default()).arg(format!("*.{ending}")).output().ok()?
     } else {
         return None;
     };

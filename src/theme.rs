@@ -223,63 +223,70 @@ pub fn set_two_colours(on: bool) {
     TWO_COLOURS.store(on, Ordering::Relaxed);
 }
 
+/// The icons there are in two colours, each with its name in `assets/icons/commands.svgs`, which the settings file and
+/// policies know it by too, and what it's called where somebody picks one.
+pub const COMMANDS: [(&str, &str, &str); 48] = [
+    (I_STAR, "star", tx("Star")),
+    (I_PIN, "pin", tx("Pin")),
+    (I_LINK, "link", tx("Link")),
+    (I_LIBRARY, "library", tx("Library")),
+    (I_SHELF, "shelf", tx("Shelf")),
+    (I_STASH, "stash", tx("Box")),
+    (I_NEWFOLDER, "newfolder", tx("Folder")),
+    (I_NEWFILE, "newfile", tx("New file")),
+    (I_OPENFILE, "openfile", tx("Open")),
+    (I_OPENWITH, "openwith", tx("Open with")),
+    (I_ZIP, "zip", tx("Archive")),
+    (I_CUT, "cut", tx("Cut")),
+    (I_COPY, "copy", tx("Copy")),
+    (I_PATH, "copypath", tx("Path")),
+    (I_PASTE, "paste", tx("Paste")),
+    (I_RENAME, "rename", tx("Rename")),
+    (I_DELETE, "delete", tx("Delete")),
+    (I_ADD, "add", tx("Add")),
+    (I_EDIT, "edit", tx("Edit")),
+    (I_SAVE, "save", tx("Save")),
+    (I_PRINT, "print", tx("Print")),
+    (I_BACKGROUND, "background", tx("Picture")),
+    (I_TURN_R, "rotateright", tx("Rotate right")),
+    (I_TURN_L, "rotateleft", tx("Rotate left")),
+    (I_UNDO, "undo", tx("Undo")),
+    (I_REFRESH, "refresh", tx("Refresh")),
+    (I_HISTORY, "history", tx("Clock")),
+    (I_SEND, "send", tx("Send")),
+    (I_SHARE, "share", tx("Share")),
+    (I_PEOPLE, "people", tx("People")),
+    (I_CAST, "cast", tx("Screen")),
+    (I_DOWNLOAD, "download", tx("Download")),
+    (I_WEB, "web", tx("Globe")),
+    (I_TERMINAL, "terminal", tx("Terminal")),
+    (I_BRANCH, "branch", tx("Branch")),
+    (I_SETTINGS, "settings", tx("Settings")),
+    (I_PROPS, "properties", tx("Tool")),
+    (I_SHIELD, "shield", tx("Shield")),
+    (I_SHIELDUP, "elevated", tx("Shield with an arrow")),
+    (I_EYE, "eye", tx("Eye")),
+    (I_SORT, "sort", tx("Sort")),
+    (I_FILTER, "filter", tx("Filter")),
+    (I_LIST, "list", tx("List")),
+    (I_GRID, "grid", tx("Tiles")),
+    (I_PANE, "pane", tx("Window")),
+    (I_PANES, "panes", tx("Two panes")),
+    (I_DOTFILE, "dotfile", tx("Dotfile")),
+    (I_ENDING, "ending", tx("File ending")),
+];
+
 /// The drawing of a command's icon in two colours, as File Explorer has them: lines as dark as the text (black in the
 /// file), and one part in the accent colour (blue), with what's on that in green.
 fn command_icon(glyph: &str) -> Option<&'static str> {
+    let glyph = if glyph == I_REPAIR { I_PROPS } else { glyph };
+    command_svg(COMMANDS.iter().find(|(g, ..)| *g == glyph)?.1)
+}
+
+/// The same by its name.
+pub fn command_svg(name: &str) -> Option<&'static str> {
     static ALL: std::sync::LazyLock<std::collections::HashMap<&str, &str>> =
         std::sync::LazyLock::new(|| include_str!("../assets/icons/commands.svgs").lines().filter_map(|l| l.split_once('\t')).collect());
-    let name = match glyph {
-        I_CUT => "cut",
-        I_COPY => "copy",
-        I_PATH => "copypath",
-        I_PASTE => "paste",
-        I_RENAME => "rename",
-        I_SHARE => "share",
-        I_DELETE => "delete",
-        I_ADD => "add",
-        I_NEWFOLDER => "newfolder",
-        I_NEWFILE => "newfile",
-        I_OPENWITH => "openwith",
-        I_OPENFILE => "openfile",
-        I_BACKGROUND => "background",
-        I_ZIP => "zip",
-        I_PROPS => "properties",
-        I_REPAIR => "properties",
-        I_SORT => "sort",
-        I_FILTER => "filter",
-        I_LIST => "list",
-        I_GRID => "grid",
-        I_LINK => "link",
-        I_BRANCH => "branch",
-        I_SHIELDUP => "elevated",
-        I_SHIELD => "shield",
-        I_STAR => "star",
-        I_PIN => "pin",
-        I_PRINT => "print",
-        I_EDIT => "edit",
-        I_TURN_R => "rotateright",
-        I_TURN_L => "rotateleft",
-        I_UNDO => "undo",
-        I_SEND => "send",
-        I_PEOPLE => "people",
-        I_HISTORY => "history",
-        I_LIBRARY => "library",
-        I_CAST => "cast",
-        I_REFRESH => "refresh",
-        I_SETTINGS => "settings",
-        I_TERMINAL => "terminal",
-        I_DOWNLOAD => "download",
-        I_WEB => "web",
-        I_EYE => "eye",
-        I_PANE => "pane",
-        I_PANES => "panes",
-        I_SHELF => "shelf",
-        I_STASH => "stash",
-        I_SAVE => "save",
-        I_DOTFILE => "dotfile",
-        I_ENDING => "ending",
-        _ => return None,
-    };
     ALL.get(name).copied()
 }
 
@@ -298,8 +305,7 @@ pub fn command(p: &egui::Painter, c: egui::Pos2, glyph: &'static str, size: f32,
         return;
     };
     let ctx = p.ctx();
-    let ppp = ctx.pixels_per_point();
-    let side = (16.0 * ppp).round().clamp(8.0, 256.0) as u32;
+    let side = icon_side(ctx);
     let id = egui::Id::unique(("command", glyph, side));
     let parts = ctx.data(|d| d.get_temp::<Parts>(id)).unwrap_or_else(|| {
         let marks = ["#000", "#00f", "#0f0"];
@@ -311,6 +317,32 @@ pub fn command(p: &egui::Painter, c: egui::Pos2, glyph: &'static str, size: f32,
         ctx.data_mut(|d| d.insert_temp(id, parts.clone()));
         parts
     });
+    paint_parts(p, c, &parts, plain, on);
+}
+
+/// How many pixels wide an icon in a menu is.
+pub fn icon_side(ctx: &egui::Context) -> u32 {
+    (16.0 * ctx.pixels_per_point()).round().clamp(8.0, 256.0) as u32
+}
+
+/// An icon somebody brought along, drawn as `command` draws Daleris's: in the theme's colours, or in its own.
+pub type OwnIcon = crate::svg_icon::Picture<egui::TextureHandle>;
+
+pub fn own_icon(p: &egui::Painter, c: egui::Pos2, icon: &OwnIcon, plain: Color32, on: bool) {
+    match icon {
+        OwnIcon::Parts(parts) => paint_parts(p, c, parts, plain, on && TWO_COLOURS.load(Ordering::Relaxed)),
+        OwnIcon::Whole(t) => {
+            let mut p = p.clone();
+            p.multiply_opacity(if on { 1.0 } else { 0.4 });
+            small_picture(&p, c, t.id());
+        }
+    }
+}
+
+/// The parts of an icon over each other, each in its colour, or all in `plain` when it isn't `on`.
+fn paint_parts(p: &egui::Painter, c: egui::Pos2, parts: &[Option<egui::TextureHandle>; 3], plain: Color32, on: bool) {
+    let ppp = p.ctx().pixels_per_point();
+    let side = icon_side(p.ctx());
     let on_accent = if pal().dark { Color32::BLACK } else { Color32::WHITE };
     let colours = if on { [TEXT().gamma_multiply(0.86), ACCENT(), on_accent] } else { [plain, plain, BG()] };
     let half = side as f32 / ppp / 2.0;
@@ -923,16 +955,25 @@ fn logo_svg(which: usize, side: u32) -> &'static str {
     }
 }
 
+/// How every SVG is read: pictures in it stay out, as the library would read any file they name.
+pub fn svg_options() -> resvg::usvg::Options<'static> {
+    let image_href_resolver = resvg::usvg::ImageHrefResolver { resolve_data: Box::new(|_, _, _| None), resolve_string: Box::new(|_, _| None) };
+    resvg::usvg::Options { image_href_resolver, ..Default::default() }
+}
+
 /// An SVG drawn at `side` pixels square, as premultiplied RGBA.
 pub fn render_svg(svg: &str, side: u32) -> Option<egui::ColorImage> {
-    use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).ok()?;
+    render_tree(&resvg::usvg::Tree::from_str(svg, &svg_options()).ok()?, side)
+}
+
+pub fn render_tree(tree: &resvg::usvg::Tree, side: u32) -> Option<egui::ColorImage> {
+    use resvg::tiny_skia;
     let mut pixmap = tiny_skia::Pixmap::new(side, side)?;
     let size = tree.size();
     let scale = side as f32 / size.width().max(size.height());
     let offset = |length: f32| (side as f32 - length * scale) / 2.0;
     let transform = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, offset(size.width()), offset(size.height()));
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    resvg::render(tree, transform, &mut pixmap.as_mut());
     Some(egui::ColorImage::from_rgba_premultiplied([side as usize, side as usize], pixmap.data()))
 }
 

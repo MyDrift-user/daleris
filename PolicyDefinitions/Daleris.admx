@@ -670,6 +670,11 @@
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><text id="ContextMenuGroups" valueName="ContextMenuGroups" maxLength="2000" /></elements>
     </policy>
+    <policy name="Fixed_ContextMenuIcons" class="Both" displayName="$(string.ContextMenuIcons)" explainText="$(string.ContextMenuIconsExplain_ExplainFixed)" presentation="$(presentation.ContextMenuIcons)" key="Software\Policies\Daleris">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><multiText id="ContextMenuIcons" valueName="ContextMenuIcons" maxLength="16600" /></elements>
+    </policy>
     <policy name="Fixed_CustomCommands" class="Both" displayName="$(string.CustomCommands)" explainText="$(string.CustomCommandsExplain_ExplainFixed)" presentation="$(presentation.CustomCommands)" key="Software\Policies\Daleris">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -1422,6 +1427,11 @@
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><text id="ContextMenuGroups" valueName="ContextMenuGroups" maxLength="2000" /></elements>
+    </policy>
+    <policy name="Rec_ContextMenuIcons" class="Both" displayName="$(string.ContextMenuIcons)" explainText="$(string.ContextMenuIconsExplain_ExplainRecommended)" presentation="$(presentation.ContextMenuIcons)" key="Software\Policies\Daleris\Recommended">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><multiText id="ContextMenuIcons" valueName="ContextMenuIcons" maxLength="16600" /></elements>
     </policy>
     <policy name="Rec_CustomCommands" class="Both" displayName="$(string.CustomCommands)" explainText="$(string.CustomCommandsExplain_ExplainRecommended)" presentation="$(presentation.CustomCommands)" key="Software\Policies\Daleris\Recommended">
       <parentCategory ref="Recommended" />

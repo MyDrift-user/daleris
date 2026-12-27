@@ -59,7 +59,7 @@ pub(super) fn fits_in_group(key: &str) -> bool {
 }
 
 pub(super) fn divider(key: impl Into<String>) -> MEntry {
-    MEntry { key: key.into(), label: tr("Divider").into(), glyph: None, tex: None, shortcut: "", enabled: true, group: G_ORG, kind: MKind::Divider, alt_key: None }
+    MEntry { key: key.into(), label: tr("Divider").into(), glyph: None, tex: None, own: None, shortcut: "", enabled: true, group: G_ORG, kind: MKind::Divider, alt_key: None }
 }
 
 /// Is there no line between items of these two kinds?
@@ -180,9 +180,8 @@ fn gather(mut entries: Vec<MEntry>, groups: &[MenuGroup], stays: impl Fn(&MEntry
             }
         }
         let (at, group) = first.unwrap_or_else(|| (entries.iter().position(|e| e.group > G_ORG).unwrap_or(entries.len()), G_ORG));
-        let icon = kids.iter().find(|k| k.tex.is_some() || k.glyph.is_some_and(|g| !g.trim().is_empty()));
-        let (tex, glyph) = icon.map_or((None, None), |k| (k.tex, k.glyph));
-        entries.insert(at, MEntry { key: g.key.clone(), label: g.name.clone(), glyph, tex, shortcut: "", enabled: true, group, kind: MKind::Sub(kids), alt_key: None });
+        let (tex, glyph) = kids.iter().find(|k| k.has_icon()).map_or((None, None), |k| (k.tex, k.glyph));
+        entries.insert(at, MEntry { key: g.key.clone(), label: g.name.clone(), glyph, tex, own: None, shortcut: "", enabled: true, group, kind: MKind::Sub(kids), alt_key: None });
     }
     entries
 }
@@ -627,6 +626,7 @@ impl Settings {
             }
         }
         self.menu_rules.remove(key);
+        self.menu_icons.remove(key);
         // the last one is gone: nothing to remember, unless an administrator's would come back
         if self.menu_groups.as_ref().is_some_and(Vec::is_empty) && pol.recommended_value(policy::MENU_GROUPS).is_none() {
             self.menu_groups = None;
@@ -652,6 +652,7 @@ impl Settings {
         let goes = |k: &String| keys.contains(k) || is_sep(k) || is_group(k);
         self.menu_rules.retain(|k, _| !goes(k));
         self.menu_order.retain(|k| !goes(k));
+        self.menu_icons.retain(|k, _| !is_group(k));
         self.menu_groups = None;
     }
 

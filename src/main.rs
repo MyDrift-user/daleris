@@ -52,6 +52,7 @@ mod sharing;
 #[cfg(windows)]
 mod shellns;
 mod shellpath;
+mod svg_icon;
 mod theme;
 mod torrent;
 mod update;

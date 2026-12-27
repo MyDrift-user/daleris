@@ -100,6 +100,8 @@ pub(super) struct MEntry {
     pub label: String,
     pub glyph: Option<&'static str>,
     pub tex: Option<egui::TextureId>,
+    /// an icon somebody brought along, which comes before the others
+    pub own: Option<OwnIcon>,
     pub shortcut: &'static str,
     pub enabled: bool,
     pub group: u32,
@@ -110,10 +112,17 @@ pub(super) struct MEntry {
 
 impl MEntry {
     pub(super) fn act(key: &str, glyph: &'static str, label: impl Into<String>, shortcut: &'static str, group: u32, act: Act) -> MEntry {
-        MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, shortcut, enabled: true, group, kind: MKind::Act(act), alt_key: None }
+        MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, own: None, shortcut, enabled: true, group, kind: MKind::Act(act), alt_key: None }
     }
     pub(super) fn sub(key: &str, glyph: &'static str, label: impl Into<String>, group: u32, kids: Vec<MEntry>) -> MEntry {
-        MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, shortcut: "", enabled: true, group, kind: MKind::Sub(kids), alt_key: None }
+        MEntry { key: key.into(), label: label.into(), glyph: Some(glyph), tex: None, own: None, shortcut: "", enabled: true, group, kind: MKind::Sub(kids), alt_key: None }
+    }
+    /// A command of the person's own.
+    pub(super) fn command(i: usize, c: &CustomCmd) -> MEntry {
+        MEntry::act(&c.key(), I_TERMINAL, c.label.clone(), "", G_ORG, Act::RunCustom(i))
+    }
+    pub(super) fn has_icon(&self) -> bool {
+        self.own.is_some() || self.tex.is_some() || self.glyph.is_some_and(|g| !g.trim().is_empty())
     }
     /// Grayed out while a policy fixes this settings value.
     fn managed(mut self, key: &str) -> MEntry {
@@ -432,6 +441,7 @@ impl App {
                 label: e.label.clone(),
                 glyph: known.map(|k| k.1),
                 tex: tex.get(&e.id).map(|t| t.id()),
+                own: None,
                 shortcut: "",
                 enabled: !e.disabled,
                 group,
@@ -470,7 +480,7 @@ impl App {
             .iter()
             .enumerate()
             .filter(|(_, c)| custom_applies(c, row))
-            .map(|(i, c)| MEntry::act(&format!("custom:{}", c.label.to_lowercase()), I_TERMINAL, c.label.clone(), "", G_ORG, Act::RunCustom(i)))
+            .map(|(i, c)| MEntry::command(i, c))
             .collect()
     }
 
@@ -513,6 +523,7 @@ impl App {
             label: tr("Cut, Copy, Paste, Rename, Delete").into(),
             glyph: Some(I_CUT),
             tex: None,
+            own: None,
             shortcut: "",
            
             enabled: true,
@@ -740,7 +751,9 @@ impl App {
         self.shell_menu = sm;
         self.shell_tex = tex;
         let pol = policy::current();
-        let main = self.settings.finished_menu(self.settings.arrange_menu(entries, &pol), &pol);
+        let mut list = self.settings.arrange_menu(entries, &pol);
+        self.dress_menu(&mut list, &pol);
+        let main = self.settings.finished_menu(list, &pol);
         pp.rects.clear();
         let anchor = Rect::from_min_size(pp.pos, egui::Vec2::ZERO);
         self.popup_level(ctx, &mut pp, &main, 0, anchor);
@@ -966,7 +979,8 @@ impl App {
         self.customizer.shell = sm;
         self.customizer.tex = tex;
         let pol = policy::current();
-        let list = self.settings.arrange_menu(entries, &pol);
+        let mut list = self.settings.arrange_menu(entries, &pol);
+        self.dress_menu(&mut list, &pol);
 
         // a menu the policy fixes has the lock beside the page's title
         let free = !pol.menu_locked();
@@ -1295,7 +1309,7 @@ impl App {
         let label = line.parent.as_ref().map(|p| trf!("{item}   (in {submenu})", item = e.label, submenu = p));
         let open = group || self.customizer.expanded.contains(&e.key);
         let empty = group && self.group_rows(e).is_empty();
-        entry_look(ui, rect, e, label.as_deref(), if group { 82.0 } else { 30.0 }, if zone == MenuMode::Hide { 0.75 } else if empty { 0.5 } else { 1.0 });
+        entry_look(ui, rect, e, label.as_deref(), if group { 108.0 } else { 30.0 }, if zone == MenuMode::Hide { 0.75 } else if empty { 0.5 } else { 1.0 });
         if matches!(e.kind, MKind::Sub(_)) {
             ui.painter().text(rect.right_center() - vec2(42.0, 0.0), Align2::CENTER_CENTER, ic(if open { I_CHEV_D } else { I_CHEV_R }), icon_font(10.0), DIM());
         }
@@ -1319,7 +1333,11 @@ impl App {
             if arrange::end_button(ui, rect, 2, I_RENAME, tr("Rename"), lit) || row.double_clicked() || f2 {
                 drag.renaming = Some((e.key.clone(), e.label.clone()));
             }
-            if arrange::end_button(ui, rect, 3, I_CLOSE, tr("Take apart: what's in it goes back into the menu"), lit) {
+            if arrange::end_button(ui, rect, 3, I_PALETTE, tr("Change icon"), lit || self.own_icons.picks_for(&e.key)) {
+                self.own_icons.toggle(ui.ctx(), &e.key);
+            }
+            self.icon_picker(ui, e, arrange::end_rect(rect, 3), &policy::current());
+            if arrange::end_button(ui, rect, 4, I_CLOSE, tr("Take apart: what's in it goes back into the menu"), lit) {
                 todo.push(Do::TakeApart(e.key.clone()));
             }
             if empty {
@@ -1351,16 +1369,27 @@ impl App {
     fn custom_commands_editor(&mut self, ui: &mut Ui) {
         let what = tr("Run any program on the right-clicked items. Use {path}, {paths}, {name} and {dir} in the command.");
         let mut remove = None;
-        for (i, cmd) in self.settings.custom.iter().enumerate() {
+        let pol = policy::current();
+        for (i, cmd) in self.settings.custom.clone().iter().enumerate() {
             // the command under its name, and what it shows for, as data
             let under = format!("{}   {}", cmd.command, trf!("for {what}", what = applies_text(&cmd.applies)));
-            let (_, b) = settings_page::row(ui, 0.0, &cmd.label, Some(egui::RichText::new(under).monospace().size(12.0).color(DIM())), "", |ui| icon_button(ui, I_DELETE, tr("Remove"), true));
+            let e = self.command_entry(i, cmd, &pol);
+            let mut at = Rect::NOTHING;
+            let (_, b) = settings_page::row(ui, 0.0, &cmd.label, Some(egui::RichText::new(under).monospace().size(12.0).color(DIM())), "", |ui| {
+                let b = icon_button(ui, I_DELETE, tr("Remove"), true);
+                at = self.icon_choice(ui, &e, &pol);
+                b
+            });
+            self.icon_picker(ui, &e, at, &pol);
             if b.clicked() {
                 remove = Some(i);
             }
         }
         if let Some(i) = remove {
-            self.settings.custom.remove(i);
+            let key = self.settings.custom.remove(i).key();
+            if !self.settings.custom.iter().any(|c| c.key() == key) {
+                self.settings.menu_icons.remove(&key);
+            }
             self.save_settings();
         }
         let c = &mut self.customizer;
@@ -1435,7 +1464,7 @@ impl App {
         let modes = [(MenuMode::Show, tr("In menu")), (MenuMode::More, tr("In \"Show more options\"")), (MenuMode::Hide, tr("Not shown"))];
         let items: Vec<(String, bool)> = modes.iter().map(|(_, w)| (w.to_string(), true)).collect();
         for (key, label) in self.all_shell_items() {
-            let probe = MEntry { key: key.clone(), alt_key: None, label: label.clone(), glyph: None, tex: None, shortcut: "", enabled: true, group: 0, kind: MKind::Shell(0) };
+            let probe = MEntry { key: key.clone(), alt_key: None, label: label.clone(), glyph: None, tex: None, own: None, shortcut: "", enabled: true, group: 0, kind: MKind::Shell(0) };
             let at = modes.iter().position(|(m, _)| *m == self.entry_mode(&probe)).unwrap_or(0);
             // two items can have the same name: each keeps its own dropdown
             let picked = ui.push_id(&key, |ui| settings_page::dropdown_row(ui, settings_page::SUB, "", &label, "", modes[at].1, &items, Some(at))).inner;
@@ -1507,6 +1536,17 @@ pub(super) fn find_entry(list: &[Placed], key: &str) -> Option<MEntry> {
     list.iter().find(|(e, _)| e.key == key).map(|(e, _)| e.clone()).or_else(|| find_child(list.iter().map(|(e, _)| e), key))
 }
 
+/// The icon of an entry with its middle at `c`, as `command` draws one.
+pub(super) fn entry_icon(p: &egui::Painter, c: egui::Pos2, e: &MEntry, size: f32, plain: Color32, on: bool) {
+    if let Some(own) = &e.own {
+        own_icon(p, c, own, plain, on);
+    } else if let Some(t) = e.tex {
+        small_picture(p, c, t);
+    } else if let Some(g) = e.glyph {
+        command(p, c, g, size, plain, on);
+    }
+}
+
 /// An entry as the menu draws it, `keep` free at its right end, `fade` for one that isn't shown.
 fn entry_look(ui: &mut Ui, rect: Rect, e: &MEntry, label: Option<&str>, keep: f32, fade: f32) {
     let mut faded = ui.painter().clone();
@@ -1529,12 +1569,7 @@ fn entry_look(ui: &mut Ui, rect: Rect, e: &MEntry, label: Option<&str>, keep: f3
         }
         return;
     }
-    let at = pos2(rect.left() + 18.0, mid);
-    if let Some(t) = e.tex {
-        small_picture(&faded, at, t);
-    } else if let Some(gl) = e.glyph {
-        command(&faded, at, gl, 13.0, DIM(), true);
-    }
+    entry_icon(&faded, pos2(rect.left() + 18.0, mid), e, 13.0, DIM(), true);
     let col = TEXT().gamma_multiply(fade);
     let sub = matches!(e.kind, MKind::Sub(_));
     let gal = truncated(ui, label.unwrap_or(&e.label), FontId::proportional(13.5), col, rect.width() - 42.0 - keep - if sub { 22.0 } else { shortcut_room(ui.ctx(), e.shortcut) });
@@ -1601,11 +1636,7 @@ fn pop_row(ui: &mut Ui, e: &MEntry, chevron: bool, open: bool) -> Response {
         ui.painter().text(rect.right_center() - vec2(12.0, 0.0), Align2::CENTER_CENTER, ic(I_CHEV_R), icon_font(10.0), DIM());
     }
     let c = rect.left_center() + vec2(14.0, 0.0);
-    if let Some(t) = e.tex {
-        small_picture(ui.painter(), c, t);
-    } else if let Some(g) = e.glyph {
-        command(ui.painter(), c, g, 14.0, if e.enabled { DIM() } else { FAINT() }, e.enabled);
-    }
+    entry_icon(ui.painter(), c, e, 14.0, if e.enabled { DIM() } else { FAINT() }, e.enabled);
     let col = if e.enabled { TEXT() } else { FAINT() };
     // with its end when there's no room for all of it, as what an app adds often ends in what it does or the file's ending
     let room = w - 44.0 - if chevron { 16.0 } else { shortcut_room(ui.ctx(), e.shortcut) };

@@ -1046,7 +1046,7 @@ impl App {
         });
         if file {
             let (folder, name) = (a.folder.clone(), a.name.trim().to_string());
-            self.aside("pick-torrent", shell::pick_torrent, |app, p| {
+            self.aside("pick-torrent", || shell::pick_file_of("torrent"), |app, p| {
                 if let Some(p) = p {
                     app.downloads.adding = None;
                     app.add_torrent_files(vec![p], folder, name);
