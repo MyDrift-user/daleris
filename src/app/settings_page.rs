@@ -480,10 +480,10 @@ pub(super) fn choice_row(ui: &mut Ui, key: &str, label: &str, tip: &str, options
 }
 
 /// A row with a slider from 0 to 100 %, in steps of five. Whether it was moved.
-fn percent_row(ui: &mut Ui, value: &mut u16, key: &str, label: &str, tip: &str, warn: Option<&str>) -> bool {
+fn percent_row(ui: &mut Ui, indent: f32, value: &mut u16, key: &str, label: &str, tip: &str, warn: Option<&str>) -> bool {
     let fixed = policy::is_fixed(key);
     let before = *value;
-    row(ui, 0.0, label, None, tip, |ui| {
+    row(ui, indent, label, None, tip, |ui| {
         let free = ui.is_enabled() && !fixed;
         let (r, resp) = ui.allocate_exact_size(vec2(172.0, 30.0), if free { Sense::click_and_drag() } else { Sense::hover() });
         resp.widget_info(|| egui::WidgetInfo::slider(free, f64::from(*value), label));
@@ -607,21 +607,38 @@ impl App {
     /// Explorer's lines, and what's behind the window.
     fn window_rows(&mut self, ui: &mut Ui) {
         let s = &mut self.settings;
-        let clear = (tr("Window transparency"), format!("{} %", s.window_clear));
-        let clear = [(clear.0, clear.1.as_str())];
         let mut changed = switch_row(ui, 0.0, &mut s.explorer_lines, "explorer_lines", tr("Explorer's lines"), tr("Explorer's lines between the panes and around the tab in front"), None);
-        // Mica: Windows 11 only, and the window has to be made for it when it opens
-        if shell::has_mica() {
-            let late = s.wants_mica() && !crate::theme::can_see_through();
-            changed |= switch_row_if(ui, 0.0, Forced::off(s.window_clear > 0, &clear), &mut s.explorer_mica, "explorer_mica", tr("Mica behind the tab bar"), "", late.then(|| tr("Mica takes effect when Daleris starts again.")));
-            let forced = Forced::off(s.window_clear > 0, &clear).or_else(|| Forced::off(!s.explorer_mica, &[(tr("Mica behind the tab bar"), tr("Off"))]));
-            changed |= switch_row_if(ui, SUB, forced, &mut s.explorer_mica_bar, "explorer_mica_bar", tr("Through the tab in front too"), tr("A little of it through the tab in front and the address bar"), None);
+        // one or the other: the window's own colour, Mica (Windows 11 only), or whatever is behind the window
+        let (mica, fixed) = (shell::has_mica(), policy::is_fixed("window_clear"));
+        let mut kinds = vec![tr("Solid")];
+        kinds.extend(mica.then_some("Mica")); // i18n-ignore: Windows's name for it
+        // not where the administrator has it at none
+        kinds.extend((!fixed || s.window_clear > 0).then(|| tr("See-through")));
+        let at = if s.window_clear > 0 { kinds.len() - 1 } else { usize::from(mica && s.explorer_mica) };
+        let key = if fixed && s.window_clear > 0 { "window_clear" } else { "explorer_mica" };
+        if let Some(i) = choice_row(ui, key, tr("Window background"), tr("What's behind everything in the window: a colour, or what shows through it"), &kinds, at) {
+            s.window_clear = if kinds[i] == tr("See-through") { 50 } else { 0 };
+            if s.window_clear == 0 {
+                s.explorer_mica = kinds[i] == "Mica"; // i18n-ignore: as above
+            }
+            changed = true;
         }
-        let late = s.window_clear > 0 && !crate::theme::can_see_through();
-        changed |= percent_row(ui, &mut s.window_clear, "window_clear", tr("Window transparency"), tr("How much of what's behind the window shows through it"), late.then(|| tr("One can see through the window when Daleris starts again.")));
+        // the window has to be made for it when it opens
+        let late = (at > 0 && !crate::theme::can_see_through()).then(|| tr("Takes effect when Daleris starts again."));
+        let by = [(tr("Window background"), kinds[at])];
+        if mica {
+            changed |= switch_row_if(ui, SUB, Forced::off(!s.wants_mica(), &by), &mut s.explorer_mica_bar, "explorer_mica_bar", tr("Through the tab in front too"), tr("A little of it through the tab in front and the address bar"), late);
+        }
+        let why = (s.window_clear == 0).then(|| because(&by));
+        let mut clear = s.window_clear;
+        let tip = tr("How much of what's behind the window shows through it");
+        if decided(ui, why.as_deref(), tip, |ui, tip| percent_row(ui, SUB, &mut clear, "window_clear", tr("Transparency"), tip, late.filter(|_| s.window_clear > 0))) {
+            // none of it would be another background
+            s.window_clear = clear.max(5);
+            changed = true;
+        }
         if shell::can_frost() {
-            let forced = Forced::off(s.window_clear == 0, &[(tr("Window transparency"), "0 %")]);
-            changed |= switch_row_if(ui, SUB, forced, &mut s.window_frost, "window_frost", tr("Frosted glass"), tr("Blurs what's behind the window"), None);
+            changed |= switch_row_if(ui, SUB, Forced::off(s.window_clear == 0, &by), &mut s.window_frost, "window_frost", tr("Frosted glass"), tr("Blurs what's behind the window"), None);
         }
         if changed {
             self.apply_theme();
@@ -1082,10 +1099,10 @@ impl App {
             ui.add_space(12.0);
             group(ui, |ui| {
                 let s = &mut self.settings;
-                let mut ch = percent_row(ui, &mut s.menu_clear, "menu_clear", tr("Transparency"), tr("How much of what's behind a menu shows through it"), None);
+                let mut ch = percent_row(ui, 0.0, &mut s.menu_clear, "menu_clear", tr("Transparency"), tr("How much of what's behind a menu shows through it"), None);
                 let clear = (tr("Transparency"), "0 %");
                 let why = (s.menu_clear == 0).then(|| because(&[clear]));
-                ch |= decided(ui, why.as_deref(), tr("How milky the menu is: from clear to frosted glass"), |ui, tip| percent_row(ui, &mut s.menu_blur, "menu_blur", tr("Blur"), tip, None));
+                ch |= decided(ui, why.as_deref(), tr("How milky the menu is: from clear to frosted glass"), |ui, tip| percent_row(ui, 0.0, &mut s.menu_blur, "menu_blur", tr("Blur"), tip, None));
                 if ch {
                     self.save_settings();
                 }
