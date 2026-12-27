@@ -41,6 +41,12 @@ pub fn send(paths: &[PathBuf]) -> Sent {
 /// others use.
 const SERVER_BINS: [&str; 3] = ["#recycle", "@Recycle", ".recycle"];
 
+/// Is this folder one that deleted files are kept in, of this PC, another one's or a server's?
+pub fn is_bin(p: &Path) -> bool {
+    let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    name == "$recycle.bin" || name.starts_with(".trash") || SERVER_BINS.iter().any(|b| b.eq_ignore_ascii_case(&name)) || (name == "trash" && p.join("info").is_dir() && p.join("files").is_dir())
+}
+
 /// A share whose server keeps what's deleted.
 #[derive(Clone, Debug)]
 pub struct Server {

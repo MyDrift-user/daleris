@@ -29,6 +29,7 @@ mod file_icons;
 mod phosphor_icons;
 mod integration_page;
 mod downloads_page;
+mod duplicates_page;
 mod history_page;
 mod list;
 mod menu;
@@ -63,13 +64,14 @@ pub enum Loc {
     ThisPc,
     Settings,
     Downloads,
+    Duplicates,
     Dir(PathBuf),
 }
 
 impl Loc {
     /// One of Daleris's own pages: there's only ever one tab of each, in the window it was opened in.
     fn is_page(&self) -> bool {
-        matches!(self, Loc::Settings | Loc::Downloads)
+        matches!(self, Loc::Settings | Loc::Downloads | Loc::Duplicates)
     }
     fn path(&self) -> Option<&Path> {
         match self {
@@ -82,6 +84,7 @@ impl Loc {
             Loc::ThisPc => tr("This PC").into(),
             Loc::Settings => tr("Settings").into(),
             Loc::Downloads => tr("Downloads").into(),
+            Loc::Duplicates => tr("Duplicates").into(),
             Loc::Dir(p) if fsx::is_shell(p) => crate::shellpath::title(p, tr("Portable device")),
             Loc::Dir(p) => match p.file_name() {
                 Some(n) => known_place_name(p).unwrap_or_else(|| n.to_string_lossy().to_string()),
@@ -387,8 +390,9 @@ enum Msg {
     Reconnected { tab: u64, result: Result<(), FolderError> },
     /// a drive came back while something was using it
     DrivesChanged,
-    /// what went to the Recycle Bin or Trash, and what can't go there
-    Recycled { gone: Vec<PathBuf>, no_bin: ops::Erase, result: Result<(), String> },
+    /// Of what was asked for: what went to the Recycle Bin or Trash, and what can't go there. Duplicates that changed
+    /// meanwhile were left alone.
+    Recycled { asked: Vec<PathBuf>, left: Vec<PathBuf>, gone: Vec<PathBuf>, no_bin: ops::Erase, result: Result<(), String> },
     /// a drive someone asked to eject
     Ejected { drive: Drive, result: Result<(), crate::eject::Refused> },
     /// the contents of a file, read away from the window
@@ -544,6 +548,8 @@ enum Act {
     OpenSettings(Option<settings_page::Page>),
     /// the tab with the downloads
     Downloads,
+    /// the tab with the duplicates, of these folders when there are any
+    Duplicates(Vec<PathBuf>),
     NativeProperties(PathBuf),
     /// mount a server address (Linux/macOS): url, user, password
     #[allow(dead_code)]
@@ -880,7 +886,7 @@ pub struct Settings {
 }
 
 /// Everything the ribbon bar can show: id, icon, name in Settings.
-const RIBBON_ITEMS: [(&str, &str, &str); 18] = [
+const RIBBON_ITEMS: [(&str, &str, &str); 19] = [
     ("new", I_ADD, tx("New")),
     ("sep1", I_GRIP, tx("Divider")),
     ("cut", I_CUT, tx("Cut")),
@@ -899,7 +905,10 @@ const RIBBON_ITEMS: [(&str, &str, &str); 18] = [
     ("preview", I_PANE, tx("Preview pane")),
     ("shelf", I_SHELF, tx("Shelf")),
     ("downloads", I_DOWNLOAD, tx("Downloads")),
+    (RIBBON_EXTRA, I_SAME, tx("Find duplicates")),
 ];
+/// Not on the bar until someone puts it there, see `fix_ribbon`.
+const RIBBON_EXTRA: &str = "duplicates";
 const RIBBON_LEFT: [&str; 11] = ["new", "sep1", "cut", "copy", "paste", "rename", "delete", "sep2", "sort", "filter", "view"];
 const RIBBON_RIGHT: [&str; 7] = ["more", "terminal", "hidden", "panes", "preview", "shelf", "downloads"];
 
@@ -1139,6 +1148,10 @@ impl Settings {
             if !seen.contains(id) {
                 self.ribbon_right.push(id.to_string());
             }
+        }
+        if !seen.contains(RIBBON_EXTRA) {
+            self.ribbon_right.push(RIBBON_EXTRA.into());
+            self.ribbon_hidden.insert(RIBBON_EXTRA.into());
         }
     }
 
@@ -1944,6 +1957,7 @@ pub struct App {
     /// the browsers, whether each is here and connected, and when that was looked at
     browsers: (Vec<(&'static str, bool, bool)>, Option<Instant>),
     downloads: downloads_page::DownloadsView,
+    duplicates: duplicates_page::DuplicatesView,
     /// the file transfers of every window, see `transfers::follow_board`
     board: Arc<std::sync::Mutex<Vec<transfers::Running>>>,
     /// when the files were last zoomed, for the slider that comes up then
@@ -2208,6 +2222,7 @@ impl App {
             history: Default::default(),
             browsers: Default::default(),
             downloads: Default::default(),
+            duplicates: Default::default(),
             board: Default::default(),
             zoom_way: 0.0,
             zoomed_at: None,
@@ -2474,7 +2489,7 @@ impl App {
         }
         t.refreshing = refresh;
         match t.loc.clone() {
-            Loc::ThisPc | Loc::Settings | Loc::Downloads => {
+            Loc::ThisPc | Loc::Settings | Loc::Downloads | Loc::Duplicates => {
                 t.loading = false;
                 t.watcher = None;
                 t.watched = None;
@@ -2829,15 +2844,19 @@ impl App {
                     }
                     self.look_at_drives(false);
                 }
-                Msg::Recycled { gone, no_bin, result } => {
+                Msg::Recycled { asked, left, gone, no_bin, result } => {
                     self.sizer.clear();
+                    self.duplicates_recycled(asked, left, &no_bin);
                     if !gone.is_empty() {
                         crate::history::note_aside(crate::history::Deed::Recycle, gone.clone(), Vec::new());
                         self.did(ops::Did::Recycle(gone));
                     }
                     // deleting for good is another thing than what was asked for, so it's asked about
                     if !no_bin.paths.is_empty() {
-                        self.confirm_delete = Some(no_bin);
+                        // duplicates that were still being asked about stay
+                        if let Some(before) = self.confirm_delete.replace(no_bin).filter(|b| b.copies.is_some()) {
+                            self.duplicates_over(before.paths);
+                        }
                     }
                     if let Err(e) = result {
                         self.toast(e, true);
@@ -3010,6 +3029,7 @@ impl App {
                 Msg::OpDone(r) => {
                     // copies, moves and deletes change folder sizes
                     self.sizer.clear();
+                    self.duplicates_back();
                     // a phone tells about changes late, if at all: look again
                     for t in self.tabs.iter_mut().filter(|t| t.dir().is_some_and(fsx::is_shell)) {
                         t.refresh_at = Some(Instant::now());
@@ -3992,6 +4012,8 @@ impl App {
                 self.settings_ui(ui, &mut t);
             } else if in_downloads {
                 self.downloads_ui(ui, &mut t);
+            } else if t.loc == Loc::Duplicates {
+                self.duplicates_ui(ui, &mut t);
             } else if let Some(id) = other {
                 self.with_tab(id, |app, o| app.panes_ui(ui, &mut t, o));
             } else {
@@ -4021,6 +4043,7 @@ impl App {
         if self.active >= self.tabs.len() {
             self.active = self.tabs.len() - 1;
         }
+        self.tend_duplicates();
         self.follow_logo(ctx);
         self.look_for_openers();
         // the file dialog writes down what other programs save, too
@@ -4462,7 +4485,7 @@ impl App {
         }
 
         for ev in &events {
-            if self.quick_look_takes(ev, typing) {
+            if self.quick_look_takes(ev, typing) || (!typing && t.loc == Loc::Duplicates && self.duplicates_key(ev)) {
                 continue;
             }
             match ev {
@@ -4781,6 +4804,19 @@ mod tests {
         assert!(s.brand_opens_settings());
         s.title_custom = false;
         assert!(!s.brand_opens_settings() && s.shows_gear(), "the standard title bar has no logo");
+    }
+
+    #[test]
+    fn the_button_for_duplicates_is_on_the_bar_once_its_put_there() {
+        let shown = |s: &Settings| s.ribbon_shown(&s.ribbon_right).iter().any(|id| id == RIBBON_EXTRA);
+        let mut s = Settings::defaults();
+        // as an older Daleris left it
+        assert!(s.set_value("rright", "terminal|downloads") && s.set_value("rhide", "terminal"));
+        s.fix_ribbon();
+        assert!(!shown(&s) && s.ribbon_hidden.contains(RIBBON_EXTRA) && s.ribbon_hidden.contains("terminal"));
+        s.ribbon_hidden.remove(RIBBON_EXTRA);
+        s.fix_ribbon();
+        assert!(shown(&s), "and it stays there");
     }
 
     #[test]

@@ -527,6 +527,7 @@ pub fn ic(glyph: &'static str) -> &'static str {
         I_SETTINGS => ph::GEAR_SIX,
         I_CHECK => ph::CHECK,
         I_GRIP => ph::DOTS_SIX_VERTICAL,
+        I_SAME => ph::EQUALS,
         I_CHEV_U => ph::CARET_UP,
         I_HIDE => ph::EYE_SLASH,
         I_MIN => ph::MINUS,
@@ -617,6 +618,8 @@ pub const I_DOWNLOAD: &str = "\u{E896}";
 pub const I_STOP: &str = "\u{E71A}";
 /// a broom: what's over with goes from a list
 pub const I_CLEAR: &str = "\u{EA99}";
+/// the same thing several times over
+pub const I_SAME: &str = "\u{E94E}";
 /// back to how it was
 pub const I_UNDO: &str = "\u{E7A7}";
 pub const I_RESTORE: &str = "\u{E923}";

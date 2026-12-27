@@ -1323,7 +1323,7 @@ impl App {
         } else {
             match &t.loc {
                 Loc::ThisPc => (tr("This PC").into(), trn!(self.drives.len(), "{n} drive", "{n} drives")),
-                Loc::Settings | Loc::Downloads => (chrome::loc_title(&t.loc), String::new()),
+                Loc::Settings | Loc::Downloads | Loc::Duplicates => (chrome::loc_title(&t.loc), String::new()),
                 Loc::Dir(_) if t.error.is_some() || (t.loading && t.entries.is_empty()) => (t.loc.title(), String::new()),
                 Loc::Dir(_) => (t.loc.title(), trn!(t.view.len(), "{n} item", "{n} items")),
             }

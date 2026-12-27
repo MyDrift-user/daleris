@@ -1715,10 +1715,12 @@ fn own_list<'a>(s: &'a mut Settings, key: &str) -> &'a mut Vec<String> {
 
 /// One item of a "Never found in search" list: removable, or with a lock when the administrator added it. An item
 /// that can't be used has a warning outline, and why in its tooltip.
-fn rule_chip(ui: &mut Ui, text: &str, locked: bool, invalid: Option<String>) -> bool {
+pub(super) fn rule_chip(ui: &mut Ui, text: &str, locked: bool, invalid: Option<String>) -> bool {
     let mut removed = false;
     let stroke = Stroke::new(1.0_f32, if invalid.is_some() { WARN() } else { LINE() });
     let chip = egui::Frame::new().fill(RAISED()).stroke(stroke).corner_radius(13).inner_margin(egui::Margin { left: 10, right: 2, top: 0, bottom: 0 }).show(ui, |ui| {
+        // as high as the button, for the words to be on its middle
+        ui.spacing_mut().interact_size.y = 26.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.label(egui::RichText::new(text).size(12.5).color(if locked { DIM() } else { TEXT() }));

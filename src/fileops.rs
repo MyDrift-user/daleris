@@ -1287,7 +1287,7 @@ pub fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
     (2..).map(|k| dir.join(format!("{stem} ({k}){ext}"))).find(|c| std::fs::symlink_metadata(c).is_err()).unwrap()
 }
 
-fn filetime(t: SystemTime) -> u64 {
+pub fn filetime(t: SystemTime) -> u64 {
     let d = t.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
     crate::fscommon::unix_secs_to_filetime(d.as_secs() as i64, d.subsec_nanos())
 }

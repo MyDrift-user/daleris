@@ -9,6 +9,7 @@ mod bg;
 mod browser;
 mod dirsize;
 mod download;
+mod duplicates;
 mod eject;
 mod fetch;
 mod fileops;

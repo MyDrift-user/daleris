@@ -108,6 +108,7 @@ English, German and Italian, following the language Windows is shown in, or chos
 - Torrents are downloads like any other: open a magnet link or a .torrent file, choose the files you want, and pause, limit and find them in the same list. Whether a finished one is shared with others is up to you, and off to begin with
 - A [browser extension](extension/README.md) hands downloads from Chrome, Edge, Brave, Chromium, Vivaldi and Firefox to Daleris, with your sign-in to the site
 - A history of what was done to files, by day and with search: find where something went, see which site a download is from, and take back a rename, a move or a delete days later
+- Find duplicates in one or more folders: files that are the same to the last byte, with what frees the most at the top. Keep the newest, the oldest or the ones in one folder, and the rest goes to the Recycle Bin. The last copy always stays
 - Rename many files at once (`F2` with several selected): numbers, dates, find and replace, upper and lower case, with every new name shown first
 - Cut, copy, paste, rename and delete, including drag and drop onto folders, tabs, the sidebar and any part of the path
 - Select by dragging a rectangle from empty space, and rename by clicking the name of the selected item again, as in Explorer

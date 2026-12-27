@@ -193,7 +193,7 @@ VALUES
   ExplorerDialogExclusions  SZ        apps that keep the Windows file dialog, separated by |, as names or folders
 
   Ribbon items: new sep1 cut copy paste rename delete sep2 sort filter view more terminal hidden panes preview
-                downloads
+                downloads duplicates
   Fixing RibbonLeft or RibbonRight shows only the items listed on either side.
 
 LOCKS (under the fixed keys only: DWORD, 1 turns it on)
