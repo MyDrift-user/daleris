@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Linux and macOS can look like Windows Explorer too, in one click under Settings > Appearance: its colours, lines and row height, light or dark. Light has a stronger blue where the system names no accent colour
 - Menus can be seen through, as much and as milky as you like: Settings > Appearance > Menus
 - The same icons on Windows, Linux and macOS, also in the title bar, on the tabs of Settings and Downloads and with the commands in one colour
 - Ribbon bar: commands of one's own as buttons that run in the open folder, each with an icon, and as many dividers as you like

@@ -533,7 +533,7 @@ impl App {
     /// With "Follow Windows" / the Windows accent, pick up changes made in Windows Settings
     /// while the app is running (checked every two seconds; two registry reads).
     pub(super) fn follow_windows_theme(&mut self, ctx: &egui::Context) {
-        if self.settings.theme != 0 && self.settings.accent < ACCENTS.len() && !self.settings.explorer_colours() {
+        if self.settings.theme != 0 && self.settings.accent < ACCENTS.len() && !self.settings.follows_windows() {
             return;
         }
         if !COLOURS_CHANGED.swap(false, Ordering::Relaxed) {
@@ -551,20 +551,24 @@ impl App {
     }
 
     /// The two looks, each applied in one go: they set the settings on these pages and the search box's buttons as if
-    /// changed by hand, and nothing remembers which was applied. The one everything matches now is marked. Windows only,
-    /// where there's an Explorer to look like.
+    /// changed by hand, and nothing remembers which was applied. The one everything matches now is marked.
     fn looks(&mut self, ui: &mut Ui) {
-        let what = tr("Sets the colours, lines, Mica, row height, icons and the search box's buttons the way Windows Explorer has them, or the way Daleris looks on its own. Each stays yours to change afterwards.");
+        let what = if cfg!(windows) {
+            tr("Sets the colours, lines, Mica, row height, icons and the search box's buttons the way Windows Explorer has them, or the way Daleris looks on its own. Each stays yours to change afterwards.")
+        } else {
+            tr("Sets the colours, lines, row height and the search box's buttons the way Windows Explorer has them, or the way Daleris looks on its own. Each stays yours to change afterwards.")
+        };
         section_title(ui, tr("Look"), what, false);
         let managed = super::LOOKS.iter().any(|(k, ..)| policy::is_fixed(k));
         let tip = if managed { format!("{what}\n\n{}\n{}", tr(MANAGED), tr("What your organization manages stays as it is.")) } else { what.to_string() };
         let p = pal();
-        let accent = system_accent().unwrap_or(ACCENTS[0].1);
+        // on Windows it follows Windows, and elsewhere what's chosen
+        let (dark, accent) = if cfg!(windows) { (system_dark(), system_accent().unwrap_or(ACCENTS[0].1)) } else { (p.dark, p.accent) };
         let buttons = crate::theme::window_buttons(&self.settings.window_buttons);
         let mut chosen = None;
         tiles(ui, 2, 180.0, 260.0, |ui, i, w| {
             let explorer = i == 0;
-            let mut palette = if explorer { Palette::explorer(system_dark(), accent) } else { Palette::new(p.dark, p.accent) };
+            let mut palette = if explorer { Palette::explorer(dark, accent) } else { Palette::new(p.dark, p.accent) };
             palette.explorer = explorer;
             let name = if explorer { tr("Windows Explorer") } else { "Daleris" }; // i18n-ignore: the app's name
             let r = window_tile(ui, w, name, self.settings.has_look(explorer), |p, r| miniatures::window(p, r, miniatures::Mini { palette, tabs: true, dots: false, buttons: buttons.clone() }));
@@ -597,7 +601,7 @@ impl App {
         }
     }
 
-    /// Explorer's lines and Mica. Windows only.
+    /// Explorer's lines, and Mica where there is one.
     fn window_rows(&mut self, ui: &mut Ui) {
         let s = &mut self.settings;
         let mut changed = switch_row(ui, 0.0, &mut s.explorer_lines, "explorer_lines", tr("Explorer's lines"), tr("Explorer's lines between the panes and around the tab in front"), None);
@@ -975,11 +979,9 @@ impl App {
     // ------------------------------------------------------------------ appearance
 
     fn page_appearance(&mut self, ui: &mut Ui) {
-        if cfg!(windows) {
-            self.looks(ui);
-        }
-        // Explorer's colours follow Windows, so there's nothing to choose while they're on
-        let explorer = self.settings.explorer_colours();
+        self.looks(ui);
+        // on Windows, Explorer's colours follow it, so there's nothing to choose while they're on
+        let explorer = self.settings.follows_windows();
         let why = if explorer { because(&[(tr("Explorer's colours"), tr("On"))]) } else { tr(MANAGED).to_string() };
         section_title(ui, tr("Theme"), "", policy::is_fixed("theme"));
         let accent = self.settings.palette().accent;
@@ -1009,13 +1011,12 @@ impl App {
         .response
         .on_disabled_hover_text(&why);
         group(ui, |ui| {
-            if cfg!(windows) && switch_row(ui, 0.0, &mut self.settings.explorer_colours, "explorer_colours", tr("Explorer's colours"), tr("Explorer's colours, following Windows's light or dark mode and accent"), None) {
+            let tip = if cfg!(windows) { tr("Explorer's colours, following Windows's light or dark mode and accent") } else { tr("The colours Windows Explorer has, light or dark as the theme is") };
+            if switch_row(ui, 0.0, &mut self.settings.explorer_colours, "explorer_colours", tr("Explorer's colours"), tip, None) {
                 self.apply_theme();
             }
             self.accent_row(ui, explorer);
-            if cfg!(windows) {
-                self.window_rows(ui);
-            }
+            self.window_rows(ui);
         });
         ui.add_space(BETWEEN);
 
@@ -1092,7 +1093,7 @@ impl App {
     fn accent_row(&mut self, ui: &mut Ui, explorer: bool) {
         let fixed = policy::is_fixed("accent2");
         // the system's own first: it's the default
-        let mut opts: Vec<(usize, String, Color32)> = vec![(ACCENTS.len(), if cfg!(windows) { tr("Windows accent colour (follows your Windows settings)") } else { tr("System accent colour") }.into(), system_accent().unwrap_or(ACCENTS[0].1))];
+        let mut opts: Vec<(usize, String, Color32)> = vec![(ACCENTS.len(), if cfg!(windows) { tr("Windows accent colour (follows your Windows settings)") } else { tr("System accent colour") }.into(), system_accent().unwrap_or(if pal().dark { ACCENTS[0].1 } else { ACCENTS[0].2 }))];
         opts.extend(ACCENTS.iter().enumerate().map(|(i, a)| (i, tr(a.0).to_string(), if pal().dark { a.1 } else { a.2 })));
         // all of them on one line, smaller in a narrow window
         let slot = ((ui.available_width() - 150.0) / opts.len() as f32).clamp(20.0, 34.0);
