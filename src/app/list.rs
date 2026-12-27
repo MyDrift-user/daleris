@@ -881,8 +881,8 @@ impl App {
         }
     }
 
-    /// What clicking and dragging an item does. `grab` is where it can be picked up to drag it away: a drag from
-    /// anywhere else on it draws a selection rectangle instead, as in Explorer. A click on `name` while it's the only
+    /// What clicking and dragging an item does. `grab` is where it can be picked up to drag it away, or all of it
+    /// once it's selected: a drag from anywhere else on it draws a selection rectangle instead, as in Explorer. A click on `name` while it's the only
     /// item selected renames it.
     #[allow(clippy::too_many_arguments)]
     fn row_interact(&mut self, ui: &Ui, t: &mut Tab, resp: &Response, row: &Row, i: usize, grab: Rect, name: Rect) {
@@ -905,7 +905,7 @@ impl App {
         if resp.double_clicked() || resp.drag_started() {
             t.rename_click = None;
         }
-        if resp.drag_started() && pressed_at.is_some_and(|p| !grab.contains(p)) {
+        if resp.drag_started() && !t.sel.contains(&row.key) && pressed_at.is_some_and(|p| !grab.contains(p)) {
             self.start_band(ui, t, pressed_at.unwrap_or_default());
             return;
         }
