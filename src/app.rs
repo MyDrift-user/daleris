@@ -4286,6 +4286,10 @@ impl eframe::App for App {
             updater.run_pending_on_exit();
         }
         log::info!("closed, saving took {} ms", closing.elapsed().as_millis());
+        // a film that's open: its player ends before the program does
+        self.quick_look = None;
+        #[cfg(all(unix, not(target_os = "macos")))]
+        crate::media::finish();
     }
 }
 

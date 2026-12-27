@@ -107,6 +107,9 @@ fn from_bgra(bytes: &[u8], row: usize, w: usize, h: usize) -> egui::ColorImage {
     egui::ColorImage::new([w, h], out)
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
+pub use system::finish;
+
 pub struct Player {
     shared: Arc<Shared>,
     system: system::System,
@@ -215,6 +218,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         drop(player);
+        #[cfg(target_os = "linux")]
+        {
+            finish();
+            assert!(system::none_left(), "it's gone once it was waited for");
+        }
         let _ = std::fs::remove_file(p);
     }
 }
