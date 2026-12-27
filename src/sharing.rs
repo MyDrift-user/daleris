@@ -123,7 +123,8 @@ pub fn menu(items: &[PathBuf], px: u32) -> Option<ShellEntry> {
         .enumerate()
         .map(|(n, (label, app))| {
             let key = crate::shell::menu_key("", &label);
-            entry(FIRST + n as u32, label, key, icon(&text(unsafe { app.GetIcon(&files) }), px), Vec::new())
+            let icon = icon(&text(unsafe { app.GetIcon(&files) }), &label, px);
+            entry(FIRST + n as u32, label, key, icon, Vec::new())
         })
         .collect();
     (!title.is_empty() && !children.is_empty()).then(|| entry(LAST, title, SHARE_WITH_KEY.into(), None, children))
@@ -158,8 +159,37 @@ fn trimmed(i: RawImg) -> RawImg {
     RawImg { w, h, rgba, premultiplied: i.premultiplied }
 }
 
+/// The app a name such as the one below is of, as the folder of all apps knows it: the only one of its package, or the
+/// one with this name.
+fn app_of(named: &str, label: &str) -> Option<String> {
+    use windows::Win32::Storage::Packaging::Appx::*;
+    let package = crate::util::wide(named.strip_prefix("@{")?.split(['?', '}']).next()?);
+    let mut ids: Vec<String> = unsafe {
+        let mut info = std::ptr::null_mut();
+        if OpenPackageInfoByFullName(PCWSTR(package.as_ptr()), None, &mut info).is_err() {
+            return None;
+        }
+        let (mut len, mut n) = (0u32, 0u32);
+        let _ = GetPackageApplicationIds(info, &mut len, None, Some(&mut n));
+        // the pointers are at the start, so it's laid out for them
+        let mut buf = vec![0usize; (len as usize).div_ceil(size_of::<usize>())];
+        let ok = len > 0 && GetPackageApplicationIds(info, &mut len, Some(buf.as_mut_ptr().cast()), Some(&mut n)).is_ok();
+        let ids = if ok { std::slice::from_raw_parts(buf.as_ptr().cast::<PCWSTR>(), n as usize).iter().filter_map(|p| p.to_string().ok()).collect() } else { Vec::new() };
+        let _ = ClosePackageInfo(info);
+        ids
+    };
+    if ids.len() > 1 {
+        ids.retain(|id| crate::shell::store_app_name(id).is_some_and(|n| n.eq_ignore_ascii_case(label)));
+    }
+    ids.pop()
+}
+
 /// An app's icon, named as something in its package: `@{Name_1.0_x64__id?ms-resource://Name/Files/icon.png}`.
-fn icon(named: &str, px: u32) -> Option<RawImg> {
+fn icon(named: &str, label: &str, px: u32) -> Option<RawImg> {
+    // the app's own at just this size, as in "Open with", comes before the picture for its tile made smaller
+    if let Some(i) = app_of(named, label).and_then(|id| crate::shell::store_app_icon(&id, px as i32)) {
+        return Some(i);
+    }
     let file = crate::fsx::resolve_indirect(named);
     if file.is_empty() || file.starts_with('@') { None } else { Some(shrink(trimmed(picture(std::path::Path::new(&file), 256)?), px)) }
 }
