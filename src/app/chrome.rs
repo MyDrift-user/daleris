@@ -420,13 +420,13 @@ impl App {
                 self.draw_this_pc(ui, r);
             }
             Loc::Settings => {
-                sign(ui.painter(), r.center(), I_SETTINGS, 14.0, ACCENT());
+                command(ui.painter(), r.center(), I_SETTINGS, 14.0, DIM(), true);
             }
             Loc::Downloads => {
-                sign(ui.painter(), r.center(), I_DOWNLOAD, 14.0, ACCENT());
+                command(ui.painter(), r.center(), I_DOWNLOAD, 14.0, DIM(), true);
             }
             Loc::Duplicates => {
-                sign(ui.painter(), r.center(), I_SAME, 14.0, ACCENT());
+                command(ui.painter(), r.center(), I_SAME, 14.0, DIM(), true);
             }
             Loc::Dir(path) => {
                 self.draw_icon(ui, r, path, "", true, 0);
