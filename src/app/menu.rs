@@ -1192,10 +1192,10 @@ impl App {
         let fixed = pol.no_custom_commands || pol.has_fixed(policy::COMMANDS);
         settings_page::section_title(ui, tr("Your own commands"), what, fixed);
         if !fixed {
-            settings_page::group(ui, |ui| ui.add_enabled_ui(menu_enabled, |ui| self.custom_commands_editor(ui)));
+            settings_page::group(ui, |ui| ui.add_enabled_ui(menu_enabled, |ui| self.custom_commands_editor(ui, false)));
         } else if !pol.no_custom_commands {
             settings_page::group(ui, |ui| {
-                for cmd in self.settings.commands() {
+                for cmd in self.settings.commands().into_iter().filter(|c| !c.on_bar()) {
                     settings_page::row(ui, 0.0, &cmd.label, Some(egui::RichText::new(&cmd.command).monospace().size(12.0).color(DIM())), "", |ui| settings_page::managed_lock(ui));
                 }
             });
@@ -1425,13 +1425,14 @@ impl App {
         out
     }
 
-    fn custom_commands_editor(&mut self, ui: &mut Ui) {
-        let what = tr("Run any program on the right-clicked items. Use {path}, {paths}, {name} and {dir} in the command.");
+    /// One's own commands in the right-click menu, or those on the ribbon bar (`bar`), and a form for another.
+    pub(super) fn custom_commands_editor(&mut self, ui: &mut Ui, bar: bool) {
+        let what = if bar { tr(BAR_COMMANDS) } else { tr("Run any program on the right-clicked items. Use {path}, {paths}, {name} and {dir} in the command.") };
         let mut remove = None;
         let pol = policy::current();
-        for (i, cmd) in self.settings.custom.clone().iter().enumerate() {
+        for (i, cmd) in self.settings.custom.clone().iter().enumerate().filter(|(_, c)| c.on_bar() == bar) {
             // the command under its name, and what it shows for, as data
-            let under = format!("{}   {}", cmd.command, trf!("for {what}", what = applies_text(&cmd.applies)));
+            let under = if bar { cmd.command.clone() } else { format!("{}   {}", cmd.command, trf!("for {what}", what = applies_text(&cmd.applies))) };
             let e = self.command_entry(i, cmd, &pol);
             let mut at = Rect::NOTHING;
             let (_, b) = settings_page::row(ui, 0.0, &cmd.label, Some(egui::RichText::new(under).monospace().size(12.0).color(DIM())), "", |ui| {
@@ -1449,6 +1450,7 @@ impl App {
             if !self.settings.custom.iter().any(|c| c.key() == key) {
                 self.settings.menu_icons.remove(&key);
             }
+            self.settings.fix_ribbon();
             self.save_settings();
         }
         let new = self.new_command_entry(&self.customizer.new_label.clone(), &pol);
@@ -1466,7 +1468,7 @@ impl App {
         };
         let example = |e: &str| trf!("For example: {example}", example = e);
         settings_page::row(ui, 0.0, tr("Name"), None, &example(tr("Open in VS Code")), |ui| field(ui, &mut c.new_label, tr("Name")));
-        settings_page::row(ui, 0.0, tr("Command"), None, &format!("{what}\n{}", example("code {paths}")), |ui| field(ui, &mut c.new_command, tr("Command")));
+        settings_page::row(ui, 0.0, tr("Command"), None, &format!("{what}\n{}", example(if bar { "code {dir}" } else { "code {paths}" })), |ui| field(ui, &mut c.new_command, tr("Command")));
         let mut at = Rect::NOTHING;
         settings_page::row(ui, 0.0, tr("Icon"), None, "", |ui| {
             at = self.icon_choice(ui, &new, &pol);
@@ -1477,17 +1479,19 @@ impl App {
         let kinds = [("all", tr("Everything")), ("files", tr("Files")), ("folders", tr("Folders")), ("background", tr("Folder background")), ("ext", tr("File types"))];
         let items: Vec<(String, bool)> = kinds.iter().map(|(_, l)| (l.to_string(), true)).collect();
         let at = kinds.iter().position(|(v, _)| *v == c.new_applies).unwrap_or(0);
-        if let Some(i) = settings_page::dropdown_row(ui, 0.0, "", tr("Show for"), "", kinds[at].1, &items, Some(at)) {
+        if let Some(i) = (!bar).then(|| settings_page::dropdown_row(ui, 0.0, "", tr("Show for"), "", kinds[at].1, &items, Some(at))).flatten() {
             c.new_applies = kinds[i].0.to_string();
         }
-        if c.new_applies == "ext" {
+        if c.new_applies == "ext" && !bar {
             settings_page::row(ui, settings_page::SUB, tr("File types"), None, &example("jpg, png, gif"), |ui| field(ui, &mut c.new_exts, tr("File types")));
         }
         let ready = !c.new_label.trim().is_empty() && !c.new_command.trim().is_empty();
         let add = ui.allocate_ui_with_layout(vec2(ui.available_width(), 42.0), egui::Layout::right_to_left(egui::Align::Center), |ui| settings_page::button(ui, Some(I_ADD), tr("Add command"), ready).clicked()).inner;
         if add {
             let c = &mut self.customizer;
-            let applies = if c.new_applies == "ext" {
+            let applies = if bar {
+                "ribbon".into()
+            } else if c.new_applies == "ext" {
                 format!("ext:{}", c.new_exts.split([',', ' ', ';']).map(|e| e.trim().trim_start_matches('.').to_lowercase()).filter(|e| !e.is_empty()).collect::<Vec<_>>().join(","))
             } else {
                 c.new_applies.clone()
@@ -1498,7 +1502,12 @@ impl App {
             if let Some(icon) = c.new_icon.take() {
                 self.settings.set_menu_icon(&cmd.key(), Some(icon), &pol);
             }
+            // the bar has one of each name
+            if bar {
+                self.settings.custom.retain(|c| c.key() != cmd.key());
+            }
             self.settings.custom.push(cmd);
+            self.settings.fix_ribbon();
             self.save_settings();
         }
     }
@@ -1720,6 +1729,8 @@ fn pop_row(ui: &mut Ui, e: &MEntry, chevron: bool, open: bool) -> Response {
     if cut { resp.on_hover_text(&e.label) } else { resp }
 }
 
+pub(super) const BAR_COMMANDS: &str = tx("Buttons that run any program in the folder that's open. {dir} in the command is that folder, {paths} the selected items, or the folder with none.");
+
 fn applies_text(a: &str) -> String {
     match a {
         "all" => tr("everything").into(),
@@ -1741,19 +1752,25 @@ fn custom_applies(c: &CustomCmd, row: Option<&Row>) -> bool {
     }
 }
 
-/// Run a custom command: `{path}` first item, `{paths}` all items, `{name}`, `{dir}`.
-pub(super) fn run_custom(c: &CustomCmd, paths: &[PathBuf], dir: &Path) -> Result<(), String> {
+/// The command line of a custom command: `{path}` is the first item, `{paths}` all items, `{name}` and `{dir}`. For one
+/// on the ribbon bar the item is the open folder, and only `{paths}` is what's selected.
+fn custom_line(c: &CustomCmd, paths: &[PathBuf], dir: &Path) -> String {
     // quote a path for the system's command line
     let q = |p: &Path| if cfg!(windows) { format!("\"{}\"", p.display()) } else { format!("'{}'", p.display().to_string().replace('\'', "'\\''")) };
-    let first = paths.first().map(|p| q(p)).unwrap_or_else(|| q(dir));
+    let item = if c.on_bar() { Some(dir) } else { paths.first().map(PathBuf::as_path) };
     let all = if paths.is_empty() { q(dir) } else { paths.iter().map(|p| q(p)).collect::<Vec<_>>().join(" ") };
-    let name = paths.first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let name = item.and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let mut line = c.command.clone();
     if !["{path}", "{paths}", "{name}", "{dir}"].iter().any(|p| line.contains(p)) {
-        line.push_str(" {paths}");
+        line.push_str(if c.on_bar() { " {dir}" } else { " {paths}" });
     }
-    let line = line.replace("{paths}", &all).replace("{path}", &first).replace("{name}", &name).replace("{dir}", &q(dir));
-    let line = line.trim();
+    line.replace("{paths}", &all).replace("{path}", &q(item.unwrap_or(dir))).replace("{name}", &name).replace("{dir}", &q(dir)).trim().to_string()
+}
+
+/// Runs a custom command, see `custom_line`.
+pub(super) fn run_custom(c: &CustomCmd, paths: &[PathBuf], dir: &Path) -> Result<(), String> {
+    let line = custom_line(c, paths, dir);
+    let line = line.as_str();
     #[cfg(not(windows))]
     {
         // Linux / macOS: the shell runs it (handles quoting, scripts and PATH lookups)
@@ -1786,5 +1803,23 @@ fn run_custom_windows(c: &CustomCmd, line: &str, dir: &Path) -> Result<(), Strin
             .spawn()
             .map(|_| ())
             .map_err(|e| trf!("Couldn't run '{name}': {error}", name = c.label, error = e)),
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    #[test]
+    fn a_command_on_the_bar_is_for_the_open_folder() {
+        let c = |command: &str, applies: &str| CustomCmd { label: "x".into(), command: command.into(), applies: applies.into() };
+        let (dir, item) = (PathBuf::from("/work/site"), [PathBuf::from("/work/site/a.txt")]);
+        let line = |c: CustomCmd, items: &[PathBuf]| custom_line(&c, items, &dir).replace('"', "'");
+        assert_eq!(line(c("code", "ribbon"), &item), "code '/work/site'");
+        assert_eq!(line(c("code {path} {name}", "ribbon"), &item), "code '/work/site' site");
+        assert_eq!(line(c("code {paths}", "ribbon"), &item), "code '/work/site/a.txt'");
+        assert_eq!(line(c("code {paths}", "ribbon"), &[]), "code '/work/site'");
+        assert_eq!(line(c("code", "all"), &item), "code '/work/site/a.txt'");
+        assert_eq!(line(c("code {path} {name}", "all"), &item), "code '/work/site/a.txt' a.txt");
     }
 }

@@ -205,7 +205,7 @@ VALUES
                                       item>icon. See MENU ICONS below
   CustomCommands            SZ        commands in the right-click menu, separated by |. Each is name>command or
                                       name>items>command, items being all, files, folders, background or
-                                      ext:jpg,png. {path}, {paths}, {name} and {dir} work in the command.
+                                      ext:jpg,png, or ribbon for the ribbon bar. {path}, {paths}, {name} and {dir} work in the command.
                                       The command can't hold | or >. As a fixed value it replaces people's own
                                       commands, which come back without it
                                       (as a default this only applies the first time the app runs)
@@ -225,6 +225,8 @@ VALUES
 
   Ribbon items: new sep1 cut copy paste rename delete sep2 sort filter view more terminal hidden panes preview
                 downloads duplicates clone
+  Also as many dividers as needed, sep3, sep4 and so on, and commands from CustomCommands for ribbon, as bar: and the
+  name in lower case.
   Fixing RibbonLeft or RibbonRight shows only the items listed on either side.
 
 LOCKS (under the fixed keys only: DWORD, 1 turns it on)
@@ -266,9 +268,9 @@ MENU ITEMS
   until the person moves it, and default groups until the person changes one. Fixed groups replace people's own.
 
 MENU ICONS
-  ContextMenuIcons gives an item of the menu, a command from CustomCommands or a group from ContextMenuGroups its icon. Each line is
-  item>icon. The item is custom: and the command's name, or group: and the group's, in lower case. The icon is the
-  name of one of Daleris's, or the whole text of an SVG on the same line. An example, with the command and the group:
+  ContextMenuIcons gives an item of the menu, a command from CustomCommands or a group from ContextMenuGroups its
+  icon. Each line is item>icon. The item is custom: and the command's name, bar: and the name of one on the ribbon
+  bar, or group: and the group's, in lower case. The icon is the name of one of Daleris's, or the whole text of an SVG on the same line. An example, with the command and the group:
     CustomCommands     Resize>ext:jpg,png>magick {path} -resize 50% small.png
     ContextMenuGroups  Pictures>custom:resize>v:rotate90>v:rotate270
     ContextMenuIcons   group:pictures>background

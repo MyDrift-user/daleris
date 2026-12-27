@@ -394,9 +394,23 @@ impl App {
     pub(super) fn page_ribbon(&mut self, ui: &mut Ui, title: &str) {
         let locked = policy::current().ribbon_locked();
         settings_page::page_title(ui, title, tr("Drag commands along the bar, to its other end, or to \"Not shown\". Right-click one for the same. With the keyboard, Ctrl with the left and right arrows moves what has the focus, and Delete hides it."), locked);
+        self.dress_bar();
         ui.add_enabled_ui(!locked, |ui| self.ribbon_editor(ui));
         ui.add_space(14.0);
         self.colours_card(ui);
+        ui.add_space(22.0);
+        let pol = policy::current();
+        let fixed = pol.no_custom_commands || pol.has_fixed(policy::COMMANDS);
+        settings_page::section_title(ui, tr("Your own commands"), tr(super::menu::BAR_COMMANDS), fixed);
+        if !fixed {
+            settings_page::group(ui, |ui| ui.add_enabled_ui(!locked, |ui| self.custom_commands_editor(ui, true)));
+        } else if !self.bar_commands.is_empty() {
+            settings_page::group(ui, |ui| {
+                for cmd in self.settings.commands().into_iter().filter(|c| c.on_bar()) {
+                    settings_page::row(ui, 0.0, &cmd.label, Some(egui::RichText::new(&cmd.command).monospace().size(12.0).color(DIM())), "", |ui| settings_page::managed_lock(ui));
+                }
+            });
+        }
     }
 
     /// On the ribbon bar's page and on the right-click menu's, as it's one switch for both.
@@ -428,6 +442,12 @@ impl App {
             }
             _ => "",
         };
+        if let Some(e) = self.bar_commands.iter().find(|e| e.key == id) {
+            if let Some(r) = at {
+                super::menu::entry_icon(ui.painter(), r.center(), e, 15.0, TEXT(), true);
+            }
+            return 34.0;
+        }
         let glyph = RIBBON_ITEMS.iter().find(|(k, ..)| *k == id).map_or(I_MORE, |(_, g, _)| *g);
         if word.is_empty() || !words {
             if let Some(r) = at {
@@ -478,7 +498,8 @@ impl App {
                 }
                 let r = Rect::from_min_size(ends[n] + vec2(x, 0.0), vec2(s.size, 34.0));
                 let resp = ui.interact(r, ui.scope_id().with(("command", s.key)), Sense::click_and_drag());
-                let name = RIBBON_ITEMS.iter().find(|(k, ..)| *k == s.key).map_or("", |(_, _, l)| tr(l));
+                let name = self.ribbon_name(s.key);
+                let name = name.as_str();
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), name));
                 arrange::grabbable(ui, &resp, r.shrink2(vec2(1.0, 2.0)));
                 self.command_look(ui, s.key, words, Some(r));
@@ -503,25 +524,31 @@ impl App {
         }
         ui.add_space(14.0);
         column_title(ui, tr("Not shown"));
-        let hidden: Vec<&(&str, &'static str, &str)> = RIBBON_ITEMS.iter().filter(|(id, ..)| self.settings.ribbon_hidden.contains(*id) && on_this_system(id)).collect();
+        let hidden: Vec<String> = RIBBON_ITEMS.iter().map(|i| i.0.to_string()).chain(self.bar_commands.iter().map(|e| e.key.clone())).filter(|id| self.settings.ribbon_hidden.contains(id) && on_this_system(id)).collect();
         let mut show = None;
         zone_frame(ui, &mut drag, TRAY, false, |ui, drag| {
-            if hidden.is_empty() || (hidden.len() == 1 && drag.holds(hidden[0].0)) {
+            if hidden.is_empty() || (hidden.len() == 1 && drag.holds(&hidden[0])) {
                 empty_tray(ui, tr("Drag here to hide"));
             } else {
                 ui.horizontal_wrapped(|ui| {
                     ui.set_min_height(64.0);
                     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    for (id, glyph, label) in &hidden {
+                    for id in &hidden {
                         if drag.holds(id) {
                             continue;
                         }
-                        let gal = ui.fonts_mut(|f| f.layout_no_wrap(tr(label).to_string(), FontId::proportional(13.0), TEXT()));
+                        let label = self.ribbon_name(id);
+                        let gal = ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), FontId::proportional(13.0), TEXT()));
                         let (r, resp) = ui.allocate_exact_size(vec2(gal.size().x + 68.0, ROW), Sense::click_and_drag());
-                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), tr(label)));
+                        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), &label));
                         ui.painter().rect_filled(r, CornerRadius::same(5), RAISED());
                         arrange::grabbable(ui, &resp, r);
-                        command(ui.painter(), pos2(r.left() + 18.0, r.center().y), glyph, 14.0, DIM(), true);
+                        let at = pos2(r.left() + 18.0, r.center().y);
+                        match (self.bar_commands.iter().find(|e| e.key == *id), RIBBON_ITEMS.iter().find(|(k, ..)| k == id)) {
+                            (Some(e), _) => super::menu::entry_icon(ui.painter(), at, e, 14.0, DIM(), true),
+                            (_, Some((_, glyph, _))) => command(ui.painter(), at, glyph, 14.0, DIM(), true),
+                            _ => {}
+                        }
                         ui.painter().galley(pos2(r.left() + 34.0, r.center().y - gal.size().y / 2.0), gal, TEXT());
                         // what follows the pointer is what the bar will show, taken by its middle
                         let look = Rect::from_center_size(ui.input(|i| i.pointer.press_origin()).unwrap_or(r.center()), vec2(self.command_look(ui, id, words, None), 34.0));
@@ -536,11 +563,36 @@ impl App {
             drag.lay_out(ui, TRAY, ui.max_rect().min, Run::Down, &[], true);
         });
         ui.add_space(12.0);
-        if button(ui, None, tr("Reset ribbon bar"), true).clicked() {
+        let (reset, divider) = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                // dragged onto the bar, or clicked for one at the end of its left side
+                let gal = ui.fonts_mut(|f| f.layout_no_wrap(tr("Divider").to_string(), FontId::proportional(13.5), TEXT()));
+                let (r, resp) = ui.allocate_exact_size(vec2(gal.size().x + 50.0, 30.0), Sense::click_and_drag());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tr("Divider")));
+                ui.painter().rect_filled(r, CornerRadius::same(5), RAISED());
+                ui.painter().rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+                arrange::grabbable(ui, &resp, r);
+                ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, ic(I_ADD), icon_font(13.0), DIM());
+                ui.painter().galley(pos2(r.left() + 34.0, r.center().y - gal.size().y / 2.0), gal, TEXT());
+                let look = Rect::from_center_size(ui.input(|i| i.pointer.press_origin()).unwrap_or(r.center()), vec2(20.0, 34.0));
+                drag.pick_up(&resp, NEW_DIVIDER, look, false);
+                let add = resp.clicked();
+                if drag.held().is_none() {
+                    resp.on_hover_text(tr("Drag it between two items, or click to add one"));
+                }
+                (button(ui, None, tr("Reset ribbon bar"), true).clicked(), add)
+            })
+            .inner;
+        if divider {
+            self.place_command(NEW_DIVIDER, true, usize::MAX);
+        }
+        if reset {
             let d = Settings::baseline();
             self.settings.ribbon_left = d.ribbon_left;
             self.settings.ribbon_right = d.ribbon_right;
             self.settings.ribbon_hidden = d.ribbon_hidden;
+            self.settings.fix_ribbon();
             self.save_settings();
         }
         let held = drag.held().map(|h| h.key.clone()).unwrap_or_default();
@@ -558,10 +610,7 @@ impl App {
             self.place_command(&id, to_left, index);
         }
         match act {
-            Some((id, _, true)) => {
-                self.settings.ribbon_hidden.insert(id);
-                self.save_settings();
-            }
+            Some((id, _, true)) => self.hide_command(id),
             Some((id, by, _)) => {
                 let left = sides[0].contains(&id);
                 let at = sides[if left { 0 } else { 1 }].iter().position(|x| *x == id).unwrap_or(0) as i32;
@@ -571,16 +620,40 @@ impl App {
         }
         if let Some(d) = dropped {
             if d.zone == TRAY {
-                self.settings.ribbon_hidden.insert(d.key);
-                self.save_settings();
+                self.hide_command(d.key);
             } else {
                 self.place_command(&d.key, d.zone == "left", d.index);
             }
         }
     }
 
+    /// What a command of the bar is called.
+    fn ribbon_name(&self, id: &str) -> String {
+        let own = self.bar_commands.iter().find(|e| e.key == id).map(|e| e.label.clone());
+        own.unwrap_or_else(|| RIBBON_ITEMS.iter().find(|(k, ..)| *k == id).map_or(if is_bar_divider(id) { tr("Divider") } else { "" }, |(_, _, l)| tr(l)).to_string())
+    }
+
+    /// Takes a command off the bar. A divider that was added is gone then.
+    fn hide_command(&mut self, id: String) {
+        if id == NEW_DIVIDER {
+            return;
+        }
+        if RIBBON_ITEMS.iter().any(|(k, ..)| *k == id) || self.bar_commands.iter().any(|e| e.key == id) {
+            self.settings.ribbon_hidden.insert(id);
+        } else {
+            self.settings.ribbon_left.retain(|k| *k != id);
+            self.settings.ribbon_right.retain(|k| *k != id);
+        }
+        self.save_settings();
+    }
+
     /// Shows a command on a side of the bar, before the `index`th of the others shown there.
     fn place_command(&mut self, id: &str, left: bool, index: usize) {
+        let new = (id == NEW_DIVIDER).then(|| {
+            let all: Vec<&String> = self.settings.ribbon_left.iter().chain(&self.settings.ribbon_right).collect();
+            (1..).map(|n| format!("sep{n}")).find(|k| !all.contains(&k)).unwrap_or_default()
+        });
+        let id = new.as_deref().unwrap_or(id);
         self.settings.ribbon_hidden.remove(id);
         self.settings.ribbon_left.retain(|k| k != id);
         self.settings.ribbon_right.retain(|k| k != id);
@@ -591,6 +664,9 @@ impl App {
         self.save_settings();
     }
 }
+
+/// A divider for the ribbon bar that's still to be made.
+const NEW_DIVIDER: &str = "sep";
 
 /// The three dots open Windows's own menu, which only Windows has.
 fn on_this_system(id: &str) -> bool {
