@@ -40,6 +40,7 @@ mod recycle;
 mod recycled;
 #[cfg(windows)]
 mod ready;
+mod remote;
 mod search;
 #[cfg(windows)]
 mod shell;

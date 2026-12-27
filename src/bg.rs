@@ -33,6 +33,9 @@ pub fn lane_of(path: &Path) -> String {
     if let Some(root) = crate::shellpath::root_of(path).filter(|_| crate::shellpath::is_shell(path)) {
         return crate::shellpath::key(&root);
     }
+    if let Some((site, _)) = crate::remote::of(path).filter(|_| crate::remote::is_remote(path)) {
+        return site.address();
+    }
     let s = path.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\").or_else(|| s.strip_prefix("//")) {
         let server = rest.split(['\\', '/']).next().unwrap_or("");

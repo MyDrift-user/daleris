@@ -38,13 +38,15 @@ impl App {
     /// The search box's switches as they count for this tab: its saved search's, unless a policy fixes one, or else
     /// those in Settings.
     pub(super) fn switches(&self, t: &Tab) -> Switches {
-        let set = Switches { subfolders: self.settings.nested_search, regex: self.settings.regex_search, inside: self.settings.search_inside };
+        // on a server nothing is looked into, whatever is switched on
+        let may = !self.searches_server(t);
+        let set = Switches { subfolders: self.settings.nested_search, regex: self.settings.regex_search, inside: self.settings.search_inside && may };
         let Some(own) = t.saved.as_ref().map(|o| o.switches) else { return set };
         let pick = |key: &str, own: bool, set: bool| if policy::is_fixed(key) { set } else { own };
         Switches {
             subfolders: pick("nested_search", own.subfolders, set.subfolders),
             regex: pick("regex_search", own.regex, set.regex),
-            inside: pick("search_inside", own.inside, set.inside),
+            inside: pick("search_inside", own.inside, set.inside) && may,
         }
     }
 
@@ -227,6 +229,11 @@ impl App {
             t.search = None;
         } else if o.failed && !t.loading {
             o.failed = false;
+            // what was crawled while the folder couldn't be opened has nothing in it
+            if let Loc::Dir(p) = &t.loc {
+                let p = std::slice::from_ref(p);
+                self.indexes.retain(|i| !crate::search::roots_equal(&i.roots, p));
+            }
             self.query_changed(t);
         }
     }

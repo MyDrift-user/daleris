@@ -67,6 +67,10 @@ pub fn stem(name: &str) -> &str {
 /// The archive a path leads into, and the way from there, with `/` between the parts and empty for the archive itself.
 /// Looks at the disk only for a part that's called like an archive, and remembers what it saw for a few seconds.
 pub fn of(path: &Path) -> Option<(PathBuf, String)> {
+    // one on a server is fetched first, and then it's one on the disk
+    if crate::remote::is_remote(path) {
+        return None;
+    }
     static SEEN: Mutex<Vec<(PathBuf, bool, Instant)>> = Mutex::new(Vec::new());
     let mut at = PathBuf::new();
     let mut parts = path.components();
@@ -219,7 +223,7 @@ fn clean(name: &str, backslash: bool) -> Option<String> {
 
 /// A part of a name with what Windows can't have in one changed: `a:b` would write into a hidden stream of `a`, and
 /// `CON` or `a.` mean something else than they say.
-fn for_windows(part: &str) -> String {
+pub fn for_windows(part: &str) -> String {
     let mut s: String = part.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
     if s.ends_with(['.', ' ']) {
         s.pop();
@@ -696,7 +700,7 @@ pub fn stat(file: &Path, inside: &str) -> Option<Entry> {
 // ---------------------------------------------------------------- a file to open or look at
 
 /// Where files go that are opened out of an archive.
-fn temp_root() -> PathBuf {
+pub fn temp_root() -> PathBuf {
     std::env::temp_dir().join("daleris-open")
 }
 
@@ -757,7 +761,7 @@ pub fn to_temp(path: &Path) -> Result<PathBuf, Problem> {
 }
 
 /// A folder only this person can look into, as the temporary folder can be everybody's.
-fn private_dir(dir: &Path) -> io::Result<()> {
+pub fn private_dir(dir: &Path) -> io::Result<()> {
     let mut b = std::fs::DirBuilder::new();
     b.recursive(true);
     #[cfg(unix)]

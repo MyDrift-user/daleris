@@ -80,7 +80,7 @@ impl Job {
         }
         // a new folder for them is made too, and goes again when it's all taken back
         if let (Ok(()), Some(up), Some(name)) = (std::fs::create_dir(&dest), dest.parent(), dest.file_name()) {
-            let dir = Folder { src: up.to_path_buf(), dst: up.to_path_buf(), fresh: false, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: 0 };
+            let dir = Folder { src: up.to_path_buf(), dst: up.to_path_buf(), fresh: false, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: 0, one: OnceLock::new() };
             self.made.lock().unwrap().push(Made { dir: Arc::new(dir), name: name.into(), as_name: None, len: 0, how: How::Folder });
         }
         let mut rule = None;
@@ -156,7 +156,7 @@ impl Job {
     /// Makes the folders, asks about every name that's taken, and says where each item goes. None when it was stopped.
     #[allow(clippy::type_complexity)]
     fn plan<'a>(&self, a: &'a Archive, file: &Path, parts: &[(usize, String)], dest: &Path, rule: &mut Option<Choice>, ask: &dyn Fn(Question) -> Answer) -> Option<(BTreeMap<usize, Target>, Vec<(&'a Found, PathBuf)>)> {
-        let folder = |dst: &Path, src: PathBuf, fresh: bool| Arc::new(Folder { src, dst: dst.to_path_buf(), fresh, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: 0 });
+        let folder = |dst: &Path, src: PathBuf, fresh: bool| Arc::new(Folder { src, dst: dst.to_path_buf(), fresh, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: 0, one: OnceLock::new() });
         // by the way from the archive's top: a second one of a name takes the place of the first
         let mut files: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
         let mut dirs: BTreeMap<String, usize> = BTreeMap::new();
@@ -365,7 +365,7 @@ impl Out for Writer<'_> {
         drop(n.file);
         // where it came from, for taking it back: the archive goes on being its original
         let src = f.path.split('/').fold(self.all.archive.file().to_path_buf(), |p, part| p.join(part));
-        let dir = Folder { src: src.parent().unwrap_or(&src).to_path_buf(), dst: t.dst.parent().unwrap_or(&t.dst).to_path_buf(), fresh: false, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: t.item };
+        let dir = Folder { src: src.parent().unwrap_or(&src).to_path_buf(), dst: t.dst.parent().unwrap_or(&t.dst).to_path_buf(), fresh: false, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: t.item, one: OnceLock::new() };
         self.all.job.made.lock().unwrap().push(Made { dir: Arc::new(dir), name: src.file_name().unwrap_or_default().into(), as_name: t.dst.file_name().map(Into::into), len: n.written, how: How::Unpacked });
         self.over(i);
         Ok(())
@@ -499,7 +499,7 @@ impl Job {
         drop(file);
         rename_no_replace(part, dest)?;
         let up = dest.parent().unwrap_or(dest).to_path_buf();
-        let dir = Folder { src: up.clone(), dst: up, fresh: false, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: 0 };
+        let dir = Folder { src: up.clone(), dst: up, fresh: false, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: 0, one: OnceLock::new() };
         self.made.lock().unwrap().push(Made { dir: Arc::new(dir), name: dest.file_name().unwrap_or_default().into(), as_name: None, len, how: How::Packed });
         Ok(())
     }

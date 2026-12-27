@@ -245,7 +245,9 @@ impl App {
                         self.acts.push(Act::ClearFilter);
                     }
                 } else {
-                    let msg = if t.searching() || !t.query.is_empty() {
+                    let msg = if self.searches_server(t) && Query::parse(&t.query, false).reads() && !self.switches(t).regex {
+                        tr("Files on a server aren't looked into, only their names are searched. Copy them to this PC to search inside them.")
+                    } else if t.searching() || !t.query.is_empty() {
                         tr("No items match your search.")
                     } else if !t.entries.is_empty() {
                         tr("Everything in this folder is hidden. The View menu can show hidden items and dotfiles.")
@@ -298,7 +300,9 @@ impl App {
         let share = place.trim_start_matches('\\').split('\\').nth(1).unwrap_or("").to_string();
         let letter = self.drive_for(&p).filter(|d| d.kind == DriveKind::Network).map(|d| d.letter);
         let network = remote.is_some();
-        let host = if server.is_empty() { place.clone() } else { format!("\\\\{server}") };
+        // one Daleris speaks to itself: the system has no part in it, and what's in the way is asked in a dialog
+        let far = fsx::is_remote(&p);
+        let host = if server.is_empty() || far { place.clone() } else { format!("\\\\{server}") };
         // other drives on the same server, which is where another account's connection usually is
         let same_server: Vec<String> = self
             .drives
@@ -310,9 +314,11 @@ impl App {
         let (title, body) = match e.kind {
             FailKind::Unreachable => (trf!("Can't reach {host}", host = host), tr("The server isn't answering. It may be switched off, or this PC may not be on its network or VPN.").to_string()),
             FailKind::ShareMissing => (trf!("{server} has no share called {share}", server = unc, share = share), tr("The server answered, but this share isn't there. It may have been renamed or removed.").to_string()),
-            FailKind::AccessDenied if network => (tr("You don't have access to this folder").to_string(), trf!("{host} knows your account, but doesn't let it into this folder. Someone with rights to it can let you in, or you can sign in with another account.", host = host)),
+            FailKind::SignIn if far => (trf!("Sign in to {host}", host = host), e.detail.clone()),
+            FailKind::AccessDenied if network && !far =>(tr("You don't have access to this folder").to_string(), trf!("{host} knows your account, but doesn't let it into this folder. Someone with rights to it can let you in, or you can sign in with another account.", host = host)),
             FailKind::AccessDenied => (tr("You don't have access to this folder").to_string(), tr("Your account isn't allowed to open it.").to_string()),
             FailKind::SignIn => (trf!("{host} didn't accept the sign-in", host = host), tr("The user name or password Windows tried for it is wrong, or has changed since it was saved. Sign in again with the right one.").to_string()),
+            FailKind::Unproven => (trf!("Can't be sure of {host}", host = host), e.detail.clone()),
             FailKind::PasswordExpired => (trf!("The password for {host} has expired", host = host), tr("Change it first: on a PC in the same domain, press Ctrl+Alt+Del and choose Change a password. Then sign in again.").to_string()),
             FailKind::AccountLocked => (tr("The account is locked").to_string(), trf!("{host} locked or switched off the account Windows tried, often after too many wrong passwords. Ask whoever runs it, or wait until it unlocks.", host = host)),
             FailKind::OtherUser => (
@@ -346,9 +352,10 @@ impl App {
             FailKind::Other if crate::archive::of(&p).is_some() => (tr("This archive can't be opened").to_string(), String::new()),
             FailKind::Other => (tr("This folder can't be opened").to_string(), String::new()),
         };
+        let said = body == e.detail;
         let sign_in_trouble = matches!(e.kind, FailKind::SignIn | FailKind::PasswordExpired | FailKind::AccountLocked | FailKind::OtherUser);
         // a mapped drive connects again; a share, mapped or not, can be signed in to with another account
-        let sign_in = network && matches!(e.kind, FailKind::SignIn | FailKind::PasswordExpired | FailKind::AccountLocked | FailKind::AccessDenied);
+        let sign_in = network && !far && matches!(e.kind, FailKind::SignIn | FailKind::PasswordExpired | FailKind::AccountLocked | FailKind::AccessDenied);
         let reconnect = (letter.is_some() && matches!(e.kind, FailKind::Disconnected | FailKind::Unreachable)) || sign_in;
         page_column(ui, |ui| {
             let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
@@ -385,7 +392,13 @@ impl App {
                         buttons.push((tr("Connect"), Act::Reconnect, e.kind == FailKind::Disconnected, tip));
                     }
                 }
-                if cfg!(windows) && sign_in_trouble {
+                if far && e.kind == FailKind::SignIn {
+                    buttons.push((tr("Sign in"), Act::AskServer, true, String::new()));
+                }
+                if far && e.kind == FailKind::Unproven {
+                    buttons.push((tr("Check the server"), Act::AskServer, true, tr("Shows by what the server says who it is").into()));
+                }
+                if cfg!(windows) && sign_in_trouble && !far {
                     buttons.push((tr("Saved passwords"), Act::CredentialManager, buttons.is_empty(), trf!("Opens Credential Manager, where Windows keeps the accounts and passwords it uses for {host}, to correct or remove them", host = host)));
                 }
                 let primary = buttons.is_empty();
@@ -394,7 +407,7 @@ impl App {
                     buttons.push((tr("Back"), Act::Back, false, tr("Goes back to the last place you were").into()));
                 }
                 // a server that isn't there is no reason to go up, or to This PC: Back, or another tab, is where to go
-                let up_helps = p.parent().is_some() && if network { matches!(e.kind, FailKind::AccessDenied | FailKind::NotFound) } else { !matches!(e.kind, FailKind::Unreachable | FailKind::Disconnected) };
+                let up_helps = fsx::parent_of(&p).is_some() && if network { matches!(e.kind, FailKind::AccessDenied | FailKind::NotFound) } else { !matches!(e.kind, FailKind::Unreachable | FailKind::Disconnected) };
                 if up_helps {
                     buttons.push((tr("Go up"), Act::Up, false, tr("Opens the folder this one is in").into()));
                 } else if !network {
@@ -417,10 +430,10 @@ impl App {
                 let note = if t.loading { tr("Checking again…") } else { tr("Daleris keeps trying, and opens the folder as soon as it answers.") };
                 ui.label(egui::RichText::new(note).size(12.0).color(FAINT()));
             }
-            if !e.detail.is_empty() {
+            if !e.detail.is_empty() && !said {
                 ui.add_space(2.0);
                 ui.add(egui::Label::new(egui::RichText::new(format!("{}
-{}", p.display(), e.detail)).size(11.5).color(FAINT())).wrap());
+{}", fsx::readable(&p), e.detail)).size(11.5).color(FAINT())).wrap());
             }
         });
     }
@@ -1229,7 +1242,10 @@ impl App {
                 return;
             }
             // out of an archive, unless that takes long or the password, which only opening it asks for
-            let copy = if !e.is_dir && crate::archive::is_inside(&p) { if e.size > 64 << 20 { None } else { crate::archive::to_temp(&p).ok() } } else { Some(p) };
+            let copy = if !e.is_dir && fsx::is_remote(&p) {
+                // every file someone clicks on, so only what comes in a moment
+                if e.size > 8 << 20 { None } else { crate::remote::opened::peek(&p, 8 << 20).ok() }
+            } else if !e.is_dir && crate::archive::is_inside(&p) { if e.size > 64 << 20 { None } else { crate::archive::to_temp(&p).ok() } } else { Some(p) };
             let content = copy.as_ref().map_or(PvContent::Binary, |p| load_preview(p, &e));
             let _ = tx.send(Msg::Preview { generation, content, copy });
             ctx.request_repaint();

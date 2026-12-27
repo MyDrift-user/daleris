@@ -33,7 +33,7 @@ impl Kept {
     fn read(text: &str) -> Kept {
         let (open, items): (Vec<&str>, Vec<&str>) = text.lines().partition(|l| l.starts_with("open="));
         // anything else than a whole path isn't from here
-        Kept { open: open.first() == Some(&"open=1"), items: items.into_iter().map(unesc).filter(|p| p.is_absolute()).collect() }
+        Kept { open: open.first() == Some(&"open=1"), items: items.into_iter().map(unesc).filter(|p| is_whole(p)).collect() }
     }
 
     fn text(&self) -> String {
@@ -63,16 +63,25 @@ impl Kept {
         }
     }
 
-    /// Follows a move, or lets go of what was moved. What stayed behind, as it failed or was skipped, stays as it is.
-    fn moved(&mut self, trail: &[(PathBuf, PathBuf)], leave: bool) {
+    /// Follows a move, or lets go of what was moved. What stayed behind, as it failed or was skipped, stays as it is:
+    /// `gone` are the items that didn't.
+    fn moved(&mut self, trail: &[(PathBuf, PathBuf)], gone: &HashSet<PathBuf>, leave: bool) {
         let trail = trail_of(trail);
         self.items.retain_mut(|p| match now_at(p, &trail) {
-            Some(new) if is_gone(p) && std::fs::symlink_metadata(&new).is_ok() => {
+            Some(new) if gone.contains(p) => {
                 *p = new;
                 !leave
             }
             _ => true,
         });
+    }
+
+    /// Which of the items were moved by that. Looks at the disk, where a drive can take its time. A server isn't asked:
+    /// what's in the trail from there or to there was moved as a whole, or it wouldn't be in it.
+    fn gone_with(&self, trail: &[(PathBuf, PathBuf)]) -> HashSet<PathBuf> {
+        let trail = trail_of(trail);
+        let far = |p: &Path| fsx::is_remote(p);
+        self.items.iter().filter(|p| now_at(p, &trail).is_some_and(|new| far(p) || far(&new) || (is_gone(p) && is_there(&new)))).cloned().collect()
     }
 }
 
@@ -92,6 +101,15 @@ fn now_at(p: &Path, trail: &HashMap<String, &Path>) -> Option<PathBuf> {
 
 fn is_gone(p: &Path) -> bool {
     matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn is_there(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok()
+}
+
+/// Whether it says by itself where it is.
+fn is_whole(p: &Path) -> bool {
+    p.is_absolute() || fsx::is_remote(p)
 }
 
 fn file() -> Option<PathBuf> {
@@ -142,14 +160,21 @@ fn change(f: impl FnOnce(&mut Kept)) {
     }
 }
 
+/// What's on it, without anybody having to wait.
+fn now() -> Kept {
+    file().and_then(|f| load(&f).ok()).unwrap_or_default()
+}
+
 pub(super) fn follow_renames(steps: &[(PathBuf, PathBuf)]) {
     change(|k| k.renamed(steps));
 }
 
 /// After a move, from where to where. `leave`: it was made from the shelf, and what was moved leaves it.
 pub(super) fn follow_move(trail: &[(PathBuf, PathBuf)], leave: bool) {
-    if !trail.is_empty() {
-        change(|k| k.moved(trail, leave));
+    // looked at first: all windows wait while the shelf is changed
+    let gone = if trail.is_empty() { HashSet::new() } else { now().gone_with(trail) };
+    if !gone.is_empty() {
+        change(|k| k.moved(trail, &gone, leave));
     }
 }
 
@@ -157,7 +182,8 @@ pub(super) fn follow_move(trail: &[(PathBuf, PathBuf)], leave: bool) {
 pub(super) fn left(srcs: &[PathBuf]) {
     let from: Vec<(PathBuf, PathBuf)> = srcs.iter().map(|s| (s.clone(), PathBuf::new())).collect();
     let from = trail_of(&from);
-    change(|k| k.items.retain(|p| now_at(p, &from).is_none() || !is_gone(p)));
+    let gone: HashSet<PathBuf> = now().items.into_iter().filter(|p| now_at(p, &from).is_some() && is_gone(p)).collect();
+    change(|k| k.items.retain(|p| !gone.contains(p)));
 }
 
 // ---------------------------------------------------------------- the thread beside the window
@@ -238,6 +264,11 @@ impl Follower {
     fn look(&mut self) {
         let mut lanes: HashMap<String, Vec<PathBuf>> = HashMap::new();
         for p in &self.kept.items {
+            // the shelf connects to no server, and doesn't keep one from hanging up: it looks once, while there's a
+            // connection anyway
+            if fsx::is_remote(p) && (!crate::remote::is_awake(p) || matches!(self.looks.lock().unwrap_or_else(PoisonError::into_inner).get(p), Some(Some(_)))) {
+                continue;
+            }
             lanes.entry(bg::lane_of(p)).or_default().push(p.clone());
         }
         for (lane, paths) in lanes {
@@ -254,6 +285,10 @@ impl Follower {
                 shell::init_com();
                 let mut news = false;
                 for p in paths {
+                    // a server that didn't answer hasn't said it's gone
+                    if fsx::is_remote(&p) && crate::remote::stat(&p).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+                        continue;
+                    }
                     let look = fsx::stat(&p).map(|e| Look { is_dir: e.is_dir, attrs: e.attrs, mtime: e.mtime });
                     news |= looks.lock().unwrap_or_else(PoisonError::into_inner).insert(p, look) != Some(look);
                 }
@@ -410,7 +445,7 @@ impl App {
             Do::Put(paths) => {
                 let n = paths.len();
                 // a copy from an archive or a phone is a job of its own, not one together with files from elsewhere
-                let paths: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_absolute() && p.file_name().is_some() && !fsx::is_shell(p) && !crate::archive::is_inside(p)).collect();
+                let paths: Vec<PathBuf> = paths.into_iter().filter(|p| is_whole(p) && p.file_name().is_some() && !fsx::is_shell(p) && !crate::archive::is_inside(p)).collect();
                 if paths.len() < n {
                     self.toast(tr("What's in an archive or on a phone can't go on the shelf. Copy it to a folder first"), true);
                 }
@@ -528,6 +563,7 @@ impl App {
         match self.shelf.look(&p) {
             Some(Some(l)) if l.is_dir => self.acts.push(if t.loc.is_page() { Act::NavigateNewTab(Loc::Dir(p)) } else { Act::Navigate(Loc::Dir(p)) }),
             Some(Some(_)) => self.acts.push(Act::Open(p)),
+            None if fsx::is_remote(&p) => self.visit_server(p),
             _ => {}
         }
     }
@@ -826,12 +862,39 @@ mod tests {
         let trail = [(d.join("from/a"), d.join("to/a (2)")), (d.join("from/b"), d.join("to/b")), (d.join("from/dir"), d.join("to/dir"))];
         let k = Kept { open: true, items: ["from/a", "from/b", "from/dir/in", "from/dir/kept", "from/dir"].map(|n| d.join(n)).to_vec() };
         let mut followed = k.clone();
-        followed.moved(&trail, false);
+        let gone = k.gone_with(&trail);
+        followed.moved(&trail, &gone, false);
         assert_eq!(followed.items, ["to/a (2)", "from/b", "to/dir/in", "from/dir/kept", "from/dir"].map(|n| d.join(n)));
         let mut left = k;
-        left.moved(&trail, true);
+        left.moved(&trail, &gone, true);
         assert_eq!(left.items, ["from/b", "from/dir/kept", "from/dir"].map(|n| d.join(n)));
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn what_is_on_a_server_is_kept_and_nothing_is_asked_there() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let far = |n: &str| PathBuf::from(format!("sftp://me@{}/{n}", l.local_addr().unwrap()));
+        let mut k = Kept::default();
+        k.put(vec![far("a"), far("A"), far("a"), far("dir/x")]);
+        assert_eq!(k.items, [far("a"), far("A"), far("dir/x")], "upper and lower case are two");
+        assert_eq!(Kept::read(&k.text()), k);
+        k.renamed(&[(far("dir"), far("new"))]);
+        assert_eq!(k.items[2], far("new/x"));
+        k.take_off(&[far("a")]);
+        assert_eq!(k.items, [far("A"), far("new/x")]);
+        let (tx, _rx) = channel();
+        let mut f = Follower { file: None, kept: k, looks: Looks::default(), shown: Arc::default(), tx, ctx: egui::Context::default(), asked: HashMap::new() };
+        f.look();
+        assert!(f.asked.is_empty() && f.looks.lock().unwrap().is_empty());
+        // nor for what the job knows that it moved
+        let trail = [(far("A"), std::env::temp_dir().join("A")), (std::env::temp_dir().join("up"), far("up"))];
+        let mut k = Kept { open: false, items: vec![far("A"), far("Ab"), std::env::temp_dir().join("up/in")] };
+        let gone = k.gone_with(&trail);
+        k.moved(&trail, &gone, false);
+        assert_eq!(k.items, [std::env::temp_dir().join("A"), far("Ab"), far("up/in")]);
+        assert!(l.accept().is_err(), "nobody connected");
     }
 
     #[test]

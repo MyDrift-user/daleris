@@ -133,7 +133,8 @@ This PC lists what a person would call a drive: the system, `/home`, USB sticks 
 - On Windows, **Always keep on this device** and **Free up space** work directly from the menu
 - Files that are only in the cloud aren't downloaded just to show a preview
 - Eject USB sticks, cards, discs and USB disks with the button next to them
-- Map network drives on Windows, or connect to SMB and SFTP servers on Linux and macOS
+- SFTP, FTP and WebDAV servers, with Nextcloud and ownCloud, open like any folder on every system, with nothing else to install: right-click **Network** in the sidebar, or type `sftp://me@server/folder` in the address bar. Only Daleris sees them, so a file opened from there is a copy, which goes back when you've saved it
+- SMB shares: a drive letter on Windows, mounted by the desktop on Linux and macOS
 - A server that's down never holds up the window: a folder says what it's waiting for, says in plain words what went wrong, keeps trying, and opens once the server answers. Unavailable drives look it in the sidebar and come back by themselves
 - A drive locked by BitLocker says so, and opens once you unlock it
 
@@ -310,6 +311,7 @@ src/
   app/transfers.rs        the process and window for file transfers
   fileops.rs              copying, moving, deleting and undoing, on many files at once
   recycled.rs             putting things back from the Recycle Bin
+  remote/                 SFTP, FTP and WebDAV servers; installer/test/servers.sh starts some to test with
   theme.rs                colours, icons and logo
   search.rs               parallel crawler, index and query language
   listing.rs              sorting and the filter panel

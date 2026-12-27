@@ -417,11 +417,49 @@ pub(super) fn warn_icon(ui: &mut Ui, tip: &str) {
     ui.label(egui::RichText::new(ic(I_INFO)).font(icon_font(13.0)).color(CAUTION())).on_hover_text(tip);
 }
 
+/// A few choices side by side, each as wide as its words, or all of them together `width`. `tips` explains them where
+/// that's needed. Gives back the choice made.
+pub(super) fn segments(ui: &mut Ui, options: &[&str], tips: &[&str], at: usize, width: Option<f32>) -> (Response, Option<usize>) {
+    let font = FontId::proportional(13.0);
+    let mut widths: Vec<f32> = options.iter().map(|o| ui.fonts_mut(|f| f.layout_no_wrap(o.to_string(), font.clone(), TEXT()).size().x) + 26.0).collect();
+    if let Some(w) = width {
+        widths.fill((w - 4.0) / options.len() as f32);
+    }
+    let enabled = ui.is_enabled();
+    let mut picked = None;
+    let (r, resp) = ui.allocate_exact_size(vec2(widths.iter().sum::<f32>() + 4.0, 30.0), Sense::hover());
+    ui.painter().rect_filled(r, CornerRadius::same(7), BG());
+    ui.painter().rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+    let mut x = r.left() + 2.0;
+    for (i, (o, w)) in options.iter().zip(&widths).enumerate() {
+        let part = Rect::from_min_size(pos2(x, r.top() + 2.0), vec2(*w, 26.0));
+        x += w;
+        let one = ui.interact(part, resp.id.with(i), Sense::click());
+        one.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, i == at, *o));
+        if i == at {
+            ui.painter().rect_filled(part, CornerRadius::same(5), RAISED());
+            ui.painter().rect_stroke(part, CornerRadius::same(5), Stroke::new(1.0_f32, FAINT()), StrokeKind::Inside);
+        } else if one.hovered() {
+            ui.painter().rect_filled(part, CornerRadius::same(5), HOVER());
+        }
+        if one.has_focus() {
+            ui.painter().rect_stroke(part.expand(1.0), CornerRadius::same(6), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
+        }
+        ui.painter().text(part.center(), Align2::CENTER_CENTER, o, font.clone(), if i == at { TEXT() } else { DIM() });
+        if one.clicked() && i != at {
+            picked = Some(i);
+        }
+        if let Some(tip) = tips.get(i).filter(|t| !t.is_empty()) {
+            one.on_hover_text(*tip);
+        }
+    }
+    (resp, picked)
+}
+
 /// A row with a few choices side by side, for one settings value: a dropdown where they don't fit. Gives back the choice.
 pub(super) fn choice_row(ui: &mut Ui, key: &str, label: &str, tip: &str, options: &[&str], at: usize) -> Option<usize> {
     let font = FontId::proportional(13.0);
-    let widths: Vec<f32> = options.iter().map(|o| ui.fonts_mut(|f| f.layout_no_wrap(o.to_string(), font.clone(), TEXT()).size().x) + 26.0).collect();
-    let total: f32 = widths.iter().sum::<f32>() + 4.0;
+    let total: f32 = options.iter().map(|o| ui.fonts_mut(|f| f.layout_no_wrap(o.to_string(), font.clone(), TEXT()).size().x) + 26.0).sum::<f32>() + 4.0;
     let name_w = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), FontId::proportional(14.0), TEXT()).size().x);
     if total + name_w + 50.0 > ui.available_width() {
         let items: Vec<(String, bool)> = options.iter().map(|o| (o.to_string(), true)).collect();
@@ -430,34 +468,8 @@ pub(super) fn choice_row(ui: &mut Ui, key: &str, label: &str, tip: &str, options
     let fixed = policy::is_fixed(key);
     let mut picked = None;
     row(ui, 0.0, label, None, tip, |ui| {
-        let resp = ui
-            .add_enabled_ui(!fixed, |ui| {
-                let (r, resp) = ui.allocate_exact_size(vec2(total, 30.0), Sense::hover());
-                ui.painter().rect_filled(r, CornerRadius::same(7), BG());
-                ui.painter().rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
-                let mut x = r.left() + 2.0;
-                for (i, (o, w)) in options.iter().zip(&widths).enumerate() {
-                    let part = Rect::from_min_size(pos2(x, r.top() + 2.0), vec2(*w, 26.0));
-                    x += w;
-                    let one = ui.interact(part, resp.id.with(i), Sense::click());
-                    one.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, !fixed, i == at, *o));
-                    if i == at {
-                        ui.painter().rect_filled(part, CornerRadius::same(5), RAISED());
-                        ui.painter().rect_stroke(part, CornerRadius::same(5), Stroke::new(1.0_f32, FAINT()), StrokeKind::Inside);
-                    } else if one.hovered() {
-                        ui.painter().rect_filled(part, CornerRadius::same(5), HOVER());
-                    }
-                    if one.has_focus() {
-                        ui.painter().rect_stroke(part.expand(1.0), CornerRadius::same(6), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
-                    }
-                    ui.painter().text(part.center(), Align2::CENTER_CENTER, o, font.clone(), if i == at { TEXT() } else { DIM() });
-                    if one.clicked() && i != at {
-                        picked = Some(i);
-                    }
-                }
-                resp
-            })
-            .inner;
+        let resp;
+        (resp, picked) = ui.add_enabled_ui(!fixed, |ui| segments(ui, options, &[], at, None)).inner;
         if fixed {
             managed_note(ui);
         }

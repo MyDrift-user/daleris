@@ -161,6 +161,15 @@ mod tests {
     }
 
     #[test]
+    fn one_in_a_folder_on_a_server_is_read_back() {
+        let at = PathBuf::from("sftp://me%40work@nas:2222/data/50% off #1");
+        let s = SavedSearch { id: "a1".into(), name: "x".into(), text: "x".into(), folder: Some(at.clone()), ..Default::default() };
+        let back = SavedSearch::read(&s.line()).unwrap().folder.unwrap();
+        assert_eq!(back, at);
+        assert_eq!(crate::remote::of(&back), crate::remote::of(&at));
+    }
+
+    #[test]
     fn odd_lines_do_no_harm() {
         let s = SavedSearch::read("a1\ttext=x\tlater=1\tnonsense\tdate=someday\tkinds=image,smell\ttypes=pdf,pdf,").expect("what it knows is read");
         assert_eq!((s.name.as_str(), s.switches, s.filter.date, s.filter.kinds, s.filter.exts), ("x", Switches::default(), DateRange::Any, vec![Kind::Image], vec!["pdf".to_string()]));

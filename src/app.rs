@@ -49,6 +49,7 @@ mod quick_look;
 mod recents;
 mod rename_many;
 mod saved_searches;
+mod servers;
 mod settings_page;
 mod shelf;
 mod sidebar;
@@ -92,6 +93,7 @@ impl Loc {
             Loc::Downloads => tr("Downloads").into(),
             Loc::Duplicates => tr("Duplicates").into(),
             Loc::Dir(p) if fsx::is_shell(p) => crate::shellpath::title(p, tr("Portable device")),
+            Loc::Dir(p) if fsx::is_remote(p) => crate::remote::place_name(p).unwrap_or_else(|| crate::remote::title(p)),
             Loc::Dir(p) => match p.file_name() {
                 Some(n) => known_place_name(p).unwrap_or_else(|| n.to_string_lossy().to_string()),
                 None => p.to_string_lossy().trim_end_matches('\\').to_string(),
@@ -532,6 +534,9 @@ fn drop_plan(srcs: &[PathBuf], dest: &Path, mode: DropMode) -> Result<(Op, Vec<P
         let mut from = None;
         srcs.iter().filter(|s| from.replace(s.parent()) != Some(s.parent())).all(|s| same_device(s, dest))
     };
+    // a server is like a drive, and two of them are two
+    let far = fsx::is_remote(dest) || srcs.iter().any(|s| fsx::is_remote(s));
+    let same_drive = if far { srcs.iter().all(|s| crate::remote::one_server(s, dest)) } else { same_drive };
     let op = match mode {
         DropMode::Copy => Op::Copy,
         DropMode::Move => Op::Move,
@@ -614,7 +619,12 @@ enum Act {
     Unpin(PathBuf),
     KeepLocal(bool),
     Terminal,
-    MapDrive,
+    /// the dialog for a network place
+    AddPlace,
+    /// what that asked about the server is answered, so it goes on
+    PlaceAgain,
+    /// what's in the way of the folder on a server that's in front
+    AskServer,
     Disconnect(char),
     /// a stick, a disc or a disk on a cable, so it can be taken out
     Eject(char),
@@ -858,6 +868,8 @@ pub struct Settings {
     sections: Vec<SectionCfg>,
     side_hidden: HashSet<String>,
     side_order: HashMap<String, Vec<String>>,
+    /// the servers someone added, without their passwords
+    servers: Vec<crate::remote::Place>,
     restore_tabs: bool,
     /// every folder in a window of its own, and no tab strip
     no_tabs: bool,
@@ -1120,6 +1132,7 @@ impl Settings {
             sections: default_sections(),
             side_hidden: HashSet::new(),
             side_order: HashMap::new(),
+            servers: Vec::new(),
             restore_tabs: false,
             no_tabs: false,
             two_panes: false,
@@ -1322,7 +1335,7 @@ impl Settings {
 
     /// Is the size of the folder `dir` counted? On network drives only when asked for, as counting walks the server.
     fn counts_size_of(&self, dir: &Path) -> bool {
-        self.folder_sizes && (self.folder_sizes_network || !fsx::is_network_path(dir)) && !fsx::is_shell(dir)
+        self.folder_sizes && (self.folder_sizes_network || !fsx::is_network_path(dir)) && !fsx::is_shell(dir) && !fsx::is_remote(dir)
     }
 
     fn density(&self) -> u8 {
@@ -1797,6 +1810,7 @@ impl Settings {
                         }
                     }
                     "morder" => s.menu_order = v.split('|').filter(|k| !k.is_empty()).map(String::from).collect(),
+                    "server" => s.servers.extend(crate::remote::Place::read(v)),
                     "tab" => s.tabs.push(PathBuf::from(v)),
                     "menu" => {
                         let mut it = v.splitn(3, '\t');
@@ -1861,6 +1875,7 @@ impl Settings {
         }
         s.fix_ribbon();
         s.enforce(&pol);
+        crate::remote::learn(&s.servers);
         s
     }
     fn save(&self, tabs: &[PathBuf]) {
@@ -1951,6 +1966,9 @@ impl Settings {
         }
         for s in &self.searches {
             out += &format!("search={}\n", s.line());
+        }
+        for p in &self.servers {
+            out += &format!("server={}\n", p.line());
         }
         for (folder, spec) in &self.folder_sorts {
             out += &format!("fsort={folder}\t{}\n", spec.encode());
@@ -2140,7 +2158,7 @@ pub struct App {
     /// tabs other Daleris windows hand to this one (Windows)
     #[cfg(windows)]
     tab_requests: Option<Receiver<daleris_integration::pipe::Request>>,
-    connect: Option<(String, String, String)>,
+    servers: servers::Servers,
     /// this process is an app's Open or Save dialog. See picker.rs.
     picker: Option<Picker>,
     /// the Windows Explorer switches as last applied to the system
@@ -2379,7 +2397,7 @@ impl App {
             tab_drag: None,
             #[cfg(windows)]
             tab_requests: None,
-            connect: None,
+            servers: Default::default(),
             picker,
             explorer_applied: None,
             explorer_syncing: false,
@@ -2464,6 +2482,9 @@ impl App {
             locs.extend(self.settings.tabs.iter().filter_map(|p| {
                 if p.as_os_str() == THIS_PC_TAB {
                     return Some(Loc::ThisPc);
+                }
+                if fsx::is_remote(p) {
+                    return Some(Loc::Dir(p.clone()));
                 }
                 let wait = deadline.saturating_duration_since(Instant::now());
                 (target::kind_within(p, wait) != target::PathKind::Missing).then(|| Loc::Dir(p.clone()))
@@ -2740,6 +2761,9 @@ impl App {
 
     /// What a network path points at: `\\server\share` for a mapped drive too.
     fn remote_of(&self, p: &Path) -> Option<String> {
+        if let Some((site, _)) = crate::remote::of(p).filter(|_| fsx::is_remote(p)) {
+            return Some(site.says());
+        }
         let s = p.to_string_lossy();
         if s.starts_with(r"\\") {
             let mut parts = s.trim_start_matches('\\').splitn(3, '\\');
@@ -3017,16 +3041,19 @@ impl App {
                     if err.is_none() && self.tabs.iter().find(|t| t.id == tab).and_then(Tab::dir).is_some_and(|p| self.drives.iter().any(|d| d.checked && !d.ready && d.kind != DriveKind::Network && fsx::is_under(p, &d.root))) {
                         self.look_at_drives(true);
                     }
+                    let mut to_ask = None;
                     if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab && t.generation == generation) {
                         if t.refreshing {
                             if err.is_none() {
                                 // anything that grew, shrank or turned up since the last look is being written by someone
                                 let before: HashMap<&str, u64> = t.entries.iter().map(|e| (&*e.lower, e.size)).collect();
                                 let now = Instant::now();
+                                // a folder on a server is only read again after something was done there from here
+                                let far = t.dir().is_some_and(fsx::is_remote);
                                 let changed: Vec<(String, u64, u64)> = t
                                     .incoming
                                     .iter()
-                                    .filter(|e| !e.is_dir && !crate::marks::is_mark(&e.name) && before.get(&*e.lower) != Some(&e.size))
+                                    .filter(|e| !far && !e.is_dir && !crate::marks::is_mark(&e.name) && before.get(&*e.lower) != Some(&e.size))
                                     .map(|e| (e.lower.to_string(), before.get(&*e.lower).copied().unwrap_or(0), e.size))
                                     .collect();
                                 drop(before);
@@ -3062,7 +3089,8 @@ impl App {
                                 // who has what open: look again now the listing is here
                                 t.presence_known = false;
                                 // other people's notes, read off the window's thread as the folder may be on a slow server
-                                let notes: Vec<String> = t.entries.iter().filter(|e| crate::marks::is_mark(&e.name)).map(|e| e.name.to_string()).collect();
+                                let far = t.dir().is_some_and(fsx::is_remote);
+                                let notes: Vec<String> = t.entries.iter().filter(|e| !far && crate::marks::is_mark(&e.name)).map(|e| e.name.to_string()).collect();
                                 if notes.is_empty() {
                                     t.marks.clear();
                                     t.open_notes.clear();
@@ -3073,7 +3101,7 @@ impl App {
                                         ctx.request_repaint();
                                     });
                                 }
-                                if let (Loc::Dir(p), None, false) = (&t.loc, &t.watcher, archives::in_archive(t)) {
+                                if let (Loc::Dir(p), None, false) = (&t.loc, &t.watcher, far || archives::in_archive(t)) {
                                     let (tx, id, ctx) = (self.tx.clone(), t.id, self.ctx.clone());
                                     t.watcher = Some(fsx::watch(p, move || {
                                         let _ = tx.send(Msg::Changed { tab: id });
@@ -3091,9 +3119,16 @@ impl App {
                                 t.retry_wait = (t.retry_wait * 2).min(LAST_RETRY);
                             }
                         }
+                        if let (Some(dir), Some(FailKind::SignIn | FailKind::Unproven)) = (t.dir().filter(|d| fsx::is_remote(d)), err.as_ref().map(|e| e.kind)) {
+                            to_ask = Some(dir.to_path_buf());
+                        }
                         t.error = err;
                         t.dirty = true;
                     }
+                    if let Some(dir) = to_ask.filter(|_| self.tabs.get(self.active).is_some_and(|t| t.id == tab)) {
+                        self.ask_server(&dir);
+                    }
+                    self.say_if_not_kept();
                 }
                 Msg::Changed { tab } => {
                     if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) {
@@ -3150,7 +3185,7 @@ impl App {
                     self.sizer.clear();
                     self.duplicates_back();
                     // a phone tells about changes late, if at all: look again
-                    for t in self.tabs.iter_mut().filter(|t| t.dir().is_some_and(fsx::is_shell)) {
+                    for t in self.tabs.iter_mut().filter(|t| t.dir().is_some_and(|d| fsx::is_shell(d) || fsx::is_remote(d))) {
                         t.refresh_at = Some(Instant::now());
                     }
                     if let Err(e) = r {
@@ -3246,7 +3281,8 @@ impl App {
             return;
         }
         let Loc::Dir(p) = &t.loc else { return };
-        if t.error.is_some() || t.loading || !fsx::is_network_path(p) {
+        // one Daleris speaks to itself isn't asked again and again: it hangs up when nobody needs it, and may
+        if t.error.is_some() || t.loading || !fsx::is_network_path(p) || fsx::is_remote(p) {
             return;
         }
         match t.probe_since {
@@ -3534,10 +3570,11 @@ impl App {
     /// The icon to ask Windows for, at `px` pixels; one of each size is kept, after a `|` no path can hold.
     fn icon_key(&self, path: &Path, ext: &str, is_dir: bool, attrs: u32, px: u32) -> (String, ImgReq) {
         let ps = path.to_string_lossy().to_string();
+        let far = fsx::is_remote(path);
         if is_dir {
             let is_root = path.parent().is_none() || fsx::is_server_root(path).is_some();
             let special = attrs & (fsx::A_READONLY | fsx::A_SYSTEM) != 0 || self.places.iter().any(|p| fsx::same_path(&p.path, path)) || fsx::is_shell(path);
-            if is_root || special {
+            if (is_root || special) && !far {
                 let key = format!("p:{}|{px}", ps.to_lowercase());
                 return (key.clone(), ImgReq::Icon { key, path: ps, by_attrs: false, is_dir, px });
             }
@@ -3545,7 +3582,7 @@ impl App {
             return (key.clone(), ImgReq::Icon { key, path: "folder".into(), by_attrs: true, is_dir, px });
         }
         let online_only = attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) != 0;
-        if PER_FILE_ICON.contains(&ext) && !online_only {
+        if PER_FILE_ICON.contains(&ext) && !online_only && !far {
             let key = format!("p:{}|{px}", ps.to_lowercase());
             return (key.clone(), ImgReq::Icon { key, path: ps, by_attrs: false, is_dir, px });
         }
@@ -3717,7 +3754,9 @@ impl App {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         let place = if is_dir { self.place_of(path).map(|p| (p.name.clone(), p.kf)) } else { None };
         let is_root = is_dir && path.parent().is_none();
-        let drive = if is_dir { self.drives.iter().find(|d| fsx::same_path(&d.root, path)).map(|d| d.kind) } else { None };
+        // a server's place is like a drive on the network, though the system knows nothing of it
+        let server = is_dir && fsx::is_remote(path) && crate::remote::place_name(path).is_some();
+        let drive = if server { Some(DriveKind::Network) } else if is_dir { self.drives.iter().find(|d| fsx::same_path(&d.root, path)).map(|d| d.kind) } else { None };
         let is_drive = is_root || drive.is_some();
         let cloud = if is_dir { self.clouds.iter().find(|c| fsx::same_path(&c.path, path)).map(|c| c.provider.clone()) } else { None };
         let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -3732,9 +3771,13 @@ impl App {
         };
         let target = IconFor { kind, ext, name: &name, place: place_name.as_deref(), drive, is_root, is_system: is_dir && is_system_root(path), cloud: cloud.as_deref(), dim, named_folders: self.settings.named_folders && self.settings.pack() != "system", badge };
 
+        if server && self.settings.pack() == "system" {
+            self.draw_builtin(ui, rect, &target);
+            return;
+        }
         // with a pack of its own, Windows's icon can stay where it says something the pack can't: what's part of the
         // system, and files that bring an icon or have an app that does
-        let system = !prefers_bundled_icons() && self.settings.system_places && (place.is_some() || is_drive || cloud.is_some());
+        let system = !server && !prefers_bundled_icons() && self.settings.system_places && (place.is_some() || is_drive || cloud.is_some());
         if !system && self.draw_own_icon(ui, rect, path, ext, is_dir, attrs, tint) {
             return;
         }
@@ -3811,7 +3854,7 @@ impl App {
             return false;
         }
         let px = icon_px(ui, rect);
-        let there = attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) == 0 && !crate::archive::is_inside(path);
+        let there = attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) == 0 && !fsx::is_remote(path) && !crate::archive::is_inside(path);
         let (key, path, by_app) = if PER_FILE_ICON.contains(&ext) {
             if !there {
                 return false;
@@ -3849,8 +3892,8 @@ impl App {
         let px = if self.settings.zoom() == 1.0 { px } else { [64, 96, 128, 192, 256, 384].into_iter().find(|s| *s >= px).unwrap_or(512) };
         let online_only = attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) != 0;
         let kind = kind_of(row_ext, is_dir);
-        // the system knows nothing of what's in an archive, only of a kind of file
-        if !is_dir && crate::archive::is_inside(path) {
+        // the system knows nothing of what's in an archive or on a server, only of a kind of file
+        if fsx::is_remote(path) || (!is_dir && crate::archive::is_inside(path)) {
             let side = rect.width().min(rect.height()) * 0.8;
             self.draw_icon(ui, Rect::from_center_size(rect.center(), vec2(side, side)), path, row_ext, is_dir, attrs);
             return;
@@ -4160,7 +4203,10 @@ impl App {
         }
         self.quick_look_ui(ctx, &t);
         self.popup_ui(ctx);
-        self.connect_dialog(ctx);
+        self.look_for_saved();
+        self.place_dialog(ctx);
+        self.server_ask_dialog(ctx);
+        self.put_back_dialog(ctx);
         self.props_window(ctx, &t);
         self.drag_overlay(ctx);
         self.toast_overlay(ctx);
@@ -4297,7 +4343,7 @@ impl eframe::App for App {
                     }
                     continue;
                 }
-                "text" | "nav" | "newtab" | "tab" | "closetab" | "cancel" => {
+                "text" | "nav" | "newtab" | "tab" | "closetab" | "cancel" | "place" => {
                     if due {
                         match kind {
                             "text" => raw.events.push(egui::Event::Text(xy.to_string())),
@@ -4305,6 +4351,8 @@ impl eframe::App for App {
                             "newtab" => acts.push(Act::NavigateNewTab(Loc::Dir(PathBuf::from(xy)))),
                             "tab" => acts.push(Act::SwitchTab(xy.parse().unwrap_or(0))),
                             "cancel" => acts.push(Act::CancelLoad),
+                            // the dialog for a network place, on a kind and with an address: "place:1,sftp://host"
+                            "place" => self.add_place(Some(xy)),
                             _ => acts.push(Act::CloseTab(xy.parse().unwrap_or(0))),
                         }
                     }
@@ -4569,8 +4617,8 @@ impl App {
     #[cfg(windows)]
     fn drag_out_of_window(&mut self, ctx: &egui::Context) {
         let Some(files) = egui::DragAndDrop::payload::<DragFiles>(ctx) else { return };
-        // other apps can't read what's in an archive
-        if files.0.first().is_some_and(|p| crate::archive::is_inside(p)) {
+        // other apps can't read what's in an archive or on a server
+        if files.0.first().is_some_and(|p| crate::archive::is_inside(p) || fsx::is_remote(p)) {
             return;
         }
         let (pos, down) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
@@ -4804,6 +4852,7 @@ impl App {
     fn start_address_edit(&mut self, t: &Tab) {
         self.editing_address = Some(match &t.loc {
             Loc::Dir(p) if fsx::is_shell(p) => crate::shellpath::address_text(p, tr("This PC"), &crate::shellpath::title(&crate::shellpath::root_of(p).unwrap_or_default(), tr("Portable device"))),
+            Loc::Dir(p) if fsx::is_remote(p) => crate::remote::shown(p),
             Loc::Dir(p) => p.to_string_lossy().to_string(),
             _ => String::new(),
         });
@@ -4824,68 +4873,10 @@ fn waits_for_win_e() -> bool {
 #[cfg(windows)]
 static READY_WAITING: AtomicBool = AtomicBool::new(false);
 
-/// The network button's wording: Windows maps drive letters, Linux/macOS connect to servers.
-fn network_label() -> &'static str {
-    if cfg!(windows) {
-        tr("Map network drive…")
-    } else {
-        tr("Connect to server…")
-    }
-}
-
 impl App {
     /// The drive or mount a path lives on (the deepest mount point that contains it).
     fn drive_for(&self, p: &Path) -> Option<&Drive> {
         self.drives.iter().filter(|d| fsx::is_under(p, &d.root)).max_by_key(|d| d.root.as_os_str().len())
-    }
-
-    /// Linux/macOS: "Connect to server" for smb://, sftp://, ftp://, dav(s)://, nfs:// (afp:// on macOS).
-    fn connect_dialog(&mut self, ctx: &egui::Context) {
-        let Some((mut url, mut user, mut pass)) = self.connect.take() else { return };
-        let (mut go, mut cancel) = (false, false);
-        egui::Window::new(tr("Connect to server"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-            .show(ctx, |ui| {
-                ui.set_width(420.0);
-                ui.label(egui::RichText::new(tr("Server address")).color(DIM()));
-                let r = ui.add(egui::TextEdit::singleline(&mut url).desired_width(f32::INFINITY).hint_text("smb://server/share"));
-                if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    go = true;
-                }
-                ui.label(
-                    egui::RichText::new("smb://server/share, sftp://user@host/path, ftp://host, davs://host/path, nfs://host/export")
-                        .small()
-                        .color(FAINT()),
-                );
-                ui.add_space(8.0);
-                egui::Grid::new("connect_creds").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-                    ui.label(egui::RichText::new(tr("User name")).color(DIM()));
-                    ui.add(egui::TextEdit::singleline(&mut user).desired_width(260.0).hint_text(tr("optional")));
-                    ui.end_row();
-                    ui.label(egui::RichText::new(tr("Password")).color(DIM()));
-                    ui.add(egui::TextEdit::singleline(&mut pass).password(true).desired_width(260.0).hint_text(tr("optional")));
-                    ui.end_row();
-                });
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(tr("Mounted shares (and FUSE mounts like sshfs or rclone) show under Network.")).small().color(FAINT()));
-                });
-                ui.add_space(6.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    cancel = ui.button(tr("Cancel")).clicked();
-                    go |= ui.add(egui::Button::new(egui::RichText::new(tr("Connect")).color(Color32::WHITE)).fill(ACCENT())).clicked();
-                });
-            });
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            cancel = true;
-        }
-        if go && url.contains("://") && url.split("://").nth(1).is_some_and(|r| !r.is_empty()) {
-            self.acts.push(Act::ConnectServer(url.trim().to_string(), user, pass));
-        } else if !cancel {
-            self.connect = Some((url, user, pass));
-        }
     }
 }
 
@@ -5124,6 +5115,25 @@ mod tests {
         assert_eq!(drop_plan(&[p(r"C:\Work\Plans")], &p(r"C:\Work\Plans\2026"), DropMode::Auto).map(|(op, _)| op), Err(NoDrop::IntoItself));
         let (_, kept) = drop_plan(&files, &p(r"C:\Work\Plans"), DropMode::Auto).unwrap();
         assert_eq!(kept, [p(r"C:\Work\a.txt")], "the folder dropped on itself stays where it is");
+    }
+
+    #[test]
+    fn a_server_is_a_drive_of_its_own() {
+        let p = |s: &str| PathBuf::from(s);
+        let plan = |a: &str, b: &str| drop_plan(&[p(a)], &p(b), DropMode::Auto).map(|(op, _)| op);
+        assert_eq!(plan("sftp://me@one/a/x", "sftp://me@one/b"), Ok(Op::Move));
+        assert_eq!(plan("sftp://me@one/a/x", "sftp://me@two/b"), Ok(Op::Copy));
+        assert_eq!(plan("sftp://me@one/a/x", "/tmp"), Ok(Op::Copy));
+        assert_eq!(plan("/tmp/x", "sftp://me@one/a"), Ok(Op::Copy));
+        assert_eq!(plan("sftp://me@one/a", "sftp://me@one/a/b"), Err(NoDrop::IntoItself));
+    }
+
+    #[test]
+    fn servers_survive_the_settings_file() {
+        let s = Settings::load_from(Some("version=1\nserver=NAS\tsftp://me@nas-in-the-settings/data\t\t\t1\nserver=nonsense\n".into()));
+        assert_eq!(s.servers.len(), 1);
+        assert!(s.body().contains("server=NAS\tsftp://me@nas-in-the-settings/data\t\t\t1\n"));
+        assert_eq!(Loc::Dir(s.servers[0].at.clone()).title(), if crate::remote::place_name(&s.servers[0].at).is_some() { "NAS" } else { "data" });
     }
 
     #[test]

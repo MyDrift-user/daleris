@@ -99,6 +99,10 @@ pub fn is_visible(hidden_attr: bool, dotfile: bool, show_hidden: bool, hide_dotf
 
 /// The form a folder's path is remembered under.
 pub fn folder_key(p: &Path) -> String {
+    // on a server upper and lower case are two, and however it was put together it's one
+    if let Some((site, at)) = crate::remote::of(p).filter(|_| crate::remote::is_remote(p)) {
+        return site.path(&at).to_string_lossy().trim_end_matches('/').to_string();
+    }
     let s = p.to_string_lossy();
     let sep = std::path::MAIN_SEPARATOR;
     let t = s.trim_end_matches(sep);

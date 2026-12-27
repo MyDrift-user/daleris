@@ -55,9 +55,14 @@ impl App {
 
     /// `shelf`: the files are from the shelf, which those that are moved leave.
     pub(super) fn start_job_from(&mut self, kind: Kind, files: Vec<PathBuf>, dest: Option<PathBuf>, shelf: bool) -> Option<u64> {
+        let sites: HashSet<crate::remote::Site> = files.iter().chain(dest.iter()).filter(|p| fsx::is_remote(p)).filter_map(|p| Some(crate::remote::of(p)?.0)).collect();
         // Daleris's own copy can't reach a phone or camera: Windows does it, with its own progress
         #[cfg(windows)]
         if crate::shellpath::needs_shell_op(&files, dest.as_deref()) {
+            if !sites.is_empty() {
+                self.toast(tr("Between a phone and a server, copy it to this PC first"), true);
+                return None;
+            }
             use crate::shellns::ShellOp;
             let op = match kind {
                 Kind::Copy => ShellOp::Copy,
@@ -80,6 +85,10 @@ impl App {
         if let Some((file, word)) = archive.and_then(|f| Some((f.clone(), crate::archive::password(&f)?))) {
             self.transfers.password(&file, &word, &self.tx, &self.ctx);
         }
+        // nor how to get into a server
+        for s in sites {
+            self.transfers.access(&s, &self.tx, &self.ctx);
+        }
         match self.transfers.start(kind, files, dest, self.settings.share_marks, shelf, !["float", "none"].contains(&self.settings.transfer_window.as_str()), &self.tx, &self.ctx) {
             Ok(id) => Some(id),
             Err(e) => {
@@ -92,7 +101,7 @@ impl App {
 
     /// True while a check is up, so the list's shortcuts stay out of its way.
     pub(super) fn op_dialog_open(&self) -> bool {
-        self.confirm_delete.is_some() || self.rename_many.is_some() || self.password_asked.is_some() || self.downloads.dialog_open() || self.git.sync.dialog_open()
+        self.confirm_delete.is_some() || self.rename_many.is_some() || self.password_asked.is_some() || self.downloads.dialog_open() || self.servers.adding.is_some() || self.servers.asked.is_some() || !self.servers.back.is_empty() || self.git.sync.dialog_open()
     }
 
     pub(super) fn transfer_news(&mut self, news: Option<TransferNews>) {
@@ -108,7 +117,9 @@ impl App {
         self.duplicates_erased(Some(f.id));
         // copies, moves and deletes change folder sizes
         self.sizer.clear();
-        if f.can_undo {
+        self.reload_servers();
+        let to_open = self.file_came(f.id);
+        if f.can_undo && !to_open {
             self.did(Did::Transfer(f.id));
         }
         if let Some(i) = self.kept_by_server.iter().position(|k| k.0 == f.id) {
@@ -197,7 +208,10 @@ impl App {
             ui.set_width(420.0);
             ui.label(egui::RichText::new(tr("Delete for good?")).size(16.0).strong());
             ui.add_space(6.0);
+            let far = paths.iter().any(|p| fsx::is_remote(p));
             let text = match (paths.as_slice(), cfg!(windows)) {
+                ([one], _) if far => trf!("Daleris deletes \"{name}\" on the server, which has no Recycle Bin. This can't be undone.", name = fsx::parent_of(one).map_or_else(|| file_name(one), |_| crate::remote::title(one))),
+                (more, _) if far => trf!("Daleris deletes these {count} items on the server, which has no Recycle Bin. This can't be undone.", count = more.len()),
                 ([one], _) if erase.server.is_some() => trf!("There's no Recycle Bin for this folder. Daleris deletes \"{name}\" on the server.", name = file_name(one)),
                 (more, _) if erase.server.is_some() => trf!("There's no Recycle Bin for this folder. Daleris deletes these {count} items on the server.", count = more.len()),
                 ([one], true) => trf!("Daleris deletes \"{name}\" without putting it in the Recycle Bin. This can't be undone.", name = file_name(one)),
@@ -673,7 +687,7 @@ pub(super) fn note_job(job: &Job) {
             let at = marks::now();
             let mut note = |path: &Path, way: marks::Way, h: Option<&Hand>| {
                 if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
-                    if fsx::is_network_path(path) {
+                    if fsx::is_network_path(path) && !fsx::is_remote(path) {
                         let left = h.zip(speed).map(|(h, s)| ((h.total - h.done) as f64 / s) as u64);
                         let m = Mark { name: name.to_string_lossy().into_owned(), way, kind, frac: h.map(Hand::frac), who: who.clone(), at, started, done: h.map(|h| h.done), total: h.map(|h| h.total), left, app: None };
                         by_dir.entry(dir.to_path_buf()).or_default().push(m);

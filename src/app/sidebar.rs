@@ -115,6 +115,10 @@ impl App {
                         };
                         push(side_key(&d.root), d.title(), Some(Loc::Dir(d.root.clone())), None, false, Some(d.letter), tip);
                     }
+                    // an app that asks for a file couldn't read one on these
+                    for p in self.settings.servers.iter().filter(|_| self.picker.is_none()) {
+                        push(side_key(&p.at), p.name.clone(), Some(Loc::Dir(p.at.clone())), None, false, None, Some(crate::remote::shown(&p.at)));
+                    }
                 }
                 saved_searches::SECTION => {
                     for s in &self.settings.searches {
@@ -329,7 +333,7 @@ impl App {
             if let Some(drag) = resp.dnd_release_payload::<DragFiles>() {
                 if let Some(first) = drag.0.first().cloned() {
                     let (paths, id) = (drag.0.clone(), sec.id.clone());
-                    self.away(&first, "pin", move || paths.into_iter().filter(|p| p.is_dir()).collect::<Vec<_>>(), move |app, dirs| dirs.into_iter().for_each(|p| app.pin_to(&id, p)));
+                    self.away(&first, "pin", move || paths.into_iter().filter(|p| p.is_dir() || (fsx::is_remote(p) && fsx::check_folder(p).is_ok())).collect::<Vec<_>>(), move |app, dirs| dirs.into_iter().for_each(|p| app.pin_to(&id, p)));
                 }
             }
         }
@@ -338,11 +342,11 @@ impl App {
         let locked = policy::current().sidebar_locked();
         // mapping a drive lives on the section, not as an entry in it
         let network = id == "network";
-        let resp = if network { resp.on_hover_text(tr("Right-click to map a network drive")) } else { resp };
+        let resp = if network { resp.on_hover_text(tr("Right-click to add a server or a network drive")) } else { resp };
         resp.context_menu(|ui| {
             if network {
-                if menu_item(ui, I_NETDRIVE, network_label(), "") {
-                    self.acts.push(Act::MapDrive);
+                if menu_item(ui, I_NETDRIVE, tr("Add a network place…"), "") {
+                    self.acts.push(Act::AddPlace);
                 }
                 ui.separator();
             }
@@ -453,7 +457,7 @@ impl App {
             self.acts.push(match &item.loc {
                 Some(l) => Act::Navigate(l.clone()),
                 None if item.search => Act::OpenSearch(item.key.clone(), false),
-                None => Act::MapDrive,
+                None => Act::AddPlace,
             });
         }
         if resp.middle_clicked() && item.search {
@@ -532,6 +536,11 @@ impl App {
             if !locked && menu_item(ui, I_HIDE, tr("Hide from sidebar"), "") {
                 self.toggle_side_item(&sid, &key);
                 self.toast(tr("Hidden. Show it again in Settings > Sidebar"), false);
+            }
+            if let (Some(Loc::Dir(p)), "network", false) = (&loc, sid.as_str(), pinned) {
+                if fsx::is_remote(p) {
+                    self.place_items(ui, p);
+                }
             }
             if let Some(l) = net {
                 if menu_item(ui, I_CLOSE, tr("Disconnect"), "") {

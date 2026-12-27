@@ -26,6 +26,10 @@ enum Ask {
     Undo { id: u64 },
     /// the password of an archive
     Password { file: PathBuf, word: String },
+    /// how to get into a server: its address, the password unless it's in the system's store, the key file and the
+    /// certificate that's let through
+    /// `good`: the password has let someone in before
+    Access { at: PathBuf, word: Option<String>, key: Option<PathBuf>, pin: Option<String>, good: bool },
     /// bring the window with the progress to the front
     Show,
 }
@@ -65,6 +69,10 @@ impl Ask {
             }
             Ask::Undo { id } => format!("undo\t{id}"),
             Ask::Password { file, word } => format!("password\t{}\t{}", esc(file), esc(Path::new(word))),
+            Ask::Access { at, word, key, pin, good } => {
+                let text = |w: &Option<String>| w.as_deref().map(|w| esc(Path::new(w))).unwrap_or_default();
+                format!("access\t{}\t{}\t{}\t{}\t{}", esc(at), text(word), key.as_deref().map(esc).unwrap_or_default(), text(pin), *good as u8)
+            }
             Ask::Show => "show".into(),
         }
     }
@@ -88,6 +96,10 @@ impl Ask {
             }),
             ["undo", id] => Some(Ask::Undo { id: id.parse().ok()? }),
             ["password", file, word] => Some(Ask::Password { file: unesc(file), word: unesc(word).to_string_lossy().into_owned() }),
+            ["access", at, word, key, pin, good] => {
+                let text = |s: &str| (!s.is_empty()).then(|| unesc(s).to_string_lossy().into_owned());
+                Some(Ask::Access { at: unesc(at), word: text(word), key: (!key.is_empty()).then(|| unesc(key)), pin: text(pin), good: good == "1" })
+            }
             ["show"] => Some(Ask::Show),
             _ => None,
         }
@@ -359,6 +371,12 @@ impl Transfers {
         let _ = self.say(&Ask::Password { file: file.to_path_buf(), word: word.to_string() }, false, tx, ctx);
     }
 
+    /// Tells the other process how to get into a server. By the pipe between the two, which nobody else can read.
+    pub fn access(&mut self, site: &crate::remote::Site, tx: &Sender<Msg>, ctx: &egui::Context) {
+        let a = crate::remote::access(site);
+        let _ = self.say(&Ask::Access { at: site.path("/"), word: a.word, key: a.key, pin: a.pin, good: a.good }, false, tx, ctx);
+    }
+
     /// Takes back what a job did. The other process knows what that was, so there's nothing to take back without it.
     pub fn undo(&mut self, id: u64) {
         self.tell(&Ask::Undo { id });
@@ -531,7 +549,7 @@ fn begin(id: Option<u64>, job: Job, share: bool, shelf: bool) {
         w.jobs.push(Entry { id, job: job.clone(), ended: false, kept: false });
     });
     // on a share, a note in each folder it touches tells other people's Daleris what's going on
-    if share && job.sources.iter().chain(job.dest.iter()).any(|p| fsx::is_network_path(p)) {
+    if share && job.sources.iter().chain(job.dest.iter()).any(|p| fsx::is_network_path(p) && !fsx::is_remote(p)) {
         let j = job.clone();
         bg::spawn("share-notes", move || super::ops::note_job(&j));
     }
@@ -615,6 +633,7 @@ fn note(job: &Job, p: &Progress) {
 
 /// `daleris --transfers`: does what comes in, until the window that asks is gone and everything is done.
 pub fn serve() -> eframe::Result<()> {
+    crate::remote::store::only_read();
     bg::spawn("asked", || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             match Ask::read(&line) {
@@ -626,6 +645,12 @@ pub fn serve() -> eframe::Result<()> {
                     }
                 }
                 Some(Ask::Password { file, word }) => crate::archive::set_password(&file, &word),
+                Some(Ask::Access { at, word, key, pin, good }) => {
+                    if let Some((site, _)) = crate::remote::of(&at) {
+                        // without a password it looks in the store itself, and it never writes there
+                        crate::remote::receive(&site, crate::remote::Access { keep: word.is_none(), word, key, pin, stored: false, good });
+                    }
+                }
                 Some(Ask::Show) => come_up(),
                 None => log::warn!("transfers: something was asked that makes no sense"),
             }
@@ -1200,6 +1225,8 @@ mod tests {
             Ask::Start { id: 8, kind: Kind::Delete, share: false, shelf: false, dest: None, sources: vec!["/b".into()] },
             Ask::Undo { id: 7 },
             Ask::Show,
+            Ask::Access { at: "sftp://me@nas/".into(), word: Some("a\tb %09 \\ \u{fc}".into()), key: Some(odd.clone()), pin: Some("ab12".into()), good: true },
+            Ask::Access { at: "ftpes://me@nas/".into(), word: None, key: None, pin: None, good: false },
         ] {
             assert_eq!(Ask::read(&a.line()), Some(a.clone()));
             assert!(!a.line().contains('\n'));

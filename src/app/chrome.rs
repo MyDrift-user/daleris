@@ -482,6 +482,8 @@ impl App {
             // a phone or camera: its name, then its folders, as Explorer shows them
             let device = crate::shellpath::title(&crate::shellpath::root_of(&p).unwrap_or_default(), tr("Portable device"));
             crumbs.extend(crate::shellpath::crumbs(&p, &device).into_iter().map(|(l, d)| (l, Loc::Dir(d))));
+        } else if let Some(p) = t.dir().filter(|p| fsx::is_remote(p)) {
+            crumbs.extend(crate::remote::crumbs(p).into_iter().map(|(l, d)| (l, Loc::Dir(d))));
         } else if let Loc::Dir(p) = &t.loc {
             let mut acc = PathBuf::new();
             for c in p.components() {
@@ -540,8 +542,13 @@ impl App {
             self.acts.push(Act::Git(git_ui::Do::Clone(None, Some(a.url))));
             return;
         }
-        // smb://, sftp://, ftp://, dav(s)://, nfs://, afp://: connect (Linux/macOS)
-        if !cfg!(windows) && ["smb://", "sftp://", "ssh://", "ftp://", "ftps://", "dav://", "davs://", "nfs://", "afp://", "webdav://"].iter().any(|s| lower.starts_with(s)) {
+        // a server Daleris speaks to itself. When it can't say yet what this is, going there says why
+        if let Some(p) = crate::remote::find(text).filter(|_| self.picker.is_none()) {
+            self.visit_server(p);
+            return;
+        }
+        // smb://, nfs://, afp://: the desktop connects to these (Linux/macOS)
+        if !cfg!(windows) && ["smb://", "nfs://", "afp://"].iter().any(|s| lower.starts_with(s)) {
             self.remember_place(text);
             self.acts.push(Act::ConnectServer(text.to_string(), String::new(), String::new()));
             return;
@@ -681,14 +688,17 @@ impl App {
             miniatures::subfolders_sign(p, r.center(), col);
         }));
         // square switch: the text of files too
-        let in_tip = if on.inside {
+        let on_server = self.searches_server(t);
+        let in_tip = if on_server {
+            tr("Inside files: off here. On a server only names are searched, as every file would have to be fetched.")
+        } else if on.inside {
             tr("Inside files: on. Finds words in names and in the text of files. Files that are only in the cloud aren't opened. Click to search names only.")
         } else {
             tr("Inside files: off. Click to find words in the text of files too. You can also write content:word in a normal search.")
         };
         let in_fixed = policy::is_fixed("search_inside");
         let in_tip = if in_fixed { format!("{in_tip}\n\n{}", tr(settings_page::MANAGED)) } else { in_tip.to_string() };
-        if inside_r.is_some_and(|r| square_toggle(ui, r, "search-inside", on.inside, !in_fixed, &in_tip, |p, r, col| miniatures::inside_sign(p, r.center(), col))) {
+        if inside_r.is_some_and(|r| square_toggle(ui, r, "search-inside", on.inside, !in_fixed && !on_server, &in_tip, |p, r, col| miniatures::inside_sign(p, r.center(), col))) {
             match &mut t.saved {
                 Some(o) => o.switches.inside = !on.inside,
                 None => {
@@ -805,6 +815,11 @@ impl App {
         }
     }
 
+    /// Whether what's typed in the search box is looked for on a server Daleris speaks to itself.
+    pub(super) fn searches_server(&self, t: &Tab) -> bool {
+        t.scope != Scope::AllDrives && t.dir().is_some_and(fsx::is_remote)
+    }
+
     pub(super) fn query_changed(&mut self, t: &mut Tab) {
         let q = t.query.trim().to_string();
         let on = self.switches(t);
@@ -827,6 +842,12 @@ impl App {
         };
         // a phone or camera is never crawled: its own list is what's searched
         let on_device = matches!(&t.loc, Loc::Dir(p) if fsx::is_shell(p));
+        // nobody looks inside files there, so there's nothing to crawl for either
+        if query.reads() && self.searches_server(t) {
+            t.search = None;
+            t.dirty = true;
+            return;
+        }
         // one folder's names are in its list already, but its files are read by the search
         let shallow = (t.scope == Scope::ThisFolder && t.loc != Loc::ThisPc) || t.net_shallow;
         if q.is_empty() || (shallow && !query.reads()) || on_device {
@@ -1026,7 +1047,7 @@ impl App {
                 }
             }
             "terminal" => {
-                if icon_button(ui, I_TERMINAL, tr("Open in Terminal"), t.dir().is_some()).clicked() {
+                if icon_button(ui, I_TERMINAL, tr("Open in Terminal"), t.dir().is_some_and(|d| !fsx::is_remote(d))).clicked() {
                     self.acts.push(Act::Terminal);
                 }
             }
@@ -1605,8 +1626,8 @@ impl App {
         // until there is one
         let bg = ui.interact(ui.available_rect_before_wrap(), ui.scope_id().with("thispc_bg"), Sense::click());
         bg.context_menu(|ui| {
-            if menu_item(ui, I_NETDRIVE, tr(network_label()), "") {
-                self.acts.push(Act::MapDrive);
+            if menu_item(ui, I_NETDRIVE, tr("Add a network place…"), "") {
+                self.acts.push(Act::AddPlace);
             }
         });
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -1646,12 +1667,16 @@ impl App {
                         }
                     });
                 }
-                if !net.is_empty() {
+                let servers = self.settings.servers.clone();
+                if !net.is_empty() || !servers.is_empty() {
                     heading(ui, tr("Network locations"));
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
                         for d in net {
                             self.drive_card(ui, d);
+                        }
+                        for p in &servers {
+                            self.server_card(ui, p);
                         }
                     });
                 }

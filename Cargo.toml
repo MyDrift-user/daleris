@@ -37,8 +37,21 @@ sha2 = "0.11"
 daleris-integration = { path = "crates/integration" }
 # torrents, see src/torrent.rs. The other two are what it's called with: its threads, and its errors
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
-tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time", "net"] }
 anyhow = "1"
+# folders on servers, see src/remote: SFTP, FTP and WebDAV, with the TLS the torrents bring along
+russh = { version = "0.67", default-features = false, features = ["aws-lc-rs", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-encryption", "key-rsa", "hash-sha1"] }
+russh-sftp = { version = "4", features = ["raw-string"] }
+suppaftp = { version = "13", default-features = false, features = ["rustls-aws-lc-rs", "deprecated"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws-lc-rs"] }
+rustls-platform-verifier = "0.7"
+quick-xml = "0.41"
+# names in known_hosts that are hashed
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+data-encoding = "2"
+percent-encoding = "2"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 
 [dev-dependencies]
@@ -90,6 +103,7 @@ features = [
     "Win32_Security",
     "Win32_Security_Authentication_Identity",
     "Win32_Security_Authorization",
+    "Win32_Security_Credentials",
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
@@ -117,6 +131,8 @@ objc2-av-foundation = { version = "0.3", default-features = false, features = ["
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString"] }
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
+# the keychain, for the passwords of servers
+security-framework = { version = "3", default-features = false }
 
 # Debug builds are what get checked, so keep them quick at runtime too.
 [profile.dev]

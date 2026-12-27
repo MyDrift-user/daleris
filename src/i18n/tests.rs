@@ -62,8 +62,8 @@ fn files() -> Vec<PathBuf> {
     for r in ROOTS {
         walk(&base.join(r), &mut out);
     }
-    // the catalogs are the translations, and these tests talk about text
-    out.retain(|p| !p.components().any(|c| c.as_os_str() == "i18n"));
+    // the catalogs are the translations, and these tests talk about text; a file of tests shows nobody anything
+    out.retain(|p| !p.components().any(|c| c.as_os_str() == "i18n") && !p.ends_with("tests.rs"));
     out.sort();
     out
 }
