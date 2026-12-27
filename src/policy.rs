@@ -35,8 +35,9 @@ pub const BUTTONS: &[&str] = &["auto", "all", "close", "none"];
 /// How long a finished torrent is given to others: not at all, until as much was given as taken, or always.
 pub const SHARES: &[&str] = &["off", "ratio", "always"];
 
-/// When files show the badge for their topic: always, not on the item that's selected or pointed at, or never.
-pub const BADGES: &[&str] = &["always", "rest", "never"];
+/// When files show the badge for their topic: with large icons only, which is the default, always, not on the item
+/// that's selected or pointed at, or never.
+pub const BADGES: &[&str] = &["large", "always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
 const VALUES: [(&str, &str, Kind); 122] = [

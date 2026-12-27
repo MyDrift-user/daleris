@@ -3955,6 +3955,7 @@ impl App {
         let badge = (self.settings.pack() != "system" || self.fills_gap(ext, is_dir)) && match self.settings.badges.as_str() {
             "never" => false,
             "rest" => !self.in_hand,
+            "large" => self.settings.view == View::Icons,
             _ => true,
         };
         let target = IconFor { kind, ext, name: &name, place: place_name.as_deref(), drive, is_root, is_system: is_dir && is_system_root(path), cloud: cloud.as_deref(), dim, named_folders: self.settings.named_folders && self.settings.pack() != "system", badge };

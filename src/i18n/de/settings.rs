@@ -45,6 +45,7 @@ pub const T: &[(&str, &str)] = &[
     ("Objects", "Objekte"),
     ("Sheets", "Blätter"),
     ("Icons for well-known folders", "Symbole für bekannte Ordner"),
+    ("Only with large icons", "Nur bei großen Symbolen"),
     ("Always", "Immer"),
     ("Not when pointed at or selected", "Nicht unter dem Mauszeiger oder ausgewählt"),
     ("Never", "Nie"),

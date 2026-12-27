@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- The badges for what a file is about show with large icons only, unless you choose otherwise under Settings > Icons
 - The logo sits in the middle between the window's edge and the first tab
 - Windows 11: Mica shows through the address bar and the search box too, as in File Explorer
 - What's selected can be dragged by all of its row, not only by the name

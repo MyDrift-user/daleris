@@ -151,6 +151,7 @@
       <string id="IconGapsSheets">Icon from Sheets</string>
       <string id="IconGapsPhosphor">Icon from Phosphor</string>
       <string id="TopicBadges">Badges for what a file is about</string>
+      <string id="TopicBadgesLarge">Only with large icons</string>
       <string id="TopicBadgesAlways">Always</string>
       <string id="TopicBadgesRest">Not on the selected item or the one pointed at</string>
       <string id="TopicBadgesNever">Never</string>
