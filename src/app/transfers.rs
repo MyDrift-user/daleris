@@ -349,6 +349,8 @@ pub(super) struct Transfers {
     to: Option<(Child, ChildStdin)>,
     pub jobs: Vec<Moving>,
     next: u64,
+    /// the last one that was over in no time, and when
+    last: Option<(Running, Instant)>,
 }
 
 /// What came of a job.
@@ -402,9 +404,10 @@ impl Transfers {
     /// Everything there is to show in the status bar: this window's own, which it hears about sooner, and all others.
     pub fn everywhere(&self, board: &[Running]) -> Vec<Running> {
         let me = self.pid().unwrap_or(0);
-        let own = self.jobs.iter().filter(|j| j.started.elapsed() > QUIET);
-        let own = own.map(|j| Running { pid: me, frac: j.frac, speed: j.speed.unwrap_or(0), title: title_of(j.kind, &j.sources, j.dest.as_deref()) });
-        own.chain(board.iter().filter(|r| r.pid != me).cloned()).collect()
+        // also one that's over at once, or it would look as if nothing had happened
+        let last = self.last.iter().filter(|(_, at)| self.jobs.is_empty() && at.elapsed() < LINGERS).map(|(r, _)| r.clone());
+        let own = self.jobs.iter().map(|j| Running { pid: me, frac: j.frac, speed: j.speed.unwrap_or(0), title: title_of(j.kind, &j.sources, j.dest.as_deref()) });
+        own.chain(last).chain(board.iter().filter(|r| r.pid != me).cloned()).collect()
     }
 
     /// Shows the window of each process in `pids`.
@@ -469,6 +472,8 @@ impl Transfers {
         let at = self.jobs.iter().position(|j| j.id == id)?;
         if let Told::Done { can_undo, failed, first, .. } = news.0 {
             let j = self.jobs.remove(at);
+            // a longer one was seen, and may have been stopped
+            self.last = (failed == 0 && j.started.elapsed() < LINGERS).then(|| (Running { pid: self.pid().unwrap_or(0), frac: Some(1.0), speed: 0, title: title_of(j.kind, &j.sources, j.dest.as_deref()) }, Instant::now()));
             return Some(Finished { id, kind: j.kind, can_undo, failed, first, dest: j.dest, sources: j.sources });
         }
         self.jobs[at].hear(news.0);
@@ -491,6 +496,8 @@ pub struct TransferNews(Told);
 /// How long a job goes on before there's a window for it: most are over by then, and one that comes and goes is worse
 /// than none.
 const QUIET: Duration = Duration::from_millis(700);
+/// How long the bottom bar still shows one that was over as quickly as that.
+pub(super) const LINGERS: Duration = Duration::from_millis(1500);
 
 /// A job, from the inside.
 struct Entry {

@@ -1626,6 +1626,8 @@ impl App {
         if all.is_empty() {
             return;
         }
+        // one that's done goes by itself
+        ui.ctx().request_repaint_after(transfers::LINGERS);
         let known: Vec<f32> = all.iter().filter_map(|r| r.frac).collect();
         let done = known.iter().sum::<f32>() / all.len() as f32;
         // each on its own, as the bar is all of them together
