@@ -398,3 +398,36 @@ pub fn readable(p: &Path) -> String {
     let root = crate::shellpath::root_of(p).unwrap_or_default();
     crate::shellpath::address_text(p, tr("This PC"), &crate::shellpath::title(&root, tr("Portable device")))
 }
+/// Whether a picture (RGBA) is wholly opaque, with black in all it has first and last: one that was see-through there.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_on_black(rgba: &[u8]) -> bool {
+    let black = [0, 0, 0, 255];
+    rgba.len() >= 8 && rgba.starts_with(&black) && rgba.ends_with(&black) && rgba.chunks_exact(4).all(|p| p[3] == 255)
+}
+
+/// Makes a picture that was put on black see-through again, in the shape of `icon`, both RGBA with premultiplied colours.
+/// On black, a colour is what it is premultiplied, so only how opaque it is has to come back. What sticks out of the
+/// shape stays.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn cut_out(rgba: &mut [u8], icon: &[u8]) {
+    for (p, i) in rgba.chunks_exact_mut(4).zip(icon.chunks_exact(4)) {
+        p[3] = i[3].max(p[0]).max(p[1]).max(p[2]);
+    }
+}
+
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_on_black_gets_its_shape_back() {
+        let on_black = [0, 0, 0, 255, 200, 150, 10, 255, 100, 75, 5, 255, 90, 0, 0, 255, 0, 0, 0, 255];
+        let icon = [0, 0, 0, 0, 255, 200, 20, 255, 128, 100, 10, 128, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(is_on_black(&on_black) && !is_on_black(&icon));
+        assert!(!is_on_black(&[9, 9, 9, 255, 0, 0, 0, 255]) && !is_on_black(&[]), "a photo with other corners");
+        let mut p = on_black;
+        cut_out(&mut p, &icon);
+        assert_eq!(p, [0, 0, 0, 0, 200, 150, 10, 255, 100, 75, 5, 128, 90, 0, 0, 90, 0, 0, 0, 0]);
+    }
+}

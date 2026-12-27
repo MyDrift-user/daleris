@@ -806,7 +806,16 @@ unsafe fn thumbnail(path: &Path, size: i32, icon_only: bool, preview_only: bool)
     } else {
         SIIGBF_RESIZETOFIT
     };
-    image_of(&f, size, flags)
+    let mut img = image_of(&f, size, flags)?;
+    // Windows's cache can have a folder's large picture on black, which File Explorer shows like that too. Its colours
+    // are right, so all it lacks is the shape, and the icon has the same.
+    if !icon_only && crate::fscommon::is_on_black(&img.rgba) && path.is_dir() {
+        if let Some(icon) = image_of(&f, size, SIIGBF(SIIGBF_RESIZETOFIT.0 | SIIGBF_ICONONLY.0)).filter(|i| (i.w, i.h) == (img.w, img.h)) {
+            log::debug!("a folder's picture was on black: {}", crate::logging::private(path));
+            crate::fscommon::cut_out(&mut img.rgba, &icon.rgba);
+        }
+    }
+    Some(img)
 }}
 
 unsafe fn image_of(f: &IShellItemImageFactory, size: i32, flags: SIIGBF) -> Option<RawImg> { unsafe {
