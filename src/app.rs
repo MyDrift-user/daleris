@@ -37,6 +37,7 @@ mod duplicates_page;
 mod history_page;
 mod list;
 mod menu;
+mod menu_layout;
 mod menu_memory;
 mod miniatures;
 mod picker;
@@ -833,8 +834,10 @@ pub struct Settings {
     view: View,
     tabs: Vec<PathBuf>,
     menu_rules: HashMap<String, (MenuMode, String)>,
-    /// user order of right-click menu items (keys)
+    /// user order of right-click menu items (keys), with their own dividers once one was touched
     menu_order: Vec<String>,
+    /// their own submenus there, or None while they haven't made or changed any
+    menu_groups: Option<Vec<menu_layout::MenuGroup>>,
     custom: Vec<CustomCmd>,
     /// 0 = follow Windows, 1 = dark, 2 = light
     theme: u8,
@@ -1116,6 +1119,7 @@ impl Settings {
             tabs: Vec::new(),
             menu_rules: HashMap::new(),
             menu_order: Vec::new(),
+            menu_groups: None,
             custom: Vec::new(),
             theme: 0,
             language: "system".into(),
@@ -1826,7 +1830,12 @@ impl Settings {
                             s.side_order.insert(id.into(), keys.split('|').filter(|k| !k.is_empty()).map(String::from).collect());
                         }
                     }
-                    "morder" => s.menu_order = v.split('|').filter(|k| !k.is_empty()).map(String::from).collect(),
+                    "morder" => s.menu_order = menu_layout::read_keys(v),
+                    // a line per group, and an empty one for none at all
+                    "mgroup" => {
+                        let groups = s.menu_groups.get_or_insert_default();
+                        groups.extend(menu_layout::MenuGroup::read(v).filter(|n| !groups.iter().any(|g| g.key == n.key)));
+                    }
                     "server" => s.servers.extend(crate::remote::Place::read(v)),
                     "tab" => s.tabs.push(PathBuf::from(v)),
                     "menu" => {
@@ -2014,7 +2023,15 @@ impl Settings {
             out += &format!("colw={}\n", widths.iter().map(|(k, w)| format!("{k}:{w:.0}")).collect::<Vec<_>>().join(";"));
         }
         if !self.menu_order.is_empty() {
-            out += &format!("morder={}\n", self.menu_order.join("|"));
+            out += &format!("morder={}\n", menu_layout::write_keys(&self.menu_order));
+        }
+        if let Some(groups) = &self.menu_groups {
+            if groups.is_empty() {
+                out += "mgroup=\n";
+            }
+            for g in groups {
+                out += &format!("mgroup={}\n", g.line());
+            }
         }
         let mut rules: Vec<_> = self.menu_rules.iter().collect();
         rules.sort_by_key(|(key, _)| key.as_str());

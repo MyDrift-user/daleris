@@ -195,7 +195,10 @@ VALUES
                                       (as a default this only applies the first time the app runs)
   ContextMenuHidden         SZ        right-click menu items never shown, separated by |. See MENU ITEMS below
   ContextMenuMoreOptions    SZ        right-click menu items moved into Show more options, separated by |
-  ContextMenuOrder          SZ        right-click menu items in order, separated by |. Items left out follow
+  ContextMenuOrder          SZ        right-click menu items in order, separated by |. Items left out follow.
+                                      sep is a divider
+  ContextMenuGroups         SZ        submenus of your own in the right-click menu, separated by |. Each is
+                                      name>item>item, such as Rotate>v:rotate90>v:rotate270
   CustomCommands            SZ        commands in the right-click menu, separated by |. Each is name>command or
                                       name>items>command, items being all, files, folders, background or
                                       ext:jpg,png. {path}, {paths}, {name} and {dir} work in the command.
@@ -236,7 +239,7 @@ UPDATES ON A PC-WIDE INSTALL
   A fixed AutomaticUpdates of 1 means no user of the PC can turn updates off.
 
 MENU ITEMS
-  ContextMenuHidden, ContextMenuMoreOptions and ContextMenuOrder name items like this:
+  ContextMenuHidden, ContextMenuMoreOptions, ContextMenuOrder and ContextMenuGroups name items like this:
     Daleris's own   app:newtab, app:newwindow, app:terminal, app:openwith, app:runadmin, app:location,
                     app:linktarget, app:copycontents, app:pin, app:new, app:newtext, app:paste, app:sort,
                     app:refresh, app:selectall, app:deleteperm, app:disconnect, app:cloudkeep, app:cloudfree,
@@ -244,10 +247,18 @@ MENU ITEMS
                     app:customize
     Windows'        v: and the verb, such as v:open, v:edit or v:print
                     or l: and the label in lower case, such as l:scan with microsoft defender
+    A divider       sep, as often as needed, in ContextMenuOrder and in a group
+    A group         group: and its name in lower case, such as group:rotate
+  Without sep in ContextMenuOrder, the menu has its usual dividers. With one or more it has only those. One at the top
+  or bottom is never shown, nor two in a row, so an order that begins with sep and has no other has none at all.
+  A divider for Show more options needs a number, sep1, sep2 and so on, and is named in ContextMenuMoreOptions too.
+  A group stands where ContextMenuOrder has it, or else where its first item was, with the icon of the first item that
+  has one. A menu that has none of its items doesn't show it. Its name can't hold | or >. The other lists can hide a
+  group or move it into Show more options, and hide items in it.
   Items people move under Settings > Right-click menu are written to the settings file as menu= lines, which show
   the name to use for any item. A fixed hidden or more-options list sets the whole menu: items it doesn't name go
-  where Daleris puts them, and the menu can't be customized. Any of the three as a default applies to each item
-  until the person moves it.
+  where Daleris puts them, and the menu can't be customized. Any of the first three as a default applies to each item
+  until the person moves it, and default groups until the person changes one. Fixed groups replace people's own.
 
 SEARCH
   What search never finds isn't a result, and search doesn't look inside a folder it leaves out. A search

@@ -39,7 +39,7 @@ pub const SHARES: &[&str] = &["off", "ratio", "always"];
 pub const BADGES: &[&str] = &["always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 114] = [
+const VALUES: [(&str, &str, Kind); 115] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -143,6 +143,7 @@ const VALUES: [(&str, &str, Kind); 114] = [
     ("ContextMenuHidden", MENU_HIDDEN, Kind::Text),
     ("ContextMenuMoreOptions", MENU_MORE, Kind::Text),
     ("ContextMenuOrder", MENU_ORDER, Kind::Text),
+    ("ContextMenuGroups", MENU_GROUPS, Kind::Text),
     ("CustomCommands", COMMANDS, Kind::Text),
     ("ExplorerOpenFolders", "exp_folders", Kind::Bool),
     ("ExplorerWinE", "exp_win_e", Kind::Bool),
@@ -163,6 +164,7 @@ pub const SIDEBAR_ORDER: &str = "sidebar_order";
 pub const MENU_HIDDEN: &str = "menu_hidden";
 pub const MENU_MORE: &str = "menu_more";
 pub const MENU_ORDER: &str = "menu_order";
+pub const MENU_GROUPS: &str = "menu_groups";
 pub const COMMANDS: &str = "custom_commands";
 // What search never finds. A fixed list adds to the person's own instead of replacing it.
 pub const SKIP_FOLDERS: &str = "search_skip_folders";
@@ -242,7 +244,7 @@ impl Policy {
 
     /// Can the person not rearrange the right-click menu?
     pub fn menu_locked(&self) -> bool {
-        self.lock_menu || self.has_fixed(MENU_HIDDEN) || self.has_fixed(MENU_MORE) || self.has_fixed(MENU_ORDER)
+        self.lock_menu || [MENU_HIDDEN, MENU_MORE, MENU_ORDER, MENU_GROUPS].iter().any(|k| self.has_fixed(k))
     }
 
     /// Where a policy puts a right-click menu item, if anywhere: what's fixed, or failing that the default.
@@ -479,6 +481,18 @@ pub fn pins(text: &str) -> Vec<(String, std::path::PathBuf)> {
         .collect()
 }
 
+/// Groups of the right-click menu: `name>item>item` for each.
+pub fn menu_groups(text: &str) -> Vec<(String, Vec<String>)> {
+    list(text)
+        .iter()
+        .filter_map(|group| {
+            let mut parts = group.split('>').map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+            let name = parts.next().filter(|_| !group.starts_with('>'))?;
+            Some((name, parts.collect::<Vec<_>>())).filter(|(_, items)| !items.is_empty())
+        })
+        .collect()
+}
+
 /// Custom commands: `name>command` items, or `name>which items>command`, where which items is all, files, folders,
 /// background or ext:jpg,png.
 pub fn commands(text: &str) -> Vec<(String, String, String)> {
@@ -633,6 +647,14 @@ mod tests {
         assert_eq!(expand("%NOT_SET_ANYWHERE%\\x"), "%NOT_SET_ANYWHERE%\\x", "an unknown variable stays as written");
         let c = commands("Edit>code \"{path}\" | Resize>ext:jpg,png>magick {path} -resize 50% | nonsense | >empty");
         assert_eq!(c, [("Edit".to_string(), "all".to_string(), "code \"{path}\"".to_string()), ("Resize".to_string(), "ext:jpg,png".to_string(), "magick {path} -resize 50%".to_string())]);
+    }
+
+    #[test]
+    fn menu_groups_are_read_from_text() {
+        let g = menu_groups(" Rotate > v:rotate90 > sep > v:rotate270 | Alone | >app:zip | Pack>app:zip> ");
+        let own = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(g, [("Rotate".to_string(), own(&["v:rotate90", "sep", "v:rotate270"])), ("Pack".to_string(), own(&["app:zip"]))]);
+        assert!(Policy { fixed: vec![(MENU_GROUPS, "Pack>app:zip".into())], ..Default::default() }.menu_locked());
     }
 
     #[test]

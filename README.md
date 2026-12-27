@@ -79,7 +79,7 @@ The **filter panel** narrows the folder by kind, extension, date, size and name,
 ### 🎨 Make it yours
 - Daleris's look or Explorer's, dark, light or following Windows, with a choice of accent colours
 - Icon packs: Objects and Sheets, drawn for Daleris with icons for over 700 file types, for files known by name such as AGENTS.md or vite.config.ts, and for 1,700 folder names from AppData to node_modules, also as a word in a longer name (a switch turns the folder ones off), Phosphor, the real Windows icons on Windows, or your own pack made from PNG files
-- A sidebar, ribbon bar and right-click menu you drag into shape: Settings shows each as it is, with a tray for what's hidden. Add your own commands to the menu, using `{path}`, `{paths}`, `{name}` and `{dir}`
+- A sidebar, ribbon bar and right-click menu you drag into shape: Settings shows each as it is, with a tray for what's hidden. In the menu, set your own dividers and gather items in submenus you name yourself. Add your own commands to the menu, using `{path}`, `{paths}`, `{name}` and `{dir}`
 - No tabs at all, if you like a window for each folder better, or where new tabs open
 - Two app icons to choose from, for the title bar, the taskbar and your shortcuts
 - Which switches the search box shows, whether the logo is the settings button, and a custom title bar or the standard one, on Linux with the window buttons your desktop uses

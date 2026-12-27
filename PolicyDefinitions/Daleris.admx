@@ -372,7 +372,7 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
-    <policy name="Fixed_SearchRegex"class="Both" displayName="$(string.SearchRegex)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="SearchRegex">
+    <policy name="Fixed_SearchRegex" class="Both" displayName="$(string.SearchRegex)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="SearchRegex">
       <parentCategory ref="FixedSearch" />
       <supportedOn ref="SUPPORTED_ANY" />
       <enabledValue><decimal value="1" /></enabledValue>
@@ -390,7 +390,7 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
-    <policy name="Fixed_SearchHideRegex"class="Both" displayName="$(string.SearchHideRegex)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="SearchHideRegex">
+    <policy name="Fixed_SearchHideRegex" class="Both" displayName="$(string.SearchHideRegex)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="SearchHideRegex">
       <parentCategory ref="FixedSearch" />
       <supportedOn ref="SUPPORTED_ANY" />
       <enabledValue><decimal value="1" /></enabledValue>
@@ -664,6 +664,11 @@
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><text id="ContextMenuOrder" valueName="ContextMenuOrder" maxLength="2000" /></elements>
+    </policy>
+    <policy name="Fixed_ContextMenuGroups" class="Both" displayName="$(string.ContextMenuGroups)" explainText="$(string.ContextMenuGroupsExplain_ExplainFixed)" presentation="$(presentation.ContextMenuGroups)" key="Software\Policies\Daleris">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><text id="ContextMenuGroups" valueName="ContextMenuGroups" maxLength="2000" /></elements>
     </policy>
     <policy name="Fixed_CustomCommands" class="Both" displayName="$(string.CustomCommands)" explainText="$(string.CustomCommandsExplain_ExplainFixed)" presentation="$(presentation.CustomCommands)" key="Software\Policies\Daleris">
       <parentCategory ref="Fixed" />
@@ -1120,7 +1125,7 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
-    <policy name="Rec_SearchRegex"class="Both" displayName="$(string.SearchRegex)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="SearchRegex">
+    <policy name="Rec_SearchRegex" class="Both" displayName="$(string.SearchRegex)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="SearchRegex">
       <parentCategory ref="RecommendedSearch" />
       <supportedOn ref="SUPPORTED_ANY" />
       <enabledValue><decimal value="1" /></enabledValue>
@@ -1138,7 +1143,7 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
-    <policy name="Rec_SearchHideRegex"class="Both" displayName="$(string.SearchHideRegex)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="SearchHideRegex">
+    <policy name="Rec_SearchHideRegex" class="Both" displayName="$(string.SearchHideRegex)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="SearchHideRegex">
       <parentCategory ref="RecommendedSearch" />
       <supportedOn ref="SUPPORTED_ANY" />
       <enabledValue><decimal value="1" /></enabledValue>
@@ -1412,6 +1417,11 @@
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><text id="ContextMenuOrder" valueName="ContextMenuOrder" maxLength="2000" /></elements>
+    </policy>
+    <policy name="Rec_ContextMenuGroups" class="Both" displayName="$(string.ContextMenuGroups)" explainText="$(string.ContextMenuGroupsExplain_ExplainRecommended)" presentation="$(presentation.ContextMenuGroups)" key="Software\Policies\Daleris\Recommended">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <elements><text id="ContextMenuGroups" valueName="ContextMenuGroups" maxLength="2000" /></elements>
     </policy>
     <policy name="Rec_CustomCommands" class="Both" displayName="$(string.CustomCommands)" explainText="$(string.CustomCommandsExplain_ExplainRecommended)" presentation="$(presentation.CustomCommands)" key="Software\Policies\Daleris\Recommended">
       <parentCategory ref="Recommended" />
