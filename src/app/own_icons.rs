@@ -1,4 +1,4 @@
-//! Icons for one's own commands and groups in the right-click menu: one of Daleris's, or an SVG from a file or the
+//! Icons for the items and groups of the right-click menu, one's own commands above all: one of Daleris's, or an SVG from a file or the
 //! clipboard, and a prompt to have an AI draw one that fits. `svg_icon` looks after what an SVG may be.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -10,6 +10,8 @@ use super::*;
 use crate::policy::Policy;
 use crate::svg_icon::{self, Refused};
 
+/// A command that's still being written, in Settings.
+pub(super) const NEW_COMMAND: &str = "new:command";
 /// How long an icon may take, in seconds, until the automatic one stands in for it.
 const SLOW: f64 = 3.0;
 /// The lane these are drawn on, so that one that takes for ever holds up only others like it.
@@ -80,7 +82,7 @@ impl Settings {
     }
 
     /// Gives a command or group an icon, or with None the automatic one again.
-    fn set_menu_icon(&mut self, key: &str, icon: Option<String>, pol: &Policy) {
+    pub(super) fn set_menu_icon(&mut self, key: &str, icon: Option<String>, pol: &Policy) {
         self.menu_icons.remove(key);
         // the automatic one is only written down where there'd be another without it
         if icon.is_some() || self.icons_now(pol).contains_key(key) {
@@ -141,7 +143,7 @@ impl App {
         p.map(|i| self.ctx.load_texture("own-icon", i, egui::TextureOptions::LINEAR))
     }
 
-    /// Gives the commands and groups of a menu the icons chosen for them.
+    /// Gives the items and groups of a menu the icons chosen for them.
     pub(super) fn dress_menu(&mut self, list: &mut [Placed], pol: &Policy) {
         let icons = self.settings.icons_now(pol);
         if !icons.is_empty() {
@@ -151,15 +153,16 @@ impl App {
 
     fn dress(&mut self, e: &mut MEntry, icons: &HashMap<String, String>) {
         if let MKind::Sub(kids) = &mut e.kind {
+            kids.iter_mut().for_each(|k| self.dress(k, icons));
             if is_group(&e.key) {
-                kids.iter_mut().for_each(|k| self.dress(k, icons));
                 // the automatic one is that of the first item with one
                 if let Some(k) = kids.iter().find(|k| k.has_icon()) {
                     (e.glyph, e.tex, e.own) = (k.glyph, k.tex, k.own.clone());
                 }
             }
         }
-        let Some(icon) = icons.get(&e.key).filter(|i| !i.is_empty()) else { return };
+        // Windows's items also go by their name, as they do for where they are in the menu
+        let Some(icon) = icons.get(&e.key).or_else(|| icons.get(e.alt_key.as_ref()?)).filter(|i| !i.is_empty()) else { return };
         if icon.starts_with('<') {
             match self.own_icon(icon) {
                 Some(Ok(own)) => e.own = Some(own),
@@ -174,8 +177,24 @@ impl App {
 
     /// A command as the menu shows it, for its row in Settings.
     pub(super) fn command_entry(&mut self, i: usize, cmd: &CustomCmd, pol: &Policy) -> MEntry {
-        let mut e = MEntry::command(i, cmd);
-        let icons = self.settings.icons_now(pol);
+        self.dressed(MEntry::command(i, cmd), pol)
+    }
+
+    /// The command that's being written, with the icon chosen for it so far.
+    pub(super) fn new_command_entry(&mut self, name: &str, pol: &Policy) -> MEntry {
+        let mut e = MEntry::command(0, &CustomCmd { label: name.into(), command: String::new(), applies: String::new() });
+        e.key = NEW_COMMAND.into();
+        self.dressed(e, pol)
+    }
+
+    fn icons_shown(&self, pol: &Policy) -> HashMap<String, String> {
+        let mut all = self.settings.icons_now(pol);
+        all.extend(self.customizer.new_icon.clone().map(|i| (NEW_COMMAND.to_string(), i)));
+        all
+    }
+
+    fn dressed(&mut self, mut e: MEntry, pol: &Policy) -> MEntry {
+        let icons = self.icons_shown(pol);
         self.dress(&mut e, &icons);
         e
     }
@@ -223,7 +242,7 @@ impl App {
             self.look_at_svg(t);
         }
         let found = self.own_icons.picker.as_ref().and_then(|p| p.found.clone());
-        let current = self.settings.icons_now(pol).remove(&e.key).unwrap_or_default();
+        let current = self.icons_shown(pol).remove(&e.key).unwrap_or_default();
         // the icon to take, if any, with None for the automatic one
         let mut take: Option<Option<String>> = None;
         let mut open = true;
@@ -293,13 +312,17 @@ impl App {
                 shell::clipboard_set_text(&prompt(&e.label));
                 self.toast(tr("Prompt copied"), false);
             }
-            if menu_line(ui, I_UNDO, tr("Automatic icon"), "", if is_group(&e.key) { tr("The icon of the first item in the group") } else { tr("The icon every command has at first") }) {
+            if menu_line(ui, I_UNDO, tr("Automatic icon"), "", if is_group(&e.key) { tr("The icon of the first item in the group") } else if e.key.starts_with("custom:") || e.key == NEW_COMMAND { tr("The icon every command has at first") } else { tr("The icon it comes with") }) {
                 take = Some(None);
             }
         });
         if let Some(icon) = take {
-            self.settings.set_menu_icon(&e.key, icon, pol);
-            self.save_settings();
+            if e.key == NEW_COMMAND {
+                self.customizer.new_icon = icon;
+            } else {
+                self.settings.set_menu_icon(&e.key, icon, pol);
+                self.save_settings();
+            }
             open = false;
         }
         if !open {
@@ -368,6 +391,17 @@ mod tests {
         let old = "cmd=all\tEdit\tcode {path}\nmgroup=group:1\tapp:zip\tPack\n";
         let s = Settings::load_from(Some(format!("version=3\n{old}")));
         assert!(s.menu_icons.is_empty() && old.lines().all(|l| s.body().contains(l)));
+    }
+
+    #[test]
+    fn a_reset_menu_loses_the_icons_of_its_items_and_no_others() {
+        let mut s = Settings::defaults();
+        let zip = MEntry::sub("l:7-zip", I_ADD, "7-Zip", 0, vec![MEntry::act("l:open archive", I_ADD, "Open archive", "", 0, Act::Refresh)]);
+        for key in ["l:7-zip", "l:open archive", "l:elsewhere", "custom:edit"] {
+            s.menu_icons.insert(key.into(), "star".into());
+        }
+        s.reset_menu(&[(zip, MenuMode::Show)]);
+        assert_eq!(s.menu_icons.keys().collect::<Vec<_>>(), ["custom:edit", "l:elsewhere"]);
     }
 
     #[test]
