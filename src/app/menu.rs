@@ -51,6 +51,7 @@ const GLYPHS: &[(&[&str], &str, bool)] = &[
     (&["v:pintohomefile", "v:unpinfromhomefile"], I_STAR, true),
     (&["l:send to", "l:senden an", "l:invia a"], I_SEND, true), // i18n-ignore: keys of Windows's menu items
     (&["l:new", "l:neu", "l:nuovo"], I_ADD, true), // i18n-ignore: keys of Windows's menu items
+    (&["v:windows.modernshareflyout"], I_SHARE, true),
     (&["v:windows.modernshare", "l:share", "l:freigeben", "l:freigabe", "l:condividi"], I_SHARE, true), // i18n-ignore: keys of Windows's menu items
     (&["l:give access to", "l:zugriff gewähren auf", "l:concedi accesso a"], I_PEOPLE, false), // i18n-ignore: keys of Windows's menu items
     (&["v:previousversions", "l:restore previous versions", "l:vorgängerversionen wiederherstellen"], I_HISTORY, false), // i18n-ignore: keys of Windows's menu items
@@ -275,6 +276,14 @@ impl App {
     }
 
     pub(super) fn shell_invoke(&self, sm: &ShellMenu, id: u32) {
+        #[cfg(windows)]
+        if let Some(e) = menu_memory::find(&sm.entries, &|e| e.id == id).filter(|e| e.id >= crate::sharing::FIRST || e.key == crate::sharing::SHARE_KEY) {
+            if let Err(e) = crate::sharing::start(&sm.items, (id >= crate::sharing::FIRST).then_some(e.label.as_str())) {
+                log::warn!("couldn't share: {e}");
+                let _ = self.tx.send(Msg::Then(Box::new(|app| app.toast(tr("Windows couldn't share this"), true))));
+            }
+            return;
+        }
         let (tx, ctx, items) = (self.tx.clone(), self.ctx.clone(), sm.items.clone());
         sm.invoke(id, move |chosen| {
             let _ = tx.send(Msg::Then(Box::new(move |app| app.acts.extend(actions::own_act(chosen, &items)))));
@@ -398,6 +407,7 @@ impl App {
             let group = match known {
                 _ if !top => section,
                 Some((_, I_OPENWITH, _)) => G_OPEN,
+                _ if e.key == "v:windows.modernshareflyout" => G_OPEN,
                 Some((_, _, true)) => G_EDIT,
                 _ => G_SHELL,
             };

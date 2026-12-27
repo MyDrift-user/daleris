@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Windows: "Share with" in the right-click menu of files has the apps to share them with, as in File Explorer, and Share opens Windows's window for sharing. It did nothing before
 - The menus of the ribbon bar all open right below the bar, at the same distance, and the lines of the View menu have icons
 - The icons in the ribbon bar and the menus are drawn as in File Explorer: dark lines with one part in the accent colour, every one of them, where before a few were all in colour and the others all grey. The switch for it is the same, in Settings > Ribbon bar and Settings > Right-click menu
 - Windows: apps in "Open with" have the icon File Explorer shows for them, not one on a blue tile

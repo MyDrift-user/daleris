@@ -39,6 +39,7 @@ pub const T: &[(&str, &str)] = &[
     ("Large icons", "Große Symbole"),
     ("Preview pane", "Vorschaufenster"),
     ("Alt+P", "Alt+P"),
+    ("Windows couldn't share this", "Windows konnte das nicht teilen"),
     ("Hidden items", "Ausgeblendete Elemente"),
     ("Dotfiles", "Punktdateien"),
     ("Ctrl+Shift+.", "Strg+Umschalt+."),

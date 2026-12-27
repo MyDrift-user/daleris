@@ -1666,7 +1666,7 @@ struct ShellCm {
 struct Pidls(Vec<*mut ITEMIDLIST>);
 
 /// The item ID list of a path, or of a place on a phone or camera. The caller frees it.
-fn parse_idl(p: &Path) -> Option<*mut ITEMIDLIST> {
+pub fn parse_idl(p: &Path) -> Option<*mut ITEMIDLIST> {
     if crate::shellpath::is_shell(p) {
         return crate::shellns::idl(p).map(crate::shellns::Idl::into_raw);
     }
@@ -1901,7 +1901,7 @@ impl Drop for ShellMenu {
 
 fn without_icon(es: &[ShellEntry], out: &mut Vec<u32>) {
     for e in es {
-        if e.id > 0 && e.id < 0x4000_0000 && e.icon.is_none() {
+        if e.id > 0 && e.id < crate::sharing::FIRST && e.icon.is_none() {
             out.push(e.id);
         }
         without_icon(&e.children, out);
@@ -1939,6 +1939,7 @@ impl LiveMenu {
             if let [item] = items {
                 bare_app_icons(item, &mut entries);
             }
+            entries.extend(crate::sharing::menu(items, icon_px()));
             Some((live, entries))
         }
     }
@@ -2089,6 +2090,11 @@ unsafe fn read_menu(cm: &IContextMenu, cm3: Option<&IContextMenu3>, cm2: Option<
     out
 }}
 
+/// How large an icon in a menu is on this screen.
+fn icon_px() -> u32 {
+    WAKE.get().map_or(16, |c| (16.0 * c.pixels_per_point()).round() as u32)
+}
+
 /// Gives the apps in "Open with" the icons File Explorer shows. The ones that come with the menu stand on a tile in the
 /// accent colour, for apps from the store.
 unsafe fn bare_app_icons(item: &Path, entries: &mut [ShellEntry]) { unsafe {
@@ -2098,7 +2104,7 @@ unsafe fn bare_app_icons(item: &Path, entries: &mut [ShellEntry]) { unsafe {
     let ext = crate::util::ext_of(&item.file_name().unwrap_or_default().to_string_lossy(), false);
     let Some(menu) = entries.iter_mut().find(|e| e.children.iter().any(|c| c.icon.is_some()) && is_open_with(&e.key, &e.label)).filter(|_| !ext.is_empty()) else { return };
     // as large as it's drawn: the ones in the menu are for a screen without scaling
-    let px = WAKE.get().map_or(16, |c| (16.0 * c.pixels_per_point()).round() as i32);
+    let px = icon_px() as i32;
     let mut known = KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if known.0 != px {
         *known = (px, Vec::new());
@@ -2263,7 +2269,7 @@ unsafe fn sized_icon(index: i32, px: u32) -> Option<RawImg> { unsafe {
 
 /// Fits a picture into `px` by averaging each square of pixels it covers, which keeps edges sharp where a GPU stretch
 /// blurs them. Smaller pictures are left as they are.
-fn shrink(img: RawImg, px: u32) -> RawImg {
+pub fn shrink(img: RawImg, px: u32) -> RawImg {
     let px = px.max(1) as usize;
     if img.w <= px && img.h <= px {
         return img;

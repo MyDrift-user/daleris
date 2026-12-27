@@ -48,6 +48,8 @@ mod shell;
 #[path = "shell_unix.rs"]
 mod shell;
 #[cfg(windows)]
+mod sharing;
+#[cfg(windows)]
 mod shellns;
 mod shellpath;
 mod theme;
