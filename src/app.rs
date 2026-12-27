@@ -4218,23 +4218,42 @@ fn icon_button_in(ui: &mut Ui, glyph: &'static str, size: egui::Vec2, tip: &str,
 }
 
 fn menu_item(ui: &mut Ui, glyph: &'static str, label: &str, shortcut: &str) -> bool {
-    // the menu is measured before it's shown, and is as wide as its longest line
-    let need = 32.0 + text_w(ui, label, 13.5) + if shortcut.is_empty() { 14.0 } else { 34.0 + text_w(ui, shortcut, 12.0) };
-    let w = if ui.is_sizing_pass() { need.max(140.0) } else { ui.available_width().max(need) };
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
-    if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(4), glass::hover());
-    }
-    command(ui.painter(), rect.left_center() + vec2(14.0, 0.0), glyph, 14.0, DIM(), true);
-    ui.painter().text(rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT());
-    if !shortcut.is_empty() {
-        ui.painter().text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, shortcut, FontId::proportional(12.0), FAINT());
-    }
-    let clicked = resp.clicked();
+    let clicked = menu_row(ui, glyph, label, shortcut, true, None).clicked();
     if clicked {
         ui.close();
     }
     clicked
+}
+
+/// A line of a menu with a menu of its own beside it.
+fn submenu(ui: &mut Ui, glyph: &'static str, label: &str, add: impl FnOnce(&mut Ui)) {
+    // what's open is known by the line, which has its id before it's drawn
+    let id = egui::containers::menu::SubMenu::id_from_widget_id(ui.next_auto_id());
+    let open = egui::containers::menu::MenuState::from_ui(ui, |s, _| s.open_item == Some(id));
+    let r = menu_row(ui, glyph, label, "", true, Some(open));
+    glass::submenu(ui, &r, add);
+}
+
+/// A line of a menu: an icon, what it does and its keys, or with `sub` the arrow to another menu, which is open or not.
+fn menu_row(ui: &mut Ui, glyph: &'static str, label: &str, shortcut: &str, enabled: bool, sub: Option<bool>) -> Response {
+    let shortcut = if sub.is_some() { "" } else { shortcut };
+    // the menu is measured before it's shown, and is as wide as its longest line
+    let need = 32.0 + text_w(ui, label, 13.5) + if sub.is_some() { 34.0 } else if shortcut.is_empty() { 14.0 } else { 34.0 + text_w(ui, shortcut, 12.0) };
+    let w = if ui.is_sizing_pass() { need.max(140.0) } else { ui.available_width().max(need) };
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), if enabled { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    if enabled && (resp.hovered() || resp.has_focus() || sub == Some(true)) {
+        ui.painter().rect_filled(rect, CornerRadius::same(4), glass::hover());
+    }
+    command(ui.painter(), rect.left_center() + vec2(14.0, 0.0), glyph, 14.0, if enabled { DIM() } else { FAINT() }, enabled);
+    ui.painter().text(rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), if enabled { TEXT() } else { FAINT() });
+    if !shortcut.is_empty() {
+        ui.painter().text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, shortcut, FontId::proportional(12.0), FAINT());
+    }
+    if sub.is_some() {
+        ui.painter().text(rect.right_center() - vec2(12.0, 0.0), Align2::CENTER_CENTER, ic(I_CHEV_R), icon_font(10.0), DIM());
+    }
+    resp
 }
 
 // ====================================================================== frame

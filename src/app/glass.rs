@@ -100,8 +100,8 @@ pub(super) fn show<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add: impl FnO
     let under = popup.is_open().then(|| under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, popup.get_id())))).flatten();
     let shown = popup.frame(frame(&ctx.global_style())).show(|ui| {
         if LOOK.get().is_some() {
-            let w = &mut ui.visuals_mut().widgets;
-            for w in [&mut w.hovered, &mut w.active, &mut w.open] {
+            let v = ui.visuals_mut();
+            for w in [&mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
                 w.weak_bg_fill = hover();
             }
         }
@@ -111,6 +111,20 @@ pub(super) fn show<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add: impl FnO
         u.lay(s.response.rect, f32::from(ctx.global_style().visuals.menu_corner_radius.nw));
     }
     shown
+}
+
+/// The menu beside a line of one of egui's.
+pub(super) fn submenu(ui: &mut Ui, line: &Response, add: impl FnOnce(&mut Ui)) {
+    use egui::containers::menu::SubMenu;
+    let ctx = ui.ctx().clone();
+    let under = under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, SubMenu::id_from_widget_id(line.id))));
+    // it takes its frame from the menu's style
+    let f = frame(&ctx.global_style());
+    let style = egui::style::StyleModifier::new(move |s| (s.visuals.window_fill, s.visuals.popup_shadow) = (f.fill, f.shadow));
+    let shown = SubMenu::new().config(egui::containers::menu::MenuConfig::new().style(style)).show(ui, line, add);
+    if let (Some(u), Some(s)) = (under, shown) {
+        u.lay(s.response.rect, f32::from(ctx.global_style().visuals.menu_corner_radius.nw));
+    }
 }
 
 /// The right-click menu of something that isn't a file.

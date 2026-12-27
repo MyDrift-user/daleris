@@ -512,6 +512,7 @@ impl App {
         let highlight: Vec<String> = t.search.as_ref().map(|s| s.highlight().to_vec()).unwrap_or_default();
         // one spare line at the end, so even a full folder has empty space to right-click
         let out = sa.show_rows(ui, row_h, n + 1, |ui, range| {
+            let mut naming = None;
             let start = range.start.min(n);
             for (k, row) in self.rows(t, start..range.end.min(n)).into_iter().enumerate() {
                 let i = start + k;
@@ -563,8 +564,9 @@ impl App {
                             };
                             let shown = display_name(&row, self.settings.show_ext);
                             if t.rename.as_ref().is_some_and(|r| r.key == row.key) {
-                                let er = Rect::from_min_size(pos2(tx - 4.0, rect.top() + 2.0), vec2((w - 40.0 * z).max(120.0), row_h - 4.0));
-                                self.rename_field(ui, t, row.is_dir, er, 13.5 * z, Align2::LEFT_CENTER);
+                                // within the row's own colour, whatever its height
+                                let end = (tx - 4.0 + (w - 40.0 * z).max(60.0)).max(ui.clip_rect().right().min(inner.right()) - 4.0);
+                                naming = Some((row.is_dir, Rect::from_x_y_ranges(tx - 4.0..=end, inner.shrink(1.0).y_range())));
                             } else {
                                 // who has it open, at the end of the name's column, and the name in what's left
                                 let openers = self.openers(t, &row.path);
@@ -632,6 +634,10 @@ impl App {
                     x += w;
                 }
                 self.row_interact(ui, t, &resp, &row, i, name_rect, name_rect);
+            }
+            // over what's in the columns beside it
+            if let Some((is_dir, at)) = naming {
+                self.rename_field(ui, t, is_dir, at, 13.5 * z, false);
             }
         });
         let step = row_h + ui.spacing().item_spacing.y;
@@ -732,6 +738,7 @@ impl App {
         }
         let git = self.git_rows(t).filter(|_| self.settings.git_marks);
         let out = sa.show_rows(ui, tile_h, lines, |ui, range| {
+            let mut naming = None;
             for line in range {
                 let rows = self.rows(t, line * cols..((line + 1) * cols).min(n));
                 ui.horizontal(|ui| {
@@ -781,7 +788,7 @@ impl App {
                         let g = ui.fonts_mut(|f| f.layout_job(job));
                         let label = Rect::from_min_size(pos2(inner.center().x - g.size().x / 2.0, img.bottom() + 6.0), g.size()).expand(2.0);
                         if t.rename.as_ref().is_some_and(|r| r.key == row.key) {
-                            self.rename_field(ui, t, row.is_dir, Rect::from_min_size(pos2(inner.left(), img.bottom() + 3.0), vec2(inner.width(), 24.0)), 12.5, Align2::CENTER_CENTER);
+                            naming = Some((row.is_dir, Rect::from_min_size(pos2(inner.left(), img.bottom() + 3.0), vec2(inner.width(), 24.0))));
                         } else {
                             ui.painter().galley(pos2(inner.center().x, img.bottom() + 6.0), g, TEXT());
                         }
@@ -791,6 +798,10 @@ impl App {
                         self.row_interact(ui, t, &resp, &row, i, rect, label);
                     }
                 });
+            }
+            // over the tiles below, as a long name takes more lines
+            if let Some((is_dir, at)) = naming {
+                self.rename_field(ui, t, is_dir, at, 12.5, true);
             }
         });
         ui.ctx().memory_mut(|m| m.data.insert_temp(mem_id, out.state.clamped_offset().y));
@@ -828,11 +839,31 @@ impl App {
         self.background_area(ui, t, bg);
     }
 
-    /// The field for an item's new name, in the place of the old one.
-    fn rename_field(&mut self, ui: &mut Ui, t: &mut Tab, is_dir: bool, at: Rect, size: f32, align: Align2) {
+    /// The field for an item's new name, in the place of the old one and as large as the name needs: in a row it grows to
+    /// the right up to the end of `at`, and under a tile (`tile`) it takes more lines.
+    fn rename_field(&mut self, ui: &mut Ui, t: &mut Tab, is_dir: bool, at: Rect, size: f32, tile: bool) {
         let Some(r) = t.rename.as_mut() else { return };
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
-        let te = child.add(egui::TextEdit::singleline(&mut r.buf).font(FontId::proportional(size)).desired_width(at.width()).min_size(at.size()).margin(egui::Margin::symmetric(4, 0)).align(align).id_salt("rename"));
+        // what's pasted can have more than one line
+        r.buf.retain(|c| c != '\n' && c != '\r');
+        let font = FontId::proportional(size);
+        let pad = 4.0;
+        let wrap = if tile { at.width() - 2.0 * pad } else { f32::INFINITY };
+        let (text, line) = ui.fonts_mut(|f| (f.layout(r.buf.clone(), font.clone(), TEXT(), wrap).size(), f.row_height(&font)));
+        // room for the next letter too, so the field grows before it's typed
+        let w = (text.x + 2.0 * pad + size).clamp(60.0_f32.min(at.width()), at.width());
+        let field = if tile { Rect::from_min_size(pos2(at.center().x - w / 2.0, at.top()), vec2(w, text.y.max(line) + 6.0)) } else { at.with_max_x(at.left() + w) };
+        let line_at = if tile { field.shrink2(vec2(pad, 3.0)) } else { Rect::from_center_size(field.center(), vec2(w - 2.0 * pad, line)) };
+        ui.painter().rect_filled(field, CornerRadius::same(4), ui.visuals().text_edit_bg_color());
+        ui.painter().rect_stroke(field, CornerRadius::same(4), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(line_at));
+        child.spacing_mut().interact_size.y = 0.0;
+        let edit = if tile { egui::TextEdit::multiline(&mut r.buf).desired_rows(1).return_key(None).align(Align2::CENTER_TOP) } else { egui::TextEdit::singleline(&mut r.buf) };
+        let te = child.add(edit.font(font).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).desired_width(line_at.width()).id_salt("rename"));
+        if tile && te.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            te.surrender_focus();
+            self.acts.push(Act::CommitRename);
+            return;
+        }
         if r.focus {
             te.request_focus();
             // the name without its extension is selected, like Explorer

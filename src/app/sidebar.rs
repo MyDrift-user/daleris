@@ -361,10 +361,10 @@ impl App {
             if custom && menu_item(ui, I_RENAME, tr("Rename section"), "") {
                 self.renaming_section = Some((id.clone(), title.clone()));
             }
-            if index > 0 && menu_item(ui, I_CHEV_U, tr("Move section up"), "") {
+            if index > 0 && menu_item(ui, I_UP, tr("Move section up"), "") {
                 self.move_section(&id, -1);
             }
-            if index + 1 < count && menu_item(ui, I_CHEV_D, tr("Move section down"), "") {
+            if index + 1 < count && menu_item(ui, I_DOWN, tr("Move section down"), "") {
                 self.move_section(&id, 1);
             }
             if menu_item(ui, I_HIDE, tr("Hide section"), "") {
@@ -516,7 +516,7 @@ impl App {
                 }
             } else if let Some(Loc::Dir(p)) = &loc {
                 if !pin_sections.is_empty() {
-                    ui.menu_button(format!("      {}", tr("Pin to")), |ui| {
+                    submenu(ui, I_PIN, tr("Pin to"), |ui| {
                         for (id, title) in &pin_sections {
                             if menu_item(ui, I_PIN, &tr_dyn(title), "") {
                                 self.pin_to(id, p.clone());
@@ -525,10 +525,10 @@ impl App {
                     });
                 }
             }
-            if !locked && index > 0 && menu_item(ui, I_CHEV_U, tr("Move up"), "") {
+            if !locked && index > 0 && menu_item(ui, I_UP, tr("Move up"), "") {
                 self.move_side_item(&sid, &key, None, -1);
             }
-            if !locked && index + 1 < count && menu_item(ui, I_CHEV_D, tr("Move down"), "") {
+            if !locked && index + 1 < count && menu_item(ui, I_DOWN, tr("Move down"), "") {
                 self.move_side_item(&sid, &key, None, 1);
             }
             if !locked && menu_item(ui, I_HIDE, tr("Hide from sidebar"), "") {
