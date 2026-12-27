@@ -256,7 +256,7 @@ impl App {
         let width = ACROSS as f32 * CELL;
         let frame = egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(8));
         let popup = egui::Popup::new(egui::Id::unique("own-icon"), ctx.clone(), at, ui.layer_id()).align(egui::RectAlign::BOTTOM_END).align_alternatives(&[egui::RectAlign::TOP_END, egui::RectAlign::BOTTOM_START, egui::RectAlign::TOP_START]);
-        popup.gap(0.0).width(width + 18.0).frame(frame).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).open_bool(&mut open).show(|ui| {
+        glass::show_in(popup.gap(0.0).width(width + 18.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).open_bool(&mut open), &ctx, frame, |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing = vec2(0.0, 6.0);
             // how it will look, or why it can't

@@ -663,7 +663,7 @@ impl App {
         let frame = egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(10));
         let popup = egui::Popup::new(egui::Id::unique("keys-taken"), ui.ctx().clone(), at, ui.layer_id()).align(egui::RectAlign::BOTTOM_END).align_alternatives(&[egui::RectAlign::TOP_END]);
         let mut settled = false;
-        let shown = popup.gap(0.0).width(290.0).frame(frame).close_behavior(egui::PopupCloseBehavior::IgnoreClicks).show(|ui| {
+        let shown = glass::show_in(popup.gap(0.0).width(290.0).close_behavior(egui::PopupCloseBehavior::IgnoreClicks), ui.ctx(), frame, |ui| {
             ui.set_width(270.0);
             ui.label(trf!("{keys} belongs to \"{command}\"", keys = c.text(), command = tr(from.name)));
             if fixed {

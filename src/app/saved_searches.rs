@@ -107,7 +107,8 @@ impl App {
         let (mut open, mut save) = (true, false);
         let width = bar.width().max(320.0);
         let frame = egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(10));
-        egui::Popup::new(egui::Id::unique("name-search"), ui.ctx().clone(), bar, ui.layer_id()).align(egui::RectAlign::BOTTOM_END).align_alternatives(&[]).width(width).frame(frame).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).open_bool(&mut open).show(|ui| {
+        let popup = egui::Popup::new(egui::Id::unique("name-search"), ui.ctx().clone(), bar, ui.layer_id()).align(egui::RectAlign::BOTTOM_END).align_alternatives(&[]).width(width).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).open_bool(&mut open);
+        glass::show_in(popup, ui.ctx(), frame, |ui| {
             ui.set_width(width - 22.0);
             let v = ui.visuals_mut();
             v.extreme_bg_color = FIELD();

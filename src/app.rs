@@ -1463,7 +1463,7 @@ impl Settings {
         p.explorer = self.explorer_lines;
         // Mica shows where the tab strip leaves its background empty
         if self.wants_mica() && crate::theme::can_see_through() {
-            p.chrome = Color32::TRANSPARENT;
+            (p.chrome, p.behind) = (Color32::TRANSPARENT, Color32::TRANSPARENT);
             // Explorer's layer over Mica Alt, WinUI's LayerOnMicaBaseAlt: it lets a little through
             if self.explorer_mica_bar {
                 p.top = if p.dark { Color32::from_rgba_unmultiplied(0x3a, 0x3a, 0x3a, 0x73) } else { Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 0xb3) };
@@ -4486,8 +4486,7 @@ impl eframe::App for App {
     /// The window's own colour behind the panels: at a scale like 125% their edges fall between pixels, and the
     /// default, nearly black, showed through as a line under the ribbon bar.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        // with Mica or a window one can see through, nothing: that shows where the background is left empty
-        if CHROME() == Color32::TRANSPARENT || !BACK().is_opaque() { [0.0; 4] } else { BG().to_normalized_gamma_f32() }
+        pal().behind.to_normalized_gamma_f32()
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {

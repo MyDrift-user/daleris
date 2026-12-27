@@ -536,7 +536,7 @@ impl App {
             let resp = bar_part(ui, 20.0 + g.size().x, tr("Git is off here"));
             ui.painter().text(pos2(resp.rect.left() + 7.0, resp.rect.center().y), Align2::CENTER_CENTER, ic(I_SHIELD), icon_font(12.0), DIM());
             ui.painter().galley(pos2(resp.rect.left() + 18.0, resp.rect.center().y - g.size().y / 2.0), g, DIM());
-            above_bar(&resp).frame(egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(14))).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| self.git_why(ui, &top, &why));
+            glass::show_in(above_bar(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside), ui.ctx(), egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(14)), |ui| self.git_why(ui, &top, &why));
             let _ = resp.on_hover_text(tr("Click to see why"));
             return;
         }
@@ -591,7 +591,7 @@ impl App {
         if let Some(k) = known.as_ref().filter(|_| open || resp.contains_pointer()) {
             self.git_branches(&top, k, Arc::as_ptr(&s) as usize);
         }
-        above_bar(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        glass::show(above_bar(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside), ui.ctx(), |ui| {
             if known.as_ref().is_some_and(|k| !self.branch_menu(ui, &top, k, &s)) {
                 return;
             }
@@ -657,7 +657,7 @@ impl App {
     pub(super) fn git_column_menu(&mut self, ui: &Ui, header: Rect) {
         let asked = ui.input(|i| i.pointer.secondary_clicked() && i.pointer.interact_pos().is_some_and(|p| header.contains(p)));
         let id = egui::Id::unique("git-columns");
-        egui::Popup::new(id, ui.ctx().clone(), egui::PopupAnchor::PointerFixed, ui.layer_id()).open_memory(asked.then_some(egui::SetOpenCommand::Bool(true))).show(|ui| {
+        glass::show(egui::Popup::new(id, ui.ctx().clone(), egui::PopupAnchor::PointerFixed, ui.layer_id()).open_memory(asked.then_some(egui::SetOpenCommand::Bool(true))), ui.ctx(), |ui| {
             let mut ch = false;
             for (key, label, on) in self.settings.git_columns() {
                 if ui.add_enabled_ui(!policy::is_fixed(key), |ui| menu_item(ui, if *on { I_CHECK } else { " " }, tr(label), "")).inner {

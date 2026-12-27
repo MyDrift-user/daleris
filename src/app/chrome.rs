@@ -1331,8 +1331,10 @@ impl App {
         let at = pos2(at.x.min(screen.right() - width - 12.0).max(screen.left() + 12.0), at.y);
         let before = t.filter.clone();
         let in_git = self.in_git(t) && !t.searching();
-        let area = egui::Area::new(egui::Id::unique(("filter_panel", t.id))).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
-            egui::Frame::new().fill(PANEL()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(10).inner_margin(egui::Margin::same(14)).shadow(ui.visuals().popup_shadow).show(ui, |ui| {
+        let id = egui::Id::unique(("filter_panel", t.id));
+        let under = glass::under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id)));
+        let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
+            glass::thin(egui::Frame::new().fill(PANEL()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(10).inner_margin(egui::Margin::same(14)).shadow(ui.visuals().popup_shadow)).show(ui, |ui| {
                 ui.set_width(width - 28.0);
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 egui::ScrollArea::vertical().max_height((screen.height() - at.y - 80.0).max(160.0)).auto_shrink([false, true]).show(ui, |ui| {
@@ -1440,6 +1442,9 @@ impl App {
                 });
             });
         });
+        if let Some(u) = under {
+            u.lay(area.response.rect, 10.0);
+        }
         if t.filter != before {
             t.dirty = true;
             if t.searching() {
@@ -2141,32 +2146,36 @@ pub(super) fn text_menu(ui: &Ui, r: &egui::Response, buf: &mut String) -> bool {
     let byte = |s: &str, ci: usize| s.char_indices().nth(ci).map_or(s.len(), |(i, _)| i);
     let (ba, bb) = (byte(buf, a), byte(buf, b));
     let mut chosen: Option<(usize, usize)> = None;
+    let under = glass::under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, at_id)));
     let area = egui::Area::new(at_id).order(egui::Order::Foreground).fixed_pos(pos).show(&ctx, |ui| {
-        egui::Frame::menu(ui.style()).show(ui, |ui| {
-            ui.set_min_width(140.0);
-            if ui.add_enabled(a < b, egui::Button::new(tr("Cut")).frame(false)).clicked() {
+        glass::frame(ui.style()).show(ui, |ui| {
+            ui.set_width(170.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if menu_row(ui, I_CUT, tr("Cut"), "", a < b, None).clicked() {
                 shell::clipboard_set_text(&buf[ba..bb]);
                 buf.replace_range(ba..bb, "");
                 chosen = Some((a, a));
             }
-            if ui.add_enabled(a < b, egui::Button::new(tr("Copy")).frame(false)).clicked() {
+            if menu_row(ui, I_COPY, tr("Copy"), "", a < b, None).clicked() {
                 shell::clipboard_set_text(&buf[ba..bb]);
                 chosen = Some((a, b));
             }
             let paste = shell::clipboard_get_text().map(|t| t.replace(['\r', '\n'], ""));
-            if ui.add_enabled(paste.is_some(), egui::Button::new(tr("Paste")).frame(false)).clicked() {
+            if menu_row(ui, I_PASTE, tr("Paste"), "", paste.is_some(), None).clicked() {
                 if let Some(t) = paste {
                     buf.replace_range(ba..bb, &t);
                     let end = a + t.chars().count();
                     chosen = Some((end, end));
                 }
             }
-            ui.separator();
-            if ui.add_enabled(n > 0, egui::Button::new(tr("Select all")).frame(false)).clicked() {
+            if menu_row(ui, I_LIST, tr("Select all"), "", n > 0, None).clicked() {
                 chosen = Some((0, n));
             }
         });
     });
+    if let Some(u) = under {
+        u.lay(area.response.rect, f32::from(ctx.global_style().visuals.menu_corner_radius.nw));
+    }
     let pressed_outside = any_press && !opening && pointer.is_some_and(|p| !area.response.rect.contains(p));
     let open = chosen.is_none() && !pressed_outside && !ctx.input(|i| i.key_pressed(Key::Escape));
     if let Some((from, to)) = chosen {
