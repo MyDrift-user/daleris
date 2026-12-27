@@ -59,7 +59,7 @@ impl App {
     /// Acts that would change what's in an archive, or need a real folder. True when `a` is one, which is then left be.
     pub(super) fn not_in_archives(&mut self, a: &Act, t: &Tab) -> bool {
         let here = match a {
-            Act::Cut | Act::Paste | Act::StartRename | Act::Delete(_) | Act::NewFolder | Act::NewTextFile | Act::NewFrom(_) | Act::Import(_) | Act::KeepLocal(_) | Act::NativeMenu(_) | Act::Terminal => in_archive(t) && !t.searching() || t.searching() && in_archive(t),
+            Act::Cut | Act::Paste | Act::StartRename | Act::Delete(_) | Act::NewFolder | Act::NewTextFile | Act::NewFrom(_) | Act::NewLikeWindows(_) | Act::Import(_) | Act::KeepLocal(_) | Act::NativeMenu(_) | Act::Terminal => in_archive(t) && !t.searching() || t.searching() && in_archive(t),
             Act::PasteInto(d) | Act::TerminalAt(d) => archive::of(d).is_some(),
             _ => false,
         };

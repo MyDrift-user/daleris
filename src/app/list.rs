@@ -556,28 +556,8 @@ impl App {
                             };
                             let shown = display_name(&row, self.settings.show_ext);
                             if t.rename.as_ref().is_some_and(|r| r.key == row.key) {
-                                let r = t.rename.as_mut().unwrap();
                                 let er = Rect::from_min_size(pos2(tx - 4.0, rect.top() + 3.0), vec2((w - 40.0 * z).max(120.0), row_h - 6.0));
-                                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(er));
-                                let te = child.add(egui::TextEdit::singleline(&mut r.buf).font(FontId::proportional(13.5 * z)).desired_width(er.width()).id_salt("rename"));
-                                if r.focus {
-                                    te.request_focus();
-                                    // select the name without its extension, like Explorer
-                                    let all = r.buf.chars().count();
-                                    let stem = if row.is_dir { all } else { r.buf.rfind('.').map(|p| r.buf[..p].chars().count()).filter(|&s| s > 0).unwrap_or(all) };
-                                    if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), te.id) {
-                                        st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(stem))));
-                                        st.store(ui.ctx(), te.id);
-                                    }
-                                    r.focus = false;
-                                }
-                                if te.lost_focus() {
-                                    if ui.input(|i| i.key_pressed(Key::Escape)) {
-                                        t.rename = None;
-                                    } else {
-                                        self.acts.push(Act::CommitRename);
-                                    }
-                                }
+                                self.rename_field(ui, t, row.is_dir, er, 13.5 * z, Align2::LEFT_CENTER);
                             } else {
                                 // who has it open, at the end of the name's column, and the name in what's left
                                 let openers = self.openers(t, &row.path);
@@ -793,7 +773,11 @@ impl App {
                         job.wrap = egui::text::TextWrapping { max_width: inner.width() - 8.0, max_rows: 2, break_anywhere: false, overflow_character: Some('…') };
                         let g = ui.fonts_mut(|f| f.layout_job(job));
                         let label = Rect::from_min_size(pos2(inner.center().x - g.size().x / 2.0, img.bottom() + 6.0), g.size()).expand(2.0);
-                        ui.painter().galley(pos2(inner.center().x, img.bottom() + 6.0), g, TEXT());
+                        if t.rename.as_ref().is_some_and(|r| r.key == row.key) {
+                            self.rename_field(ui, t, row.is_dir, Rect::from_min_size(pos2(inner.left(), img.bottom() + 3.0), vec2(inner.width(), 24.0)), 12.5, Align2::CENTER_CENTER);
+                        } else {
+                            ui.painter().galley(pos2(inner.center().x, img.bottom() + 6.0), g, TEXT());
+                        }
                         if let Some(f) = t.search.as_ref().and_then(|s| s.found(i)) {
                             resp.clone().on_hover_ui_at_pointer(|ui| found_tip(ui, Some(f), row.folder.as_deref()));
                         }
@@ -834,30 +818,29 @@ impl App {
             hit
         };
         self.band(ui, t, &bg, &out, band_tiles);
-        if let Some(r) = t.rename.as_mut() {
-            // the grid renames in a small floating box
-            let (mut commit, mut cancel) = (false, false);
-            egui::Window::new(tr("Rename")).id(egui::Id::unique("grid_rename")).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ui.ctx(), |ui| {
-                let te = ui.add(egui::TextEdit::singleline(&mut r.buf).desired_width(320.0));
-                if r.focus {
-                    te.request_focus();
-                    r.focus = false;
-                }
-                if te.lost_focus() {
-                    if ui.input(|i| i.key_pressed(Key::Escape)) {
-                        cancel = true;
-                    } else {
-                        commit = true;
-                    }
-                }
-            });
-            if cancel {
+        self.background_area(ui, t, bg);
+    }
+
+    /// The field for an item's new name, in the place of the old one.
+    fn rename_field(&mut self, ui: &mut Ui, t: &mut Tab, is_dir: bool, at: Rect, size: f32, align: Align2) {
+        let Some(r) = t.rename.as_mut() else { return };
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at));
+        let te = child.add(egui::TextEdit::singleline(&mut r.buf).font(FontId::proportional(size)).desired_width(at.width()).align(align).id_salt("rename"));
+        if r.focus {
+            te.request_focus();
+            // the name without its extension is selected, like Explorer
+            let all = r.buf.chars().count();
+            let stem = if is_dir { all } else { r.buf.rfind('.').map(|p| r.buf[..p].chars().count()).filter(|&s| s > 0).unwrap_or(all) };
+            recents::select(ui.ctx(), te.id, 0, stem);
+            r.focus = false;
+        }
+        if te.lost_focus() {
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
                 t.rename = None;
-            } else if commit {
+            } else {
                 self.acts.push(Act::CommitRename);
             }
         }
-        self.background_area(ui, t, bg);
     }
 
     /// What clicking and dragging an item does. `grab` is where it can be picked up to drag it away: a drag from

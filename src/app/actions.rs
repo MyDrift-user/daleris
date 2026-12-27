@@ -249,10 +249,25 @@ impl App {
                 if let Some(dir) = t.dir().map(|d| d.to_path_buf()) {
                     let what = match a {
                         Act::NewFolder => None,
-                        Act::NewFrom(i) => crate::newitems::templates().get(i).cloned(),
+                        Act::NewFrom(what) => Some(what),
                         _ => Some(text_document()),
                     };
                     self.create_new(&mut t, &dir, what);
+                }
+            }
+            Act::NewLikeWindows(key) => {
+                if let Some(dir) = t.dir().map(|d| d.to_path_buf()) {
+                    let what = match key.as_str() {
+                        "v:newfolder" => Some(None),
+                        "v:.txt" => Some(Some(text_document())),
+                        "v:newlink" => crate::newitems::for_ending(".lnk").map(Some),
+                        k => k.strip_prefix("v:.").and_then(|e| crate::newitems::for_ending(&format!(".{e}"))).map(Some),
+                    };
+                    match what {
+                        Some(what) => self.create_new(&mut t, &dir, what),
+                        // one of an app from the store, which only Windows knows how to make
+                        None => self.new_by_windows(&mut t, dir, key),
+                    }
                 }
             }
             Act::NativeProperties(p) => shell::properties(&p),
@@ -439,6 +454,10 @@ impl App {
             }
             Act::ShellInvoke(id) => {
                 match &self.shell_menu {
+                    Some(sm) if menu_memory::new_menu(&sm.entries).iter().any(|e| e.id == id) => {
+                        let key = menu_memory::find(&sm.entries, &|e| e.id == id).map(|e| e.key.clone()).unwrap_or_default();
+                        self.acts.push(Act::NewLikeWindows(key));
+                    }
                     Some(sm) if sm.is_live() => self.shell_invoke(sm, id),
                     // chosen before Windows had its menu ready: done as soon as it is
                     Some(sm) => self.shell_waits = menu_memory::find(&sm.entries, &|e| e.id == id).map(|e| (self.popup_serial, e.key.clone())),

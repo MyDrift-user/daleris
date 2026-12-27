@@ -37,6 +37,17 @@ pub fn templates() -> &'static [Template] {
     })
 }
 
+/// The one that makes files with this ending, such as `.docx`, as it is now.
+#[cfg(windows)]
+pub fn for_ending(ext: &str) -> Option<Template> {
+    template(ext)
+}
+
+#[cfg(not(windows))]
+pub fn for_ending(_: &str) -> Option<Template> {
+    None
+}
+
 /// The program and its arguments, with `%1` (or `"%1"`) as `path`.
 pub fn command_line(cmd: &str, path: &Path) -> (String, String) {
     let p = path.to_string_lossy();

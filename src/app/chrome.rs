@@ -1028,21 +1028,27 @@ impl App {
                             self.acts.push(Act::NewTextFile);
                         }
                         // what the system offers too: Explorer's list on Windows, the Templates folder on Linux
-                        let more = crate::newitems::templates();
+                        let more = self.new_items();
                         if !more.is_empty() {
                             ui.separator();
                         }
-                        for (i, m) in more.iter().enumerate() {
-                            let icon = match &m.how {
-                                crate::newitems::How::Shortcut => I_FWD,
-                                _ if m.name.to_lowercase().ends_with(".zip") => I_FOLDER,
-                                _ => I_ADD,
+                        for (label, make) in more {
+                            let icon = match &make {
+                                Act::NewFrom(m) if matches!(m.how, crate::newitems::How::Shortcut) => I_LINK,
+                                Act::NewFrom(m) if m.name.to_lowercase().ends_with(".zip") => I_ZIP,
+                                Act::NewLikeWindows(k) if k == "v:newlink" => I_LINK,
+                                Act::NewLikeWindows(k) if k == "v:.zip" => I_ZIP,
+                                _ => I_NEWFILE,
                             };
-                            if menu_item(ui, icon, &m.label, "") {
-                                self.acts.push(Act::NewFrom(i));
+                            if menu_item(ui, icon, &label, "") {
+                                self.acts.push(make);
                             }
                         }
                     });
+                    // asked before it's clicked, so that the list is there with what's new
+                    if let Some(d) = t.dir().filter(|_| b.hovered() || b.clicked()) {
+                        self.look_for_new_items(d);
+                    }
                     command_before(ui, b.rect, I_ADD, in_dir);
                 });
             }
@@ -1247,7 +1253,12 @@ impl App {
         let n = t.filter.count();
         let label = if n > 0 { trf!("Filter ({n})", n = n) } else { tr("Filter").to_string() };
         // a saved search of all drives brings a filter to a tab without a folder
-        let b = ui.add_enabled(t.dir().is_some() || t.saved.is_some(), egui::Button::new((room_for(I_FILTER), worded(&label))).selected(t.filter_open || n > 0));
+        let button = egui::Button::new((room_for(I_FILTER), worded(&label))).selected(t.filter_open || n > 0);
+        let b = ui.scope(|ui| {
+            chosen_look(ui);
+            ui.add_enabled(t.dir().is_some() || t.saved.is_some(), button)
+        });
+        let b = b.inner;
         command_before(ui, b.rect, I_FILTER, b.enabled());
         if b.clicked() {
             t.filter_open = !t.filter_open;

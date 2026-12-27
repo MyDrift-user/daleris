@@ -50,6 +50,11 @@ pub(super) fn find<'a>(all: &'a [ShellEntry], fits: &impl Fn(&ShellEntry) -> boo
     all.iter().find_map(|e| if !e.separator && fits(e) { Some(e) } else { find(&e.children, fits) })
 }
 
+/// What's in the submenu "New" of a folder's own menu: the one that makes folders.
+pub(super) fn new_menu(all: &[ShellEntry]) -> &[ShellEntry] {
+    all.iter().map(|e| e.children.as_slice()).find(|c| c.iter().any(|e| e.key == "v:newfolder")).unwrap_or_default()
+}
+
 /// Icons Windows is still drawing are taken from the last time, so none blinks.
 pub(super) fn keep_icons(new: &mut [ShellEntry], old: &[ShellEntry]) {
     for e in new.iter_mut().filter(|e| !e.separator) {
@@ -150,6 +155,13 @@ mod tests {
 
     fn e(id: u32, key: &str, children: Vec<ShellEntry>) -> ShellEntry {
         ShellEntry { id, label: format!("L\t{key}"), key: key.into(), icon: (id % 2 == 0).then(|| RawImg { w: 2, h: 1, rgba: vec![1, 2, 3, 4, 250, 0, 9, 255], premultiplied: true }), children, separator: key.is_empty(), disabled: id == 3, default: false }
+    }
+
+    #[test]
+    fn the_new_menu_is_the_one_that_makes_folders() {
+        let menu = [e(1, "v:open", vec![]), e(2, "l:neu", vec![e(3, "v:newfolder", vec![]), e(4, "v:.docx", vec![])]), e(5, "l:send to", vec![e(6, "l:x", vec![])])];
+        assert_eq!(new_menu(&menu).iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), ["v:newfolder", "v:.docx"]);
+        assert!(new_menu(&menu[2..]).is_empty());
     }
 
     #[test]

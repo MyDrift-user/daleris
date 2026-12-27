@@ -4,6 +4,11 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- What Windows's "New" menu makes is named right away, as a new folder of Daleris's
+- The ribbon bar's "New" has what Windows's menu has, also what an app added that was just installed
+- Large icons: an item is renamed in its place
+- Selected text is on the accent colour, in white or black
+- "Delete permanently" isn't in the right-click menu until it's put there. Shift+Del stays
 - The pages in Settings, "Pin", "Find duplicates" and the branches have icons in two colours like the other commands, and the arrow of "Refresh" sits on its circle
 - Large icons: names go to the next line between words, not in the middle of one
 - Space shows an item at once with what's in it, without an empty window for a moment
