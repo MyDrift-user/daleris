@@ -137,7 +137,7 @@ fn choice(ui: &mut Ui, on: bool, many: bool, glyph: Option<&'static str>, label:
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), if enabled { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::selected(if many { egui::Role::CheckBox } else { egui::Role::RadioButton }, enabled, on, label));
     if enabled && (resp.hovered() || resp.has_focus()) {
-        ui.painter().rect_filled(rect, CornerRadius::same(4), HOVER());
+        ui.painter().rect_filled(rect, CornerRadius::same(4), glass::hover());
     }
     let (strong, weak) = if enabled { (TEXT(), DIM()) } else { (FAINT(), FAINT()) };
     let at = |x: f32| rect.left_center() + vec2(x, 0.0);

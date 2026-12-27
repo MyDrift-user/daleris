@@ -904,7 +904,7 @@ impl App {
                     let resp = ui.interact(r, ui.scope_id().with(("quick", id)), if act.is_some() { Sense::click() } else { Sense::hover() });
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, act.is_some(), name));
                     if act.is_some() && resp.hovered() {
-                        ui.painter().rect_filled(r.shrink2(vec2(1.0, 0.0)), CornerRadius::same(5), HOVER());
+                        ui.painter().rect_filled(r.shrink2(vec2(1.0, 0.0)), CornerRadius::same(5), glass::hover());
                     }
                     if n > 0 {
                         ui.painter().vline(r.left().round(), r.shrink2(vec2(0.0, 8.0)).y_range(), Stroke::new(1.0_f32, LINE()));
@@ -1713,7 +1713,7 @@ fn pop_row(ui: &mut Ui, e: &MEntry, chevron: bool, open: bool) -> Response {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), if e.enabled { Sense::click() } else { Sense::hover() });
     if e.enabled && (resp.hovered() || open) {
-        ui.painter().rect_filled(rect, CornerRadius::same(4), HOVER());
+        ui.painter().rect_filled(rect, CornerRadius::same(4), glass::hover());
     }
     if chevron {
         ui.painter().text(rect.right_center() - vec2(12.0, 0.0), Align2::CENTER_CENTER, ic(I_CHEV_R), icon_font(10.0), DIM());
