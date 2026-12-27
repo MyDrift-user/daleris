@@ -69,7 +69,7 @@ pub fn load_png(path: &Path) -> Option<egui::ColorImage> {
 /// A card as wide as the page, with what `add` puts in it: rows, or pictures with `inset`.
 pub(super) fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
-        .fill(PANEL())
+        .fill(CARD())
         .stroke(Stroke::new(1.0_f32, LINE()))
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(16, 5))
@@ -480,7 +480,7 @@ pub(super) fn choice_row(ui: &mut Ui, key: &str, label: &str, tip: &str, options
 }
 
 /// A row with a slider from 0 to 100 %, in steps of five. Whether it was moved.
-fn percent_row(ui: &mut Ui, value: &mut u16, key: &str, label: &str, tip: &str) -> bool {
+fn percent_row(ui: &mut Ui, value: &mut u16, key: &str, label: &str, tip: &str, warn: Option<&str>) -> bool {
     let fixed = policy::is_fixed(key);
     let before = *value;
     row(ui, 0.0, label, None, tip, |ui| {
@@ -505,6 +505,9 @@ fn percent_row(ui: &mut Ui, value: &mut u16, key: &str, label: &str, tip: &str) 
         ui.painter().text(r.right_center(), Align2::RIGHT_CENTER, format!("{value} %"), FontId::proportional(13.0), DIM());
         if fixed {
             managed_note(ui);
+        }
+        if let Some(w) = warn {
+            warn_icon(ui, w);
         }
         resp
     });
@@ -601,16 +604,24 @@ impl App {
         }
     }
 
-    /// Explorer's lines, and Mica where there is one.
+    /// Explorer's lines, and what's behind the window.
     fn window_rows(&mut self, ui: &mut Ui) {
         let s = &mut self.settings;
+        let clear = (tr("Window transparency"), format!("{} %", s.window_clear));
+        let clear = [(clear.0, clear.1.as_str())];
         let mut changed = switch_row(ui, 0.0, &mut s.explorer_lines, "explorer_lines", tr("Explorer's lines"), tr("Explorer's lines between the panes and around the tab in front"), None);
         // Mica: Windows 11 only, and the window has to be made for it when it opens
         if shell::has_mica() {
-            let late = s.wants_mica() && !crate::theme::mica_window();
-            changed |= switch_row(ui, 0.0, &mut s.explorer_mica, "explorer_mica", tr("Mica behind the tab bar"), "", late.then(|| tr("Mica takes effect when Daleris starts again.")));
-            let forced = Forced::off(!s.explorer_mica, &[(tr("Mica behind the tab bar"), tr("Off"))]);
+            let late = s.wants_mica() && !crate::theme::can_see_through();
+            changed |= switch_row_if(ui, 0.0, Forced::off(s.window_clear > 0, &clear), &mut s.explorer_mica, "explorer_mica", tr("Mica behind the tab bar"), "", late.then(|| tr("Mica takes effect when Daleris starts again.")));
+            let forced = Forced::off(s.window_clear > 0, &clear).or_else(|| Forced::off(!s.explorer_mica, &[(tr("Mica behind the tab bar"), tr("Off"))]));
             changed |= switch_row_if(ui, SUB, forced, &mut s.explorer_mica_bar, "explorer_mica_bar", tr("Through the tab in front too"), tr("A little of it through the tab in front and the address bar"), None);
+        }
+        let late = s.window_clear > 0 && !crate::theme::can_see_through();
+        changed |= percent_row(ui, &mut s.window_clear, "window_clear", tr("Window transparency"), tr("How much of what's behind the window shows through it"), late.then(|| tr("One can see through the window when Daleris starts again.")));
+        if shell::can_frost() {
+            let forced = Forced::off(s.window_clear == 0, &[(tr("Window transparency"), "0 %")]);
+            changed |= switch_row_if(ui, SUB, forced, &mut s.window_frost, "window_frost", tr("Frosted glass"), tr("Blurs what's behind the window"), None);
         }
         if changed {
             self.apply_theme();
@@ -624,12 +635,19 @@ impl App {
         self.icon_asked.clear();
     }
 
-    /// Mica behind the window, tinted for the theme, when the window was made for it and it's wanted; none otherwise.
+    /// What Windows puts behind the window, tinted for the theme, when the window was made for it.
     pub(super) fn set_backdrop(&self) {
         #[cfg(windows)]
-        if self.hwnd != 0 && crate::theme::mica_window() {
-            let on = self.settings.wants_mica();
-            shell::set_backdrop(self.hwnd, on, pal().dark);
+        if self.hwnd != 0 && crate::theme::can_see_through() {
+            let s = &self.settings;
+            let behind = if s.wants_mica() {
+                shell::Behind::Mica
+            } else if s.window_clear > 0 && s.window_frost {
+                shell::Behind::Frost
+            } else {
+                shell::Behind::Nothing
+            };
+            shell::set_backdrop(self.hwnd, behind, pal().dark);
         }
     }
 
@@ -652,7 +670,7 @@ impl App {
         egui::Panel::left("settings_nav")
             .resizable(false)
             .exact_size(if icons_only { 60.0 } else { full })
-            .frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin { left: if icons_only { 8 } else { 16 }, right: 8, top: 14, bottom: 12 }))
+            .frame(egui::Frame::new().fill(BACK()).inner_margin(egui::Margin { left: if icons_only { 8 } else { 16 }, right: 8, top: 14, bottom: 12 }))
             .show_separator_line(false)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().id_salt("settings-pages").show(ui, |ui| {
@@ -696,7 +714,7 @@ impl App {
                     }
                 });
             });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin { left: 24, right: 12, top: 14, bottom: 0 })).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BACK()).inner_margin(egui::Margin { left: 24, right: 12, top: 14, bottom: 0 })).show(ui, |ui| {
             // each page scrolls on its own, and opens where it was left
             let query = t.query.trim().to_lowercase();
             if query.is_empty() {
@@ -1064,10 +1082,10 @@ impl App {
             ui.add_space(12.0);
             group(ui, |ui| {
                 let s = &mut self.settings;
-                let mut ch = percent_row(ui, &mut s.menu_clear, "menu_clear", tr("Transparency"), tr("How much of what's behind a menu shows through it"));
+                let mut ch = percent_row(ui, &mut s.menu_clear, "menu_clear", tr("Transparency"), tr("How much of what's behind a menu shows through it"), None);
                 let clear = (tr("Transparency"), "0 %");
                 let why = (s.menu_clear == 0).then(|| because(&[clear]));
-                ch |= decided(ui, why.as_deref(), tr("How milky the menu is: from clear to frosted glass"), |ui, tip| percent_row(ui, &mut s.menu_blur, "menu_blur", tr("Blur"), tip));
+                ch |= decided(ui, why.as_deref(), tr("How milky the menu is: from clear to frosted glass"), |ui, tip| percent_row(ui, &mut s.menu_blur, "menu_blur", tr("Blur"), tip, None));
                 if ch {
                     self.save_settings();
                 }
@@ -1899,7 +1917,7 @@ pub(super) fn choice_tile(ui: &mut Ui, size: egui::Vec2, name: &str, selected: b
     found_here(ui, r, name, "");
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, name));
     let p = ui.painter();
-    p.rect_filled(r, CornerRadius::same(8), if resp.hovered() && !selected { HOVER() } else { PANEL() });
+    p.rect_filled(r, CornerRadius::same(8), if resp.hovered() && !selected { HOVER() } else { CARD() });
     p.rect_stroke(r, CornerRadius::same(8), if selected { Stroke::new(2.0_f32, ACCENT()) } else { Stroke::new(1.0_f32, LINE()) }, StrokeKind::Inside);
     if resp.has_focus() {
         p.rect_stroke(r.expand(3.0), CornerRadius::same(10), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);

@@ -50,6 +50,11 @@ pub fn has_mica() -> bool {
     crate::fsx::reg_text(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|b| b.parse::<u32>().ok()).is_some_and(|b| b >= 22621)
 }
 
+/// Whether Windows can blur what's behind the window: from the same build on.
+pub fn can_frost() -> bool {
+    has_mica()
+}
+
 /// Moving the window doesn't change what's in it, but every step of a move would have the window drawn again, and
 /// inside Windows's move loop each of those draws holds up the next step: a drag gets as slow as drawing is. So while
 /// the window is being dragged, its moves aren't passed on, and where it ended up is told once when the drag is over.
@@ -304,21 +309,35 @@ pub fn hide_window(hwnd: isize) {
     }
 }
 
-/// Asks Windows for Mica behind the window, or none, tinted for a dark or light theme. The window must have been made
-/// see-through at start for it to show.
-pub fn set_backdrop(hwnd: isize, mica: bool, dark: bool) {
+/// What Windows puts behind the window.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Behind {
+    /// the desktop and other windows as they are
+    Nothing,
+    Mica,
+    /// the desktop and other windows, blurred
+    Frost,
+}
+
+/// Asks Windows for that, tinted for a dark or light theme. The window must have been made see-through at start for it
+/// to show.
+pub fn set_backdrop(hwnd: isize, behind: Behind, dark: bool) {
     use windows::Win32::Graphics::Dwm::*;
     use windows::Win32::UI::Controls::MARGINS;
     let hwnd = HWND(hwnd as *mut _);
     let dark = windows::core::BOOL::from(dark);
     // Mica Alt, as Explorer uses behind its tabs: more of the wallpaper's colour comes through than plain Mica's
-    let kind = if mica { DWMSBT_TABBEDWINDOW } else { DWMSBT_NONE };
+    let kind = match behind {
+        Behind::Nothing => DWMSBT_NONE,
+        Behind::Mica => DWMSBT_TABBEDWINDOW,
+        Behind::Frost => DWMSBT_TRANSIENTWINDOW,
+    };
     unsafe {
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as *const _, 4);
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const _ as *const _, 4);
-        // Mica only shows through where the window is frame to Windows. Extended from the top, Windows draws its own
+        // it only shows through where the window is frame to Windows. Extended from the top, Windows draws its own
         // caption buttons there over Daleris's, so the frame comes up from the bottom instead, far enough to cover it all.
-        let up = if mica { 32_000 } else { 0 };
+        let up = if behind != Behind::Nothing { 32_000 } else { 0 };
         let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 0, cyBottomHeight: up });
     }
 }

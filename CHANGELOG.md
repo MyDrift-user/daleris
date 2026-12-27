@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- The window can be seen through, clear or as frosted glass: Settings > Appearance > Window transparency. Frosted glass needs Windows 11, macOS or KDE; other Linux desktops have a setting of their own for it
 - All menus are alike: the same rows, arrows and icons in two colours, also in the sidebar, the search help and the file dialog
 - The field for a new name is as high as its row and as wide as the name. It grows while you type, past the column in a list and over more lines under large icons
 - While something is dragged, a section's title in the sidebar only lights up for folders that can be pinned there, and it says so

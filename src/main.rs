@@ -211,12 +211,11 @@ fn main() -> eframe::Result<()> {
         // a dialog has the frame dialogs have
         .with_decorations(is_picker || !app::starts_with_custom_titlebar(screenshot.is_some()))
         .with_drag_and_drop(true);
-    // see-through, so Windows can put Mica behind the tab strip. Not for a screenshot, which only has what Daleris draws
-    // itself: the strip would be empty there, so it gets the colour it has without Mica instead.
-    #[cfg(windows)]
-    if !is_picker && screenshot.is_none() && app::starts_with_mica() {
+    // see-through, so what's behind it can show, or Mica. Not for a screenshot, which only has what Daleris draws itself:
+    // the tab strip would be empty there, so it gets the colour it has without Mica instead.
+    if !is_picker && (screenshot.is_none() || std::env::var_os("DALERIS_TEST_GLASS").is_some()) && app::starts_see_through() {
         viewport = viewport.with_transparent(true);
-        theme::set_mica_window(true);
+        theme::set_can_see_through(true);
     }
     // inside the work area of its screen: a dialog over the app that asked for it, a window of its own where the
     // pointer is, smaller than usual where the screen is small

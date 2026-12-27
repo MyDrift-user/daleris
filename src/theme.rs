@@ -43,6 +43,10 @@ pub struct Palette {
     pub field_line: Color32,
     /// the tab in front and the address bar row under it
     pub top: Color32,
+    /// behind the list and the pages of Settings: `bg`, or see-through with the window
+    pub back: Color32,
+    /// the cards on the pages of Settings
+    pub card: Color32,
     /// Explorer's look, where it differs in shape as well as colour
     pub explorer: bool,
 }
@@ -66,7 +70,7 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 impl Palette {
     pub fn new(dark: bool, accent: Color32) -> Palette {
         let p = Palette::own(dark, accent);
-        Palette { top: p.panel, ribbon: p.panel, side: p.panel, status: p.chrome, tile: p.panel, row_hover: p.hover, row_sel: p.sel, row_cursor: p.sel_strong, field: p.raised, ..p }
+        Palette { top: p.panel, ribbon: p.panel, side: p.panel, status: p.chrome, tile: p.panel, row_hover: p.hover, row_sel: p.sel, row_cursor: p.sel_strong, field: p.raised, back: p.bg, card: p.panel, ..p }
     }
 
     /// Windows Explorer's colours, from the visual style it draws its lists with and the WinUI colours of its bars.
@@ -101,8 +105,34 @@ impl Palette {
             field,
             field_line,
             top: rgb(bar),
+            back: rgb(bg),
+            card: rgb(bar),
             explorer: true,
             ..own
+        }
+    }
+
+    /// The same for a window one can see through, `solid` from 0 to 1. Only what's behind something lets through, of
+    /// the window and of the boxes in it. What's selected, dialogs and menus stay as they are.
+    pub fn see_through(self, solid: f32) -> Palette {
+        let thin = |c: Color32| c.gamma_multiply(solid);
+        Palette {
+            back: thin(self.bg),
+            chrome: thin(self.chrome),
+            top: thin(self.top),
+            ribbon: thin(self.ribbon),
+            side: thin(self.side),
+            status: thin(self.status),
+            field: thin(self.field),
+            code_bg: thin(self.code_bg),
+            tile: thin(self.tile),
+            card: thin(self.card),
+            // a line as light as the background would be the brightest thing over a dark picture
+            line: self.text.gamma_multiply(0.13),
+            // grey text needs more against what may be behind it
+            dim: mix(self.dim, self.text, 0.6 * (1.0 - solid)),
+            faint: mix(self.faint, self.text, 0.6 * (1.0 - solid)),
+            ..self
         }
     }
 
@@ -139,6 +169,8 @@ impl Palette {
                 field: none,
                 field_line: none,
                 top: none,
+                back: none,
+                card: none,
                 explorer: false,
             }
         } else {
@@ -172,23 +204,24 @@ impl Palette {
                 field: none,
                 field_line: none,
                 top: none,
+                back: none,
+                card: none,
                 explorer: false,
             }
         }
     }
 }
 
-/// The window was made see-through at start, so Mica can show behind it. Only then can the palette leave the tab
-/// strip empty.
-static MICA_WINDOW: AtomicBool = AtomicBool::new(false);
+/// The window was made so that what's behind it can show, Mica or the desktop. Only then can the palette leave
+/// anything of it empty.
+static SEE_THROUGH: AtomicBool = AtomicBool::new(false);
 
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn set_mica_window(on: bool) {
-    MICA_WINDOW.store(on, Ordering::Relaxed);
+pub fn set_can_see_through(on: bool) {
+    SEE_THROUGH.store(on, Ordering::Relaxed);
 }
 
-pub fn mica_window() -> bool {
-    MICA_WINDOW.load(Ordering::Relaxed)
+pub fn can_see_through() -> bool {
+    SEE_THROUGH.load(Ordering::Relaxed)
 }
 
 thread_local! {
@@ -206,7 +239,7 @@ macro_rules! colour_fns {
 }
 colour_fns!(BG => bg, PANEL => panel, TOP => top, CHROME => chrome, RAISED => raised, HOVER => hover, SEL => sel, SEL_STRONG => sel_strong,
     ACCENT => accent, TEXT => text, DIM => dim, FAINT => faint, LINE => line, GREEN => green, CLOUD_BLUE => cloud, WARN => warn, CAUTION => caution,
-    RIBBON => ribbon,     SIDE => side, STATUS => status, TILE => tile, ROW_HOVER => row_hover, ROW_SEL => row_sel, ROW_CURSOR => row_cursor, FIELD => field, FIELD_LINE => field_line);
+    RIBBON => ribbon,     SIDE => side, STATUS => status, TILE => tile, ROW_HOVER => row_hover, ROW_SEL => row_sel, ROW_CURSOR => row_cursor, FIELD => field, FIELD_LINE => field_line, BACK => back, CARD => card);
 
 /// A picture as large as an icon in a menu, on whole pixels so that it stays sharp.
 pub fn small_picture(p: &egui::Painter, c: egui::Pos2, tex: egui::TextureId) {
@@ -1087,6 +1120,13 @@ mod logo_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_background_can_be_seen_through() {
+        let (p, thin) = (Palette::explorer(true, ACCENTS[0].1), Palette::explorer(true, ACCENTS[0].1).see_through(0.5));
+        assert!([thin.back, thin.chrome, thin.top, thin.ribbon, thin.side, thin.status, thin.field, thin.code_bg, thin.card].iter().all(|c| !c.is_opaque()));
+        assert_eq!([thin.bg, thin.panel, thin.raised, thin.row_sel, thin.row_hover, thin.text], [p.bg, p.panel, p.raised, p.row_sel, p.row_hover, p.text]);
+    }
 
     #[test]
     fn letters_and_icons_are_in_the_middle_of_their_line() {

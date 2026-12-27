@@ -170,6 +170,8 @@
       <string id="ButtonsAll">Alle</string>
       <string id="ButtonsClose">Nur Schließen</string>
       <string id="ButtonsNone">Keine</string>
+      <string id="WindowTransparency">Transparenz des Fensters</string>
+      <string id="WindowFrost">Was hinter einem transparenten Fenster liegt, unscharf zeigen</string>
       <string id="MenuTransparency">Transparenz der Menüs</string>
       <string id="MenuBlur">Unschärfe hinter transparenten Menüs</string>
       <string id="ZoomDetails">Zoom der Detailansicht</string>
@@ -286,6 +288,7 @@
       <presentation id="RowHeight"><dropdownList refId="RowHeight" noSort="true" /></presentation>
       <presentation id="TransferWindow"><dropdownList refId="TransferWindow" noSort="true" /></presentation>
       <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
+      <presentation id="WindowTransparency"><decimalTextBox refId="WindowTransparency" defaultValue="0" spinStep="5">Prozent, von 0 bis 100</decimalTextBox></presentation>
       <presentation id="MenuTransparency"><decimalTextBox refId="MenuTransparency" defaultValue="0" spinStep="5">Prozent, von 0 bis 100</decimalTextBox></presentation>
       <presentation id="MenuBlur"><decimalTextBox refId="MenuBlur" defaultValue="60" spinStep="5">Prozent, von 0 bis 100</decimalTextBox></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Prozent, von 60 bis 300</decimalTextBox></presentation>
