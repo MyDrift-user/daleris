@@ -1358,7 +1358,8 @@ impl Settings {
 
     /// The settings button in the title bar, unless the logo and name stand in for it
     fn shows_gear(&self) -> bool {
-        self.title_gear && !self.brand_opens_settings()
+        // there's always one way to Settings to click on, unless an administrator took it away
+        !self.brand_opens_settings() && (self.title_gear || !policy::is_fixed("title_gear"))
     }
 
     /// The buttons for pages, beside the window's own.
@@ -4151,7 +4152,7 @@ fn icon_button_in(ui: &mut Ui, glyph: &'static str, size: egui::Vec2, tip: &str,
     if ribbon {
         command(ui.painter(), rect.center(), glyph, 15.0, col, enabled);
     } else {
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(15.0), col);
+        sign(ui.painter(), rect.center(), glyph, 15.0, col);
     }
     resp.on_hover_text(tip)
 }
@@ -5087,7 +5088,8 @@ mod tests {
         s.title_name = true;
         assert!(s.brand_opens_settings());
         s.title_custom = false;
-        assert!(!s.brand_opens_settings() && s.shows_gear(), "the standard title bar has no logo");
+        s.title_gear = false;
+        assert!(!s.brand_opens_settings() && s.shows_gear(), "the standard title bar has no logo, so the button can't go");
     }
 
     #[test]

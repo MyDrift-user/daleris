@@ -21,6 +21,9 @@ enum TitleSign {
     Close,
 }
 
+/// How wide the buttons for pages are where the title bar is the system's.
+const PAGE_BUTTON: f32 = 32.0;
+
 /// A button in the title bar, at the top of it. Close turns red under the pointer, and `edge` reaches to the window's.
 fn title_button(ui: &mut Ui, sign: TitleSign, tip: &str, edge: bool) -> Response {
     let more = if edge { WINDOW_BUTTON_EDGE } else { 0.0 };
@@ -37,7 +40,7 @@ fn title_button(ui: &mut Ui, sign: TitleSign, tip: &str, edge: bool) -> Response
     let front = ui.input(|i| i.viewport().focused).unwrap_or(true);
     let col = if red { Color32::WHITE } else if front || resp.hovered() { TEXT() } else { TEXT().gamma_multiply(0.45) };
     if let TitleSign::Glyph(g) = sign {
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(g), icon_font(12.5), col);
+        crate::theme::sign(ui.painter(), r.center(), g, 12.5, col);
     } else {
         window_sign(ui, r, &sign, col);
     }
@@ -101,7 +104,7 @@ const ZOOM_ROOM: f32 = 180.0;
 /// A command's icon in front of the word on a button in the ribbon bar: out of sight when `command_before` draws it.
 fn room_for(glyph: &'static str) -> egui::RichText {
     let t = egui::RichText::new(ic(glyph)).font(icon_font(13.5));
-    if in_two_colours(glyph) { t.color(Color32::TRANSPARENT) } else { t }
+    if is_drawn(glyph) { t.color(Color32::TRANSPARENT) } else { t }
 }
 
 fn worded(word: &str) -> egui::RichText {
@@ -154,7 +157,7 @@ fn choice(ui: &mut Ui, on: bool, many: bool, glyph: Option<&'static str>, label:
 }
 
 fn command_before(ui: &Ui, button: Rect, glyph: &'static str, on: bool) {
-    if in_two_colours(glyph) {
+    if is_drawn(glyph) {
         command(ui.painter(), pos2(button.left() + ui.spacing().button_padding.x + 13.5 / 2.0, button.center().y), glyph, 13.5, FAINT(), on);
     }
 }
@@ -239,7 +242,7 @@ impl App {
                     }
                     left_w = r.width();
                 }
-                let right_w = if custom { WINDOW_BUTTON * buttons.1.len() as f32 + WINDOW_BUTTON_EDGE } else { 0.0 } + if custom { WINDOW_BUTTON } else { 40.0 } * self.settings.title_glyphs().count() as f32;
+                let right_w = if custom { WINDOW_BUTTON * buttons.1.len() as f32 + WINDOW_BUTTON_EDGE } else { 0.0 } + if custom { WINDOW_BUTTON } else { PAGE_BUTTON } * self.settings.title_glyphs().count() as f32;
                 let tab_y = if custom { 8.0 } else { 0.0 };
                 let count = self.tabs.len();
                 let settings_tab = (0..count).find(|&i| (if i == self.active { &t.loc } else { &self.tabs[i].loc }) == &Loc::Settings);
@@ -368,7 +371,12 @@ impl App {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         title_button(ui, TitleSign::Glyph(g), tip, buttons.1.is_empty() && n + 1 == pages.len()).clicked()
                     } else {
-                        icon_button(ui, g, tip, true).clicked()
+                        // on the tabs' line, as high as what lights up on them
+                        ui.vertical(|ui| {
+                            ui.add_space(tab_y + 1.0 + TAB_HOVER_INSET);
+                            icon_button_sized(ui, g, vec2(PAGE_BUTTON, TAB_H - 2.0 - 2.0 * TAB_HOVER_INSET), tip, true).clicked()
+                        })
+                        .inner
                     };
                     if clicked {
                         self.acts.push(act);
@@ -411,13 +419,13 @@ impl App {
                 self.draw_this_pc(ui, r);
             }
             Loc::Settings => {
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_SETTINGS), icon_font(14.0), ACCENT());
+                sign(ui.painter(), r.center(), I_SETTINGS, 14.0, ACCENT());
             }
             Loc::Downloads => {
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_DOWNLOAD), icon_font(14.0), ACCENT());
+                sign(ui.painter(), r.center(), I_DOWNLOAD, 14.0, ACCENT());
             }
             Loc::Duplicates => {
-                ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_SAME), icon_font(14.0), ACCENT());
+                sign(ui.painter(), r.center(), I_SAME, 14.0, ACCENT());
             }
             Loc::Dir(path) => {
                 self.draw_icon(ui, r, path, "", true, 0);
@@ -651,7 +659,7 @@ impl App {
         let (rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
         text_field(ui, rect);
         let cy = rect.center().y;
-        ui.painter().text(pos2(rect.left() + 16.0, cy), Align2::CENTER_CENTER, ic(I_SEARCH), icon_font(13.0), DIM());
+        sign(ui.painter(), pos2(rect.left() + 16.0, cy), I_SEARCH, 13.0, DIM());
 
         // right side, from the edge inwards: help (?), regex (.*), inside files, subfolders, clear (×); each but the last
         // can be switched off in Settings, and the rest move up

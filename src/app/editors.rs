@@ -521,7 +521,7 @@ impl App {
                         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), tr(label)));
                         ui.painter().rect_filled(r, CornerRadius::same(5), RAISED());
                         arrange::grabbable(ui, &resp, r);
-                        ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, ic(glyph), icon_font(14.0), DIM());
+                        command(ui.painter(), pos2(r.left() + 18.0, r.center().y), glyph, 14.0, DIM(), true);
                         ui.painter().galley(pos2(r.left() + 34.0, r.center().y - gal.size().y / 2.0), gal, TEXT());
                         // what follows the pointer is what the bar will show, taken by its middle
                         let look = Rect::from_center_size(ui.input(|i| i.pointer.press_origin()).unwrap_or(r.center()), vec2(self.command_look(ui, id, words, None), 34.0));
