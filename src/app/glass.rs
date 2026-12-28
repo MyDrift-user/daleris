@@ -144,7 +144,7 @@ pub(super) fn context_menu(resp: &Response, add: impl FnOnce(&mut Ui)) {
 /// Light along the edge of a box in a window one can see through, where its fill alone hardly stands out: brighter at
 /// the top, as if it came from there.
 pub(super) fn rim(p: &egui::Painter, r: Rect, corner: impl Into<CornerRadius>) {
-    if !(1..=254).contains(&pal().behind.a()) {
+    if !crate::theme::is_see_through() {
         return;
     }
     let corner = corner.into();

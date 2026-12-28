@@ -640,7 +640,7 @@ impl App {
             }
             ours |= resp.has_focus();
             let p = ui.painter();
-            p.rect_filled(r, CornerRadius::same(5), if on[i] && resp.hovered() { HOVER() } else { RAISED() });
+            p.rect_filled(r, CornerRadius::same(5), if on[i] && resp.hovered() { HOVER() } else { CONTROL() });
             let line = if resp.has_focus() { Stroke::new(2.0_f32, TEXT()) } else { Stroke::new(1.0_f32, if on[i] { FAINT() } else { LINE() }) };
             p.rect_stroke(r, CornerRadius::same(5), line, StrokeKind::Inside);
             let colour = if on[i] { TEXT() } else { FAINT() };
@@ -768,7 +768,7 @@ impl App {
             let x = Rect::from_center_size(r.right_top() + vec2(-12.0, 12.0), vec2(18.0, 18.0));
             let off = ui.interact(x, id.with("off"), Sense::click());
             off.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Take off the shelf")));
-            ui.painter().rect_filled(x, CornerRadius::same(4), if off.hovered() { HOVER() } else { RAISED() });
+            ui.painter().rect_filled(x, CornerRadius::same(4), if off.hovered() { HOVER() } else { CONTROL() });
             ui.painter().rect_stroke(x, CornerRadius::same(4), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
             ui.painter().text(x.center(), Align2::CENTER_CENTER, ic(I_CLOSE), icon_font(9.0), TEXT());
             if off.on_hover_text(tr("Take off the shelf")).clicked() {

@@ -694,7 +694,7 @@ fn key_chip(ui: &mut Ui, c: Combo, most: f32, on: bool, asked: bool, clash: bool
     let (r, resp) = ui.allocate_exact_size(vec2((g.size().x + 18.0 + cross).max(30.0), 26.0), if on { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, &text));
     let p = ui.painter();
-    p.rect_filled(r, CornerRadius::same(5), RAISED());
+    p.rect_filled(r, CornerRadius::same(5), CONTROL());
     if on && resp.hovered() {
         p.rect_filled(r, CornerRadius::same(5), HOVER());
     }

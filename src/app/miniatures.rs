@@ -64,7 +64,7 @@ pub(super) fn window(p: &egui::Painter, r: Rect, m: Mini) {
         for n in 0..3 {
             let t = Rect::from_min_size(pos2(first + 36.0 * s * n as f32, r.top() + 5.0 * s), vec2(33.0 * s, 13.0 * s));
             if n == 0 {
-                p.rect_filled(t, CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, c.top.to_opaque());
+                p.rect_filled(t, CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, if c.top.is_opaque() { c.top } else { c.panel });
             }
             p.rect_filled(Rect::from_center_size(t.center(), vec2(20.0 * s, 3.5 * s)), round(2.0), if n == 0 { c.dim } else { c.faint });
         }
@@ -103,13 +103,13 @@ pub(super) fn window(p: &egui::Painter, r: Rect, m: Mini) {
 pub(super) fn screen(p: &egui::Painter, r: Rect, place: &str, bar: bool) {
     let s = r.width() / 178.0;
     let c = pal();
-    p.rect_filled(r, CornerRadius::same(5), RAISED());
+    p.rect_filled(r, CornerRadius::same(5), CONTROL());
     p.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, FAINT()), StrokeKind::Inside);
     let own = Rect::from_center_size(r.center(), r.size() * vec2(0.62, 0.66));
     p.rect_filled(own, CornerRadius::same(3), c.bg);
-    p.rect_filled(Rect::from_min_size(own.min, vec2(own.width(), 9.0 * s)), CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, c.top.to_opaque());
+    p.rect_filled(Rect::from_min_size(own.min, vec2(own.width(), 9.0 * s)), CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 }, c.panel);
     let status = Rect::from_min_max(pos2(own.left(), own.bottom() - 9.0 * s), own.max);
-    p.rect_filled(status, CornerRadius { nw: 0, ne: 0, sw: 3, se: 3 }, c.status.to_opaque());
+    p.rect_filled(status, CornerRadius { nw: 0, ne: 0, sw: 3, se: 3 }, c.panel);
     if bar {
         let line = Rect::from_min_size(pos2(status.left() + 5.0 * s, status.center().y - 1.5 * s), vec2(34.0 * s, 3.0 * s));
         p.rect_filled(line, CornerRadius::same(2), LINE());
@@ -141,7 +141,8 @@ impl App {
         let p = ui.painter_at(r);
         let s = &self.settings;
         // with Mica the bar itself is see-through: here the colour it's laid over
-        let (chrome, front_col) = (s.colours().chrome, s.colours().top.to_opaque());
+        let clear = crate::theme::is_see_through();
+        let (chrome, front_col) = if clear { (WELL(), TOP()) } else { (s.colours().chrome, s.colours().top.to_opaque()) };
         p.rect_filled(r, CornerRadius::same(8), chrome);
         let mut strip = Rect::from_min_size(r.min, vec2(r.width(), 40.0));
         let buttons = crate::theme::window_buttons(&s.window_buttons);
@@ -193,7 +194,7 @@ impl App {
     pub(super) fn menu_preview(&self, ui: &mut Ui) {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 132.0), Sense::hover());
         let p = ui.painter().clone();
-        p.rect_filled(r, CornerRadius::same(8), BG());
+        p.rect_filled(r, CornerRadius::same(8), WELL());
         let col = |c: u32| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
         for (n, c) in [0xf2b01e, 0x2f8f9d, 0xd9534f, 0x3f7fd9, 0x5aa469, 0x8a5fc7].into_iter().enumerate() {
             let y = r.top() + 16.0 + 20.0 * n as f32;
@@ -221,7 +222,7 @@ impl App {
         let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
         let r = Rect::from_center_size(area.center(), vec2(area.width().min(380.0), 34.0));
         let p = ui.painter();
-        p.rect_filled(r, CornerRadius::same(6), RAISED());
+        p.rect_filled(r, CornerRadius::same(6), CONTROL());
         p.rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0_f32, FAINT()), StrokeKind::Inside);
         let y = r.center().y;
         sign(p, pos2(r.left() + 17.0, y), I_SEARCH, 13.0, DIM());
@@ -299,7 +300,7 @@ impl App {
 
         // as tall as it gets, so the page under it stays where it is
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0 + 6.0 * 34.0), Sense::hover());
-        ui.painter().rect_filled(r, CornerRadius::same(8), BG());
+        ui.painter().rect_filled(r, CornerRadius::same(8), WELL());
         ui.painter().rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
         // the wheel works here as it does over the real files
         self.zoomed(ui, r);

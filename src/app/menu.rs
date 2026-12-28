@@ -1586,7 +1586,7 @@ fn new_tiles(ui: &mut Ui, drag: &mut arrange::Dragging, todo: &mut Vec<Do>) {
         for ((key, glyph, name, tip, high), w) in tiles.into_iter().zip(names) {
             let (r, resp) = ui.allocate_exact_size(vec2((w + room).floor(), EDIT_ROW), Sense::click_and_drag());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
-            ui.painter().rect_filled(r, CornerRadius::same(5), RAISED());
+            ui.painter().rect_filled(r, CornerRadius::same(5), CONTROL());
             ui.painter().rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
             arrange::grabbable(ui, &resp, r);
             ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, ic(glyph), icon_font(13.0), DIM());

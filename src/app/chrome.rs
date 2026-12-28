@@ -1948,7 +1948,7 @@ fn section(ui: &mut Ui, title: &str) {
 
 /// An on/off choice in the filter panel.
 fn chip(ui: &mut Ui, label: &str, on: bool) -> bool {
-    let fill = if on { ACCENT().gamma_multiply(0.28) } else { RAISED() };
+    let fill = if on { ACCENT().gamma_multiply(0.28) } else { CONTROL() };
     let stroke = if on { Stroke::new(1.0_f32, ACCENT()) } else { Stroke::new(1.0_f32, LINE()) };
     ui.add(egui::Button::new(egui::RichText::new(label).size(12.5).color(TEXT())).fill(fill).stroke(stroke).corner_radius(13).min_size(vec2(0.0, 26.0))).clicked()
 }
@@ -1968,7 +1968,7 @@ pub(super) fn primary_button(label: &str, enabled: bool) -> egui::Button<'static
 }
 
 pub(super) fn secondary_button(label: &str) -> egui::Button<'static> {
-    egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(TEXT())).fill(RAISED()).stroke(Stroke::new(1.0_f32, FAINT())).corner_radius(6).min_size(vec2(96.0, 32.0))
+    egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(TEXT())).fill(CONTROL()).stroke(Stroke::new(1.0_f32, FAINT())).corner_radius(6).min_size(vec2(96.0, 32.0))
 }
 
 /// A centred column for a page that says something instead of a list.

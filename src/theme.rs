@@ -49,6 +49,10 @@ pub struct Palette {
     pub back: Color32,
     /// the cards on the pages of Settings
     pub card: Color32,
+    /// buttons, switches and lists to choose from
+    pub control: Color32,
+    /// what several of them, or things to drag, lie in
+    pub well: Color32,
     /// Explorer's look, where it differs in shape as well as colour
     pub explorer: bool,
 }
@@ -83,7 +87,7 @@ fn veil(under: Color32, wanted: Color32) -> Color32 {
 impl Palette {
     pub fn new(dark: bool, accent: Color32) -> Palette {
         let p = Palette::own(dark, accent);
-        Palette { top: p.panel, ribbon: p.panel, side: p.panel, status: p.chrome, tile: p.panel, row_hover: p.hover, row_sel: p.sel, row_cursor: p.sel_strong, field: p.raised, behind: p.bg, back: p.bg, card: p.panel, ..p }
+        Palette { top: p.panel, ribbon: p.panel, side: p.panel, status: p.chrome, tile: p.panel, row_hover: p.hover, row_sel: p.sel, row_cursor: p.sel_strong, field: p.raised, behind: p.bg, back: p.bg, card: p.panel, control: p.raised, well: p.bg, ..p }
     }
 
     /// Windows Explorer's colours, from the visual style it draws its lists with and the WinUI colours of its bars.
@@ -121,6 +125,8 @@ impl Palette {
             behind: rgb(bg),
             back: rgb(bg),
             card: rgb(bar),
+            control: rgb(bar),
+            well: rgb(bg),
             explorer: true,
             ..own
         }
@@ -144,6 +150,8 @@ impl Palette {
             field: film(0x14, 0x80),
             code_bg: film(0x0e, 0x60),
             card: film(0x0e, 0x60),
+            control: film(0x12, 0x70),
+            well: if self.dark { Color32::from_black_alpha(0x38) } else { Color32::from_white_alpha(0x40) },
             tile: none,
             // what's selected or pointed at, nearly as thin as it can be to look the same over the usual background
             hover: veil(self.bg, self.hover),
@@ -197,6 +205,8 @@ impl Palette {
                 behind: none,
                 back: none,
                 card: none,
+                control: none,
+                well: none,
                 explorer: false,
             }
         } else {
@@ -233,6 +243,8 @@ impl Palette {
                 behind: none,
                 back: none,
                 card: none,
+                control: none,
+                well: none,
                 explorer: false,
             }
         }
@@ -255,6 +267,11 @@ thread_local! {
     static PAL: std::cell::Cell<Palette> = std::cell::Cell::new(Palette::new(true, ACCENTS[0].1));
 }
 
+/// Whether one can see through the window right now, other than with Mica.
+pub fn is_see_through() -> bool {
+    (1..=254).contains(&pal().behind.a())
+}
+
 pub fn pal() -> Palette {
     PAL.with(|p| p.get())
 }
@@ -266,7 +283,7 @@ macro_rules! colour_fns {
 }
 colour_fns!(BG => bg, PANEL => panel, TOP => top, CHROME => chrome, RAISED => raised, HOVER => hover, SEL => sel, SEL_STRONG => sel_strong,
     ACCENT => accent, TEXT => text, DIM => dim, FAINT => faint, LINE => line, GREEN => green, CLOUD_BLUE => cloud, WARN => warn, CAUTION => caution,
-    RIBBON => ribbon,     SIDE => side, STATUS => status, TILE => tile, ROW_HOVER => row_hover, ROW_SEL => row_sel, ROW_CURSOR => row_cursor, FIELD => field, FIELD_LINE => field_line, BACK => back, CARD => card);
+    RIBBON => ribbon,     SIDE => side, STATUS => status, TILE => tile, ROW_HOVER => row_hover, ROW_SEL => row_sel, ROW_CURSOR => row_cursor, FIELD => field, FIELD_LINE => field_line, BACK => back, CARD => card, CONTROL => control, WELL => well);
 
 /// A picture as large as an icon in a menu, on whole pixels so that it stays sharp.
 pub fn small_picture(p: &egui::Painter, c: egui::Pos2, tex: egui::TextureId) {
@@ -674,6 +691,10 @@ pub fn apply(ctx: &egui::Context, p: Palette) {
     v.panel_fill = p.panel;
     v.window_fill = p.raised;
     v.extreme_bg_color = if p.dark { Color32::from_rgb(0x14, 0x14, 0x16) } else { Color32::WHITE };
+    // text fields
+    if is_see_through() {
+        v.extreme_bg_color = p.well;
+    }
     v.faint_bg_color = if p.dark { Color32::from_rgb(0x20, 0x20, 0x23) } else { Color32::from_rgb(0xf0, 0xf0, 0xf3) };
     v.override_text_color = Some(p.text);
     // selected text is on the accent colour, in the colour of what's behind the text
@@ -687,7 +708,7 @@ pub fn apply(ctx: &egui::Context, p: Palette) {
     v.popup_shadow = v.window_shadow;
     for (w, fill) in [
         (&mut v.widgets.noninteractive, p.panel),
-        (&mut v.widgets.inactive, p.raised),
+        (&mut v.widgets.inactive, p.control),
         (&mut v.widgets.hovered, p.hover),
         (&mut v.widgets.active, p.sel),
         (&mut v.widgets.open, p.hover),
@@ -1151,7 +1172,7 @@ mod tests {
     #[test]
     fn only_the_background_can_be_seen_through() {
         let (p, thin) = (Palette::explorer(true, ACCENTS[0].1), Palette::explorer(true, ACCENTS[0].1).see_through(0.5));
-        assert!([thin.behind, thin.back, thin.chrome, thin.top, thin.ribbon, thin.side, thin.status, thin.field, thin.code_bg, thin.card, thin.hover, thin.row_hover, thin.row_sel].iter().all(|c| !c.is_opaque()));
+        assert!([thin.behind, thin.back, thin.chrome, thin.top, thin.ribbon, thin.side, thin.status, thin.field, thin.code_bg, thin.card, thin.control, thin.well, thin.hover, thin.row_hover, thin.row_sel].iter().all(|c| !c.is_opaque()));
         assert_eq!([thin.bg, thin.panel, thin.raised, thin.text], [p.bg, p.panel, p.raised, p.text]);
         for p in [Palette::new(true, ACCENTS[0].1), Palette::new(false, ACCENTS[0].2), p, Palette::explorer(false, ACCENTS[0].2)] {
             for wanted in [p.row_sel, p.row_cursor, p.row_hover] {

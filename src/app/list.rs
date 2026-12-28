@@ -454,7 +454,7 @@ impl App {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
         let Some(p) = t.dir() else { return };
         let place = self.remote_of(p).unwrap_or_else(|| t.loc.title());
-        egui::Frame::new().fill(RAISED()).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
+        egui::Frame::new().fill(CONTROL()).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(14.0).color(WARN()));

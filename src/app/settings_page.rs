@@ -272,7 +272,7 @@ pub(super) fn switch(ui: &mut Ui, state: Option<bool>, name: &str) -> Response {
     let t = ui.ctx().animate_value_with_time(resp.id, match state { Some(true) => 1.0, Some(false) => 0.0, None => 0.5 }, ui.style().animation_time);
     let partly = state.is_none();
     let p = ui.painter();
-    p.rect_filled(r, CornerRadius::same(10), if on { ACCENT() } else { RAISED() });
+    p.rect_filled(r, CornerRadius::same(10), if on { ACCENT() } else { CONTROL() });
     p.rect_stroke(r, CornerRadius::same(10), Stroke::new(1.0_f32, if on || partly { ACCENT() } else { FAINT() }), StrokeKind::Inside);
     let x = egui::lerp(r.left() + 10.0..=r.right() - 10.0, t);
     p.circle_filled(pos2(x, r.center().y), if resp.hovered() && enabled { 7.0 } else { 6.0 }, if on { Color32::WHITE } else if partly { ACCENT() } else { DIM() });
@@ -392,7 +392,7 @@ pub(super) fn button(ui: &mut Ui, glyph: Option<&'static str>, label: &str, enab
         Some(g) => egui::RichText::new(format!("{}  {label}", ic(g))).font(icon_font(13.5)),
         None => egui::RichText::new(label).size(13.5),
     };
-    let b = egui::Button::new(text.color(TEXT())).fill(RAISED()).stroke(Stroke::new(1.0_f32, FAINT())).corner_radius(6).min_size(vec2(0.0, 30.0));
+    let b = egui::Button::new(text.color(TEXT())).fill(CONTROL()).stroke(Stroke::new(1.0_f32, FAINT())).corner_radius(6).min_size(vec2(0.0, 30.0));
     ui.scope(|ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         ui.add_enabled(enabled, b)
@@ -429,7 +429,7 @@ pub(super) fn segments(ui: &mut Ui, options: &[&str], tips: &[&str], at: usize, 
     let enabled = ui.is_enabled();
     let mut picked = None;
     let (r, resp) = ui.allocate_exact_size(vec2(widths.iter().sum::<f32>() + 4.0, 30.0), Sense::hover());
-    ui.painter().rect_filled(r, CornerRadius::same(7), BG());
+    ui.painter().rect_filled(r, CornerRadius::same(7), WELL());
     ui.painter().rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
     let mut x = r.left() + 2.0;
     for (i, (o, w)) in options.iter().zip(&widths).enumerate() {
@@ -438,7 +438,7 @@ pub(super) fn segments(ui: &mut Ui, options: &[&str], tips: &[&str], at: usize, 
         let one = ui.interact(part, resp.id.with(i), Sense::click());
         one.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, i == at, *o));
         if i == at {
-            ui.painter().rect_filled(part, CornerRadius::same(5), RAISED());
+            ui.painter().rect_filled(part, CornerRadius::same(5), CONTROL());
             ui.painter().rect_stroke(part, CornerRadius::same(5), Stroke::new(1.0_f32, FAINT()), StrokeKind::Inside);
         } else if one.hovered() {
             ui.painter().rect_filled(part, CornerRadius::same(5), HOVER());
@@ -748,7 +748,7 @@ impl App {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 // text fields look like the file dialog's and the dropdowns: raised, with a line around them
                 let v = ui.visuals_mut();
-                v.extreme_bg_color = RAISED();
+                v.extreme_bg_color = CONTROL();
                 v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, FAINT());
                 v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, DIM());
                 if query.is_empty() {
@@ -1869,7 +1869,7 @@ fn own_list<'a>(s: &'a mut Settings, key: &str) -> &'a mut Vec<String> {
 pub(super) fn rule_chip(ui: &mut Ui, text: &str, locked: bool, invalid: Option<String>) -> bool {
     let mut removed = false;
     let stroke = Stroke::new(1.0_f32, if invalid.is_some() { WARN() } else { LINE() });
-    let chip = egui::Frame::new().fill(RAISED()).stroke(stroke).corner_radius(13).inner_margin(egui::Margin { left: 10, right: 2, top: 0, bottom: 0 }).show(ui, |ui| {
+    let chip = egui::Frame::new().fill(CONTROL()).stroke(stroke).corner_radius(13).inner_margin(egui::Margin { left: 10, right: 2, top: 0, bottom: 0 }).show(ui, |ui| {
         // as high as the button, for the words to be on its middle
         ui.spacing_mut().interact_size.y = 26.0;
         ui.horizontal(|ui| {
