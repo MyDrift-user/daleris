@@ -1756,32 +1756,127 @@ fn custom_applies(c: &CustomCmd, row: Option<&Row>) -> bool {
     }
 }
 
-/// The command line of a custom command: `{path}` is the first item, `{paths}` all items, `{name}` and `{dir}`. For one
-/// on the ribbon bar the item is the open folder, and only `{paths}` is what's selected.
-fn custom_line(c: &CustomCmd, paths: &[PathBuf], dir: &Path) -> String {
-    // quote a path for the system's command line
-    let q = |p: &Path| if cfg!(windows) { format!("\"{}\"", p.display()) } else { format!("'{}'", p.display().to_string().replace('\'', "'\\''")) };
+/// A placeholder in a custom command, and what it stands for.
+type Value = (&'static str, Vec<String>);
+
+/// A custom command as the person wrote it, and its placeholders: `{path}` is the first item, `{paths}` all items, `{name}`
+/// and `{dir}`. For one on the ribbon bar the item is the open folder, and only `{paths}` is what's selected.
+fn custom_command(c: &CustomCmd, paths: &[PathBuf], dir: &Path) -> (String, [Value; 4]) {
+    let text = |p: &Path| p.display().to_string();
     let item = if c.on_bar() { Some(dir) } else { paths.first().map(PathBuf::as_path) };
-    let all = if paths.is_empty() { q(dir) } else { paths.iter().map(|p| q(p)).collect::<Vec<_>>().join(" ") };
+    let all = if paths.is_empty() { vec![text(dir)] } else { paths.iter().map(|p| text(p)).collect() };
     let name = item.and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let mut line = c.command.clone();
-    if !["{path}", "{paths}", "{name}", "{dir}"].iter().any(|p| line.contains(p)) {
-        line.push_str(if c.on_bar() { " {dir}" } else { " {paths}" });
+    let values = [("{paths}", all), ("{path}", vec![text(item.unwrap_or(dir))]), ("{name}", vec![name]), ("{dir}", vec![text(dir)])];
+    let mut command = c.command.trim().to_string();
+    if !values.iter().any(|(key, _)| command.contains(key)) {
+        command.push_str(if c.on_bar() { " {dir}" } else { " {paths}" });
     }
-    line.replace("{paths}", &all).replace("{path}", &q(item.unwrap_or(dir))).replace("{name}", &name).replace("{dir}", &q(dir)).trim().to_string()
+    (command, values)
 }
 
-/// Runs a custom command, see `custom_line`.
+/// The command line for Windows. In one go, as a file can be called `{dir}`. Paths are quoted, and names that need it, but
+/// not once more inside quotes of the person's own, unless those hold a command line, as in `cmd /c "type {path}"`.
+#[cfg(any(windows, test))]
+fn custom_line(command: &str, values: &[Value]) -> String {
+    let (mut line, mut quoted, mut rest) = (String::new(), false, command);
+    while let Some(c) = rest.chars().next() {
+        if let Some((key, list)) = values.iter().find(|(key, _)| rest.starts_with(key)) {
+            let plain = |v: &String| v.chars().all(|c| c.is_alphanumeric() || "._-".contains(c));
+            let bare = |v: &String| if *key == "{name}" { quoted || plain(v) } else { quoted && !line.ends_with(char::is_whitespace) };
+            let list: Vec<String> = list.iter().map(|v| if bare(v) { v.clone() } else { format!("\"{v}\"") }).collect();
+            line += &list.join(" ");
+            rest = &rest[key.len()..];
+        } else {
+            quoted ^= c == '"';
+            line.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    line.trim().to_string()
+}
+
+/// What `sh` runs on Linux and macOS, and its arguments: the line only says `${1}` where the first name goes, as a name in
+/// the line itself could be code, such as `$(...)`. Quotes the person put around a placeholder stay theirs.
+// ponytail: knows quotes within quotes for one shell in another (`bash -c "..."`), not for a third one in there
+#[cfg(any(not(windows), test))]
+fn custom_script(command: &str, values: &[Value]) -> (String, Vec<String>) {
+    /// a quote or bracket that's open
+    struct Open {
+        by: char,
+        /// it holds what another shell runs
+        script: bool,
+        /// the quote that's open in there
+        inner: Option<char>,
+    }
+    let toggle = |o: Option<&mut Open>, quote: char| match o {
+        Some(o) if o.inner.is_none() => o.inner = Some(quote),
+        Some(o) if o.inner == Some(quote) => o.inner = None,
+        _ => {}
+    };
+    // `bash -lc` and the like before a quote
+    let runs_script = |before: &str| {
+        let mut words = before.split_whitespace().rev();
+        words.next().is_some_and(|w| w.starts_with('-') && w.ends_with('c')) && words.find(|w| !w.starts_with('-')).is_some_and(|w| w.ends_with("sh")) // i18n-ignore: the end of a shell's name
+    };
+    let (mut line, mut args, mut open) = (String::new(), Vec::new(), Vec::<Open>::new());
+    let mut at = 0;
+    while let Some(c) = command[at..].chars().next() {
+        let (before, rest) = command.split_at(at);
+        if let Some((key, list)) = values.iter().find(|(key, _)| rest.starts_with(key)) {
+            at += key.len();
+            let Some(o) = open.last().filter(|o| matches!(o.by, '\'' | '"')) else {
+                args.extend(list.iter().cloned());
+                line += &(args.len() - list.len() + 1..=args.len()).map(|n| format!("\"${{{n}}}\"")).collect::<Vec<_>>().join(" ");
+                continue;
+            };
+            // a path that's a word of its own in there is one of a command line, as in `xterm -e "vim {path}"`
+            let nested = o.script || (*key != "{name}" && before.ends_with(char::is_whitespace));
+            let one = |v: &String| match o.inner {
+                _ if !nested => v.clone(),
+                None => format!("'{}'", v.replace('\'', r"'\''")),
+                Some('"') => v.replace('\\', r"\\").replace('$', r"\$").replace('`', r"\`").replace('"', "\\\""),
+                Some(_) => v.replace('\'', r"'\''"),
+            };
+            args.push(list.iter().map(one).collect::<Vec<_>>().join(" "));
+            line += &if o.by == '"' { format!("${{{}}}", args.len()) } else { format!("'\"${{{}}}\"'", args.len()) };
+            continue;
+        }
+        let by = open.last().map(|o| o.by);
+        let next = rest[c.len_utf8()..].chars().next().filter(|n| r#"\'"`$()"#.contains(*n));
+        let mut len = c.len_utf8();
+        match c {
+            // what follows opens and closes nothing
+            '\\' if by != Some('\'') || (next != Some('\'') && open.last().is_some_and(|o| o.script)) => {
+                len += next.map_or(0, char::len_utf8);
+                if by == Some('"') && next == Some('"') {
+                    toggle(open.last_mut(), '"');
+                }
+            }
+            '\'' | '"' if by == Some(c) => drop(open.pop()),
+            '\'' | '"' if matches!(by, Some('\'' | '"')) => toggle(open.last_mut(), c),
+            '\'' | '"' => open.push(Open { by: c, script: runs_script(before), inner: None }),
+            ')' if by == Some('(') => drop(open.pop()),
+            '`' if by == Some('`') => drop(open.pop()),
+            '(' | '`' if by != Some('\'') && (c == '`' || by != Some('"') || before.ends_with('$')) => open.push(Open { by: c, script: false, inner: None }),
+            _ => {}
+        }
+        line += &rest[..len];
+        at += len;
+    }
+    (line, args)
+}
+
+/// Runs a custom command, see `custom_command`.
 pub(super) fn run_custom(c: &CustomCmd, paths: &[PathBuf], dir: &Path) -> Result<(), String> {
-    let line = custom_line(c, paths, dir);
-    let line = line.as_str();
+    let (command, values) = custom_command(c, paths, dir);
     #[cfg(not(windows))]
     {
         // Linux / macOS: the shell runs it (handles quoting, scripts and PATH lookups)
-        return std::process::Command::new("sh").arg("-c").arg(line).current_dir(dir).spawn().map(bg::let_go).map_err(|e| trf!("Couldn't run '{name}': {error}", name = c.label, error = e));
+        let (line, args) = custom_script(&command, &values);
+        return std::process::Command::new("sh").arg("-c").arg(line).arg("sh").args(args).current_dir(dir).spawn().map(bg::let_go).map_err(|e| trf!("Couldn't run '{name}': {error}", name = c.label, error = e));
     }
     #[cfg(windows)]
-    run_custom_windows(c, line, dir)
+    run_custom_windows(c, &custom_line(&command, &values), dir)
 }
 
 #[cfg(windows)]
@@ -1818,12 +1913,55 @@ mod command_tests {
     fn a_command_on_the_bar_is_for_the_open_folder() {
         let c = |command: &str, applies: &str| CustomCmd { label: "x".into(), command: command.into(), applies: applies.into() };
         let (dir, item) = (PathBuf::from("/work/site"), [PathBuf::from("/work/site/a.txt")]);
-        let line = |c: CustomCmd, items: &[PathBuf]| custom_line(&c, items, &dir).replace('"', "'");
+        let line = |c: CustomCmd, items: &[PathBuf]| {
+            let (command, values) = custom_command(&c, items, &dir);
+            custom_line(&command, &values).replace('"', "'")
+        };
         assert_eq!(line(c("code", "ribbon"), &item), "code '/work/site'");
         assert_eq!(line(c("code {path} {name}", "ribbon"), &item), "code '/work/site' site");
         assert_eq!(line(c("code {paths}", "ribbon"), &item), "code '/work/site/a.txt'");
         assert_eq!(line(c("code {paths}", "ribbon"), &[]), "code '/work/site'");
         assert_eq!(line(c("code", "all"), &item), "code '/work/site/a.txt'");
         assert_eq!(line(c("code {path} {name}", "all"), &item), "code '/work/site/a.txt' a.txt");
+    }
+
+    #[test]
+    fn a_windows_line_quotes_what_needs_it_once() {
+        let line = |command: &str, name: &str| custom_line(command, &[("{path}", vec![format!(r"C:\a b\{name}")]), ("{name}", vec![name.into()]), ("{dir}", vec![r"C:\a b".into()])]);
+        assert_eq!(line("x {path} {name}", "{dir} & c"), r#"x "C:\a b\{dir} & c" "{dir} & c""#);
+        assert_eq!(line(r#"x "{path}" "small-{name}" --to="{dir}\y""#, "a b"), r#"x "C:\a b\a b" "small-a b" --to="C:\a b\y""#);
+        assert_eq!(line(r#"cmd /c "type {path}" small-{name}"#, "a.txt"), r#"cmd /c "type "C:\a b\a.txt"" small-a.txt"#);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_file_name_is_never_code() {
+        let top = std::env::temp_dir().join(format!("daleris-custom-{}", std::process::id()));
+        let dir = top.join("it's $(touch pwned) here");
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad = "{dir}{name}';touch pwned;'$(touch pwned)`touch pwned`\";touch pwned;\"\\  x";
+        let item = dir.join(bad);
+        let (path, folder) = (item.display().to_string(), dir.display().to_string());
+        let run = |command: &str, items: &[PathBuf]| {
+            let c = CustomCmd { label: "x".into(), command: command.into(), applies: "all".into() };
+            let (command, values) = custom_command(&c, items, &dir);
+            let (line, args) = custom_script(&command, &values);
+            let out = std::process::Command::new("sh").arg("-c").arg(line).arg("sh").args(args).current_dir(&dir).output().unwrap();
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "{command} ran what's in a name");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let one = std::slice::from_ref(&item);
+        let two = [item.clone(), dir.join("b c")];
+        assert_eq!(run("printf '%s|'", &two), format!("{path}|{folder}/b c|"));
+        assert_eq!(run("printf '%s|' {path} {name} {dir}/x small-{name}", one), format!("{path}|{bad}|{folder}/x|small-{bad}|"));
+        // quotes of the person's own
+        assert_eq!(run(r#"printf '%s|' "{path}" '{path}' "{dir}/x" 'the {name}' "the {name}" \"{name}"#, one), format!("{path}|{path}|{folder}/x|the {bad}|the {bad}|\"{bad}|"));
+        assert_eq!(run(r#"printf '%s|' "$(printf %s {path})/x" "`printf %s {name}`""#, one), format!("{path}/x|{bad}|"));
+        // another shell runs it
+        for command in [r#"sh -c 'printf "%s|" {path} {name} "{name}" "{path}"'"#, r#"sh -c "printf '%s|' {path} {name} \"{name}\" '{path}'; : $HOME""#] {
+            assert_eq!(run(command, one), format!("{path}|{bad}|{bad}|{path}|"), "{command}");
+        }
+        assert_eq!(run(r#"eval "printf '%s|' {path} {paths}""#, &two), format!("{path}|{path}|{folder}/b c|"));
+        let _ = std::fs::remove_dir_all(top);
     }
 }

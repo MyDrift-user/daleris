@@ -166,6 +166,7 @@ fn main() -> eframe::Result<()> {
             std::process::exit(code);
         }
     }
+    wanted.dir = wanted.dir.map(whole);
     if picker.is_none() && screenshot.is_none() && !wanted.offers.is_empty() && links::hand_over(&wanted.offers) {
         std::process::exit(0);
     }
@@ -280,6 +281,28 @@ fn test_size() -> Option<[f32; 2]> {
     Some([w.parse().ok()?, h.parse().ok()?])
 }
 
+/// A folder named from the one this was started in, such as `.` or `..`, with its whole path: a tab goes up from it and is
+/// kept by it, and another window that's asked to show it was started somewhere else. Touches no disk.
+fn whole(dir: PathBuf) -> PathBuf {
+    use std::path::Component;
+    let up = dir.components().any(|c| c == Component::ParentDir);
+    if remote::is_remote(&dir) || shellpath::is_shell(&dir) || (dir.is_absolute() && !up) {
+        return dir;
+    }
+    // no folder at all is what's in front of a name alone, as in `--select a.txt`
+    let here = if dir.as_os_str().is_empty() { Path::new(".") } else { dir.as_path() };
+    let Ok(full) = std::path::absolute(here) else { return dir };
+    let mut out = PathBuf::new();
+    for c in full.components() {
+        if c == Component::ParentDir {
+            out.pop();
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// What a command line without switches names. Some(exit code) if it's for File Explorer rather than this program.
 fn read_named(named: &[OsString], wanted: &mut app::Wanted) -> Option<i32> {
     // a server that's down doesn't get to hold up the window: the window can say what's wrong
@@ -339,5 +362,22 @@ fn request_for(wanted: &app::Wanted) -> daleris_integration::pipe::Request {
         (Some(dir), None) => Request::Open(dir.clone().into_os_string()),
         _ if wanted.this_pc => Request::ThisPc,
         _ => Request::Show,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_named_from_here_gets_its_whole_path() {
+        let here = std::env::current_dir().unwrap();
+        for (named, want) in [(".", here.clone()), ("", here.clone()), ("..", here.parent().unwrap().to_path_buf()), ("Pictures", here.join("Pictures")), ("a/../b/.", here.join("b"))] {
+            assert_eq!(whole(PathBuf::from(named)).as_os_str(), want.as_os_str(), "{named}");
+        }
+        assert_eq!(whole(here.join("a").join("..")).as_os_str(), here.as_os_str());
+        for stays in [here.join("a"), PathBuf::from("sftp://nora@example.org/a")] {
+            assert_eq!(whole(stays.clone()), stays);
+        }
     }
 }
