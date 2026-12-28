@@ -51,7 +51,7 @@ static RUNNING: Mutex<Option<isize>> = Mutex::new(None);
 
 /// Takes the ready pipe for this process. False if another window is ready already, or none is wanted.
 pub fn claim() -> bool {
-    if !ready_window_wanted(&Hive::real()) {
+    if !ready_window_wanted(&Hive::real()) || crate::update::in_the_way() {
         return false;
     }
     let Some(server) = Server::start_ready() else { return false };
@@ -84,8 +84,8 @@ pub fn claim() -> bool {
                     std::process::exit(0);
                 }
                 let hive = Hive::real();
-                if program_now() != exe || hive.program_path() != exe.as_ref().map(|(p, _)| p.clone()) || !ready_window_wanted(&hive) {
-                    log::info!("the window kept ready is no longer wanted, or Daleris changed: ending it");
+                if program_now() != exe || hive.program_path() != exe.as_ref().map(|(p, _)| p.clone()) || !ready_window_wanted(&hive) || crate::update::in_the_way() {
+                    log::info!("the window kept ready is no longer wanted, or Daleris changed or is about to: ending it");
                     std::process::exit(0);
                 }
             }

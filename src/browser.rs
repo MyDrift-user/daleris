@@ -417,16 +417,7 @@ fn manifest(firefox: bool, program: &str) -> String {
 
 /// Where this program is for somebody who starts it later.
 pub(crate) fn program() -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
-    // An AppImage runs from a folder that's only there while it does. The variables also reach what another AppImage
-    // starts, so only when this program really is in that folder.
-    if let (Some(dir), Some(image)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")) {
-        if !dir.is_empty() && exe.starts_with(&dir) {
-            return PathBuf::from(image).to_str().map(String::from);
-        }
-    }
-    // what Linux adds once an update has put a new file in the old one's place
-    exe.to_str().map(|p| if cfg!(target_os = "linux") { p.strip_suffix(" (deleted)").unwrap_or(p) } else { p }.to_string())
+    crate::update::program()?.to_str().map(String::from)
 }
 
 impl Browser {

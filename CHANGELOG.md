@@ -4,6 +4,12 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Linux: an update only ever replaces Daleris. Started from inside another program's AppImage, it took that program's file for its own and replaced it
+- Windows: updates also install with a window kept ready for Win + E, or while a torrent is shared for good. Both make way once the last window is closed, and a download that's still coming in is finished first. Version 0.0.9 can't do this yet: if either applies to you, install this version by hand once
+- Linux: after Daleris updated itself, a window that's still open can start downloads and new windows again
+- Two windows opened shortly after each other no longer spoil each other's update and report a wrong checksum
+- Looking for updates again no longer turns an update that's already in place or waiting into "Update failed"
+- Turning automatic updates off also stops an update that was already waiting for Daleris to close. It can still be installed with "Install update"
 - A file that's saved while it's being moved to another drive stays where it is, with its change
 - Linux and macOS: deleting something that may not be deleted says so and leaves it whole, instead of emptying it into the Trash first
 - Stopping a copy only takes away its own half file, and a copy that's cut off never stands there under the real name of a file it was to replace

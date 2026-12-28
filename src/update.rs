@@ -146,6 +146,28 @@ fn folder_writable(dir: &Path) -> bool {
     ok
 }
 
+/// The AppImage this program was started from, if it was.
+fn own_appimage(exe: &Path) -> Option<PathBuf> {
+    appimage_of(exe, Path::new(&std::env::var_os("APPDIR")?), std::env::var_os("APPIMAGE")?.into())
+}
+
+/// The variables also reach everything another AppImage starts, so they only count when the program really is in that
+/// folder. `exe` has no links in it, but the folder's name can.
+fn appimage_of(exe: &Path, dir: &Path, image: PathBuf) -> Option<PathBuf> {
+    std::fs::canonicalize(dir).is_ok_and(|d| exe.starts_with(d)).then_some(image)
+}
+
+/// Where this program is for somebody who starts it later: an AppImage runs from a folder that's only there while it
+/// does, and Linux adds something to the path once an update has put a new file in the old one's place.
+pub fn program() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    if let Some(image) = own_appimage(&exe) {
+        return Some(image);
+    }
+    let new = exe.to_str().and_then(|p| p.strip_suffix(" (deleted)")).filter(|_| cfg!(target_os = "linux")).map(PathBuf::from);
+    Some(new.unwrap_or(exe))
+}
+
 pub fn detect() -> Install {
     let Ok(exe) = std::env::current_exe() else { return Install::Unmanaged };
     let Some(dir) = exe.parent().map(Path::to_path_buf) else { return Install::Unmanaged };
@@ -159,7 +181,7 @@ pub fn detect() -> Install {
         }
         return if folder_writable(&dir) { Install::Portable(exe) } else { Install::Unmanaged };
     }
-    if let Some(image) = std::env::var_os("APPIMAGE").map(PathBuf::from) {
+    if let Some(image) = own_appimage(&exe) {
         return Install::AppImage(image);
     }
     if cfg!(target_os = "macos") {
@@ -303,10 +325,64 @@ fn clean_dir(dir: &Path, keep: Option<&Path>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
-        if keep != Some(path.as_path()) && path.is_file() {
+        if keep != Some(path.as_path()) && path.is_file() && !path.ends_with(TURN) {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+const TURN: &str = "lock";
+
+/// Waits until no other window is at its update: they all write the same files in this folder. The one after finds what
+/// the one before downloaded. Held for as long as the file is.
+fn take_turn(dir: &Path) -> Option<std::fs::File> {
+    let f = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(dir.join(TURN)).ok()?;
+    f.lock().ok().map(|()| f)
+}
+
+/// In the folder with the update while it waits for Daleris to be closed.
+const WAITS: &str = "waits";
+/// How long that counts: enough for the installer too, once everybody is gone.
+const WAITS_FOR: Duration = Duration::from_secs(150);
+/// How long the others have to go. The window kept ready for Win + E looks once a minute.
+const GONE_WITHIN: Duration = Duration::from_secs(75);
+
+fn update_waits(dir: &Path) -> bool {
+    std::fs::metadata(dir.join(WAITS)).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e < WAITS_FOR))
+}
+
+/// Whether an update waits for this process to end, one that stays without a window: the one kept ready for Win + E and
+/// the one that does the downloads. Not while a window is open, as it can't be installed then anyway.
+pub fn in_the_way() -> bool {
+    let own = crate::util::log_dir();
+    let machine = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    [own, machine].into_iter().flatten().any(|d| update_waits(&d.join("updates"))) && !crate::links::a_window_is_there()
+}
+
+/// Asks what stays without a window to go, and waits for all of Daleris to be closed. False if it still isn't, or if
+/// somebody else waits already.
+fn all_closed(dir: &Path, within: Duration, running: impl Fn() -> bool) -> bool {
+    let note = dir.join(WAITS);
+    let Ok(f) = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&note) else { return !running() };
+    if f.try_lock().is_err() {
+        return false;
+    }
+    let _ = f.set_modified(std::time::SystemTime::now());
+    let until = std::time::Instant::now() + within;
+    while running() {
+        if std::time::Instant::now() >= until {
+            drop(f);
+            let _ = std::fs::remove_file(&note);
+            return false;
+        }
+        // it would see the note, but in this session it can be told at once
+        #[cfg(windows)]
+        if !crate::links::a_window_is_there() {
+            daleris_integration::hookctl::READY.stop();
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    true
 }
 
 // ---------------------------------------------------------------- installing
@@ -389,11 +465,15 @@ fn replace_file(target: &Path, new: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// What the running program is called once it's moved aside. A window that stays open for two updates still runs from the
+/// first of these at the second.
+const ASIDE: [&str; 2] = ["old", "older"];
+
 /// Puts `new` where `target` is. A running program's file can be moved aside, but not overwritten.
 #[cfg(windows)]
 fn replace_file(target: &Path, new: &Path) -> Result<(), String> {
-    let old = target.with_extension("old");
-    let _ = std::fs::remove_file(&old);
+    let free = |p: &PathBuf| std::fs::remove_file(p).is_ok() || !p.exists();
+    let old = ASIDE.iter().map(|e| target.with_extension(e)).find(free).unwrap_or_else(|| target.with_extension(ASIDE[0]));
     std::fs::rename(target, &old).map_err(|e| e.to_string())?;
     if let Err(e) = std::fs::copy(new, target) {
         let _ = std::fs::rename(&old, target);
@@ -426,7 +506,7 @@ fn replace_mac_app(app: &Path, dmg: &Path) -> Result<(), String> {
 /// The file moved aside by a self-replacing update can only go once the old program has ended.
 pub fn clean_after_update() {
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::fs::remove_file(exe.with_extension("old"));
+        ASIDE.iter().for_each(|e| _ = std::fs::remove_file(exe.with_extension(e)));
     }
 }
 
@@ -457,11 +537,28 @@ struct Shared {
     status: Option<Status>,
     /// Stays set, for `run_pending_on_exit`: the installer and its signed hash.
     pending_installer: Option<(PathBuf, String)>,
+    /// The person chose to install, so it goes on also with automatic updates off.
+    chosen: bool,
+}
+
+impl Shared {
+    /// An installer that came by itself waits, and automatic updates were turned off since.
+    fn held(&self, auto: bool) -> bool {
+        self.pending_installer.is_some() && !self.chosen && !auto
+    }
+
+    fn status(&self, auto: bool) -> Status {
+        match &self.status {
+            Some(Status::InstallsOnClose(v)) if self.held(auto) => Status::Available(v.clone()),
+            s => s.clone().unwrap_or(Status::Idle),
+        }
+    }
 }
 
 pub struct Updater {
     shared: Arc<Mutex<Shared>>,
     orders: Sender<Order>,
+    auto: Arc<std::sync::atomic::AtomicBool>,
     pub install: Install,
 }
 
@@ -473,6 +570,7 @@ impl Updater {
         log::info!("update: running {CURRENT}, install type {install:?}");
         let (orders, inbox) = channel();
         let worker = Worker { shared: shared.clone(), install: install.clone(), ctx, manifest: None };
+        let on = auto.clone();
         let _ = std::thread::Builder::new().name("updater".into()).spawn(move || {
             let mut worker = worker;
             let mut wait = FIRST_CHECK_AFTER;
@@ -482,7 +580,7 @@ impl Updater {
                     Ok(Order::Install) => worker.install_now(),
                     Err(RecvTimeoutError::Timeout) => {
                         wait = CHECK_EVERY;
-                        if auto.load(std::sync::atomic::Ordering::Relaxed) {
+                        if on.load(std::sync::atomic::Ordering::Relaxed) {
                             worker.check(true);
                         }
                     }
@@ -490,11 +588,11 @@ impl Updater {
                 }
             }
         });
-        Updater { shared, orders, install }
+        Updater { shared, orders, auto, install }
     }
 
     pub fn status(&self) -> Status {
-        self.shared.lock().unwrap_or_else(PoisonError::into_inner).status.clone().unwrap_or(Status::Idle)
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).status(self.auto.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     pub fn check_now(&self, auto: bool) {
@@ -502,12 +600,15 @@ impl Updater {
     }
 
     pub fn install_now(&self) {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).chosen = true;
         let _ = self.orders.send(Order::Install);
     }
 
     /// Starts a per-user installer once the window is gone, as it can't replace a running program.
     pub fn run_pending_on_exit(&self) {
-        install_pending(&self.shared, &self.install);
+        if !self.shared.lock().unwrap_or_else(PoisonError::into_inner).held(self.auto.load(std::sync::atomic::Ordering::Relaxed)) {
+            install_pending(&self.shared);
+        }
     }
 
     pub fn fail(&self, message: String) {
@@ -516,25 +617,50 @@ impl Updater {
     }
 }
 
-fn install_pending(shared: &Mutex<Shared>, install: &Install) {
+/// Leaves the installing to a process of its own, as what's still running has to end first, this one included.
+fn install_pending(shared: &Mutex<Shared>) {
     let pending = shared.lock().unwrap_or_else(PoisonError::into_inner).pending_installer.take();
     let Some((installer, hash)) = pending else { return };
     if crate::policy::current().no_updates {
         return log::info!("update: updates are managed by the administrator, so nothing is installed");
     }
+    if let Err(e) = crate::fetch::start_apart(&[INSTALL_ONCE_CLOSED, &installer.to_string_lossy(), &hash]) {
+        log::error!("update: couldn't start what installs it: {e}");
+    }
+}
+
+const INSTALL_ONCE_CLOSED: &str = "--install-once-closed";
+
+fn install_once_closed(installer: &Path, hash: &str) -> i32 {
+    let install = detect();
+    let Some(dir) = updates_dir(false).filter(|_| matches!(install, Install::PerUser { .. })) else { return 1 };
     // the installer can't replace a program that's running: the last window to close installs it
-    if another_copy_running() {
-        return log::info!("update: another window is still open, so the update waits");
+    if !all_closed(&dir, GONE_WITHIN, another_copy_running) {
+        log::info!("update: another window is still open, so the update waits");
+        return 0;
     }
     // It waited in a folder this person can write to since it was checked, so it's checked again right before it runs.
-    if sha256_of(&installer).as_deref() != Some(hash.as_str()) {
-        let _ = std::fs::remove_file(&installer);
-        return log::error!("update: {} changed since it was checked, so it was deleted and not run", installer.display());
+    if sha256_of(installer).as_deref() != Some(hash) {
+        let _ = std::fs::remove_file(installer);
+        log::error!("update: {} changed since it was checked, so it was deleted and not run", installer.display());
+        return 1;
     }
-    match run_installer(&installer, install).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
-        Ok(_) => log::info!("update: installing {}", installer.display()),
-        Err(e) => log::error!("update: couldn't start the installer: {e}"),
+    match run_installer(installer, &install).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
+        Ok(_) => {
+            log::info!("update: installing {}", installer.display());
+            0
+        }
+        Err(e) => {
+            log::error!("update: couldn't start the installer: {e}");
+            1
+        }
     }
+}
+
+/// Whether a check found nothing beyond what's in place or waiting already, or couldn't find out. The task of a PC-wide
+/// install does its own checks, so there's nothing to keep for that.
+fn still_done(status: &Status, install: &Install, found: Option<&Manifest>) -> bool {
+    matches!(status, Status::RestartToFinish(v) | Status::InstallsOnClose(v) if !matches!(install, Install::Machine { .. }) && found.is_none_or(|m| m.version == *v))
 }
 
 struct Worker {
@@ -559,9 +685,18 @@ impl Worker {
         if crate::policy::current().no_updates {
             return self.set(Status::Idle);
         }
+        let before = self.shared.lock().unwrap_or_else(PoisonError::into_inner).status.clone();
         self.set(Status::Checking);
         let Some(dir) = updates_dir(false) else { return self.fail(tr("There's no folder to download updates to").into()) };
-        match fetch_manifest(&dir, false) {
+        let _turn = take_turn(&dir);
+        let found = fetch_manifest(&dir, false);
+        if let Some(done) = before.filter(|s| still_done(s, &self.install, found.as_ref().ok())) {
+            if let Err(e) = found {
+                log::warn!("update: {e}");
+            }
+            return self.set(done);
+        }
+        match found {
             Err(e) => self.fail(e),
             Ok(manifest) if !is_newer(&manifest.version, CURRENT) => {
                 log::info!("update: {CURRENT} is current, the newest release is {}", manifest.version);
@@ -576,7 +711,7 @@ impl Worker {
                     // the scheduled task does this without anyone here being asked
                     Install::Machine { .. } if machine_may_update(&crate::policy::current(), machine_switch()) => self.set(Status::InstallsOnClose(version)),
                     Install::Machine { .. } | Install::LinuxPackage(_) | Install::Unmanaged => self.set(Status::Available(version)),
-                    _ if auto => self.install_now(),
+                    _ if auto => self.put_in_place(&dir),
                     _ => self.set(Status::Available(version)),
                 }
             }
@@ -587,20 +722,28 @@ impl Worker {
         if crate::policy::current().no_updates {
             return self.set(Status::Idle);
         }
+        let Some(dir) = updates_dir(false) else { return self.fail(tr("There's no folder to download updates to").into()) };
+        let _turn = take_turn(&dir);
+        self.put_in_place(&dir);
+    }
+
+    /// The part of `install_now` that `check` does too, in its own turn.
+    fn put_in_place(&mut self, dir: &Path) {
         let Some(manifest) = self.manifest.take() else { return };
         let version = manifest.version.clone();
-        let Some(dir) = updates_dir(false) else { return self.fail(tr("There's no folder to download updates to").into()) };
         self.set(Status::Downloading(version.clone()));
-        let (path, hash) = match fetch_asset(&manifest, &self.install, &dir, false) {
+        let (path, hash) = match fetch_asset(&manifest, &self.install, dir, false) {
             Ok(found) => found,
             Err(e) => return self.fail(e),
         };
-        clean_dir(&dir, Some(&path));
+        clean_dir(dir, Some(&path));
         let result = match &self.install {
             Install::PerUser { .. } => {
                 self.shared.lock().unwrap_or_else(PoisonError::into_inner).pending_installer = Some((path.clone(), hash));
                 return self.set(Status::InstallsOnClose(version));
             }
+            // another window may have done it, and Windows doesn't let it be done twice
+            Install::Portable(target) | Install::AppImage(target) if sha256_of(target).as_deref() == Some(hash.as_str()) => Ok(()),
             Install::Portable(target) | Install::AppImage(target) => replace_file(target, &path),
             Install::MacApp(app) => replace_mac_app(app, &path),
             Install::LinuxPackage(packager) => install_linux_package(*packager, &path, &hash),
@@ -731,10 +874,7 @@ fn run_service() -> i32 {
         clean_dir(&dir, None);
         return 0;
     }
-    if another_copy_running() {
-        log::info!("update service: {} is waiting for Daleris to close", manifest.version);
-        return 0;
-    }
+    // first, so that nothing has to end for an update that can't be fetched
     let (path, _) = match fetch_asset(&manifest, &install, &dir, true) {
         Ok(found) => found,
         Err(e) => {
@@ -742,6 +882,10 @@ fn run_service() -> i32 {
             return 1;
         }
     };
+    if !all_closed(&dir, GONE_WITHIN, another_copy_running) {
+        log::info!("update service: {} is waiting for Daleris to close", manifest.version);
+        return 0;
+    }
     log::info!("update service: installing {}", manifest.version);
     // Not waiting for it, as this program is one of the files it replaces. It writes installer.log next to itself.
     match run_installer(&path, &install).and_then(|mut c| c.spawn().map_err(|e| e.to_string())) {
@@ -769,7 +913,7 @@ fn run_now() -> i32 {
     }
     let status = shared.lock().unwrap_or_else(PoisonError::into_inner).status.clone().unwrap_or(Status::Idle);
     println!("{status:?}");
-    install_pending(&shared, &install);
+    install_pending(&shared);
     i32::from(matches!(status, Status::Failed(_)))
 }
 
@@ -784,6 +928,8 @@ pub fn handle_command_line() -> Option<i32> {
         }
         Some("--update-service") => Some(run_service()),
         Some("--update-now") => Some(run_now()),
+        // what a window leaves behind when it closes, see `install_pending`
+        Some(INSTALL_ONCE_CLOSED) => Some(install_once_closed(Path::new(args.get(1)?), args.get(2)?)),
         // for the update test: signs a list with the test build's published key
         #[cfg(feature = "update-test")]
         Some("--test-sign") => {
@@ -904,6 +1050,149 @@ mod tests {
         assert!(replace_file(&target, &dir.join("missing")).is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"new", "a failed update leaves the program as it was");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_window_can_stay_open_for_two_updates() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("daleris-twice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (target, new) = (dir.join("daleris.exe"), dir.join("download"));
+        std::fs::write(&target, "1").unwrap();
+        std::fs::write(&new, "2").unwrap();
+        replace_file(&target, &new).unwrap();
+        // like a running program's file: it can be read, but not deleted
+        let running = std::fs::OpenOptions::new().read(true).share_mode(1).open(dir.join("daleris.old")).unwrap();
+        std::fs::write(&new, "3").unwrap();
+        replace_file(&target, &new).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"3");
+        assert_eq!(std::io::read_to_string(running).unwrap(), "1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What an AppImage starts has its variables too.
+    #[cfg(unix)]
+    #[test]
+    fn another_programs_appimage_isnt_ours() {
+        let dir = std::env::temp_dir().join(format!("daleris-appimage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("mount/usr/bin")).unwrap();
+        std::os::unix::fs::symlink(dir.join("mount"), dir.join("link")).unwrap();
+        let exe = std::fs::canonicalize(&dir).unwrap().join("mount/usr/bin/daleris");
+        let of = |exe: &Path, dir: &Path| appimage_of(exe, dir, "/apps/x.AppImage".into());
+        assert_eq!(of(&exe, &dir.join("mount")), Some("/apps/x.AppImage".into()));
+        assert_eq!(of(&exe, &dir.join("link")), Some("/apps/x.AppImage".into()), "a link to the folder");
+        assert_eq!(of(Path::new("/usr/bin/daleris"), &dir.join("mount")), None);
+        assert_eq!(of(&exe, &dir.join("gone")), None);
+        assert_eq!(of(&exe, Path::new("")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Runs itself under another name, puts something else in its place and starts "itself" again.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_was_replaced_starts_the_new_one() {
+        if let Some(dir) = std::env::var_os("DALERIS_TEST_REPLACED").map(PathBuf::from) {
+            replace_file(&dir.join("daleris"), &dir.join("new")).unwrap();
+            return crate::fetch::start_apart(&[]).unwrap();
+        }
+        let me = std::env::current_exe().unwrap();
+        // beside it, as a second name for a file has to be on the same disk
+        let dir = me.with_file_name(format!("daleris-replaced-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::hard_link(&me, dir.join("daleris")).unwrap();
+        std::fs::write(dir.join("new"), "#!/bin/sh\necho > \"$0.ran\"\n").unwrap();
+        let ended = Command::new(dir.join("daleris")).args(["--exact", "update::tests::a_program_that_was_replaced_starts_the_new_one"]).env("DALERIS_TEST_REPLACED", &dir).output().unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !dir.join("daleris.ran").exists() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ran = dir.join("daleris.ran").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ended.status.success() && ran, "{}", String::from_utf8_lossy(&ended.stdout));
+    }
+
+    #[test]
+    fn one_window_at_a_time_and_its_lock_stays() {
+        let dir = std::env::temp_dir().join(format!("daleris-turn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("daleris-v0.0.1-linux-x64"), "").unwrap();
+        let turn = take_turn(&dir).unwrap();
+        clean_dir(&dir, None);
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, [TURN]);
+        let (tx, rx) = channel();
+        let d = dir.clone();
+        std::thread::spawn(move || tx.send(take_turn(&d).is_some()));
+        assert_eq!(rx.recv_timeout(Duration::from_millis(200)), Err(RecvTimeoutError::Timeout), "the second one waits");
+        drop(turn);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(true));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn those_without_a_window_hear_that_an_update_waits() {
+        let dir = std::env::temp_dir().join(format!("daleris-waits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!update_waits(&dir));
+        let asked = std::cell::Cell::new(0);
+        let goes_when_asked = || {
+            asked.set(asked.get() + 1);
+            assert!(update_waits(&dir), "asked before anybody is waited for");
+            assert!(!all_closed(&dir, Duration::ZERO, || false), "one at a time");
+            asked.get() < 2
+        };
+        assert!(all_closed(&dir, Duration::from_secs(9), goes_when_asked));
+        assert!(update_waits(&dir), "nobody comes back while it's installed");
+        let note = std::fs::File::options().write(true).open(dir.join(WAITS)).unwrap();
+        note.set_modified(std::time::SystemTime::now() - WAITS_FOR).unwrap();
+        assert!(!update_waits(&dir), "one that never finished doesn't count for good");
+        assert!(!all_closed(&dir, Duration::ZERO, || true));
+        assert!(!update_waits(&dir), "a window stays open, so everybody else may too");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_check_leaves_alone_what_is_done() {
+        let found = |v: &str| Manifest { version: v.into(), files: Vec::new() };
+        let user = Install::PerUser { msi: true };
+        for s in [Status::RestartToFinish("2.0.0".into()), Status::InstallsOnClose("2.0.0".into())] {
+            assert!(still_done(&s, &user, Some(&found("2.0.0"))), "{s:?}");
+            assert!(still_done(&s, &user, None), "no network, {s:?}");
+            assert!(!still_done(&s, &user, Some(&found("2.0.1"))), "a newer one, {s:?}");
+            assert!(!still_done(&s, &Install::Machine { msi: true }, None), "{s:?}");
+        }
+        assert!(!still_done(&Status::Available("2.0.0".into()), &user, None));
+    }
+
+    /// Runs itself with a server that isn't there and a folder of its own.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_check_without_a_network_keeps_what_is_done() {
+        let dir = std::env::temp_dir().join(format!("daleris-offline-{}", std::process::id()));
+        if std::env::var_os("DALERIS_TEST_UPDATE_URL").is_none() {
+            let ran = Command::new(std::env::current_exe().unwrap()).args(["--exact", "update::tests::a_check_without_a_network_keeps_what_is_done"]).env("DALERIS_TEST_UPDATE_URL", "http://127.0.0.1:9").env("XDG_STATE_HOME", &dir).output().unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            return assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stdout));
+        }
+        for (before, after) in [(Status::RestartToFinish("99.0.0".into()), true), (Status::Available("99.0.0".into()), false)] {
+            let shared = Arc::new(Mutex::new(Shared { status: Some(before.clone()), ..Default::default() }));
+            Worker { shared: shared.clone(), install: Install::Unmanaged, ctx: Default::default(), manifest: None }.check(true);
+            assert_eq!(shared.lock().unwrap().status == Some(before), after);
+        }
+    }
+
+    #[test]
+    fn turned_off_an_installer_waits_for_the_person() {
+        let mut s = Shared { status: Some(Status::InstallsOnClose("2.0.0".into())), pending_installer: Some(("x".into(), String::new())), chosen: false };
+        assert_eq!((s.held(true), s.status(true)), (false, Status::InstallsOnClose("2.0.0".into())));
+        assert_eq!((s.held(false), s.status(false)), (true, Status::Available("2.0.0".into())));
+        s.chosen = true;
+        assert_eq!((s.held(false), s.status(false)), (false, Status::InstallsOnClose("2.0.0".into())));
+        // a PC-wide install has a switch of its own
+        s = Shared { status: s.status, ..Default::default() };
+        assert_eq!(s.status(false), Status::InstallsOnClose("2.0.0".into()));
     }
 
     #[test]

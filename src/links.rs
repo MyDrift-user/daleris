@@ -265,7 +265,7 @@ fn lock() -> Option<std::fs::File> {
 }
 
 /// Whether somebody holds it.
-fn a_window_is_there() -> bool {
+pub fn a_window_is_there() -> bool {
     lock().is_some_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
