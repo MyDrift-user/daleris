@@ -81,7 +81,12 @@ impl Job {
             }
         }
         // a new folder for them is made too, and goes again when it's all taken back
-        if let (Ok(()), Some(up), Some(name)) = (std::fs::create_dir(&dest), dest.parent(), dest.file_name()) {
+        let new = std::fs::create_dir(&dest);
+        if let Err(e) = &new && !dest.is_dir() {
+            self.fail(&dest, &reason(&dest, e));
+            return self.all_over();
+        }
+        if let (Ok(()), Some(up), Some(name)) = (new, dest.parent(), dest.file_name()) {
             let dir = Folder { src: up.to_path_buf(), dst: up.to_path_buf(), fresh: false, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: 0, one: OnceLock::new() };
             self.made.lock().unwrap().push(Made { dir: Arc::new(dir), name: name.into(), as_name: None, len: 0, how: How::Folder });
         }
@@ -147,17 +152,28 @@ impl Job {
             }
         }
         if !self.cancelled() {
-            for (link, dst) in links {
-                if let Err(why) = make_link(link, &dst) {
-                    self.fail(&dst, &why);
+            for (link, t) in links {
+                match make_link(link, &t) {
+                    Ok(()) => self.unpacked(link, &a, &t, 0),
+                    Err(e) => self.fail(&t.dst, &reason(&t.dst, &e)),
                 }
+            }
+            if a.damaged {
+                self.fail(file, tr(archive::DAMAGED));
             }
         }
     }
 
+    /// Notes what came out, for taking it back. The archive goes on being its original.
+    fn unpacked(&self, f: &Found, a: &Archive, t: &Target, len: u64) {
+        let src = f.path.split('/').fold(a.file().to_path_buf(), |p, part| p.join(part));
+        let dir = Folder { src: src.parent().unwrap_or(&src).to_path_buf(), dst: t.dst.parent().unwrap_or(&t.dst).to_path_buf(), fresh: false, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: t.item, one: OnceLock::new() };
+        self.made.lock().unwrap().push(Made { dir: Arc::new(dir), name: src.file_name().unwrap_or_default().into(), as_name: t.dst.file_name().map(Into::into), len, how: How::Unpacked });
+    }
+
     /// Makes the folders, asks about every name that's taken, and says where each item goes. None when it was stopped.
     #[allow(clippy::type_complexity)]
-    fn plan<'a>(&self, a: &'a Archive, file: &Path, parts: &[(usize, String)], dest: &Path, rule: &mut Option<Choice>, ask: &dyn Fn(Question) -> Answer) -> Option<(BTreeMap<usize, Target>, Vec<(&'a Found, PathBuf)>)> {
+    fn plan<'a>(&self, a: &'a Archive, file: &Path, parts: &[(usize, String)], dest: &Path, rule: &mut Option<Choice>, ask: &dyn Fn(Question) -> Answer) -> Option<(BTreeMap<usize, Target>, Vec<(&'a Found, Target)>)> {
         let folder = |dst: &Path, src: PathBuf, fresh: bool| Arc::new(Folder { src, dst: dst.to_path_buf(), fresh, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: 0, one: OnceLock::new() });
         // by the way from the archive's top: a second one of a name takes the place of the first
         let mut files: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
@@ -182,6 +198,8 @@ impl Job {
         }
         let place = |path: &str, cut: usize| path[cut..].split('/').fold(dest.to_path_buf(), |p, part| p.join(part));
         let mut fresh: HashSet<PathBuf> = HashSet::new();
+        // folders that couldn't be made, and why, which goes for everything in them too
+        let mut wrong: BTreeMap<PathBuf, String> = BTreeMap::new();
         let mut made = self.made.lock().unwrap();
         for (path, cut) in &dirs {
             let dst = place(path, *cut);
@@ -194,7 +212,9 @@ impl Job {
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && dst.is_dir() => How::Merged,
                 Err(e) => {
                     drop(made);
-                    self.fail(&dst, &reason(&dst, &e));
+                    let why = wrong.get(up).cloned().unwrap_or_else(|| reason(&dst, &e));
+                    self.fail(&dst, &why);
+                    wrong.insert(dst, why);
                     made = self.made.lock().unwrap();
                     continue;
                 }
@@ -203,11 +223,15 @@ impl Job {
         }
         drop(made);
         let (mut targets, mut links) = (BTreeMap::new(), Vec::new());
+        // names the archive needs itself, which "keep both" can't have; some drives don't tell case apart
+        let key = |p: &Path| p.to_string_lossy().to_lowercase();
+        let mut spoken: HashSet<String> = files.iter().map(|(path, (_, _, cut))| key(&place(path, *cut))).collect();
         for (path, (i, item, cut)) in files {
             let f = &a.items[i];
             let mut dst = place(&path, cut);
-            if f.link.is_some() {
-                links.push((f, dst));
+            let cant = dst.parent().and_then(|p| wrong.get(p)).cloned().or_else(|| f.link.as_ref().and_then(|_| cant_link(f)).map(Into::into));
+            if let Some(why) = cant {
+                self.fail(&dst, &why);
                 continue;
             }
             let mut replace = false;
@@ -216,12 +240,19 @@ impl Job {
                 let by = Taken { from: Side { size: f.size, modified: (f.mtime > 0).then_some(f.mtime), is_dir: false }, there: there_side };
                 match self.settle(rule, &dst, &by, ask)? {
                     Some(Then::Replace) => replace = true,
-                    Some(_) => dst = free_name(dst.parent().unwrap_or(dest), dst.file_name().unwrap_or_default()),
+                    Some(_) => {
+                        dst = free_name_but(dst.parent().unwrap_or(dest), dst.file_name().unwrap_or_default(), &|p| spoken.contains(&key(p)));
+                        spoken.insert(key(&dst));
+                    }
                     None => {
                         self.outcome.lock().unwrap().skipped += 1;
                         continue;
                     }
                 }
+            }
+            if f.link.is_some() {
+                links.push((f, Target { dst, item, replace }));
+                continue;
             }
             self.files_total.fetch_add(1, Ordering::Relaxed);
             self.bytes_total.fetch_add(f.size, Ordering::Relaxed);
@@ -260,7 +291,22 @@ impl Unpacking<'_> {
     }
 }
 
+/// A reader can end in the middle of a file without a word to the writer: a damaged RAR, or a disk that fails.
+impl Drop for Writer<'_> {
+    fn drop(&mut self) {
+        self.throw_away();
+    }
+}
+
 impl Writer<'_> {
+    /// The file that's begun and won't be finished.
+    fn throw_away(&mut self) {
+        if let Some(Now { file, path, .. }) = self.now.take() {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     fn over(&self, i: usize) {
         self.all.job.files_done.fetch_add(1, Ordering::Relaxed);
         self.all.done.lock().unwrap().insert(i);
@@ -268,11 +314,7 @@ impl Writer<'_> {
 
     /// One item couldn't be written. A full disk ends it all, as every other would fail too.
     fn give_up(&mut self, i: usize, e: std::io::Error) -> std::io::Result<()> {
-        if let Some(n) = self.now.take() {
-            let path = n.path.clone();
-            drop(n);
-            let _ = std::fs::remove_file(path);
-        }
+        self.throw_away();
         if e.kind() == std::io::ErrorKind::StorageFull {
             return Err(e);
         }
@@ -325,11 +367,7 @@ impl Out for Writer<'_> {
     fn data(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         let job = self.all.job;
         if !job.goes_on() {
-            if let Some(n) = self.now.take() {
-                let path = n.path.clone();
-                drop(n);
-                let _ = std::fs::remove_file(path);
-            }
+            self.throw_away();
             return Err(stop());
         }
         let Some(n) = &mut self.now else { return Ok(()) };
@@ -355,10 +393,7 @@ impl Out for Writer<'_> {
         }
         let (t, f) = (&self.all.targets[&i], &self.all.archive.items[i]);
         drop(n.file);
-        // where it came from, for taking it back: the archive goes on being its original
-        let src = f.path.split('/').fold(self.all.archive.file().to_path_buf(), |p, part| p.join(part));
-        let dir = Folder { src: src.parent().unwrap_or(&src).to_path_buf(), dst: t.dst.parent().unwrap_or(&t.dst).to_path_buf(), fresh: false, elsewhere: AtomicBool::new(true), parent: None, left: AtomicUsize::new(0), kept: AtomicBool::new(false), item: t.item, one: OnceLock::new() };
-        self.all.job.made.lock().unwrap().push(Made { dir: Arc::new(dir), name: src.file_name().unwrap_or_default().into(), as_name: t.dst.file_name().map(Into::into), len: n.written, how: How::Unpacked });
+        self.all.job.unpacked(f, self.all.archive, t, n.written);
         self.over(i);
         Ok(())
     }
@@ -368,9 +403,9 @@ impl Out for Writer<'_> {
     }
 }
 
-/// A link as it was packed, once everything else is there. Only one that leads to something beside it or further down:
+/// Why a link stays in the archive, if it does. Only one that leads to something beside it or further down comes out:
 /// another could have the next file written through it end up anywhere.
-fn make_link(f: &Found, dst: &Path) -> Result<(), String> {
+fn cant_link(f: &Found) -> Option<&'static str> {
     let to = f.link.as_deref().unwrap_or_default();
     let mut depth = f.path.matches('/').count() as i64;
     let inside = !to.is_empty() && !to.starts_with('/') && to.split('/').all(|p| {
@@ -382,25 +417,37 @@ fn make_link(f: &Found, dst: &Path) -> Result<(), String> {
         depth >= 0
     });
     if to.is_empty() || cfg!(windows) {
-        return Err(tr("It's a link, which can't be taken out of the archive").into());
+        return Some(tr("It's a link, which can't be taken out of the archive"));
     }
-    if !inside {
-        return Err(tr("It's a link that leads out of the archive").into());
+    (!inside).then(|| tr("It's a link that leads out of the archive"))
+}
+
+/// A link as it was packed, once everything else is there.
+#[cfg(unix)]
+fn make_link(f: &Found, t: &Target) -> std::io::Result<()> {
+    let to = f.link.as_deref().unwrap_or_default();
+    if !t.replace {
+        return std::os::unix::fs::symlink(to, &t.dst);
     }
-    #[cfg(unix)]
-    return std::os::unix::fs::symlink(to, dst).map_err(|e| reason(dst, &e));
-    #[cfg(not(unix))]
-    {
-        let _ = dst;
-        Ok(())
-    }
+    let part = part_beside(&t.dst);
+    std::os::unix::fs::symlink(to, &part)?;
+    rename_over(&part, &t.dst).inspect_err(|_| drop(std::fs::remove_file(&part)))
+}
+
+/// `cant_link` lets none through here.
+#[cfg(not(unix))]
+fn make_link(_: &Found, _: &Target) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// Whether `dst` is still as it was when it came out of the archive, so that taking it back loses nothing.
-pub(super) fn is_as_unpacked(src: &Path, dst: &std::fs::Metadata, len: u64) -> bool {
+pub(super) fn is_as_unpacked(src: &Path, dst: &Path, md: &std::fs::Metadata, len: u64) -> bool {
     let near = |a: u64, b: u64| a.abs_diff(b) <= 20_000_000;
-    let packed = archive::of(src).and_then(|(file, inside)| archive::stat(&file, &inside));
-    dst.len() == len && packed.is_some_and(|p| p.size == len && (p.mtime == 0 || dst.modified().is_ok_and(|t| near(filetime(t), p.mtime))))
+    let Some(p) = archive::of(src).and_then(|(file, inside)| archive::open(&file).ok()?.found(&inside)) else { return false };
+    if p.link.is_some() || md.is_symlink() {
+        return p.link.is_some_and(|to| std::fs::read_link(dst).is_ok_and(|l| l == Path::new(&to)));
+    }
+    md.len() == len && p.size == len && (p.mtime == 0 || md.modified().is_ok_and(|t| near(filetime(t), p.mtime)))
 }
 
 // ---------------------------------------------------------------- packing
@@ -466,12 +513,12 @@ impl Job {
             return Err(std::io::Error::other(tr(ODD_PASSWORD)));
         }
         let list = self.to_pack(cfg!(unix) && matches!(format, Some(Format::Tar(_))));
+        let left_out = self.outcome.lock().unwrap().failed.len();
         self.counted.store(true, Ordering::Relaxed);
         for i in &self.items {
             let _ = i.dst.set(dest.to_path_buf());
         }
-        let failed = || self.outcome.lock().unwrap().failed.len();
-        if list.is_empty() && failed() == 0 && !self.cancelled() {
+        if list.is_empty() && left_out == 0 && !self.cancelled() {
             return Err(std::io::Error::other(tr("There's nothing in it to compress")));
         }
         let out = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(part)?;
@@ -488,7 +535,7 @@ impl Job {
         }
         let len = file.metadata()?.len();
         drop(file);
-        if failed() >= list.len() {
+        if self.outcome.lock().unwrap().failed.len() - left_out >= list.len() {
             // nothing got in, which has been said
             return std::fs::remove_file(part);
         }
@@ -560,7 +607,10 @@ impl Job {
                 }
                 // what a link leads to is packed, except a folder, which could lead round in a circle
                 let md = match std::fs::symlink_metadata(&path).and_then(|m| if m.file_type().is_symlink() && !links { std::fs::metadata(&path).map(|t| (t, true)) } else { Ok((m, false)) }) {
-                    Ok((m, true)) if m.is_dir() => continue,
+                    Ok((m, true)) if m.is_dir() => {
+                        self.fail(&path, tr("It's a link to a folder, and what it leads to isn't packed"));
+                        continue;
+                    }
                     Ok((m, _)) => m,
                     Err(e) => {
                         self.fail(&path, &reason(&path, &e));
@@ -569,7 +619,7 @@ impl Job {
                 };
                 if md.is_dir() {
                     match std::fs::read_dir(&path) {
-                        Ok(rd) => open.extend(rd.flatten().map(|e| {
+                        Ok(rd) => open.extend(rd.filter_map(|e| e.map_err(|e| self.fail(&path, &reason(&path, &e))).ok()).map(|e| {
                             let own = e.file_name();
                             let in_archive = format!("{name}/{}", own.to_string_lossy());
                             let raw = raw.as_ref().map(|r| r.join(&own));
@@ -582,6 +632,7 @@ impl Job {
                     self.bytes_total.fetch_add(md.len(), Ordering::Relaxed);
                     self.items[item].total.fetch_add(md.len(), Ordering::Relaxed);
                 } else {
+                    self.fail(&path, tr("It's neither a file nor a folder, so it can't be packed"));
                     continue;
                 }
                 out.push(ToPack { path, name, raw, item, md });
@@ -774,6 +825,139 @@ mod tests {
         assert_eq!(failed.len(), 2, "{failed:?}");
         assert_eq!(read(d.join("out/d/good")), "x");
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(d.join("out/x.txt")).unwrap().permissions()) & 0o7777, 0o755);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_damaged_tar_comes_out_and_says_so() {
+        let d = scratch("damaged");
+        std::fs::write(d.join("x.txt"), "x".repeat(9000)).unwrap();
+        for end in ["tar.gz", "tar.bz2", "tar.xz", "tar.zst"] {
+            let good = d.join(format!("good.{end}"));
+            assert!(run(&Job::new(Kind::Pack, vec![d.join("x.txt")], Some(good.clone())), &[]).is_empty());
+            let bytes = std::fs::read(&good).unwrap();
+            let mut wrong = bytes.clone();
+            let at = bytes.len() - if end == "tar.zst" { 2 } else { 6 };
+            wrong[at] ^= 1;
+            let take = |name: &str, bytes: &[u8]| {
+                let (z, out) = (d.join(format!("{name}.{end}")), d.join(format!("{name}-{end}")));
+                std::fs::write(&z, bytes).unwrap();
+                let failed = run(&Job::new(Kind::Copy, vec![z.join("x.txt")], Some(out.clone())), &[]);
+                assert_eq!(read(out.join("x.txt")).len(), 9000, "{end}: what's there can be saved");
+                assert_eq!(archive::is_damaged(&z.join("x.txt")), !failed.is_empty());
+                failed
+            };
+            assert_eq!(take("wrong", &wrong), [format!("wrong.{end}: {}", archive::DAMAGED)]);
+            assert_eq!(take("short", &bytes[..bytes.len() - 2]).len(), 1, "{end}");
+            assert_eq!(take("zeros", &[&bytes[..], &[0; 512]].concat()), Vec::<String>::new(), "{end}: they do no harm");
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_damaged_rar_leaves_nothing_wrong_behind() {
+        let d = scratch("badrar");
+        let bytes = include_bytes!("../testdata/rar5-solid.rar");
+        let take = |name: &str, bytes: &[u8]| {
+            let (z, out) = (d.join(format!("{name}.rar")), d.join(name));
+            std::fs::write(&z, bytes).unwrap();
+            std::fs::create_dir(&out).unwrap();
+            let top = archive::open(&z).map(|a| a.top()).unwrap_or_default();
+            let failed = if top.is_empty() { Vec::new() } else { run(&Job::new(Kind::Copy, top.iter().map(|n| z.join(n)).collect(), Some(out.clone())), &[]) };
+            let mut there: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+            let mut open = vec![out.clone()];
+            while let Some(dir) = open.pop() {
+                for p in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+                    if p.is_dir() { open.push(p) } else { there.push((p.strip_prefix(&out).unwrap().to_path_buf(), std::fs::read(&p).unwrap())) }
+                }
+            }
+            (failed.len(), there)
+        };
+        let (_, good) = take("good", bytes);
+        let mut failed = 0;
+        for at in (0..bytes.len()).step_by(bytes.len() / 40) {
+            let mut b = bytes.to_vec();
+            b[at] ^= 0x55;
+            let (n, there) = take(&at.to_string(), &b);
+            failed += n;
+            assert!(there.iter().all(|f| good.contains(f)), "damaged at {at}: {:?}", there.iter().map(|f| (&f.0, f.1.len())).collect::<Vec<_>>());
+        }
+        assert!(failed > 0 && good.len() > 1);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn whats_left_out_is_said_and_the_rest_is_packed() {
+        let d = scratch("left");
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::create_dir(d.join("docs")).unwrap();
+        std::fs::write(d.join("src/a.txt"), "a").unwrap();
+        for (name, to) in [("docs", "../docs"), ("dead1", "gone"), ("dead2", "gone"), ("dead3", "gone")] {
+            std::os::unix::fs::symlink(to, d.join("src").join(name)).unwrap();
+        }
+        let _socket = std::os::unix::net::UnixListener::bind(d.join("src/s")).unwrap();
+        for (end, left_out, packed) in [("zip", 5, 2), ("7z", 5, 2), ("tar", 1, 6)] {
+            let z = d.join(format!("a.{end}"));
+            let failed = run(&Job::new(Kind::Pack, vec![d.join("src")], Some(z.clone())), &[]);
+            assert_eq!(failed.len(), left_out, "{end}: {failed:?}");
+            assert_eq!(archive::open(&z).map(|a| a.items.len()).ok(), Some(packed), "{end}");
+        }
+        let failed = run(&Job::new(Kind::Pack, vec![d.join("src/docs")], Some(d.join("b.zip"))), &[]);
+        assert!(failed.len() == 1 && failed[0].starts_with("docs: It's a link") && !d.join("b.zip").exists(), "{failed:?}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_replaced_and_taken_back() {
+        let d = scratch("linked");
+        std::fs::create_dir(d.join("d")).unwrap();
+        std::fs::write(d.join("d/x.txt"), "x").unwrap();
+        std::os::unix::fs::symlink("x.txt", d.join("d/link")).unwrap();
+        let z = d.join("a.tar");
+        assert!(run(&Job::new(Kind::Pack, vec![d.join("d")], Some(z.clone())), &[]).is_empty());
+        let job = || Job::new(Kind::Copy, vec![z.join("d")], Some(d.join("out")));
+        let first = job();
+        assert!(run(&first, &[]).is_empty() && read(d.join("out/d/link")) == "x");
+        assert!(run(&job(), &[Answer::Conflict(Choice::Replace, true)]).is_empty());
+        assert_eq!(std::fs::read_link(d.join("out/d/link")).unwrap(), Path::new("x.txt"));
+        assert_eq!(std::fs::read_dir(d.join("out/d")).unwrap().count(), 2);
+        assert!(run(&first.undo(), &[]).is_empty() && !d.join("out").exists());
+        // one that leads elsewhere by now stays
+        let again = job();
+        assert!(run(&again, &[]).is_empty());
+        std::fs::remove_file(d.join("out/d/link")).unwrap();
+        std::os::unix::fs::symlink("../mine", d.join("out/d/link")).unwrap();
+        assert_eq!(run(&again.undo(), &[]).len(), 1);
+        assert_eq!(std::fs::read_link(d.join("out/d/link")).unwrap(), Path::new("../mine"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn keeping_both_leaves_the_archives_own_names_alone() {
+        let d = scratch("both");
+        let z = d.join("a.zip");
+        zip_of(&z, &[("x.txt", "one"), ("X (2).txt", "two")], None);
+        std::fs::create_dir(d.join("out")).unwrap();
+        std::fs::write(d.join("out/x.txt"), "old").unwrap();
+        assert!(run(&Job::new(Kind::Copy, vec![z.join("x.txt"), z.join("X (2).txt")], Some(d.join("out"))), &[Answer::Conflict(Choice::KeepBoth, true)]).is_empty());
+        assert_eq!(["x.txt", "X (2).txt", "x (3).txt"].map(|n| read(d.join("out").join(n))), ["old", "two", "one"]);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_folder_that_cant_be_made_says_why() {
+        let d = scratch("why");
+        let z = d.join("a.zip");
+        zip_of(&z, &[("a/b/x.txt", "1"), ("a/y.txt", "2")], None);
+        std::fs::create_dir(d.join("out")).unwrap();
+        std::fs::write(d.join("out/a"), "a file").unwrap();
+        let take = |to: PathBuf| run(&Job::new(Kind::Copy, vec![z.join("a")], Some(to)), &[]);
+        let whys: HashSet<String> = take(d.join("out")).iter().map(|f| f.split_once(": ").unwrap().1.to_string()).collect();
+        assert_eq!(whys.len(), 1, "{whys:?}");
+        let failed = take(d.join("out/a/new"));
+        assert!(failed.len() == 1 && failed[0].starts_with("new: "), "{failed:?}");
         let _ = std::fs::remove_dir_all(d);
     }
 
