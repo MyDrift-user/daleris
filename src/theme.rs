@@ -69,6 +69,17 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
 
+/// A colour that lets through what's behind it, and over `under` looks like `wanted`.
+fn veil(under: Color32, wanted: Color32) -> Color32 {
+    let parts = |c: Color32| [c.r(), c.g(), c.b()].map(f32::from);
+    let (u, w) = (parts(under), parts(wanted));
+    let needs = |i: usize| if w[i] > u[i] { (w[i] - u[i]) / (255.0 - u[i]) } else { (u[i] - w[i]) / u[i].max(1.0) };
+    let need = (0..3).map(needs).fold(0.0, f32::max);
+    let a = need + (1.0 - need) * 0.1;
+    let [r, g, b] = [0, 1, 2].map(|i| (w[i] - (1.0 - a) * u[i]).round().clamp(0.0, a * 255.0) as u8);
+    Color32::from_rgba_premultiplied(r, g, b, (a * 255.0).round() as u8)
+}
+
 impl Palette {
     pub fn new(dark: bool, accent: Color32) -> Palette {
         let p = Palette::own(dark, accent);
@@ -115,8 +126,8 @@ impl Palette {
         }
     }
 
-    /// The same for a window one can see through, `solid` from 0 to 1. Only what's behind something lets through, of
-    /// the window and of the boxes in it. What's selected, dialogs and menus stay as they are.
+    /// The same for a window one can see through, `solid` from 0 to 1. The window, the boxes in it and what's selected
+    /// let through. Dialogs stay as they are.
     pub fn see_through(self, solid: f32) -> Palette {
         // one colour behind all of it, so no part of the window is darker than another, and on that as much white as
         // makes a box or the tab in front stand out
@@ -134,6 +145,13 @@ impl Palette {
             code_bg: film(0x0e, 0x60),
             card: film(0x0e, 0x60),
             tile: none,
+            // what's selected or pointed at, nearly as thin as it can be to look the same over the usual background
+            hover: veil(self.bg, self.hover),
+            sel: veil(self.bg, self.sel),
+            sel_strong: veil(self.bg, self.sel_strong),
+            row_hover: veil(self.bg, self.row_hover),
+            row_sel: veil(self.bg, self.row_sel),
+            row_cursor: veil(self.bg, self.row_cursor),
             // a line as light as the background would be the brightest thing over a dark picture
             line: self.text.gamma_multiply(0.13),
             // grey text needs more against what may be behind it
@@ -1133,8 +1151,17 @@ mod tests {
     #[test]
     fn only_the_background_can_be_seen_through() {
         let (p, thin) = (Palette::explorer(true, ACCENTS[0].1), Palette::explorer(true, ACCENTS[0].1).see_through(0.5));
-        assert!([thin.behind, thin.back, thin.chrome, thin.top, thin.ribbon, thin.side, thin.status, thin.field, thin.code_bg, thin.card].iter().all(|c| !c.is_opaque()));
-        assert_eq!([thin.bg, thin.panel, thin.raised, thin.row_sel, thin.row_hover, thin.text], [p.bg, p.panel, p.raised, p.row_sel, p.row_hover, p.text]);
+        assert!([thin.behind, thin.back, thin.chrome, thin.top, thin.ribbon, thin.side, thin.status, thin.field, thin.code_bg, thin.card, thin.hover, thin.row_hover, thin.row_sel].iter().all(|c| !c.is_opaque()));
+        assert_eq!([thin.bg, thin.panel, thin.raised, thin.text], [p.bg, p.panel, p.raised, p.text]);
+        for p in [Palette::new(true, ACCENTS[0].1), Palette::new(false, ACCENTS[0].2), p, Palette::explorer(false, ACCENTS[0].2)] {
+            for wanted in [p.row_sel, p.row_cursor, p.row_hover] {
+                let v = veil(p.bg, wanted);
+                for (c, u, w) in [(v.r(), p.bg.r(), wanted.r()), (v.g(), p.bg.g(), wanted.g()), (v.b(), p.bg.b(), wanted.b())] {
+                    assert!((f32::from(c) + f32::from(u) * (1.0 - f32::from(v.a()) / 255.0) - f32::from(w)).abs() < 2.0, "{v:?} for {wanted:?}");
+                }
+                assert!(v.a() < 130, "{v:?} still lets through");
+            }
+        }
     }
 
     #[test]
