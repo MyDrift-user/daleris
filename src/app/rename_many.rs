@@ -202,7 +202,7 @@ impl App {
             let line = |ui: &mut Ui, label: &str, tip: &str, control: &mut dyn FnMut(&mut Ui)| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let (r, resp) = ui.allocate_exact_size(vec2(label_w - 8.0, 30.0), Sense::hover());
+                    let (r, resp) = ui.allocate_exact_size(vec2(label_w - 8.0, by_look(30.0, 32.0)), Sense::hover());
                     ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT());
                     if !tip.is_empty() {
                         resp.on_hover_text(tip);
@@ -340,7 +340,7 @@ fn preview(ui: &mut Ui, d: &RenameMany) {
     head(ui, left + half + 8.0, tr("After"));
     ui.add_space(22.0);
     let height = (ui.ctx().content_rect().height() - 430.0).clamp(48.0, 288.0);
-    egui::Frame::new().fill(BG()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(by_look(6, 8)).show(ui, |ui| {
+    egui::Frame::new().fill(BG()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(by_look(6, 12)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).auto_shrink(false).show_rows(ui, LINE_H, d.items.len(), |ui, rows| {

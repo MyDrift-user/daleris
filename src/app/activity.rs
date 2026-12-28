@@ -669,7 +669,7 @@ impl App {
         }
         if (a.open && explorer) || (!a.open && resp.hovered()) {
             // the panel hangs on it
-            let c = CornerRadius::same(if explorer { 5 } else { 6 });
+            let c = CornerRadius::same(by_look(5, 16));
             ui.painter().rect_filled(r, if a.open { CornerRadius { sw: 0, se: 0, ..c } } else { c }, HOVER());
         }
         a.ring.show(ui, r.center(), &parts, sign);
@@ -914,7 +914,7 @@ impl App {
         let corner = CornerRadius { ne: 0, ..style.visuals.menu_corner_radius };
         let frame = egui::Frame::menu(&style).inner_margin(0);
         let hung = own().then(|| glass::Hung::new(ctx, id, button, R_MENU()));
-        let under = if hung.is_none() { glass::under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id))) } else { None };
+        let under = if hung.is_none() { glass::under_area(ctx, id) } else { None };
         let frame = hung.as_ref().map_or_else(|| glass::thin(frame.corner_radius(corner)), |h| h.frame(frame, true));
         let screen = ctx.content_rect();
         let width = WIDTH.min(screen.width() - 16.0) - 2.0;

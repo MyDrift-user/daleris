@@ -672,15 +672,31 @@ impl Picker {
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = RAISED();
                 ui.visuals_mut().widgets.inactive.bg_stroke = edge();
                 let arrow = egui::RichText::new(ic(I_CHEV_D)).font(icon_font(9.0)).color(DIM());
-                let button = ui.add(egui::Button::new((label, arrow)).min_size(vec2(84.0, 28.0)));
-                glass::show(egui::Popup::menu(&button).gap(0.0), &button.ctx, |ui| {
+                let popup = egui::Id::unique(("pick-menu", id));
+                let one = own() && egui::Popup::is_id_open(ui.ctx(), popup);
+                let below = ui.painter().add(egui::Shape::Noop);
+                let mut button = egui::Button::new((label, arrow)).min_size(vec2(84.0, 28.0));
+                if one {
+                    button = button.fill(Color32::TRANSPARENT).stroke(Stroke::NONE);
+                }
+                let button = ui.add(button);
+                if one {
+                    ui.painter().set(below, shapes::Join::of(ui.ctx(), button.rect, false).neck(ui.ctx().pixels_per_point(), 14, 14));
+                }
+                let popup = egui::Popup::menu(&button).id(popup);
+                let list = |ui: &mut Ui| {
                     for item in &items {
                         if menu_row(ui, " ", &plain(&item.label), "", item.state & STATE_ENABLED != 0, None).clicked() {
                             self.do_item(id, item.id);
                             ui.close();
                         }
                     }
-                });
+                };
+                if own() {
+                    glass::show_hung(popup, &button.ctx, button.rect, list);
+                } else {
+                    glass::show(popup.gap(0.0), &button.ctx, list);
+                }
                 if button.clicked() {
                     tell(&PickReply::Activating { id });
                 }
@@ -696,7 +712,8 @@ impl Picker {
         }
         self.tab_ids.push(r.id);
         ui.memory_mut(|m| m.set_focus_lock_filter(r.id, TAB_IS_OURS));
-        if r.has_focus() {
+        // what's in Daleris's own look marks it by itself
+        if r.has_focus() && !own() {
             ui.painter().rect_stroke(r.rect.expand(2.0), CornerRadius::same(7), Stroke::new(1.5_f32, ACCENT()), StrokeKind::Outside);
         }
     }
@@ -797,16 +814,17 @@ pub(super) fn field_dropdown(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt:
     } else if resp.hovered() || open {
         by_look(HOVER(), DOWN())
     } else {
-        by_look(CONTROL(), WELL())
+        by_look(CONTROL(), ui.visuals().text_edit_bg_color())
     };
     let line = if resp.has_focus() || (open && !own()) { ACCENT() } else { by_look(FAINT(), Color32::TRANSPARENT) };
-    let mut corner = CornerRadius::same(R_FIELD());
     if own() && open {
-        // the list hangs on it
-        (corner.sw, corner.se) = (0, 0);
+        // one shape with its list
+        ui.painter().add(shapes::Join::of(ui.ctx(), rect, false).neck(ui.ctx().pixels_per_point(), R_FIELD(), R_FIELD()));
+    } else {
+        let corner = CornerRadius::same(R_FIELD());
+        ui.painter().rect_filled(rect, corner, fill);
+        ui.painter().rect_stroke(rect, corner, Stroke::new(1.0_f32, line), StrokeKind::Inside);
     }
-    ui.painter().rect_filled(rect, corner, fill);
-    ui.painter().rect_stroke(rect, corner, Stroke::new(1.0_f32, line), StrokeKind::Inside);
     let text_col = if enabled { TEXT() } else { OFF() };
     let around = by_look(34.0, 40.0);
     let gal = truncated(ui, current, FontId::proportional(13.5), text_col, width - around);
@@ -841,13 +859,17 @@ pub(super) fn field_dropdown(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt:
             }
         }
         // It opens and closes with a click on the field, which a click-to-close popup must not take for a click outside.
-        glass::show_below(egui::Popup::from_toggle_button_response(&resp).id(popup).close_behavior(egui::PopupCloseBehavior::CloseOnClick), ui.ctx(), |ui| {
+        let list = |ui: &mut Ui| {
             // as wide as the field, or as the longest choice
             let font = egui::TextStyle::Button.resolve(ui.style());
             let longest = items.iter().map(|(l, _)| ui.fonts_mut(|f| f.layout_no_wrap(l.clone(), font.clone(), TEXT()).size().x)).fold(0.0, f32::max);
             ui.set_width((width - by_look(12.0, 10.0)).max(longest + 2.0 * ui.spacing().button_padding.x + 2.0));
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             chosen_look(ui);
+            if own() {
+                // each word below that in the field
+                ui.spacing_mut().button_padding.x = 9.0;
+            }
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 for (i, (label, on)) in items.iter().enumerate() {
                     // as wide as the list, so all of the row lights up and takes the click
@@ -857,7 +879,13 @@ pub(super) fn field_dropdown(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt:
                     }
                 }
             });
-        });
+        };
+        let pop = egui::Popup::from_toggle_button_response(&resp).id(popup).close_behavior(egui::PopupCloseBehavior::CloseOnClick);
+        if own() {
+            glass::show_hung(pop, ui.ctx(), rect, list);
+        } else {
+            glass::show(pop, ui.ctx(), list);
+        }
     }
     let resp = if full { resp.on_hover_text(current) } else { resp };
     (resp, picked)
@@ -867,7 +895,7 @@ pub(super) fn field_dropdown(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt:
 fn field_row(ui: &mut Ui, label_w: f32, label: &str, add: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        let (r, _) = ui.allocate_exact_size(vec2(label_w, 30.0), Sense::hover());
+        let (r, _) = ui.allocate_exact_size(vec2(label_w, by_look(30.0, 32.0)), Sense::hover());
         let gal = truncated(ui, label, FontId::proportional(13.5), TEXT(), label_w - 8.0);
         ui.painter().galley(pos2(r.left(), r.center().y - gal.size().y / 2.0), gal, TEXT());
         add(ui);
@@ -890,10 +918,10 @@ fn split_names(text: &str) -> Vec<String> {
 
 impl App {
     /// The dialog's top: where it is and how the list looks. Nothing for managing tabs, or the window.
-    /// The bottom of the dialog: the app's controls, the name, the type and the buttons.
-    pub(super) fn picker_bar(&mut self, root: &mut Ui, t: &mut Tab) {
+    /// The bottom of the dialog: the app's controls, the name, the type and the buttons. Gives back where it is.
+    pub(super) fn picker_bar(&mut self, root: &mut Ui, t: &mut Tab) -> Rect {
         let ctx = &root.ctx().clone();
-        let Some(mut p) = self.picker.take() else { return };
+        let Some(mut p) = self.picker.take() else { return Rect::NOTHING };
         p.frames += 1;
         p.tab_ids.clear();
         if !p.told_ready && std::env::var("DALERIS_TEST_PICK").as_deref() != Ok("silent") {
@@ -925,12 +953,16 @@ impl App {
         let dir = t.dir().map(|d| d.to_path_buf());
         p.tell_app(dir.as_deref(), &selected);
         let mut go_to: Option<PathBuf> = None;
-        let frame = egui::Frame::new().fill(PANEL()).inner_margin(egui::Margin { left: 16, right: 16, top: 12, bottom: 14 });
-        egui::Panel::bottom("picker").frame(frame).show_separator_line(true).show(root, |ui| {
-            // fields look like fields whether they have focus or not
-            ui.visuals_mut().widgets.inactive.bg_stroke = edge();
-            ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0_f32, DIM());
-            ui.visuals_mut().extreme_bg_color = RAISED();
+        // in Daleris's own look a part of the front sheet, which ends as far from the window's edge as everywhere
+        let gap = by_look(0, shapes::GAP as i8);
+        let frame = egui::Frame::new().fill(by_look(PANEL(), Color32::TRANSPARENT)).inner_margin(egui::Margin { left: 16 + gap, right: 16 + gap, top: by_look(12, 16), bottom: by_look(14, 16) + gap });
+        let bar = egui::Panel::bottom("picker").frame(frame).show_separator_line(!own()).show(root, |ui| {
+            if !own() {
+                // fields look like fields whether they have focus or not
+                ui.visuals_mut().widgets.inactive.bg_stroke = edge();
+                ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0_f32, DIM());
+                ui.visuals_mut().extreme_bg_color = RAISED();
+            }
             if let Some((path, sure)) = p.confirm_overwrite.clone() {
                 egui::Frame::new().fill(RAISED()).stroke(Stroke::new(1.0_f32, WARN())).corner_radius(R_CARD()).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -940,7 +972,7 @@ impl App {
                         let room = ui.available_width() - 210.0;
                         let question = if sure { trf!("{name} already exists. Replace it?", name = name) } else { trf!("{name} may already exist. Replace it?", name = name) };
                         let gal = truncated(ui, &question, FontId::proportional(13.5), TEXT(), room);
-                        let (r, _) = ui.allocate_exact_size(vec2(room, 30.0), Sense::hover());
+                        let (r, _) = ui.allocate_exact_size(vec2(room, by_look(30.0, 32.0)), Sense::hover());
                         ui.painter().galley(pos2(r.left(), r.center().y - gal.size().y / 2.0), gal, TEXT());
                         if action_button(ui, tr("Replace"), true).clicked() {
                             p.answer(PickReply::Picked { filter_index: p.filter, paths: vec![path.clone().into_os_string()] });
@@ -973,7 +1005,7 @@ impl App {
             };
             let mut typed_enter = false;
             field_row(ui, label_w, &name_label, |ui| {
-                let edit = p.name_box(ui, field_w - 1.0, &hint);
+                let edit = p.name_box(ui, field_w - by_look(1.0, 0.0), &hint);
                 typed_enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             });
             if !filters.is_empty() {
@@ -1030,6 +1062,9 @@ impl App {
             let windows_r = Rect::from_min_size(row.left_top() - vec2(4.0, 0.0), vec2(measure(ui, tr("Use Windows dialog")) - 2.0, 32.0));
             let windows = ui.put(windows_r, quiet).on_hover_text(tr("Close this and show the normal Windows dialog instead"));
             p.in_tab_order(ui, &windows);
+            if own() {
+                focus_ring(ui, windows.rect, R_BUTTON(), &windows);
+            }
             if windows.clicked() {
                 p.answer(PickReply::UseWindows);
             }
@@ -1041,13 +1076,15 @@ impl App {
             } else if cancel.clicked() || (esc && !elsewhere) {
                 p.answer_cancel();
             }
-        });
+        }).response.rect;
         p.move_focus(ctx);
         if let Some(folder) = go_to {
             self.acts.push(Act::Navigate(Loc::Dir(folder)));
         }
         self.picker = Some(p);
         ctx.request_repaint_after(Duration::from_millis(100));
+        let gap = f32::from(gap);
+        Rect::from_min_max(bar.min + vec2(gap, 0.0), bar.max - egui::Vec2::splat(gap))
     }
 
     /// A file opened in the list, which in a picker means choosing it. True if the picker took it.

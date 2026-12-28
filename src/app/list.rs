@@ -57,7 +57,10 @@ impl App {
             let w = user("type").unwrap_or_else(|| {
                 let (max_w, avg_w) = self.type_widths(ui, t);
                 let room = full - COL_LEFT - col_right() - fixed - 260.0; // keep ~260 px for names
-                if room >= max_w { max_w } else { avg_w.max(70.0) }
+                let avg = avg_w.max(70.0);
+                // narrower where a list would have to be scrolled sideways for a few points
+                let fits = room + 60.0;
+                if room >= max_w { max_w } else if (avg - 20.0..avg).contains(&fits) { fits } else { avg }
             });
             fixed += w;
             w
@@ -67,7 +70,7 @@ impl App {
         // then pointing at the text says it.
         let reads = t.search.as_ref().filter(|s| s.reads());
         let folders = search && reads.is_none_or(|s| !s.index.skip.shallow && room >= 560.0);
-        let folder = if folders { user("folder").unwrap_or((room * if reads.is_some() { 0.24 } else { 0.42 }).max(120.0)) } else { 0.0 };
+        let folder = if folders { user("folder").unwrap_or((room * if reads.is_some() { 0.24 } else { 0.42 }).max(120.0).min(if room >= 280.0 { room - 200.0 } else { f32::MAX })) } else { 0.0 };
         let found = if reads.is_some() { user("found").unwrap_or(((room - folder) * 0.55).min(room - folder - 200.0).max(120.0)) } else { 0.0 };
         let name = user("name").unwrap_or((room - found - folder).max(200.0));
 
@@ -511,6 +514,10 @@ impl App {
         let z = self.settings.zoom();
         // no drag-to-scroll: it would cover the empty space once the list can scroll, and swallow its clicks
         let mut sa = egui::ScrollArea::both().auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() }).id_salt(("list", t.id));
+        if own() {
+            // the bars end where the round corners of the sheet begin
+            sa = sa.scroll_bar_rect(ui.available_rect_before_wrap().shrink2(vec2(6.0, 0.0)));
+        }
         let mem_id = egui::Id::unique(("scroll", t.id));
         if let Some(y) = ui.ctx().memory_mut(|m| m.data.remove_temp::<f32>(band_scroll_id(t))) {
             sa = sa.vertical_scroll_offset(y);
@@ -536,12 +543,17 @@ impl App {
             let mut naming = None;
             let start = range.start.min(n);
             let rows = self.rows(t, start..range.end.min(n));
+            // a row is as wide as what's in sight of it, so that it has its round ends there
+            let sight = ui.clip_rect().x_range();
+            // the chosen one under the pointer, which keeps its light while it becomes that
+            let mut pointed = egui::layers::ShapeIdx(0);
             if own() {
                 // chosen rows below each other are one box. Their places count from the list's start, as scrolling moves none
                 let is = |r: &Row| t.sel.contains(&r.key);
                 let line = |k: usize| egui::Rangef::new((start + k) as f32 * row_h, (start + k + 1) as f32 * row_h);
                 let pieces: Vec<fused::Piece> = rows.iter().enumerate().map(|(k, r)| fused::Piece { key: egui::Id::unique(&r.key).value(), at: line(k), on: is(r), joins: true }).collect();
                 let (top, end) = (ui.cursor().min, line(rows.len()).min);
+                pointed = ui.painter().add(egui::Shape::Noop);
                 for mut s in fused::fused(ui.ctx(), egui::Id::unique(("chosen-rows", t.id, row_h.to_bits())), &pieces) {
                     // it goes on out of sight
                     if s.at.min <= line(0).min && start > 0 && self.rows(t, start - 1..start).first().is_some_and(is) {
@@ -550,7 +562,7 @@ impl App {
                     if s.at.max >= end && start + rows.len() < n && self.rows(t, start + rows.len()..start + rows.len() + 1).first().is_some_and(is) {
                         s.at.max += 20.0;
                     }
-                    let block = Rect::from_x_y_ranges(top.x + 8.0..=top.x + content_w - 8.0, s.at.min - line(0).min + top.y..=s.at.max - line(0).min + top.y);
+                    let block = Rect::from_x_y_ranges((top.x + 8.0).max(sight.min + 8.0)..=(top.x + content_w - 8.0).min(sight.max - 8.0), s.at.min - line(0).min + top.y..=s.at.max - line(0).min + top.y);
                     ui.painter().rect_filled(block, CornerRadius::same(R_ROW()), ROW_SEL().gamma_multiply(s.there));
                 }
             }
@@ -559,11 +571,13 @@ impl App {
                 let (rect, resp) = ui.allocate_exact_size(vec2(content_w, row_h), Sense::click_and_drag());
                 let selected = t.sel.contains(&row.key);
                 let drop_target = row.is_dir && resp.dnd_hover_payload::<DragFiles>().is_some();
-                let inner = rect.shrink2(by_look(vec2(6.0, 1.0), vec2(8.0, 0.0)));
+                let mut inner = rect.shrink2(by_look(vec2(6.0, 1.0), vec2(8.0, 0.0)));
+                if own() {
+                    (inner.min.x, inner.max.x) = (inner.left().max(sight.min + 8.0), inner.right().min(sight.max - 8.0));
+                }
                 let bg = if selected && own() {
-                    // the one the keys go on from, when it isn't the only one
-                    if t.cursor == Some(i) && t.sel.len() > 1 {
-                        ui.painter().rect_stroke(inner, CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+                    if resp.hovered() {
+                        ui.painter().set(pointed, egui::Shape::rect_filled(inner, CornerRadius::same(R_ROW()), ROW_HOVER()));
                     }
                     None
                 } else if selected {
@@ -777,6 +791,10 @@ impl App {
         let n = self.row_count(t);
         let lines = n.div_ceil(cols);
         let mut sa = egui::ScrollArea::vertical().auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() }).id_salt(("grid", t.id));
+        if own() {
+            // the bars end where the round corners of the sheet begin
+            sa = sa.scroll_bar_rect(ui.available_rect_before_wrap().shrink2(vec2(6.0, 0.0)));
+        }
         let mem_id = egui::Id::unique(("gscroll", t.id));
         if let Some(y) = ui.ctx().memory_mut(|m| m.data.remove_temp::<f32>(band_scroll_id(t))) {
             sa = sa.vertical_scroll_offset(y);
@@ -1392,7 +1410,7 @@ impl App {
             let id = egui::Id::unique("preview-body");
             if there >= 1.0 {
                 let panel = egui::Panel::right("preview").default_size(self.preview_w).size_range(232.0..=652.0).frame(frame);
-                let r = shapes::divided(root, panel, "preview", false, |ui| {
+                let r = shapes::divided(root, panel, "preview", false, false, |ui| {
                     let room = ui.available_rect_before_wrap();
                     ui.scope_builder(egui::UiBuilder::new().scope_id(id).max_rect(room), |ui| body(self, ui));
                     ui.advance_cursor_after_rect(room);
@@ -1498,7 +1516,7 @@ impl App {
                 });
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    let button = |ui: &mut Ui, label: &'static str| if own() { ui.add(chrome::Filled(egui::Button::new(label).fill(if pal().dark { DOWN() } else { CONTROL() }).corner_radius(R_FIELD()).min_size(vec2(0.0, 32.0)))) } else { ui.button(label) };
+                    let button = |ui: &mut Ui, label: &'static str| if own() { ui.add(chrome::Filled(egui::Button::new(label).min_size(vec2(0.0, 32.0)), CONTROL())) } else { ui.button(label) };
                     if button(ui, tr("Open")).clicked() {
                         self.acts.push(if e.is_dir { Act::Navigate(Loc::Dir(path.clone())) } else { Act::Open(path.clone()) });
                     }
@@ -1524,10 +1542,25 @@ impl App {
                 Loc::Dir(_) => (t.loc.title(), trn!(t.view.len(), "{n} item", "{n} items")),
             }
         };
-        if let (Loc::Dir(d), false, true) = (&t.loc, t.searching(), n_sel <= 1) {
-            let d = d.clone();
-            let r = Rect::from_min_size(ui.cursor().min + vec2((ui.available_width() - 96.0) / 2.0, 12.0), vec2(96.0, 96.0));
-            self.draw_thumb(ui, r, &d, "", true, fsx::A_READONLY, 0);
+        let r = Rect::from_min_size(ui.cursor().min + vec2((ui.available_width() - 96.0) / 2.0, 12.0), vec2(96.0, 96.0));
+        // the words are at one height, whatever it is
+        let shown = match &t.loc {
+            Loc::Dir(d) if !t.searching() && (own() || n_sel <= 1) => {
+                let d = d.clone();
+                self.draw_thumb(ui, r, &d, "", true, fsx::A_READONLY, 0);
+                true
+            }
+            _ if own() && t.searching() => {
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_SEARCH), icon_font(44.0), OFF());
+                true
+            }
+            Loc::ThisPc if own() => {
+                self.draw_this_pc(ui, r.shrink(12.0));
+                true
+            }
+            _ => false,
+        };
+        if shown {
             ui.add_space(120.0);
         }
         ui.vertical_centered(|ui| {

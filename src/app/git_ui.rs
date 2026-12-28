@@ -536,7 +536,7 @@ impl App {
             let resp = bar_part(ui, 20.0 + g.size().x, tr("Git is off here"));
             ui.painter().text(pos2(resp.rect.left() + 7.0, resp.rect.center().y), Align2::CENTER_CENTER, ic(I_SHIELD), icon_font(12.0), DIM());
             ui.painter().galley(pos2(resp.rect.left() + 18.0, resp.rect.center().y - g.size().y / 2.0), g, DIM());
-            glass::show_in(above_bar(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside), ui.ctx(), egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(14)), |ui| self.git_why(ui, &top, &why));
+            show_above_bar(ui, &resp, egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(14)), |ui| self.git_why(ui, &top, &why));
             let _ = resp.on_hover_text(tr("Click to see why"));
             return;
         }
@@ -591,7 +591,7 @@ impl App {
         if let Some(k) = known.as_ref().filter(|_| open || resp.contains_pointer()) {
             self.git_branches(&top, k, &s);
         }
-        glass::show(above_bar(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside), ui.ctx(), |ui| {
+        show_above_bar(ui, &resp, glass::menu_frame(ui.style()), |ui| {
             if known.as_ref().is_some_and(|k| !self.branch_menu(ui, &top, k, &s)) {
                 return;
             }
@@ -734,10 +734,28 @@ pub(super) fn programs_box(ui: &mut Ui, asks: &[(String, String)]) {
 fn bar_part(ui: &mut Ui, w: f32, name: &str) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(w, 18.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-    if resp.hovered() || resp.has_focus() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
-        ui.painter().rect_filled(r.expand2(vec2(5.0, 1.0)), CornerRadius::same(R_ROW()), HOVER());
+    let (open, all) = (egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)), r.expand2(BAR_PART));
+    if open && own() {
+        // the foot of its menu
+        ui.painter().add(shapes::Join::of(ui.ctx(), all, false).neck(ui.ctx().pixels_per_point(), R_ROW(), R_ROW()));
+    } else if open || resp.hovered() || resp.has_focus() {
+        ui.painter().rect_filled(all, CornerRadius::same(R_ROW()), HOVER());
     }
     resp
+}
+
+/// How far what's lit goes past the text of a part of the bottom bar.
+const BAR_PART: egui::Vec2 = vec2(5.0, 1.0);
+
+/// The menu of a part of the bottom bar, one shape with it in Daleris's own look.
+fn show_above_bar(ui: &Ui, resp: &Response, frame: egui::Frame, add: impl FnOnce(&mut Ui)) {
+    let popup = above_bar(resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    if own() {
+        let part = resp.rect.expand2(BAR_PART);
+        glass::show_hung_in(popup.anchor(part), ui.ctx(), part, frame, add);
+    } else {
+        glass::show_in(popup, ui.ctx(), frame, add);
+    }
 }
 
 /// A popup that stands on the bottom bar over what opened it.

@@ -188,7 +188,10 @@ fn choice(ui: &mut Ui, on: bool, many: bool, glyph: Option<&'static str>, label:
 /// Words in a menu that aren't a line to choose, in Daleris's own look as far in as those begin.
 fn menu_text(ui: &mut Ui, text: &str) {
     let side = by_look(0, 10);
-    egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top: side / 2, bottom: side / 5 }).show(ui, |ui| ui.add(egui::Label::new(egui::RichText::new(text).size(12.0).color(DIM())).wrap()));
+    egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top: side / 2, bottom: side / 5 }).show(ui, |ui| {
+        // the lines of a menu fill its width, which would pull these words apart
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| ui.add(egui::Label::new(egui::RichText::new(text).size(12.0).color(DIM())).wrap()));
+    });
 }
 
 /// Whether one of these tabs has a search in this index.
@@ -254,7 +257,7 @@ impl App {
                     if button && strip {
                         brand_rect = Some(tab_r);
                         if open && own() {
-                            self.front_tab = Some(tab_r);
+                            self.front_tab = Some((tab_r, 1.0));
                         } else if open {
                             ui.painter().rect_filled(tab_r, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, TOP());
                         } else if resp.hovered() {
@@ -351,6 +354,13 @@ impl App {
                         let from = ui.input(|i| i.pointer.press_origin()).map_or(0.0, |p| p.x - place.left());
                         ui.data_mut(|d| d.insert_temp(tab_grip_id(), from));
                     }
+                    if own() {
+                        // it comes out of what lit up under the pointer, and goes back into the ground
+                        let up = self.tab_up(ui, if active { t.id } else { self.tabs[i].id }, active);
+                        let over = resp.hovered() || self.tab_drag == Some(i);
+                        let (col, there) = if active { (GROUND_HOVER(), if over { 1.0 - up } else { 0.0 }) } else { (TOP(), up) };
+                        ui.painter().rect_filled(tab_hover_box(rect), CornerRadius::same(r_tab_hover()), col.gamma_multiply(there));
+                    }
                     if active && own() {
                         // a part of the front sheet, which is drawn below everything. Over the others while it's dragged
                         if self.tab_drag == Some(i) && TOP().is_opaque() {
@@ -439,9 +449,9 @@ impl App {
                         ui.ctx().layer_painter(ui.layer_id()).hline(ctx.content_rect().x_range(), y, Stroke::new(1.0_f32, LINE()));
                     }
                 }
-                if let Some(r) = self.front_tab.filter(|_| own() && hidden != Some(self.active)) {
+                if let Some((r, up)) = self.front_tab.filter(|_| own() && hidden != Some(self.active)) {
                     // as much of it as is in view, when they're scrolled
-                    self.front_tab = Some(r.intersect(seen)).filter(|r| r.width() > 16.0);
+                    self.front_tab = Some((r.intersect(seen), up)).filter(|r| r.0.width() > 16.0);
                 }
                 self.tab_dragging(ui, &slots, seen);
                 ui.add_space(by_look(2.0, 5.0));
@@ -689,9 +699,9 @@ impl App {
 
     fn address_bar(&mut self, ui: &mut Ui, t: &mut Tab, width: f32) {
         let (rect, resp) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
-        text_field(ui, rect);
+        let one = text_field_with(ui, rect, self.editing_address.is_some() && self.recents.address.open);
         if self.editing_address.is_some() {
-            self.edit_address(ui, t, rect);
+            self.edit_address(ui, t, rect, one);
             return;
         }
         let arrow = self.address_arrow(ui, rect);
@@ -807,7 +817,8 @@ impl App {
 
     fn search_box(&mut self, ui: &mut Ui, t: &mut Tab, width: f32) {
         let (rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
-        text_field(ui, rect);
+        let help_id = egui::Id::unique("search-help");
+        let one = text_field_with(ui, rect, self.recents.search.open || self.naming.is_some() || egui::Popup::is_id_open(ui.ctx(), help_id));
         let cy = rect.center().y;
         sign(ui.painter(), pos2(rect.left() + 16.0, cy), I_SEARCH, 13.0, DIM());
 
@@ -838,6 +849,7 @@ impl App {
         // the text field fills the bar's height and centres its text, so it lines up with the icon
         let edit_r = Rect::from_min_max(pos2(rect.left() + 30.0, rect.top() + 2.0), pos2(text_right, rect.bottom() - 2.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(edit_r));
+        child.spacing_mut().interact_size.y = 0.0;
         let place = match (&t.loc, t.scope) {
             (_, Scope::AllDrives) | (Loc::ThisPc, _) => tr("Search all drives").to_string(),
             (Loc::Dir(_), Scope::ThisFolder) => trf!("Filter {place}", place = loc_title(&t.loc)),
@@ -864,7 +876,9 @@ impl App {
             self.focus_search = false;
         }
         if r.has_focus() {
-            ui.painter().rect_stroke(rect, CornerRadius::same(R_FIELD()), Stroke::new(by_look(1.0_f32, 2.0), ACCENT()), StrokeKind::Inside);
+            if !one {
+                ui.painter().rect_stroke(rect, CornerRadius::same(R_FIELD()), Stroke::new(by_look(1.0_f32, 2.0), ACCENT()), StrokeKind::Inside);
+            }
             if ui.input(|i| i.key_pressed(Key::Escape)) {
                 t.query.clear();
                 self.query_changed(t);
@@ -978,18 +992,19 @@ impl App {
         let own_scope = if self.switches(t).subfolders { Scope::Subfolders } else { Scope::ThisFolder };
         let mut rescan = false;
         let help = child.add(egui::Button::new(egui::RichText::new("?").size(12.5).color(DIM())).frame_when_inactive(false));
-        glass::show(egui::Popup::menu(&help).align(egui::RectAlign::BOTTOM_END), &help.ctx, |ui| {
+        let popup = egui::Popup::menu(&help).id(help_id).align(egui::RectAlign::BOTTOM_END);
+        let list = |ui: &mut Ui| {
                 ui.set_min_width(320.0);
                 if in_dir {
                     let mut all = t.scope == Scope::AllDrives;
-                    if choice(ui, all, true, Some(I_SEARCH), tr("Search all drives instead of this folder"), "", true) {
+                    if choice(ui, all, true, by_look(Some(I_SEARCH), None), tr("Search all drives instead of this folder"), "", true) {
                         all = !all;
                         t.scope = if all { Scope::AllDrives } else { own_scope };
                     }
                     ui.separator();
                 }
                 ui.add_space(4.0);
-                egui::Grid::new("search-syntax").num_columns(2).spacing(vec2(16.0, 6.0)).show(ui, |ui| for (q, d) in [
+                let lines = [
                     ("report 2024", tx("name contains both words")),
                     ("*.rs   img_??.png", tx("wildcards")),
                     ("\"exact name.txt\"", tx("exact name")), // i18n-ignore: an example query, typed as it is
@@ -1000,7 +1015,12 @@ impl App {
                     ("size:>100mb", tx("also <1k or 1mb..1gb")),
                     ("modified:today", "yesterday week month year 2025 >2026-01-01"), // i18n-ignore: the words modified: takes, typed as they are
                     (r"re:^img_\d+   /^img_\d+/", tx("regular expression (or switch on .* for the whole search)")),
-                ] {
+                ];
+                // as wide as they are from the first frame on, which a grid only learns in it
+                let wide = |ui: &Ui, s: &str, font: FontId| ui.fonts_mut(|f| f.layout_no_wrap(s.to_string(), font, TEXT()).size().x);
+                let [a, b] = lines.iter().fold([0.0_f32; 2], |[a, b], (q, d)| [a.max(wide(ui, q, FontId::monospace(12.5))), b.max(wide(ui, tr(d), FontId::proportional(12.5)))]);
+                ui.set_min_width((a + b + 36.0).ceil());
+                egui::Grid::new("search-syntax").num_columns(2).spacing(vec2(16.0, 6.0)).show(ui, |ui| for (q, d) in lines {
                     ui.horizontal(|ui| {
                         ui.add_space(10.0);
                         ui.label(egui::RichText::new(q).monospace().size(12.5).color(TEXT()));
@@ -1016,7 +1036,12 @@ impl App {
                     ui.separator();
                     rescan = menu_item(ui, I_REFRESH, tr("Rescan the index"), "");
                 }
-            });
+        };
+        if own() {
+            glass::show_hung(popup.anchor(rect).align_alternatives(&[]), ui.ctx(), rect, list);
+        } else {
+            glass::show(popup, ui.ctx(), list);
+        }
         help.on_hover_text(tr("Search syntax and options"));
         if rescan {
             if let Some(s) = &t.search {
@@ -1510,7 +1535,11 @@ impl App {
                 };
                 menu_text(ui, note);
                 ui.add_space(2.0);
-                if ui.add_enabled(own, egui::Button::new(tr("Reset this folder to default")).min_size(vec2(0.0, by_look(0.0, 32.0)))).clicked() {
+                if self::own() {
+                    // begins where the note above it does
+                    ui.spacing_mut().button_padding.x = 10.0;
+                }
+                if ui.add_enabled(own, egui::Button::new((tr("Reset this folder to default"), egui::Atom::grow())).min_size(vec2(0.0, by_look(0.0, 32.0)))).clicked() {
                     self.acts.push(Act::ResetSort);
                     ui.close();
                 }
@@ -1583,7 +1612,7 @@ impl App {
         let in_git = self.in_git(t) && !t.searching();
         let id = egui::Id::unique(("filter_panel", t.id));
         let hung = t.filter_anchor.filter(|_| own()).map(|b| glass::Hung::new(ctx, id, b, R_SHEET()));
-        let under = if hung.is_none() { glass::under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id))) } else { None };
+        let under = if hung.is_none() { glass::under_area(ctx, id) } else { None };
         let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
             let frame = egui::Frame::new().fill(by_look(PANEL(), RAISED())).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(R_SHEET()).inner_margin(egui::Margin::same(14)).shadow(ui.visuals().popup_shadow);
             let frame = hung.as_ref().map_or_else(|| glass::thin(frame), |h| h.frame(frame, false));
@@ -1611,6 +1640,8 @@ impl App {
                         }
                     }
                     ui.horizontal_wrapped(|ui| {
+                        // the field is as high as the choices beside it
+                        ui.spacing_mut().interact_size.y = by_look(26.0, 25.9);
                         for (e, _) in &seen {
                             if chip(ui, &format!(".{e}"), f.exts.contains(e)) {
                                 f.toggle_ext(e);
@@ -1678,6 +1709,7 @@ impl App {
                 });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
+                    ui.set_min_height(32.0);
                     let text = if t.search.is_some() {
                         tr("Applies to the search results").to_string()
                     } else {
@@ -2239,24 +2271,35 @@ pub(super) fn action_button(ui: &mut Ui, label: &str, primary: bool) -> Response
     }
 }
 
-/// A button with a fill of its own, which hides how egui marks the one with the keyboard: that's a line around it here.
-pub(super) struct Filled(pub egui::Button<'static>);
+/// A button with a fill of its own, which hides how egui marks the one with the keyboard, pointed at or pressed: that's a
+/// line around it here, and in Daleris's own look a little more or less light.
+pub(super) struct Filled(pub egui::Button<'static>, pub Color32);
 
 impl egui::Widget for Filled {
     fn ui(self, ui: &mut Ui) -> Response {
-        let r = ui.add(self.0);
-        focus_ring(ui, r.rect.expand(4.0), by_look(9, 20), &r);
+        if !own() {
+            let r = ui.add(self.0.fill(self.1));
+            focus_ring(ui, r.rect.expand(4.0), 9, &r);
+            return r;
+        }
+        let under = ui.painter().add(egui::Shape::Noop);
+        let r = ui.add(self.0.fill(Color32::TRANSPARENT).stroke(Stroke::NONE));
+        let lit = shapes::fade(ui.ctx(), r.id.with("lit"), r.enabled() && r.hovered());
+        let down = motion::part(ui.ctx(), r.id.with("down"), r.is_pointer_button_down_on(), motion::QUICK);
+        let round = CornerRadius::same(R_FIELD());
+        ui.painter().set(under, egui::Shape::Vec(vec![egui::Shape::rect_filled(r.rect, round, self.1), egui::Shape::rect_filled(r.rect, round, TEXT().gamma_multiply(0.08 * lit + 0.08 * down))]));
+        focus_ring(ui, r.rect.expand(4.0), 20, &r);
         r
     }
 }
 
 pub(super) fn primary_button(label: &str, enabled: bool) -> Filled {
     let fill = if enabled { ACCENT() } else if own() { CONTROL() } else { ACCENT().gamma_multiply(0.45) };
-    Filled(egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(if !own() { Color32::WHITE } else if enabled { on_accent(pal().dark) } else { OFF() })).fill(fill).stroke(Stroke::NONE).corner_radius(R_FIELD()).min_size(vec2(96.0, 32.0)))
+    Filled(egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(if !own() { Color32::WHITE } else if enabled { on_accent(pal().dark) } else { OFF() })).stroke(Stroke::NONE).corner_radius(R_FIELD()).min_size(vec2(96.0, 32.0)), fill)
 }
 
 pub(super) fn secondary_button(label: &str) -> Filled {
-    Filled(egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(TEXT())).fill(CONTROL()).stroke(edge()).corner_radius(R_FIELD()).min_size(vec2(96.0, 32.0)))
+    Filled(egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(TEXT())).stroke(edge()).corner_radius(R_FIELD()).min_size(vec2(96.0, 32.0)), CONTROL())
 }
 
 /// One of the buttons of a dialog that has no fill in Explorer's look.
@@ -2304,6 +2347,17 @@ pub(super) fn text_field(ui: &Ui, rect: Rect) {
     }
 }
 
+/// The same with something hanging on it, which in Daleris's own look is one shape with it. False when it's a field as ever.
+pub(super) fn text_field_with(ui: &Ui, rect: Rect, list: bool) -> bool {
+    let one = list && own();
+    if one {
+        ui.painter().add(shapes::Join::of(ui.ctx(), rect, false).neck(ui.ctx().pixels_per_point(), R_FIELD(), R_FIELD()));
+    } else {
+        text_field(ui, rect);
+    }
+    one
+}
+
 /// A bar with light moving along it: something is on its way.
 pub(super) fn shimmer(ui: &Ui, bar: Rect) {
     let p = ui.painter();
@@ -2332,7 +2386,12 @@ impl App {
         }
     }
 
-    /// Where the tabs are drawn: on their way to `slots`, with a new one growing, the front one's sheet running to it, and
+    /// How far a tab has come to the front, from 0 to 1. It comes and goes where it is.
+    fn tab_up(&self, ui: &Ui, id: u64, front: bool) -> f32 {
+        motion::part(ui.ctx(), egui::Id::unique(("tab-up", id)), front, motion::QUICK)
+    }
+
+    /// Where the tabs are drawn: on their way to `slots`, with a new one growing, and
     /// one that's dragged at the pointer while the others make room. Places count from the strip's start, which scrolls.
     fn tabs_on_their_way(&mut self, ui: &Ui, front: u64, slots: &[Rect], room: f32) -> Vec<Rect> {
         let ctx = ui.ctx();
@@ -2372,11 +2431,8 @@ impl App {
             let x = run(key(i, "x"), r.left() - start, r.left() - start, now);
             Rect::from_min_size(pos2(start + x, r.top()), vec2(w, r.height()))
         }).collect();
-        if let Some(r) = to.get(self.active).filter(|r| r.width() > 0.0) {
-            let now = fresh || held == Some(self.active);
-            let x = run(egui::Id::unique("tab-front-x"), r.left() - start, r.left() - start, now);
-            let w = run(egui::Id::unique("tab-front-w"), r.width(), r.width(), now);
-            self.front_tab = Some(Rect::from_min_size(pos2(start + x, r.top()), vec2(w, r.height())));
+        if let Some(r) = drawn.get(self.active).filter(|r| r.width() > 0.0) {
+            self.front_tab = Some((*r, self.tab_up(ui, front, true)));
         }
         drawn
     }
@@ -2542,7 +2598,7 @@ pub(super) fn text_menu(ui: &Ui, r: &egui::Response, buf: &mut String) -> bool {
     let byte = |s: &str, ci: usize| s.char_indices().nth(ci).map_or(s.len(), |(i, _)| i);
     let (ba, bb) = (byte(buf, a), byte(buf, b));
     let mut chosen: Option<(usize, usize)> = None;
-    let under = glass::under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, at_id)));
+    let under = glass::under_area(&ctx, at_id);
     let area = egui::Area::new(at_id).order(egui::Order::Foreground).fixed_pos(pos).show(&ctx, |ui| {
         glass::frame(ui.style()).show(ui, |ui| {
             ui.set_width(170.0);

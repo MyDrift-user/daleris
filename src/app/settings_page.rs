@@ -411,9 +411,9 @@ pub(super) fn button(ui: &mut Ui, glyph: Option<&'static str>, label: &str, enab
         Some(g) => egui::RichText::new(format!("{}  {label}", ic(g))).font(icon_font(13.5)),
         None => egui::RichText::new(label).size(13.5),
     };
-    let b = egui::Button::new(text.color(TEXT())).fill(CONTROL()).stroke(edge()).corner_radius(R_FIELD()).min_size(vec2(0.0, by_look(30.0, 32.0)));
+    let b = egui::Button::new(text.color(TEXT())).stroke(edge()).corner_radius(R_FIELD()).min_size(vec2(0.0, by_look(30.0, 32.0)));
     // on one line. Not by a style in a scope of its own, which takes the rest of the row, so the row would never wrap
-    ui.add_enabled(enabled, chrome::Filled(b.wrap_mode(egui::TextWrapMode::Extend)))
+    ui.add_enabled(enabled, chrome::Filled(b.wrap_mode(egui::TextWrapMode::Extend), CONTROL()))
 }
 
 /// Tooltip and note on anything a policy fixes.
@@ -447,6 +447,7 @@ pub(super) fn segments(ui: &mut Ui, options: &[&str], tips: &[&str], at: usize, 
     let high = by_look(26.0, 28.0);
     let (r, resp) = ui.allocate_exact_size(vec2(widths.iter().sum::<f32>() + 4.0, high + 4.0), Sense::hover());
     ui.painter().rect_filled(r, CornerRadius::same(by_look(7, 16)), WELL());
+    let below = ui.painter().add(egui::Shape::Noop);
     if own() {
         // the tile runs to the one that's chosen
         let from: f32 = widths[..at].iter().sum();
@@ -464,8 +465,9 @@ pub(super) fn segments(ui: &mut Ui, options: &[&str], tips: &[&str], at: usize, 
         let one = ui.interact(part, resp.id.with(i), Sense::click());
         one.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, i == at, *o));
         if own() {
-            if one.hovered() && i != at {
-                ui.painter().rect_filled(part, CornerRadius::same(14), DOWN());
+            // below the tile, which comes over it
+            if one.hovered() {
+                ui.painter().set(below, egui::Shape::rect_filled(part, CornerRadius::same(14), HOVER().gamma_multiply(0.7)));
             }
         } else if i == at {
             ui.painter().rect_filled(part, CornerRadius::same(R_BUTTON()), CONTROL());
@@ -746,12 +748,14 @@ impl App {
         egui::Panel::left("settings_nav")
             .resizable(false)
             .exact_size(if icons_only { by_look(60.0, 72.0) } else { full })
-            .frame(if own() { shapes::side_sheet(egui::Margin::symmetric(8, 8)) } else { egui::Frame::new().fill(BACK()).inner_margin(egui::Margin { left: if icons_only { 8 } else { 16 }, right: 8, top: 14, bottom: 12 }) })
+            .frame(if own() { shapes::side_sheet(egui::Margin { left: 8, right: 0, top: 8, bottom: 8 }) } else { egui::Frame::new().fill(BACK()).inner_margin(egui::Margin { left: if icons_only { 8 } else { 16 }, right: 8, top: 14, bottom: 12 }) })
             .show_separator_line(false)
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().id_salt("settings-pages").show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("settings-pages").auto_shrink(!own()).show(ui, |ui| {
+                    // the bar has a place of its own beside the pages
+                    ui.set_max_width(ui.available_width() - by_look(0.0, 8.0));
+                    let turned = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_insert_with(egui::Id::unique("settings-nav-at"), || None), Some(self.settings_page))) != Some(self.settings_page);
                     ui.spacing_mut().item_spacing.y = by_look(2.0, 0.0);
-                    let marker = shapes::Marker::new(ui, "pages");
                     let mut group = None;
                     for (n, p, g, label) in pages() {
                         if group.replace(n) != Some(n) {
@@ -765,13 +769,12 @@ impl App {
                         }
                         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), by_look(34.0, 32.0)), Sense::click());
                         let active = self.settings_page == p && t.query.trim().is_empty();
+                        if active && turned {
+                            ui.scroll_to_rect(r, None);
+                        }
                         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, tr(label)));
                         if own() {
-                            if active {
-                                marker.at(r);
-                            } else if resp.hovered() {
-                                ui.painter().rect_filled(r, CornerRadius::same(R_PART()), SIDE_HOVER());
-                            }
+                            shapes::place(ui, r, egui::Id::unique(("settings-nav", p as u8)), resp.hovered(), active);
                         } else if active {
                             ui.painter().rect_filled(r, CornerRadius::same(R_PART()), HOVER());
                             ui.painter().rect_filled(Rect::from_min_size(r.left_top() + vec2(0.0, 9.0), vec2(3.0, 16.0)), CornerRadius::same(2), ACCENT());
@@ -794,9 +797,6 @@ impl App {
                             self.settings_page = p;
                             t.query.clear();
                         }
-                    }
-                    if own() {
-                        marker.end(ui);
                     }
                 });
             });
@@ -1501,7 +1501,7 @@ impl App {
             row(ui, 0.0, tr("Updates"), Some(egui::RichText::new(said).color(DIM())), &tip, |ui| {
                 let check = button(ui, None, tr("Check for updates"), !busy && self.updater.is_some());
                 if matches!(status, Status::Available(_)) && !machine && !matches!(install, Install::Unmanaged) {
-                    clicked_install = ui.add(chrome::Filled(primary_button(tr("Install update"), true).0.min_size(vec2(0.0, 30.0)))).clicked();
+                    clicked_install = ui.add(chrome::Filled(primary_button(tr("Install update"), true).0.min_size(vec2(0.0, by_look(30.0, 32.0))), ACCENT())).clicked();
                 }
                 if busy {
                     ui.add(egui::Spinner::new().size(14.0).color(ACCENT()));

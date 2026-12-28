@@ -43,7 +43,7 @@ pub(super) struct Keys {
 /// One field's list, from frame to frame. The keyboard stays in the field all the while.
 #[derive(Default)]
 pub(super) struct Offer {
-    open: bool,
+    pub(super) open: bool,
     /// put away, until something else is typed
     shut: bool,
     at: Option<usize>,
@@ -156,7 +156,7 @@ impl Offer {
         // said, as it would otherwise stay as low as it was with fewer lines
         let high = row_h() * (lines.len() as f32).min(SHOWN);
         let popup = egui::Popup::new(popup_id(name), ui.ctx().clone(), field, ui.layer_id()).align(egui::RectAlign::BOTTOM_START).align_alternatives(&[]).width(field.width()).open(true);
-        glass::show_below(popup, ui.ctx(), |ui| {
+        let list = |ui: &mut Ui| {
             ui.set_width(field.width() - by_look(14.0, 10.0));
             ui.spacing_mut().item_spacing.y = 0.0;
             egui::ScrollArea::vertical().min_scrolled_height(high).max_height(high).auto_shrink([false, true]).show(ui, |ui| {
@@ -183,7 +183,12 @@ impl Offer {
                     }
                 }
             });
-        });
+        };
+        if own() {
+            glass::show_hung(popup, ui.ctx(), field, list);
+        } else {
+            glass::show(popup, ui.ctx(), list);
+        }
         picked
     }
 }
@@ -306,10 +311,12 @@ impl App {
         })
     }
 
-    /// The address bar while it's typed in.
-    pub(super) fn edit_address(&mut self, ui: &mut Ui, t: &Tab, bar: Rect) {
+    /// The address bar while it's typed in. `one`: it's drawn as one shape with its list.
+    pub(super) fn edit_address(&mut self, ui: &mut Ui, t: &Tab, bar: Rect, one: bool) {
         let Some(mut buf) = self.editing_address.take() else { return };
-        ui.painter().rect_stroke(bar, CornerRadius::same(R_FIELD()), Stroke::new(by_look(1.0_f32, 2.0), ACCENT()), StrokeKind::Inside);
+        if !one {
+            ui.painter().rect_stroke(bar, CornerRadius::same(R_FIELD()), Stroke::new(by_look(1.0_f32, 2.0), ACCENT()), StrokeKind::Inside);
+        }
         let arrow = self.address_arrow(ui, bar);
         // as tall as the bar, with its text in the middle, where the path was before
         let mut field = bar.shrink2(vec2(by_look(12.0, 16.0), 2.0));
@@ -317,6 +324,7 @@ impl App {
             field.max.x = a.rect.left() - 4.0;
         }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field));
+        child.spacing_mut().interact_size.y = 0.0;
         let keys = self.recents.address.keys(ui, true);
         let te = egui::TextEdit::singleline(&mut buf)
             .frame(egui::Frame::NONE)

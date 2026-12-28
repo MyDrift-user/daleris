@@ -61,6 +61,24 @@ pub(super) fn under(painter: egui::Painter) -> Option<Under> {
     Some(Under { painter, at, look })
 }
 
+/// The same under an area of its own, once that has a size: in its very first frame it's measured, and not seen.
+pub(super) fn under_area(ctx: &egui::Context, id: egui::Id) -> Option<Under> {
+    egui::AreaState::load(ctx, id).and_then(|_| under(layer(ctx, id)))
+}
+
+/// The same under a popup, which is measured each time it opens.
+fn under_popup(ctx: &egui::Context, id: egui::Id) -> Option<Under> {
+    was_there(ctx, id).then(|| under(layer(ctx, id))).flatten()
+}
+
+fn layer(ctx: &egui::Context, id: egui::Id) -> egui::Painter {
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id))
+}
+
+fn was_there(ctx: &egui::Context, id: egui::Id) -> bool {
+    ctx.memory(|m| m.areas().visible_last_frame(&egui::LayerId::new(egui::Order::Foreground, id)))
+}
+
 impl Under {
     /// Once it's known where the menu is.
     pub(super) fn lay(self, menu: Rect, corner: impl Into<CornerRadius>) {
@@ -89,14 +107,16 @@ pub(super) struct Hung {
     under: Option<Under>,
     button: Rect,
     corner: u8,
+    /// seen already, not only measured
+    seen: bool,
 }
 
 impl Hung {
     /// Before anything is drawn on the menu's layer.
     pub fn new(ctx: &egui::Context, layer: egui::Id, button: Rect, corner: u8) -> Hung {
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, layer));
+        let painter = self::layer(ctx, layer);
         let shadow = painter.add(egui::Shape::Noop);
-        Hung { under: under(painter.clone()), painter, shadow, button, corner }
+        Hung { under: under_area(ctx, layer), painter, shadow, button, corner, seen: egui::AreaState::load(ctx, layer).is_some() }
     }
 
     /// `f` without what's drawn here. `at_right` is the end of the button it's at, as long as that isn't known.
@@ -109,9 +129,12 @@ impl Hung {
     pub fn end(self, menu: Rect) {
         let ctx = self.painter.ctx();
         let join = shapes::Join::found(ctx, self.button, menu);
+        if !self.seen {
+            return;
+        }
         let corners = join.corners(self.corner);
         // none on the button, which has the menu's colour
-        let below = self.painter.clip_rect().with_min_y(menu.top());
+        let below = join.beyond(self.painter.clip_rect());
         match self.under {
             Some(u) => u.lay_in(menu, corners, below),
             None => self.painter.with_clip_rect(below).set(self.shadow, ctx.global_style().visuals.popup_shadow.as_shape(menu, corners)),
@@ -123,16 +146,24 @@ impl Hung {
 
 /// Shows the menu of a button it hangs on.
 pub(super) fn show_hung<R>(popup: egui::Popup<'_>, ctx: &egui::Context, button: Rect, add: impl FnOnce(&mut Ui) -> R) {
-    // the click that opens it counts while it's shown, and in that frame it's only measured
-    let hung = popup.is_open().then(|| Hung::new(ctx, popup.get_id(), button, R_MENU()));
-    let f = menu_frame(&ctx.global_style());
+    show_hung_in(popup, ctx, button, menu_frame(&ctx.global_style()), add);
+}
+
+/// The same with a frame of its own.
+pub(super) fn show_hung_in<R>(popup: egui::Popup<'_>, ctx: &egui::Context, button: Rect, f: egui::Frame, add: impl FnOnce(&mut Ui) -> R) {
+    // in its first frame it's only measured
+    let there = popup.is_open() && was_there(ctx, popup.get_id());
+    let hung = there.then(|| Hung::new(ctx, popup.get_id(), button, R_MENU()));
     let f = hung.as_ref().map_or(f, |h| h.frame(f, false));
     let shown = popup.gap(shapes::HANG).frame(f).show(|ui| {
         see_through_lines(ui);
         add(ui)
     });
-    if let (Some(h), Some(s)) = (hung, shown) {
-        h.end(s.response.rect);
+    match (hung, shown) {
+        (Some(h), Some(s)) => h.end(s.response.rect),
+        // the button has its shape from the next frame on
+        (None, Some(s)) => _ = shapes::Join::found(ctx, button, s.response.rect),
+        _ => {}
     }
 }
 
@@ -156,15 +187,9 @@ pub(super) fn frame(style: &egui::Style) -> egui::Frame {
     thin(menu_frame(style))
 }
 
-fn menu_frame(style: &egui::Style) -> egui::Frame {
+pub(super) fn menu_frame(style: &egui::Style) -> egui::Frame {
     let f = egui::Frame::menu(style);
     if own() { f.inner_margin(4).corner_radius(R_MENU()) } else { f }
-}
-
-/// One that hangs on what opened it, at its left end: with no corner there.
-fn hanging(style: &egui::Style) -> egui::Frame {
-    let f = menu_frame(style);
-    if own() { f.corner_radius(CornerRadius { nw: 0, ..f.corner_radius }) } else { f }
 }
 
 /// The same for the frame of anything else that opens over the window.
@@ -192,15 +217,9 @@ pub(super) fn show<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add: impl FnO
     show_in(popup, ctx, menu_frame(&ctx.global_style()), add)
 }
 
-/// The same for one below a button or a field, flush at it.
-pub(super) fn show_below<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
-    let popup = if own() { popup.gap(0.0) } else { popup };
-    show_in(popup, ctx, hanging(&ctx.global_style()), add)
-}
-
 /// The same with a frame of its own, such as one with more room in it.
 pub(super) fn show_in<R>(popup: egui::Popup<'_>, ctx: &egui::Context, f: egui::Frame, add: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
-    let under = popup.is_open().then(|| under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, popup.get_id())))).flatten();
+    let under = popup.is_open().then(|| under_popup(ctx, popup.get_id())).flatten();
     let shown = popup.frame(thin(f)).show(|ui| {
         see_through_lines(ui);
         add(ui)
@@ -218,7 +237,7 @@ pub(super) fn show_in<R>(popup: egui::Popup<'_>, ctx: &egui::Context, f: egui::F
 pub(super) fn submenu(ui: &mut Ui, line: &Response, add: impl FnOnce(&mut Ui)) {
     use egui::containers::menu::SubMenu;
     let ctx = ui.ctx().clone();
-    let under = under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, SubMenu::id_from_widget_id(line.id))));
+    let under = under_popup(&ctx, SubMenu::id_from_widget_id(line.id));
     // it takes its frame from the menu's style
     let f = frame(&ctx.global_style());
     let style = egui::style::StyleModifier::new(move |s| {

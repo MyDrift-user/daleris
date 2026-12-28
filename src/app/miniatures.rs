@@ -354,7 +354,7 @@ impl App {
 
         // as tall as it gets, so the page under it stays where it is
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0 + 6.0 * 34.0), Sense::hover());
-        ui.painter().rect_filled(r, CornerRadius::same(R_CARD()), by_look(WELL(), CARD()));
+        ui.painter().rect_filled(r, CornerRadius::same(R_CARD()), by_look(WELL(), pal().chrome));
         ui.painter().rect_stroke(r, CornerRadius::same(R_CARD()), if own() { Stroke::NONE } else { Stroke::new(1.0_f32, LINE()) }, StrokeKind::Inside);
         // the wheel works here as it does over the real files
         self.zoomed(ui, r);
@@ -365,12 +365,22 @@ impl App {
         if pane {
             let side = Rect::from_min_max(pos2(r.right() - (r.width() * 0.28).min(190.0), r.top() + 1.0), r.max - vec2(1.0, 1.0));
             list.max.x = side.left() - 6.0;
-            ui.painter().rect_filled(side, CornerRadius { nw: 0, ne: R_CARD() - 1, sw: 0, se: R_CARD() - 1 }, by_look(SIDE(), pal().chrome));
+            if own() {
+                // the sheets of the window, as far from each other as there
+                ui.painter().rect_filled(side.shrink2(vec2(0.0, 7.0)).with_max_x(r.right() - 8.0), CornerRadius::same(8), SIDE());
+                ui.painter().rect_filled(Rect::from_min_max(r.min + vec2(8.0, 8.0), pos2(side.left() - 8.0, r.bottom() - 8.0)), CornerRadius::same(8), BG());
+                list = Rect::from_min_max(r.min + vec2(14.0, 12.0), pos2(side.left() - 14.0, r.bottom() - 10.0));
+            } else {
+                ui.painter().rect_filled(side, CornerRadius { nw: 0, ne: R_CARD() - 1, sw: 0, se: R_CARD() - 1 }, SIDE());
+            }
             let side = side.shrink(14.0);
             self.draw_icon(ui, Rect::from_center_size(pos2(side.center().x, side.top() + 44.0), vec2(64.0, 64.0)), Path::new("x.jpg"), "jpg", false, 0);
             for (n, w) in [0.7, 0.45, 0.55].into_iter().enumerate() {
                 ui.painter().rect_filled(Rect::from_min_size(pos2(side.left(), side.top() + 100.0 + 16.0 * n as f32), vec2(side.width() * w, 5.0)), CornerRadius::same(2), LINE());
             }
+        } else if own() {
+            ui.painter().rect_filled(r.shrink(8.0), CornerRadius::same(8), BG());
+            list = r.shrink2(vec2(14.0, 11.0));
         }
         let shown = |x: &Sample| if show_ext || x.dir || x.name.starts_with('.') { x.name.to_string() } else { x.name.rsplit_once('.').map_or(x.name, |(n, _)| n).to_string() };
         let icon = |app: &mut App, ui: &Ui, at: Rect, x: &Sample| {
@@ -397,7 +407,9 @@ impl App {
                 ui.painter().text(pos2(x, head), align, text, FontId::proportional(11.5), DIM());
             }
         }
-        ui.painter().hline(list.x_range(), list.top() + 22.0, Stroke::new(1.0_f32, LINE()));
+        if !own() {
+            ui.painter().hline(list.x_range(), list.top() + 22.0, Stroke::new(1.0_f32, LINE()));
+        }
         for (n, x) in files.iter().enumerate() {
             let row = Rect::from_min_size(pos2(list.left(), list.top() + 25.0 + n as f32 * row_h), vec2(list.width(), row_h));
             let y = row.center().y;

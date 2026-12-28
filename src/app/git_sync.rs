@@ -549,7 +549,7 @@ impl App {
             let line = |ui: &mut Ui, label: &str, control: &mut dyn FnMut(&mut Ui)| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let (r, _) = ui.allocate_exact_size(vec2(label_w - 8.0, 30.0), Sense::hover());
+                    let (r, _) = ui.allocate_exact_size(vec2(label_w - 8.0, by_look(30.0, 32.0)), Sense::hover());
                     ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT());
                     control(ui);
                 });

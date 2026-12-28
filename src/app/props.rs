@@ -130,7 +130,7 @@ impl App {
             // test hook: the same contents drawn inside the main window so a screenshot can show them
             egui::Window::new(title.clone()).collapsible(false).resizable(false).fixed_size(size - vec2(0.0, 40.0)).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).frame(egui::Frame::window(&ctx.global_style()).fill(BG()).inner_margin(0)).show(ctx, |ui| {
                 egui::Panel::bottom("props_footer_t")
-                    .frame(egui::Frame::new().fill(PANEL()).inner_margin(egui::Margin::symmetric(16, 12)))
+                    .frame(egui::Frame::new().fill(by_look(PANEL(), BG())).inner_margin(egui::Margin::symmetric(16, 12)))
                     .show_separator_line(false)
                     .show(ui, |ui| result = result.or(self.props_footer(ui, &p)));
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin::same(16))).show(ui, |ui| {
@@ -148,7 +148,7 @@ impl App {
                 result = self.props_body(vctx, &mut p, t);
             } else {
                 egui::Panel::bottom("props_footer")
-                    .frame(egui::Frame::new().fill(PANEL()).inner_margin(egui::Margin::symmetric(16, 12)))
+                    .frame(egui::Frame::new().fill(by_look(PANEL(), BG())).inner_margin(egui::Margin::symmetric(16, 12)))
                     .show_separator_line(false)
                     .show(vctx, |ui| result = result.or(self.props_footer(ui, &p)));
                 egui::CentralPanel::default().frame(egui::Frame::new().fill(BG()).inner_margin(egui::Margin::same(16))).show(vctx, |ui| {
@@ -185,7 +185,10 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let btn = |ui: &mut Ui, text: &str, primary: bool| {
-                    let b = egui::Button::new(egui::RichText::new(text).color(if primary { by_look(Color32::WHITE, on_accent(pal().dark)) } else { TEXT() }))
+                    if own() {
+                        return chrome::action_button(ui, text, primary).clicked();
+                    }
+                    let b = egui::Button::new(egui::RichText::new(text).color(if primary { Color32::WHITE } else { TEXT() }))
                         .min_size(vec2(84.0, 30.0))
                         .corner_radius(R_FIELD())
                         .fill(if primary { ACCENT() } else { RAISED() })
@@ -224,7 +227,10 @@ impl App {
             ui.vertical(|ui| {
                 ui.add_space(8.0);
                 if single {
-                    egui::Frame::new().fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(by_look(6, 16)).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
+                    egui::Frame::new().fill(by_look(RAISED(), FIELD())).stroke(by_look(Stroke::new(1.0_f32, LINE()), Stroke::NONE)).corner_radius(by_look(6, 16)).inner_margin(egui::Margin::symmetric(by_look(8, 14), by_look(5, 6))).show(ui, |ui| {
+                        if own() {
+                            ui.spacing_mut().interact_size.y = 0.0;
+                        }
                         ui.add(egui::TextEdit::singleline(&mut p.name).frame(egui::Frame::NONE).desired_width(ui.available_width()).font(FontId::proportional(15.0)));
                     });
                 } else {
@@ -382,7 +388,7 @@ fn windows_props_button(ui: &mut Ui) -> bool {
 
 /// A rounded group of rows.
 fn prop_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    egui::Frame::new().fill(PANEL()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(R_CARD()).inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
+    egui::Frame::new().fill(PANEL()).stroke(by_look(Stroke::new(1.0_f32, LINE()), Stroke::NONE)).corner_radius(R_CARD()).inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 2.0;
         add(ui);

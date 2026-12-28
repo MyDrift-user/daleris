@@ -4,7 +4,9 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
-- Chosen files, and switched-on buttons, beside each other join into one shape and part again. An open menu and its button are one shape too
+- Open and save dialogs, their fields and their buttons have Daleris's own look throughout
+- The buttons for deleting for good are at the right of the dialog, like in every other one
+- Chosen files, and switched-on buttons, beside each other join into one shape and part again. An open menu and its button, or a field and its suggestions, are one shape too
 - With the system's own title bar, the line under the tabs no longer runs through them
 - **Activity beside the search box**: a ring shows what's running, in pieces for several things, and a click shows that and what happened, with pause, stop, undo and try again, for copies of other windows too. Ctrl+Shift+J opens it, and Settings > General > File transfers switches it off. Policy: ActivityButton
 - With it on, progress is no longer in the bottom bar
