@@ -2,9 +2,21 @@
 
 What changed for people using Daleris, compared with the version before. A release's notes on GitHub are its section here.
 
-## Unreleased
+## 0.0.9
 
-- Windows: the icons for well-known folders show with large icons too, not only in the list
+The largest update so far. In short:
+
+- **Copying** is several times as fast, runs in a window of its own, can be paused, and Ctrl+Z takes it back
+- **Space** shows pictures, PDFs, films, music, archives and, with Office on the PC, Word and Excel files, without opening a program
+- **A download manager** with several connections, a speed limit and torrents, and a **browser extension** that hands downloads over
+- **Git**: marks on changed files, branches, stashes, and cloning with one click from GitHub, GitLab, Forgejo or Gitea
+- **Archives** open like folders, and **SFTP, FTP and WebDAV servers** too
+- **Two folders side by side**, closed tabs that come back, a shelf to collect files on, renaming many at once, finding duplicates, and a history to undo things from days later
+- **Search** also looks inside files, and searches can be saved
+- **Your own look**: a see-through window, two new icon packs, icons for known folders, and the right-click menu, ribbon bar, sidebar and every key as you want them. [Icons for 7-Zip's entries](https://github.com/MyDrift-user/daleris/blob/main/docs/7-zip-icons.md) are ready to copy
+
+The new [README](https://github.com/MyDrift-user/daleris#readme) shows most of it in pictures. All of it, one by one:
+
 - A photo that has just been copied into a folder shows its picture, not only an icon
 - A file that was just moved, copied or saved isn't grey with a pencil for seconds any more. Only one that really keeps growing is
 - Settings, Downloads and the other pages let a see-through window show in every button, field, list and switch
@@ -61,7 +73,6 @@ What changed for people using Daleris, compared with the version before. A relea
 - Stashes, each with its branch. The menu of the branch in the bottom bar has "Stash changes…" when something has changed, with a name if you like, and new files go too. Above the branches are the stashes of this branch, the latest first, and a step further those of other branches, also of ones that are gone, and those made in a terminal or another program. A click shows the files in one, with Bring back, Apply, which keeps it, and Delete. When a switch would lose changes, the card has "Stash and switch", and "Take them along" when they fit onto the other branch, and for a pull "Stash, pull, bring back". A small sign beside the branch says that it has stashes. A stash is only removed once all of it is back: with a conflict, or where a file is there already, it stays, and you're told which files it's about. On Windows, a switch, a pull or a stash that would need a file another program has open is not begun, and says which file it is. Settings > Git > "Changes stay with their branch", off to begin with, stashes what's changed when you leave a branch and brings it back when you return. Policy: GitChangesStay
 - Repositories can be cloned: put a repository's address in the address bar, or switch on "Clone repository…" for the right-click menu of a folder's empty space in Settings > Right-click menu, or its button in Settings > Ribbon bar. Its progress is in the bottom bar, where it can be stopped, and one that's stopped or fails leaves nothing behind. A click on the branch in the bottom bar now lists all branches, here and on the server, to find, switch to or make a new one, and has Fetch, Pull and Push. Nothing gets lost: a switch that would overwrite changes isn't made, a pull only goes forward and a push never overwrites. Signing in is left to Git, with Git Credential Manager or your SSH key as in a terminal. A repository can't run anything on the way, and the names of its files are looked at before any is written. Cloning needs Git 2.39 or newer. The browser extension can ask for a repository too. Settings > Git can sort clones by server and owner, and fetch by itself, both off to begin with. Policies: GitProjectsSorted and GitFetch
 - The browser extension has "Clone with Daleris" on GitHub, GitLab, Forgejo and Gitea, in the menu with the clone address and "Download ZIP". One click clones the repository, and when you have a copy already it's "Open in Daleris" instead. The extension's button and the page's right-click menu have it too, with "Open my copy" on the page of a file or folder. It works on the servers in Settings > Git as well, and on any other the extension's button has "This is a Git server"
-- Downloads: a new torrent no longer shows as finished for a moment while its files are prepared, nor stays so when it's paused right then
 - The offer to search a network folder with its subfolders this once is on one line with the rest of the bottom bar, which it made taller
 - Git in the folders of a repository, when git is installed. Files and folders have a small mark when they're changed, new, staged, renamed or in conflict, ignored ones are faint, and pointing at the icon says it in words. The bottom bar has the branch, how far it's ahead and behind, and a merge or rebase that isn't finished. The filter panel shows changed files only or hides ignored ones, and the Details view can have each item's last commit, who made it and when. "Open on GitHub", GitLab, Forgejo or the web and "Copy link" in the right-click menu lead to exactly that file. A repository whose settings would run programs shows nothing until you've seen which ones and said yes. Settings > Git has a switch for each, your name and email in commits, and which kind of server is which. Policies: ShowGit, GitMarks, GitBranch, GitHideIgnored, GitNetwork, GitColumnMessage, GitColumnAuthor, GitColumnDate, GitProjectsFolder and GitServers
 - Linux: closing Daleris while a film is open no longer ends in a crash now and then
@@ -129,7 +140,7 @@ What changed for people using Daleris, compared with the version before. A relea
 - Folders with a well-known name have an icon of their own: AppData with Roaming, Local and LocalLow, .git, .github, .claude, node_modules and many more for developers, and Games, Templates, Invoices, School and the like, in English, German and Italian. A switch in Settings > Icons turns them off, and so does the FolderIcons policy
 - Icons are drawn at exactly the size they're shown, so they're no longer slightly blurred in lists
 - Settings > General: "No tabs", off by default. Every folder opens in a window of its own, and the title bar shows the folder's name. Turning it on moves the open tabs to windows; Settings opens in the window it's called from, and Back leaves it. The NoTabs policy sets it too
-- Copy, move and delete work on many files at once, as many as the drives can keep busy, and start right away instead of counting first. On a test PC with Windows's virus scanner on, 20,000 small files took 6 seconds instead of 21, and 40 with File Explorer. Hard disks, USB sticks and cards still get little at once
+- Copy, move and delete work on many files at once, as many as the drives can keep busy, and start right away instead of counting first. On a test PC with Windows's virus scanner on, 20,000 small files took 5.8 seconds, and 44.4 with File Explorer. Hard disks, USB sticks and cards still get little at once
 - Settings > General > File transfers: their window comes up floating as before, in a corner of the screen, or not at all unless something needs an answer. The bottom bar of every Daleris window shows how far all of them are, whichever window started them and also when that one is closed; a click brings their window up. The bar can be switched off. Policies: TransferWindow and TransferStatusBar
 - File transfers have a window and a program of their own: closing Daleris, or a crash in it, no longer stops a copy halfway. The window comes up when one takes longer than a moment, shows the speed over the whole way, and closes by itself; closing it only puts it away. The taskbar button shows the progress, and the status bar has it too
 - Pause and continue a transfer. One that was stopped offers to take back what it did
