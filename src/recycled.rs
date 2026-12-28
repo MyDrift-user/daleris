@@ -2,24 +2,28 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::i18n::tr;
+use crate::fileops::{Back, rename_no_replace, why_not_back};
 
 /// Puts back what was at `paths`: for each, what was thrown away from there last. Never over something that's there now.
-pub fn restore(paths: &[PathBuf]) -> Result<(), String> {
+pub fn restore(paths: &[PathBuf]) -> Back<PathBuf> {
     let bin = binned(paths);
+    let mut back = Back::default();
     for p in paths {
         let Some(b) = bin.iter().filter(|b| crate::fsx::same_path(&b.from, p)).max_by_key(|b| b.when) else {
-            return Err(trf!("{name} isn't in the Recycle Bin any more", name = name(p)));
+            back.failed.push(trf!("{name} isn't in the Recycle Bin any more", name = name(p)));
+            continue;
         };
-        crate::fileops::rename_no_replace(&b.item, p).map_err(|e| {
-            let why = if e.kind() == std::io::ErrorKind::AlreadyExists { tr("There's already a file with this name").to_string() } else { e.to_string() };
-            trf!("Couldn't restore {name}: {error}", name = name(p), error = why)
-        })?;
+        if let Err(e) = rename_no_replace(&b.item, p) {
+            back.failed.push(trf!("Couldn't restore {name}: {error}", name = name(p), error = why_not_back(&b.item, p, &e)));
+            back.left.push(p.clone());
+            continue;
+        }
         let _ = std::fs::remove_file(&b.note);
+        back.done.push(p.clone());
     }
     #[cfg(windows)]
     crate::recycle::bin_changed();
-    Ok(())
+    back
 }
 
 fn name(p: &Path) -> String {
@@ -179,10 +183,36 @@ mod tests {
             std::fs::write(trash.join("info").join(format!("{n}.trashinfo")), format!("[Trash Info]\nPath=a%20b.txt\nDeletionDate=2026-12-{day}T10:00:00\n")).unwrap();
         }
         let p = d.join("a b.txt");
-        restore(std::slice::from_ref(&p)).unwrap();
+        restore(std::slice::from_ref(&p)).result().unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "25");
-        assert!(restore(std::slice::from_ref(&p)).is_err(), "it's there again");
+        assert!(restore(std::slice::from_ref(&p)).result().is_err(), "it's there again");
         assert_eq!((std::fs::read_to_string(&p).unwrap().as_str(), trash.join("files/a b.txt").exists()), ("25", true));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn one_that_cannot_go_back_does_not_hold_up_the_rest() {
+        let d = std::env::temp_dir().join(format!("daleris-trash-rest-{}", std::process::id()));
+        let trash = d.join(format!(".Trash-{}", unsafe { libc::getuid() }));
+        std::fs::create_dir_all(trash.join("info")).unwrap();
+        std::fs::create_dir_all(trash.join("files")).unwrap();
+        for n in ["a", "b", "d"] {
+            std::fs::write(trash.join("files").join(n), n).unwrap();
+            std::fs::write(trash.join("info").join(format!("{n}.trashinfo")), format!("[Trash Info]\nPath={n}\nDeletionDate=2026-12-24T10:00:00\n")).unwrap();
+        }
+        std::fs::write(d.join("b"), "another").unwrap();
+        // "b" is in use again, and "c" was never in there
+        let all = ["a", "b", "c", "d"].map(|n| d.join(n));
+        let back = restore(&all);
+        assert_eq!((&back.done, &back.left), (&vec![d.join("a"), d.join("d")], &vec![d.join("b")]));
+        let said = back.result().unwrap_err();
+        assert!(said.starts_with("2 items") && said.contains("Couldn't restore b"), "{said}");
+        assert_eq!(std::fs::read_to_string(d.join("b")).unwrap(), "another");
+        // once the name is free, what was left goes back
+        std::fs::remove_file(d.join("b")).unwrap();
+        restore(&back.left).result().unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("b")).unwrap(), "b");
         let _ = std::fs::remove_dir_all(d);
     }
 }

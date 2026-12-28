@@ -96,7 +96,20 @@ fn glyph(d: Deed) -> &'static str {
 
 /// Whether the page can take it back: only what's known whole, and never by deleting something.
 fn can_undo(e: &Entry) -> bool {
-    matches!(e.deed, Deed::Rename | Deed::Move | Deed::Recycle) && e.count == e.from.len() && !e.from.is_empty()
+    let known = match e.deed {
+        Deed::Rename | Deed::Recycle => true,
+        // by the folder alone it could be somebody else's file of that name
+        Deed::Move => e.to.len() == e.from.len() + 1,
+        _ => false,
+    };
+    known && e.count == e.from.len() && !e.from.is_empty()
+}
+
+/// Of what was moved, as from where and to where: what got another name there, such as a number, goes back under the one
+/// it had, by a rename. Gives back those, and the others, which a move has to bring under the name they have.
+#[allow(clippy::type_complexity)]
+fn by_name(pairs: Vec<(PathBuf, PathBuf)>) -> (Vec<(PathBuf, PathBuf)>, Vec<(PathBuf, PathBuf)>) {
+    pairs.into_iter().partition(|(from, to)| from.file_name() != to.file_name() && crate::fileops::rename_no_replace(to, from).is_ok())
 }
 
 /// Whether an entry is about `words`, all in lower case.
@@ -351,39 +364,41 @@ impl App {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         match e.deed {
             Deed::Move => {
-                let Some(dest) = e.to.first() else { return };
-                // each back to the folder it was in
-                let mut by_folder: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
-                for f in &e.from {
-                    let (Some(dir), Some(name)) = (f.parent(), f.file_name()) else { continue };
-                    let now = dest.join(name);
-                    match by_folder.iter_mut().find(|(d, _)| d == dir) {
-                        Some((_, v)) => v.push(now),
-                        None => by_folder.push((dir.to_path_buf(), vec![now])),
+                let Some(lane) = e.to.first().cloned() else { return };
+                let pairs = e.from.into_iter().zip(e.to.into_iter().skip(1)).collect();
+                let rename = move || {
+                    let (home, rest) = by_name(pairs);
+                    shelf::follow_move(&home.iter().map(|(from, to)| (to.clone(), from.clone())).collect::<Vec<_>>(), false);
+                    history::note(Deed::Undo, &home.into_iter().map(|p| p.0).collect::<Vec<_>>(), &[], "");
+                    rest
+                };
+                self.away(&lane, "undo", rename, |app, rest| {
+                    app.sizer.clear();
+                    // each back to the folder it was in
+                    let mut by_folder: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+                    for (from, now) in rest {
+                        let Some(dir) = from.parent() else { continue };
+                        match by_folder.iter_mut().find(|(d, _)| d == dir) {
+                            Some((_, v)) => v.push(now),
+                            None => by_folder.push((dir.to_path_buf(), vec![now])),
+                        }
                     }
-                }
-                for (dir, files) in by_folder {
-                    self.start_job(crate::fileops::Kind::Move, files, Some(dir));
-                }
+                    for (dir, files) in by_folder {
+                        app.start_job(crate::fileops::Kind::Move, files, Some(dir));
+                    }
+                });
             }
             Deed::Rename => {
                 let lane = e.from[0].clone();
                 bg::submit(&lane, "undo", move || {
-                    let done = e.from.iter().zip(&e.to).rev().try_for_each(|(from, to)| crate::fileops::rename_no_replace(to, from)).map_err(|e| trf!("Rename failed: {error}", error = e));
-                    if done.is_ok() {
-                        history::note(Deed::Undo, &e.from, &[], "");
-                    }
-                    let _ = tx.send(Msg::OpDone(done));
+                    let steps: Vec<(PathBuf, PathBuf)> = e.from.into_iter().zip(e.to).collect();
+                    let _ = tx.send(Msg::OpDone(ops::take_back_renames(&steps).result()));
                     ctx.request_repaint();
                 });
             }
             Deed::Recycle => {
                 bg::spawn("undo", move || {
-                    let done = crate::recycled::restore(&e.from);
-                    if done.is_ok() {
-                        history::note(Deed::Restore, &e.from, &[], "");
-                    }
-                    let _ = tx.send(Msg::OpDone(done));
+                    let _ = tx.send(Msg::OpDone(ops::take_back_recycled(&e.from).result()));
                     ctx.request_repaint();
                 });
             }
@@ -405,10 +420,28 @@ mod tests {
     #[test]
     fn only_what_is_known_whole_can_be_taken_back() {
         assert!(can_undo(&entry(Deed::Rename, &["/a"], &["/b"], 1)));
-        assert!(!can_undo(&entry(Deed::Move, &["/a"], &["/b"], 5000)), "not all of them are in the history");
+        assert!(can_undo(&entry(Deed::Move, &["/x/a", "/x/b"], &["/y", "/y/a (2)", "/y/b"], 2)));
+        assert!(!can_undo(&entry(Deed::Move, &["/x/a"], &["/y", "/y/a"], 5000)), "not all of them are in the history");
+        assert!(!can_undo(&entry(Deed::Move, &["/x/a"], &["/y"], 1)), "/y/a can be somebody else's");
         for d in [Deed::Copy, Deed::Erase, Deed::New, Deed::Save, Deed::Download] {
             assert!(!can_undo(&entry(d, &["/a"], &["/b"], 1)), "{d:?}");
         }
+    }
+
+    #[test]
+    fn what_got_a_number_goes_back_under_its_own_name() {
+        let d = std::env::temp_dir().join(format!("daleris-by-name-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("x")).unwrap();
+        std::fs::create_dir_all(d.join("y")).unwrap();
+        for (n, text) in [("y/a", "another"), ("y/a (2)", "mine"), ("y/b", "b"), ("y/c (2)", "c"), ("x/c", "in use")] {
+            std::fs::write(d.join(n), text).unwrap();
+        }
+        let p = |from: &str, to: &str| (d.join(from), d.join(to));
+        let (home, rest) = by_name(vec![p("x/a", "y/a (2)"), p("x/b", "y/b"), p("x/c", "y/c (2)")]);
+        assert_eq!((home, rest), (vec![p("x/a", "y/a (2)")], vec![p("x/b", "y/b"), p("x/c", "y/c (2)")]));
+        let read = |n: &str| std::fs::read_to_string(d.join(n)).unwrap_or_default();
+        assert_eq!((read("x/a").as_str(), read("y/a").as_str(), read("x/c").as_str()), ("mine", "another", "in use"));
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

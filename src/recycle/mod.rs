@@ -9,6 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::fileops::{Back, rename_no_replace, why_not_back};
+
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod system;
@@ -96,15 +98,22 @@ impl Server {
     }
 
     /// Puts back what the server kept.
-    pub fn restore(&self, paths: &[PathBuf]) -> Result<(), String> {
+    pub fn restore(&self, paths: &[PathBuf]) -> Back<PathBuf> {
+        let mut back = Back::default();
         for p in paths {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let Some(kept) = self.places(p).into_iter().find(|b| std::fs::symlink_metadata(b).is_ok()) else {
-                return Err(trf!("The server didn't keep {name}", name = name));
+                back.failed.push(trf!("The server didn't keep {name}", name = name));
+                continue;
             };
-            crate::fileops::rename_no_replace(&kept, p).map_err(|e| trf!("Couldn't restore {name}: {error}", name = name, error = e))?;
+            if let Err(e) = rename_no_replace(&kept, p) {
+                back.failed.push(trf!("Couldn't restore {name}: {error}", name = name, error = why_not_back(&kept, p, &e)));
+                back.left.push(p.clone());
+                continue;
+            }
+            back.done.push(p.clone());
         }
-        Ok(())
+        back
     }
 }
 
@@ -128,9 +137,15 @@ mod tests {
         std::fs::rename(&folder, top.join("#recycle/work/plans")).unwrap();
         std::fs::rename(&file, top.join("#recycle/a.txt")).unwrap();
         assert!(!s.is_free(&folder) && !s.is_free(&file));
-        s.restore(&[folder.clone(), file.clone()]).unwrap();
+        // the folder's name is in use again, which doesn't keep the file from coming back
+        std::fs::create_dir(&folder).unwrap();
+        let back = s.restore(&[folder.clone(), file.clone()]);
+        assert_eq!((&back.done, &back.left, back.failed.len()), (&vec![file.clone()], &vec![folder.clone()], 1));
+        std::fs::remove_dir(&folder).unwrap();
+        s.restore(&back.left).result().unwrap();
         assert_eq!((std::fs::read_to_string(folder.join("x")).unwrap().as_str(), std::fs::read_to_string(&file).unwrap().as_str()), ("1", "2"));
-        assert!(s.restore(&[file]).is_err(), "not kept a second time");
+        let back = s.restore(&[file]);
+        assert!(back.result().is_err() && back.left.is_empty(), "not kept a second time");
         let _ = std::fs::remove_dir_all(top);
     }
 }

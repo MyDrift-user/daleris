@@ -205,6 +205,8 @@ pub const T: &[(&str, &str)] = &[
     ("Keep what's done", "Tieni ciò che è fatto"),
     ("{n} item couldn't be undone", "Impossibile annullare {n} elemento"),
     ("{n} items couldn't be undone", "Impossibile annullare {n} elementi"),
+    ("{n} item couldn't be undone: {first}", "Impossibile annullare {n} elemento: {first}"),
+    ("{n} items couldn't be undone. The first: {first}", "Impossibile annullare {n} elementi. Il primo: {first}"),
     ("Waiting for your answer", "In attesa della tua risposta"),
     ("There's already a folder with this name", "Esiste già una cartella con questo nome"),
     ("There's already a file with this name", "Esiste già un file con questo nome"),

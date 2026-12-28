@@ -8,7 +8,7 @@
 //! puts up a question and waits for the window to answer it while they carry on. Failures are asked about together, once
 //! everything else is done.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -433,6 +433,24 @@ impl Job {
         // whoever reads this can't look on a server whether it's true, and one that's taken back can have failed
         .filter(|(from, _)| self.back.is_none() || !fsx::is_remote(from) || self.outcome.lock().unwrap().failed.is_empty())
         .collect()
+    }
+
+    /// For the history: the items the person chose that a copy or move brought over, and where each is now. No places
+    /// where taking the items from there could be wrong: one went into a folder that was there already, one took
+    /// another's place, or the system did some and may have given them names of its own.
+    pub fn went(&self) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let p = self.progress();
+        if self.kind == Kind::Move {
+            let mut there: HashMap<PathBuf, PathBuf> = self.trail().into_iter().chain(p.handed_off.iter().cloned()).collect();
+            let (from, to): (Vec<PathBuf>, Vec<PathBuf>) = self.sources.iter().filter_map(|s| there.remove_entry(s)).unzip();
+            let merged = self.made.lock().unwrap().iter().any(|m| m.dir.parent.is_none() && m.how == How::Merged);
+            let sure = !merged && p.handed_off.is_empty() && to.iter().collect::<HashSet<_>>().len() == to.len();
+            return (from, if sure { to } else { Vec::new() });
+        }
+        // an empty folder out of an archive is there without anything that says so
+        let all = p.skipped == 0 && p.failed.is_empty();
+        let named = |src: &Path| Some(self.dest.as_ref().filter(|_| all)?.join(src.file_name()?));
+        self.items.iter().filter_map(|i| Some((i.src.clone(), i.dst.get().cloned().or_else(|| named(&i.src))?))).unzip()
     }
 
     /// The job that takes back what this one did; it can't be undone again itself.
@@ -1504,7 +1522,6 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 /// names, one steps aside under a name of its own meanwhile.
 pub fn rename_many(pairs: &[(PathBuf, PathBuf)]) -> (Vec<(PathBuf, PathBuf)>, Vec<(PathBuf, std::io::Error)>) {
     let key = |p: &Path| if cfg!(target_os = "linux") { p.to_path_buf() } else { PathBuf::from(p.to_string_lossy().to_lowercase()) };
-    use std::collections::{HashMap, HashSet};
     // what's in a folder before the folder, whose new name would make its path wrong
     let mut todo: Vec<(PathBuf, PathBuf)> = pairs.to_vec();
     todo.sort_by_key(|(from, _)| std::cmp::Reverse(from.components().count()));
@@ -1549,6 +1566,63 @@ pub fn rename_many(pairs: &[(PathBuf, PathBuf)]) -> (Vec<(PathBuf, PathBuf)>, Ve
         todo = later;
     }
     (steps, failed)
+}
+
+/// What became of taking things back. One that can't go back doesn't hold up the others.
+#[derive(Default)]
+pub struct Back<T> {
+    pub done: Vec<T>,
+    /// can still go back, once what's in the way is gone
+    pub left: Vec<T>,
+    /// why, for each that isn't done
+    pub failed: Vec<String>,
+}
+
+impl<T> Back<T> {
+    pub fn result(&self) -> Result<(), String> {
+        match &self.failed[..] {
+            [] => Ok(()),
+            [one] => Err(one.clone()),
+            [first, ..] => Err(not_undone(self.failed.len(), first)),
+        }
+    }
+}
+
+pub fn not_undone(n: usize, first: &str) -> String {
+    trn!(n, "{n} item couldn't be undone: {first}", "{n} items couldn't be undone. The first: {first}", first = first)
+}
+
+/// Why what's at `now` can't go back to `old`.
+pub fn why_not_back(now: &Path, old: &Path, e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::AlreadyExists if old.is_dir() => tr("There's already a folder with this name").into(),
+        std::io::ErrorKind::AlreadyExists => tr("There's already a file with this name").into(),
+        _ => reason(now, e),
+    }
+}
+
+/// Takes renames back, the last first, as a name can have been free only by then.
+pub fn rename_back(steps: &[(PathBuf, PathBuf)]) -> Back<(PathBuf, PathBuf)> {
+    let mut back = Back::default();
+    for (from, to) in steps.iter().rev() {
+        match rename_no_replace(to, from) {
+            Ok(()) => {
+                // what has this name now isn't what an earlier one was looking for under it
+                back.left.retain(|(_, l)| l != from);
+                back.done.push((from.clone(), to.clone()));
+            }
+            Err(e) => {
+                let name = to.file_name().unwrap_or_default().to_string_lossy();
+                back.failed.push(trf!("Couldn't rename \"{name}\": {error}", name = name, error = why_not_back(to, from, &e)));
+                // it's gone, unless another that has to go back first was in its way
+                if e.kind() != std::io::ErrorKind::NotFound || !back.left.is_empty() {
+                    back.left.push((from.clone(), to.clone()));
+                }
+            }
+        }
+    }
+    back.left.reverse();
+    back
 }
 
 /// A rename the system itself refuses when `to` is taken; None when it can't do that here.
@@ -1884,6 +1958,59 @@ mod tests {
         let (_, failed) = rename_many(&list(&[("a", "x"), ("b", "A2")]));
         assert_eq!((failed.len(), read("a").as_str(), read("x").as_str(), read("A2").as_str()), (1, "a", "x", "b"));
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 5);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn renames_are_taken_back_past_one_that_cannot_be() {
+        let d = std::env::temp_dir().join(format!("daleris-back-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let list = |pairs: &[(&str, &str)]| pairs.iter().map(|(a, b)| (d.join(a), d.join(b))).collect::<Vec<_>>();
+        let read = |n: &str| std::fs::read_to_string(d.join(n)).unwrap_or_default();
+        for n in ["new 1", "new 2", "new 3", "new 5"] {
+            std::fs::write(d.join(n), n).unwrap();
+        }
+        // "old 2" is in use again, and "new 4" is gone
+        std::fs::write(d.join("old 2"), "another").unwrap();
+        let steps = list(&[("old 1", "new 1"), ("old 2", "new 2"), ("old 3", "new 3"), ("old 4", "new 4"), ("old 5", "new 5")]);
+        let back = rename_back(&steps);
+        assert_eq!((read("old 1"), read("old 2"), read("old 3"), read("old 5")), ("new 1".into(), "another".into(), "new 3".into(), "new 5".into()));
+        assert_eq!((&back.left[..], back.failed.len(), back.done.len()), (&steps[1..2], 2, 3), "{:?}", back.failed);
+        std::fs::remove_file(d.join("old 2")).unwrap();
+        rename_back(&back.left).result().unwrap();
+        assert_eq!(read("old 2"), "new 2");
+        // a chain: "c" was "b", and "b" was "a" but is gone. What's called "b" after that is never made "a"
+        std::fs::write(d.join("c"), "c").unwrap();
+        std::fs::write(d.join("x"), "another").unwrap();
+        std::fs::write(d.join("y"), "y").unwrap();
+        let back = rename_back(&list(&[("b", "c"), ("a", "b"), ("x", "y")]));
+        assert_eq!((read("b").as_str(), &back.left), ("c", &list(&[("x", "y")])));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn says_where_what_was_moved_is_now() {
+        let d = scratch("went");
+        let to = d.join("to");
+        std::fs::write(d.join("from/c.txt"), "new c").unwrap();
+        std::fs::write(d.join("to/a.txt"), "another").unwrap();
+        std::fs::write(d.join("to/c.txt"), "another").unwrap();
+        let went = |kind: Kind, sources: &[&str], answers: &[Answer]| {
+            let job = Job::new(kind, sources.iter().map(|s| d.join(s)).collect(), Some(to.clone()));
+            let asked = std::cell::Cell::new(0);
+            job.run(&|_| answers.get(asked.replace(asked.get() + 1)).cloned().unwrap_or(Answer::Cancel));
+            job.went()
+        };
+        let keep = Answer::Conflict(Choice::KeepBoth, true);
+        let skip = Answer::Conflict(Choice::Skip, true);
+        assert_eq!(went(Kind::Copy, &["from/c.txt"], &[skip.clone()]), (vec![], vec![]), "what was skipped went nowhere");
+        assert_eq!(went(Kind::Move, &["from/c.txt"], &[skip]), (vec![], vec![]));
+        assert_eq!(went(Kind::Copy, &["from/a.txt"], &[keep.clone()]), (vec![d.join("from/a.txt")], vec![to.join("a (2).txt")]));
+        assert_eq!(went(Kind::Move, &["from/a.txt", "from/sub"], &[keep]), (vec![d.join("from/a.txt"), d.join("from/sub")], vec![to.join("a (3).txt"), to.join("sub")]));
+        // into the folder that's there by now, with what's in it already
+        std::fs::create_dir_all(d.join("from/sub")).unwrap();
+        std::fs::write(d.join("from/sub/z"), "z").unwrap();
+        assert_eq!(went(Kind::Move, &["from/sub"], &[]), (vec![d.join("from/sub")], vec![]), "not all in it is from there");
         let _ = std::fs::remove_dir_all(d);
     }
 

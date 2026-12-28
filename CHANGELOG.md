@@ -4,6 +4,9 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Ctrl+Z takes back everything it can. When a name is in use it says which one, and pressing it again goes on with what was left
+- "Take it back" in the history only moves what was really moved there, also under a new name. For moves from 0.0.9 and before, where that isn't known, it's no longer offered
+- Messages about copying and moving are in the chosen language also when no transfer window is open
 - Linux: an update only ever replaces Daleris. Started from inside another program's AppImage, it took that program's file for its own and replaced it
 - Windows: updates also install with a window kept ready for Win + E, or while a torrent is shared for good. Both make way once the last window is closed, and a download that's still coming in is finished first. Version 0.0.9 can't do this yet: if either applies to you, install this version by hand once
 - Linux: after Daleris updated itself, a window that's still open can start downloads and new windows again
