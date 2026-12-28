@@ -89,7 +89,7 @@ impl App {
     /// meanwhile keeps that: the next key would be for the wrong file.
     pub(super) fn show_packed(&mut self, to: &Path, from: &[PathBuf]) {
         let (Some(dir), name) = (to.parent(), file_name(to)) else { return };
-        let packed: HashSet<String> = from.iter().map(|p| file_name(p)).collect();
+        let packed: HashSet<String> = from.iter().filter_map(|p| p.file_name()).map(|n| key_of(n).into_owned()).collect();
         let ids: Vec<u64> = self.tabs.iter().filter(|t| !t.searching() && t.rename.is_none() && t.sel == packed && t.dir().is_some_and(|d| fsx::same_path(d, dir))).map(|t| t.id).collect();
         for id in ids {
             self.with_tab(id, |app, t| {

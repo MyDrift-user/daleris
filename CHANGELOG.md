@@ -4,6 +4,13 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- The list follows a folder while something is being written in it, instead of standing still until that's over
+- The preview pane shows a file's new content and size after it was saved
+- Quick look and the arrow keys stay on their file when something else arrives in the folder
+- With large icons, the up and down arrows go up and down, and Page Up and Page Down go by what fits on the screen
+- Linux: two files whose names look the same, as they aren't valid text, are selected and deleted one by one
+- Linux: a folder that's renamed or moved elsewhere no longer stays on the screen as if nothing had happened
+- Scrolling past many photos no longer reads every one of them, large folders give their memory back, and folders with thousands of file types open quickly
 - Linux: a network mount whose server is gone no longer makes every drive disappear
 - Linux and macOS: a pipe in a folder no longer keeps previews and other folders from opening
 - A folder that may not be read says so instead of looking empty

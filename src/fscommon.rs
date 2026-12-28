@@ -55,6 +55,11 @@ impl Entry {
         self.raw.as_deref().unwrap_or(std::ffi::OsStr::new(&*self.name))
     }
 
+    /// What it's known by in its folder's list: no other item there has the same.
+    pub fn key(&self) -> Cow<'_, str> {
+        self.raw.as_deref().map_or(Cow::Borrowed(&self.name), crate::util::key_of)
+    }
+
     /// What its name ends with after the last dot, in lower case; nothing for a folder. Not kept, as a long list would
     /// take a good deal more memory for it.
     pub fn ext(&self) -> &str {
@@ -369,6 +374,10 @@ impl Drop for Watcher {
         self.stop.store(true, Ordering::Relaxed);
     }
 }
+
+/// How long a watcher rests after it told of a change. What changes meanwhile is told of afterwards.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub const WATCH_REST: std::time::Duration = std::time::Duration::from_millis(100);
 
 pub use crate::remote::is_remote;
 pub use crate::shellpath::{is_shell, Device};

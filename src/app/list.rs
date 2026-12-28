@@ -240,7 +240,7 @@ impl App {
                 return true;
             }
         }
-        let busy = t.loading || t.search.as_ref().is_some_and(|s| s.busy());
+        let busy = t.waits() || t.search.as_ref().is_some_and(|s| s.busy());
         if self.row_count(t) == 0 && !busy {
             ui.add_space(40.0);
             let hidden_by_filter = t.filtered() && t.shown_of > 0 && t.query.is_empty();
@@ -644,6 +644,7 @@ impl App {
             }
         });
         let step = row_h + ui.spacing().item_spacing.y;
+        (t.cols, t.lines) = (1, ((out.inner_rect.height() / step) as usize).max(1));
         if let Some(p) = self.zoomed(ui, out.inner_rect) {
             // what's under the pointer stays there
             let y = p.y - out.inner_rect.top();
@@ -741,6 +742,12 @@ impl App {
         }
         let git = self.git_rows(t).filter(|_| self.settings.git_marks);
         let out = sa.show_rows(ui, tile_h, lines, |ui, range| {
+            // nobody waits for the previews of what was scrolled past
+            let drawn = range.start * cols..range.end * cols;
+            if t.drawn != drawn {
+                t.drawn = drawn;
+                self.drop_thumbs();
+            }
             let mut naming = None;
             for line in range {
                 let rows = self.rows(t, line * cols..((line + 1) * cols).min(n));
@@ -809,6 +816,7 @@ impl App {
             }
         });
         ui.ctx().memory_mut(|m| m.data.insert_temp(mem_id, out.state.clamped_offset().y));
+        (t.cols, t.lines) = (cols, ((out.inner_rect.height() / (tile_h + ui.spacing().item_spacing.y)) as usize).max(1));
         if let Some(p) = self.zoomed(ui, out.inner_rect) {
             // the line under the pointer stays there, with as many beside each other as fit now
             let gap = ui.spacing().item_spacing.y;
@@ -1265,7 +1273,7 @@ impl App {
     /// Reads what the preview shows of the item it's for.
     fn read_preview(&mut self) {
         let (Some(p), Some(e)) = (self.preview.path.clone(), self.preview.entry.clone()) else { return };
-        self.preview.content = PvContent::Loading;
+        self.preview.reading = true;
         let (tx, generation, ctx, wanted) = (self.tx.clone(), self.preview.generation, self.ctx.clone(), self.preview_wanted.clone());
         bg::submit(&p.clone(), "preview", move || {
             // moved on while this was waiting its turn
@@ -1284,33 +1292,47 @@ impl App {
     }
 
     pub(super) fn preview_panel(&mut self, root: &mut Ui, t: &Tab) {
-        let paths = if t.sel.is_empty() { Vec::new() } else { self.selected_paths(t) };
-        let target: Option<PathBuf> = if paths.len() == 1 { paths.first().cloned() } else { None };
+        // in every frame, and with a hundred thousand selected that's a long list of paths
+        let target: Option<PathBuf> = if t.sel.len() == 1 { self.selected_paths(t).pop() } else { None };
+        // from the list, which has it already; a look at the disk could stop the window on a dead server
+        let listed = |p: &PathBuf| p.file_name().map(key_of).and_then(|n| t.entries.iter().find(|e| e.key() == n)).cloned();
         if target != self.preview.path {
             self.preview.generation += 1;
             self.preview.path = target.clone();
-            // from the list, which has it already; a look at the disk could stop the window on a dead server
-            let listed = |p: &PathBuf| p.file_name().and_then(|n| t.entries.iter().find(|e| *e.name == n.to_string_lossy())).cloned();
+            self.preview.stamp = t.stamp;
+            self.preview.reading = false;
             self.preview.entry = target.as_ref().and_then(listed).filter(|_| !t.searching());
             self.preview.content = PvContent::Nothing;
             self.preview.copy = None;
             self.preview_wanted.store(self.preview.generation, Ordering::Relaxed);
             if self.preview.entry.is_some() {
+                self.preview.content = PvContent::Loading;
                 self.read_preview();
             } else if let Some(p) = target.filter(|_| t.searching()) {
                 let (generation, q) = (self.preview.generation, p.clone());
                 self.away(&p, "preview", move || fsx::stat(&q), move |app, entry| {
-                    if app.preview.generation == generation {
+                    if app.preview.generation == generation && entry.is_some() {
                         app.preview.entry = entry;
+                        app.preview.content = PvContent::Loading;
                         app.read_preview();
                     }
                 });
+            }
+        } else if self.preview.stamp != t.stamp && !self.preview.reading && !t.searching() {
+            // the folder was read again: a file saved meanwhile is too. What's shown of it stays until that's done
+            self.preview.stamp = t.stamp;
+            let was = self.preview.entry.as_ref().map(|e| (e.size, e.mtime));
+            if let Some(e) = target.as_ref().and_then(listed).filter(|e| was != Some((e.size, e.mtime))) {
+                self.preview.generation += 1;
+                self.preview_wanted.store(self.preview.generation, Ordering::Relaxed);
+                self.preview.entry = Some(e);
+                self.read_preview();
             }
         }
         let frame = egui::Frame::new().fill(SIDE()).inner_margin(egui::Margin::same(14));
         egui::Panel::right("preview").resizable(true).default_size(300.0).size_range(220.0..=640.0).frame(frame).show_separator_line(false).show(root, |ui| {
             let Some(e) = self.preview.entry.clone() else {
-                self.preview_summary(ui, t, paths.len());
+                self.preview_summary(ui, t, t.sel.len());
                 return;
             };
             let path = self.preview.path.clone().unwrap();
