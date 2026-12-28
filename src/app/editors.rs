@@ -376,7 +376,11 @@ impl App {
 
     fn reset_sidebar(&mut self) {
         let pins: Vec<(String, Vec<PathBuf>)> = self.settings.sections.iter().map(|s| (s.id.clone(), s.pins.clone())).collect();
-        self.settings.sections = default_sections();
+        // the person's own stay, below the others, as nothing could bring them back
+        let fixed = default_sections();
+        let own: Vec<SectionCfg> = std::mem::take(&mut self.settings.sections).into_iter().filter(|s| !fixed.iter().any(|f| f.id == s.id)).map(|s| SectionCfg { visible: true, ..s }).collect();
+        self.settings.sections = fixed;
+        self.settings.sections.extend(own);
         for (id, p) in pins {
             if let Some(s) = self.settings.section_mut(&id) {
                 s.pins = p;
