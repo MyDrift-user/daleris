@@ -480,8 +480,7 @@ pub fn drive_details(d: &mut Drive) {
         d.label = from_wide(&label);
         d.fs = from_wide(&fs);
     }
-    let (mut free, mut total) = (0u64, 0u64);
-    if unsafe { GetDiskFreeSpaceExW(PCWSTR(w.as_ptr()), Some(&mut free), Some(&mut total), None) }.is_ok() {
+    if let Some((free, total)) = room(&d.root) {
         d.free = free;
         d.total = total;
         d.ready = true;
@@ -491,8 +490,23 @@ pub fn drive_details(d: &mut Drive) {
     d.locked = !d.ready && d.kind != DriveKind::Network && bitlocker_locked(&d.root);
 }
 
+/// The bytes free for this person where a folder is, and all there are. None where that isn't said.
+pub fn room(folder: &Path) -> Option<(u64, u64)> {
+    let w = wide(folder.as_os_str());
+    let (mut free, mut total) = (0u64, 0u64);
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(w.as_ptr()), Some(&mut free), Some(&mut total), None) }.ok()?;
+    Some((free, total))
+}
+
 // ---------------------------------------------------------------- known folders
 
+/// Where downloads go, also before there's such a folder: `known_folders` only has it from then on.
+pub fn downloads_folder() -> PathBuf {
+    let Ok(p) = (unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DONT_VERIFY, None) }) else { return std::env::temp_dir() };
+    let s = unsafe { p.to_string() }.unwrap_or_default();
+    unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
+    if s.is_empty() { std::env::temp_dir() } else { s.into() }
+}
 
 pub fn known_folders() -> Vec<Place> {
     // the names stay English inside the program, which finds places by them; they're translated where drawn

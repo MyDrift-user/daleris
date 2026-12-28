@@ -4,6 +4,13 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Continuing a download after its login ran out no longer deletes what was fetched, nor saves the login page as the file
+- A download that needs more room than there is says so before it begins, and one that runs into a full disk stops instead of asking the server again and again
+- A download whose drive isn't connected waits and says so, instead of starting over in an empty folder
+- A download that was complete isn't fetched again when only its last step was interrupted
+- Downloads that a site spreads over mirrors keep their several connections and can be paused and continued
+- A torrent taken over from the browser is saved under its own name
+- Without a Downloads folder, downloads go to one in the home folder instead of a temporary one
 - Linux and macOS: a folder with a line break in its name can no longer write lines of its own into the settings file
 - With two windows open, neither writes its older settings over a change made in the other
 - "Folders first" chosen for one folder is kept after a restart
