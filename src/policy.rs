@@ -5,8 +5,7 @@
 //! `Software\Daleris\Defaults` (for preferences). They apply until the person picks their
 //! own value. Values use the names in `VALUES`; `PolicyDefinitions/README.txt` lists them for admins.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -292,19 +291,38 @@ fn slot() -> &'static RwLock<Arc<Policy>> {
     SLOT.get_or_init(|| RwLock::new(Arc::new(read())))
 }
 
-static CHANGED: AtomicBool = AtomicBool::new(false);
+/// One that came while the window is open. It isn't in force before the window has brought the person's own settings to
+/// safety, see `App::sync_settings`.
+static NEXT: Mutex<Option<Policy>> = Mutex::new(None);
+
+#[cfg(test)]
+thread_local! {
+    /// The policy in force for the test that sets it, and for no other.
+    pub static HERE: std::cell::RefCell<Option<Arc<Policy>>> = const { std::cell::RefCell::new(None) };
+}
 
 pub fn current() -> Arc<Policy> {
+    #[cfg(test)]
+    if let Some(p) = HERE.with_borrow(Clone::clone) {
+        return p;
+    }
     slot().read().unwrap().clone()
 }
 
 pub fn is_fixed(key: &str) -> bool {
-    slot().read().unwrap().is_fixed(key)
+    current().is_fixed(key)
 }
 
-/// True once after the policy changed while the app was running.
-pub fn take_changed() -> bool {
-    CHANGED.swap(false, Ordering::AcqRel)
+/// Is there another policy than the one in force?
+pub fn next_waits() -> bool {
+    NEXT.lock().unwrap().is_some()
+}
+
+/// Puts it in force.
+pub fn take_next() {
+    if let Some(p) = NEXT.lock().unwrap().take() {
+        *slot().write().unwrap() = Arc::new(p);
+    }
 }
 
 /// Pick up `gpupdate` and new policies while running: check now and then.
@@ -312,21 +330,18 @@ pub fn watch(ctx: eframe::egui::Context) {
     let every = std::env::var("DALERIS_TEST_POLICY_POLL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(30_000);
     let _ = std::thread::Builder::new().name("policy".into()).spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(every));
-        if look_again() {
+        let next = Some(read()).filter(|p| *p != *current());
+        let there = next.is_some();
+        *NEXT.lock().unwrap() = next;
+        if there {
             ctx.request_repaint();
         }
     });
 }
 
-/// Reads it again. Whether it's another one now.
-pub fn look_again() -> bool {
-    let new = read();
-    if *current() == new {
-        return false;
-    }
-    *slot().write().unwrap() = Arc::new(new);
-    CHANGED.store(true, Ordering::Release);
-    true
+/// Reads it again and goes by it at once, for a process that only reads the settings.
+pub fn look_again() {
+    *slot().write().unwrap() = Arc::new(read());
 }
 
 /// Builds the policy from where it's kept: what's fixed under a value name, and what's a default.
@@ -368,6 +383,7 @@ fn read() -> Policy {
 fn admin_file(path: &str) -> Option<String> {
     use std::io::Read;
     use std::os::unix::fs::MetadataExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
     // checked on the file opened, so it can't be swapped in between
     let mut f = std::fs::File::open(path).ok()?;
     let meta = f.metadata().ok()?;
