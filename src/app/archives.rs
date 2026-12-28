@@ -46,8 +46,13 @@ impl App {
     /// Gives `then` a file in an archive as one on the disk, after asking for the password if there is one.
     pub(super) fn with_copy_of(&mut self, p: PathBuf, then: impl FnOnce(&mut App, PathBuf) + Send + 'static) {
         let q = p.clone();
-        self.away(&p.clone(), "from-archive", move || archive::to_temp(&q), move |app, copy| match copy {
-            Ok(copy) => then(app, copy),
+        self.away(&p.clone(), "from-archive", move || archive::to_temp(&q).map(|copy| (copy, archive::is_damaged(&q))), move |app, copy| match copy {
+            Ok((copy, damaged)) => {
+                then(app, copy);
+                if damaged {
+                    app.toast(tr(archive::DAMAGED), true);
+                }
+            }
             Err(Problem::Password { wrong }) => {
                 let Some((file, _)) = archive::of(&p) else { return };
                 app.ask_password(file, wrong, move |app| app.with_copy_of(p, then));

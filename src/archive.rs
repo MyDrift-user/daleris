@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::fscommon::{Entry, FailKind, FolderError, RawEntry, A_DIR, lower_of};
-use crate::i18n::tr;
+use crate::i18n::{tr, tx};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
@@ -176,6 +176,8 @@ pub trait Out {
 pub struct Archive {
     file: PathBuf,
     format: Format,
+    /// a packed tar that can be read, but whose checksum at the very end is wrong or missing
+    pub damaged: bool,
     pub items: Vec<Found>,
     /// which file this is the list of
     stamp: (u64, Option<std::time::SystemTime>),
@@ -330,6 +332,21 @@ fn tar_reader(file: File, packed: Packed) -> io::Result<Box<dyn Read>> {
     })
 }
 
+/// Reads what's behind the last file of a packed tar, where the checksum is, and says whether that or anything else is
+/// wrong. Something after the end that isn't part of it, as zeros from a tape, does no harm.
+/// ponytail: up to nine bytes too many after a gzip look to its reader like one that was cut short.
+fn ends_badly(mut rest: impl Read) -> bool {
+    const AFTER_THE_END: [&str; 5] = ["invalid gzip header", "bzip2: bz2 header missing", "Unknown frame descriptor", "stream padding size not multiple of 4", "invalid data after stream"]; // i18n-ignore: what the libraries say
+    io::copy(&mut rest, &mut io::sink()).is_err_and(|e| !AFTER_THE_END.contains(&e.to_string().as_str()))
+}
+
+pub const DAMAGED: &str = tx("The archive is damaged, so what came out of it can be wrong");
+
+/// Whether what comes out of the archive this path leads into can be wrong.
+pub fn is_damaged(path: &Path) -> bool {
+    of(path).and_then(|(file, _)| open(&file).ok()).is_some_and(|a| a.damaged)
+}
+
 /// The archive at `file`. The last few are kept, so going about in one doesn't read its list again.
 pub fn open(file: &Path) -> Result<Arc<Archive>, Problem> {
     static OPEN: Mutex<Vec<Arc<Archive>>> = Mutex::new(Vec::new());
@@ -355,6 +372,7 @@ impl Archive {
         let (format, _) = ending(&name).ok_or_else(|| Problem::Broken(name))?;
         let mut items = Vec::new();
         let mut zip = None;
+        let mut damaged = false;
         // a name that leads out of the archive keeps its number, as the items are read by those, and is never shown
         let mut add = |name: &str, backslash: bool, f: Found| items.push(Found { path: clean(name, backslash).unwrap_or_default(), ..f });
         match format {
@@ -408,10 +426,11 @@ impl Archive {
                     let mtime = h.mtime().map_or(0, |s| crate::fscommon::unix_secs_to_filetime(s as i64, 0));
                     add(&name, false, Found { path: String::new(), dir: kind.is_dir(), size: e.size(), mtime, mode: h.mode().ok().map(|m| m & 0o777), locked: false, link });
                 }
+                damaged = packed != Packed::Not && ends_badly(t.into_inner());
             }
         }
         let tree = tree(&items);
-        Ok(Archive { file: file.to_path_buf(), format, items, stamp, password, written: Mutex::new(None), tree, zip })
+        Ok(Archive { file: file.to_path_buf(), format, damaged, items, stamp, password, written: Mutex::new(None), tree, zip })
     }
 
     /// The names at the top.
@@ -434,7 +453,7 @@ impl Archive {
         self.tree.get(inside).map(Vec::as_slice)
     }
 
-    fn found(&self, inside: &str) -> Option<Found> {
+    pub fn found(&self, inside: &str) -> Option<Found> {
         let implied = || Found { path: inside.into(), dir: true, size: 0, mtime: 0, mode: None, locked: false, link: None };
         let (parent, name) = inside.rsplit_once('/').unwrap_or(("", inside));
         let (_, i) = self.names(parent)?.iter().find(|(n, _)| n == name)?;

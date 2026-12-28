@@ -4,6 +4,10 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Unpacking a damaged tar.gz, tar.xz, tar.bz2 or tar.zst says so, instead of leaving wrong files without a word
+- Compressing says when a linked folder, a pipe or something unreadable was left out
+- Unpacking that's stopped or fails halfway leaves no broken file behind, and Ctrl+Z also takes back links that came out
+- "Keep both" while unpacking never takes a name that another file in the archive needs
 - A file from a server that's still open in a program is kept for two weeks after Daleris was closed, so nothing saved in it gets lost
 - SFTP also connects when only the second of a server's addresses answers
 - Cancel after trying other details for a network place leaves the place working as before

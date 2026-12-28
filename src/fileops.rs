@@ -518,7 +518,7 @@ impl Job {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(e) => Err(reason(&dst, &e)),
                 Ok(md) if m.how == How::Packed && md.len() != m.len => Err(tr("It has been changed since, so it stays").into()),
-                Ok(md) if m.how == How::Unpacked && !archives::is_as_unpacked(&src, &md, m.len) => Err(tr("It has been changed since, so it stays").into()),
+                Ok(md) if m.how == How::Unpacked && !archives::is_as_unpacked(&src, &dst, &md, m.len) => Err(tr("It has been changed since, so it stays").into()),
                 Ok(_) => remove_one(&dst).map_err(|e| reason(&dst, &e)),
             };
         }
@@ -1483,6 +1483,11 @@ fn remove_emptied(path: &Path) -> std::io::Result<()> {
 
 /// "name (2).ext" in `dir`, or the next number that's free, as Explorer names a second one.
 pub fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+    free_name_but(dir, name, &|_| false)
+}
+
+/// The same, but none that's `spoken` for by something still to come.
+fn free_name_but(dir: &Path, name: &std::ffi::OsStr, spoken: &dyn Fn(&Path) -> bool) -> PathBuf {
     let first = dir.join(name);
     let Ok(seen) = look(&first) else { return first };
     let is_dir = seen.what == What::Folder || std::fs::metadata(&first).is_ok_and(|m| m.is_dir());
@@ -1491,7 +1496,7 @@ pub fn free_name(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
         (Some(s), Some(e)) if !is_dir => (s.to_string_lossy().into_owned(), format!(".{}", e.to_string_lossy())),
         _ => (name.to_string_lossy().into_owned(), String::new()),
     };
-    (2..).map(|k| dir.join(format!("{stem} ({k}){ext}"))).find(|c| look(c).is_err()).unwrap()
+    (2..).map(|k| dir.join(format!("{stem} ({k}){ext}"))).find(|c| look(c).is_err() && !spoken(c)).unwrap()
 }
 
 pub fn filetime(t: SystemTime) -> u64 {
