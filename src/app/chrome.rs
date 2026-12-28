@@ -276,7 +276,7 @@ impl App {
                         ui.painter().rect_filled(rect, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, TOP());
                         // it goes on into the bar below
                         if !pal().explorer {
-                            glass::rim(&ui.painter().with_clip_rect(rect.with_max_y(rect.bottom() - 1.0)), rect, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 });
+                            glass::rim(&ui.painter().with_clip_rect(rect), rect.with_max_y(rect.bottom() + 8.0), CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 });
                         }
                     } else if resp.hovered() {
                         ui.painter().rect_filled(tab_hover_box(rect), CornerRadius::same(6), HOVER().gamma_multiply(0.6));
