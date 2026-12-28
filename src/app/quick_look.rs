@@ -2,6 +2,7 @@
 //! system's own picture of a film or document. The arrow keys go on through the list underneath, Space or Esc closes it.
 
 use super::*;
+use crate::motion;
 
 pub(super) struct QuickLook {
     path: PathBuf,
@@ -15,6 +16,13 @@ pub(super) struct QuickLook {
     content: Look,
     /// when it was asked for
     since: f64,
+}
+
+/// What's on the way back to its item once quick look is closed: the picture, or else the sheet, from where it was.
+pub(super) struct Shown {
+    picture: Option<TextureHandle>,
+    at: Rect,
+    id: egui::Id,
 }
 
 /// So long the window waits for what it's to show, in seconds. An empty one first would be a flash.
@@ -197,10 +205,41 @@ impl App {
         });
     }
 
-    pub(super) fn quick_look_ui(&mut self, ctx: &egui::Context, t: &Tab) {
-        if self.quick_look.is_none() {
+    /// Where the item the cursor is on shows its picture now, `of` this size, or a point in the middle of the window.
+    fn picture_place(&self, ctx: &egui::Context, of: egui::Vec2) -> Rect {
+        let seen = self.cursor_pic.filter(|(pass, r)| ctx.cumulative_pass_nr() == *pass && self.list_area.contains(r.center())).map(|(_, r)| r);
+        seen.map_or(Rect::from_center_size(ctx.content_rect().center(), of * 0.5), |r| Rect::from_center_size(r.center(), of * (r.width() / of.x).min(r.height() / of.y)))
+    }
+
+    /// Back to the item, which may be another one by now.
+    fn quick_look_leaves(&mut self, ctx: &egui::Context) {
+        let Some(s) = &self.look_leaves else { return };
+        let p = motion::spring_from(ctx, s.id, 0.0, 1.0, motion::MOVE, 0.004);
+        if p >= 1.0 {
+            self.look_leaves = None;
             return;
         }
+        let r = s.at.lerp_towards(&self.picture_place(ctx, s.at.size()), p);
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("quick-look-leaves")));
+        painter.rect_filled(ctx.content_rect(), CornerRadius::ZERO, Color32::from_black_alpha((100.0 * (1.0 - p).powi(2)) as u8));
+        match &s.picture {
+            Some(tex) => {
+                let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                painter.add(egui::epaint::RectShape::filled(r, CornerRadius::same(8), Color32::WHITE.gamma_multiply(((1.0 - p) * 5.0).min(1.0))).with_texture(tex.id(), all).with_round_to_pixels(false));
+            }
+            None => _ = painter.rect_filled(r, CornerRadius::same(R_SHEET()), RAISED().gamma_multiply((1.0 - p).powi(2))),
+        }
+    }
+
+    pub(super) fn quick_look_ui(&mut self, ctx: &egui::Context, t: &Tab) {
+        if self.quick_look.is_none() {
+            if let Some(s) = self.look_shown.take().filter(|_| motion::moves()) {
+                self.look_leaves = Some(s);
+            }
+            self.quick_look_leaves(ctx);
+            return;
+        }
+        self.look_leaves = None;
         self.follow_quick_look(t, false);
         let waited = self.quick_look.as_ref().filter(|q| matches!(q.content, Look::Nothing)).map(|q| ctx.input(|i| i.time) - q.since);
         if let Some(w) = waited.filter(|w| *w < WAITS) {
@@ -211,7 +250,17 @@ impl App {
         let mut keep = true;
         let room = ctx.content_rect().size() - vec2(96.0, 72.0);
         let size = vec2(room.x.clamp(320.0, 1500.0), room.y.clamp(240.0, 1100.0));
-        let frame = egui::Frame::window(&ctx.global_style()).fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(10).inner_margin(0);
+        // in Daleris's own look a picture has no more around it than it needs
+        let picture = match &q.content {
+            Look::Picture(tex) if own() => Some(tex.clone()),
+            _ => None,
+        };
+        let size = picture.as_ref().map_or(size, |tex| {
+            let most = vec2(room.x.min(1000.0), room.y.min(712.0)) - vec2(16.0, 56.0);
+            let pic = fit_rect(Rect::from_min_size(egui::Pos2::ZERO, most), tex.size_vec2() / ctx.pixels_per_point()).size();
+            (pic + vec2(16.0, 56.0)).max(vec2(360.0, 160.0)).round()
+        });
+        let frame = egui::Frame::window(&ctx.global_style()).fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(R_SHEET()).inner_margin(0);
         let modal = egui::Modal::new(egui::Id::unique("quick_look")).frame(frame).show(ctx, |ui| {
             ui.set_min_size(size);
             ui.set_max_size(size);
@@ -243,16 +292,41 @@ impl App {
                     }
                 });
             });
-            ui.painter().hline(all.x_range(), bar.bottom(), Stroke::new(1.0_f32, LINE()));
             let body = Rect::from_min_max(pos2(all.left(), bar.bottom() + 1.0), all.max);
-            let corners = CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 };
-            ui.painter().rect_filled(body.shrink2(vec2(1.0, 0.0)), corners, BG());
-            ui.scope_builder(egui::UiBuilder::new().max_rect(body.shrink(12.0)), |ui| self.quick_look_body(ui, &mut q));
+            if own() {
+                if picture.is_none() {
+                    ui.painter().rect_filled(Rect::from_min_max(body.min + vec2(8.0, -1.0), body.max - vec2(8.0, 8.0)), CornerRadius::same(8), BG());
+                }
+            } else {
+                ui.painter().hline(all.x_range(), bar.bottom(), Stroke::new(1.0_f32, LINE()));
+                let corners = CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 };
+                ui.painter().rect_filled(body.shrink2(vec2(1.0, 0.0)), corners, BG());
+            }
+            let inside = if picture.is_some() { Rect::from_min_max(body.min + vec2(8.0, -1.0), body.max - vec2(8.0, 8.0)) } else { body.shrink(12.0) };
+            ui.scope_builder(egui::UiBuilder::new().max_rect(inside), |ui| self.quick_look_body(ui, &mut q));
             #[cfg(windows)]
             if let Look::Handler(h) = &q.content {
                 keep &= !h.escaped();
             }
         });
+        if own() {
+            // it grows out of the item's picture: everything after the shade behind it, scaled so that the picture, or the
+            // whole sheet where there's none, begins as large as that
+            let sheet = Rect::from_center_size(ctx.content_rect().center(), size);
+            let at = picture.as_ref().map_or(sheet, |tex| fit_rect(Rect::from_min_max(sheet.min + vec2(8.0, 48.0), sheet.max - vec2(8.0, 8.0)), tex.size_vec2() / ctx.pixels_per_point()));
+            let p = motion::spring_from(ctx, egui::Id::unique("quick-look-comes"), 0.0, 1.0, motion::SHEET, 0.002);
+            if p < 1.0 {
+                let now = self.picture_place(ctx, at.size()).lerp_towards(&at, p);
+                let scale = now.width() / at.width();
+                let to = egui::emath::TSTransform::new(now.min.to_vec2() - at.min.to_vec2() * scale, scale);
+                ctx.graphics_mut(|g| {
+                    let list = g.entry(modal.response.layer_id);
+                    let end = list.next_idx();
+                    list.transform_after_rounding_range(egui::layers::ShapeIdx(1.min(end.0)), end, to);
+                });
+            }
+            self.look_shown = Some(Shown { picture, at, id: egui::Id::unique(("quick-look-goes", ctx.cumulative_pass_nr())) });
+        }
         if keep && !modal.backdrop_response.clicked() {
             self.quick_look = Some(q);
         }
@@ -304,6 +378,11 @@ impl App {
             Look::Picture(tex) => {
                 let size = tex.size_vec2() / ui.ctx().pixels_per_point();
                 let r = fit_rect(area, size);
+                if own() {
+                    let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    ui.painter().add(egui::epaint::RectShape::filled(r, CornerRadius::same(8), Color32::WHITE).with_texture(tex.id(), all));
+                    return;
+                }
                 ui.painter().image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 // the edge of a white page
                 ui.painter().rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0_f32, LINE()), StrokeKind::Outside);

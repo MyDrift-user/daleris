@@ -212,10 +212,10 @@ impl App {
         let (r, resp) = ui.allocate_exact_size(vec2(32.0, 30.0), if fixed { Sense::hover() } else { Sense::click() });
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !fixed, tr("Change icon")));
         if (resp.hovered() && !fixed) || self.own_icons.picks_for(&e.key) {
-            ui.painter().rect_filled(r, CornerRadius::same(5), HOVER());
+            ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), HOVER());
         }
         if resp.has_focus() {
-            ui.painter().rect_stroke(r, CornerRadius::same(5), Stroke::new(2.0_f32, TEXT()), StrokeKind::Inside);
+            ui.painter().rect_stroke(r, CornerRadius::same(R_BUTTON()), Stroke::new(2.0_f32, TEXT()), StrokeKind::Inside);
         }
         entry_icon(ui.painter(), r.center(), e, 14.0, DIM(), true);
         if resp.on_hover_text(if fixed { tr(settings_page::MANAGED) } else { tr("Change icon") }).clicked() {
@@ -289,10 +289,10 @@ impl App {
                 let on = current == *id;
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, tr(name)));
                 if on || resp.hovered() {
-                    ui.painter().rect_filled(r.shrink(1.0), CornerRadius::same(4), if on { SEL() } else { HOVER() });
+                    ui.painter().rect_filled(r.shrink(1.0), CornerRadius::same(R_ROW()), if on { SEL() } else { HOVER() });
                 }
                 if resp.has_focus() {
-                    ui.painter().rect_stroke(r.shrink(1.0), CornerRadius::same(4), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+                    ui.painter().rect_stroke(r.shrink(1.0), CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
                 }
                 command(ui.painter(), r.center(), glyph, 14.0, DIM(), true);
                 if resp.on_hover_text(tr(name)).clicked() {
@@ -363,10 +363,10 @@ fn menu_line(ui: &mut Ui, glyph: &'static str, label: &str, shortcut: &str, tip:
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if resp.hovered() {
-        ui.painter().rect_filled(r, CornerRadius::same(4), HOVER());
+        ui.painter().rect_filled(r, CornerRadius::same(R_ROW()), HOVER());
     }
     if resp.has_focus() {
-        ui.painter().rect_stroke(r, CornerRadius::same(4), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+        ui.painter().rect_stroke(r, CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
     }
     command(ui.painter(), r.left_center() + vec2(14.0, 0.0), glyph, 14.0, DIM(), true);
     ui.painter().text(r.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT());

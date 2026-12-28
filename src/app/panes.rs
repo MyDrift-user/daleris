@@ -131,28 +131,41 @@ impl App {
 
     /// Both lists, each under a line that says where it is.
     pub(super) fn panes_ui(&mut self, ui: &mut Ui, front: &mut Tab, behind: &mut Tab) {
-        const GAP: f32 = 5.0;
-        const HEAD: f32 = 30.0;
+        let (gap, head_h) = by_look((5.0, 30.0), (shapes::GAP, 32.0));
+        // below the bars both begin at the same height, whichever the front sheet reaches up to
         let all = ui.max_rect();
+        let all = all.with_min_y(all.top() + by_look(0.0, shapes::GAP));
         let Some((side, share)) = self.panes.as_ref().map(|p| (p.front, p.share)) else { return };
         let least = (160.0 / all.width().max(1.0)).min(0.5);
-        let x = all.left() + ((all.width() - GAP) * share.clamp(least, 1.0 - least)).round();
-        let bar = Rect::from_min_max(pos2(x, all.top()), pos2(x + GAP, all.bottom()));
+        let x = all.left() + ((all.width() - gap) * share.clamp(least, 1.0 - least)).round();
+        let bar = Rect::from_min_max(pos2(x, all.top()), pos2(x + gap, all.bottom()));
         let grip = ui.interact(bar, ui.scope_id().with("pane-grip"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-        ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0_f32, if grip.hovered() || grip.dragged() { ACCENT() } else { LINE() }));
+        if !own() {
+            ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0_f32, if grip.hovered() || grip.dragged() { ACCENT() } else { LINE() }));
+        } else if grip.hovered() || grip.dragged() {
+            ui.painter().rect_filled(Rect::from_center_size(bar.center(), vec2(3.0, 40.0)), CornerRadius::same(2), ACCENT());
+        }
         if let (true, Some(p)) = (grip.dragged(), grip.interact_pointer_pos()) {
             self.panes.iter_mut().for_each(|s| s.share = ((p.x - all.left()) / all.width()).clamp(least, 1.0 - least));
         } else if grip.double_clicked() {
             self.panes.iter_mut().for_each(|s| s.share = 0.5);
         }
         let rects = [Rect::from_min_max(all.min, pos2(bar.left(), all.bottom())), Rect::from_min_max(pos2(bar.right(), all.top()), all.max)];
+        if own() {
+            // the pane in front is part of the front sheet, the other one a sheet beside it
+            let down = |r: Rect| r.with_max_y(self.list_area.bottom());
+            self.front_pane = Some(down(rects[side]).with_min_y(ui.max_rect().top()));
+            ui.painter().with_clip_rect(ui.ctx().content_rect()).rect_filled(down(rects[1 - side]), CornerRadius::same(16), SIDE());
+        }
         for (n, rect) in rects.into_iter().enumerate() {
             let t = if n == side { &mut *front } else { &mut *behind };
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect).id_salt(("pane", n)), |ui| {
                 ui.set_clip_rect(rect);
-                let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEAD));
-                ui.painter().hline(head.x_range(), head.bottom(), Stroke::new(1.0_f32, LINE()));
-                if n == side {
+                let head = Rect::from_min_size(rect.min, vec2(rect.width(), head_h));
+                if !own() {
+                    ui.painter().hline(head.x_range(), head.bottom(), Stroke::new(1.0_f32, LINE()));
+                }
+                if n == side && !own() {
                     ui.painter().rect_filled(Rect::from_min_size(head.min, vec2(head.width(), 2.0)), CornerRadius::ZERO, ACCENT());
                 }
                 let resp = ui.interact(head, ui.scope_id().with("head"), Sense::hover());

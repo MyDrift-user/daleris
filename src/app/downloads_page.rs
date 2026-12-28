@@ -611,9 +611,9 @@ impl App {
         let chosen = self.downloads.at.as_ref() == Some(&w.id);
         let lit = r.shrink2(vec2(0.0, 1.0));
         if chosen {
-            ui.painter().rect_filled(lit, CornerRadius::same(6), ROW_SEL());
+            ui.painter().rect_filled(lit, CornerRadius::same(R_PART()), ROW_SEL());
         } else if resp.contains_pointer() || resp.has_focus() {
-            ui.painter().rect_filled(lit, CornerRadius::same(6), ROW_HOVER());
+            ui.painter().rect_filled(lit, CornerRadius::same(R_PART()), ROW_HOVER());
         }
         // until it's whole, the icon of its type: there's no file yet to ask for its own
         let whole = matches!(s, State::Done | State::Sharing);
@@ -632,7 +632,7 @@ impl App {
             match part(n) {
                 None if s == State::Running => chrome::shimmer(ui, bar),
                 done => {
-                    ui.painter().rect_filled(bar, CornerRadius::same(2), LINE());
+                    ui.painter().rect_filled(bar, CornerRadius::same(2), TRACK());
                     let done = done.unwrap_or(0.0);
                     ui.painter().rect_filled(bar.with_max_x(bar.left() + bar.width() * done), CornerRadius::same(2), if s == State::Running || s == State::Checking { ACCENT() } else { FAINT() });
                 }
@@ -872,7 +872,7 @@ impl App {
             let line = |ui: &mut Ui, on: &mut bool, partly: bool, text: &str, size: &str, enabled: bool| -> bool {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width() - 12.0, ROW), if enabled { Sense::click() } else { Sense::hover() });
                 if enabled && resp.hovered() {
-                    ui.painter().rect_filled(r, CornerRadius::same(5), ROW_HOVER());
+                    ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), ROW_HOVER());
                 }
                 let sized = ui.painter().layout_no_wrap(size.to_string(), FontId::proportional(12.0), DIM());
                 let sx = r.right() - 8.0 - sized.size().x;
@@ -1115,9 +1115,9 @@ impl App {
             ui.label(trf!("\"{name}\" isn't finished. The {size} that are already here are deleted.", name = title(&w, &n), size = fmt_size(n.got)));
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                let remove = egui::Button::new(egui::RichText::new(tr("Remove")).color(Color32::WHITE)).fill(Color32::from_rgb(0xc4, 0x2b, 0x1c));
+                let remove = egui::Button::new(egui::RichText::new(tr("Remove")).color(by_look(Color32::WHITE, on_accent(pal().dark)))).fill(DANGER()).corner_radius(by_look(R_BUTTON(), R_FIELD())).min_size(by_look(egui::Vec2::ZERO, vec2(96.0, 32.0)));
                 go = ui.add(chrome::Filled(remove)).clicked() || ops::enter_says_yes(ui);
-                cancel = ui.button(tr("Cancel")).clicked();
+                cancel = chrome::plain_button(ui, tr("Cancel")).clicked();
             });
         });
         if go {

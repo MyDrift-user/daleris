@@ -30,6 +30,7 @@ mod listing;
 mod logging;
 mod marks;
 mod media;
+mod motion;
 mod newitems;
 mod pdf;
 mod policy;

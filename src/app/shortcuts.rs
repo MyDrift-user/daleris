@@ -607,7 +607,7 @@ impl App {
             let undo = icon_button(ui, I_UNDO, tr("Back to the usual keys"), changed);
             let add = icon_button(ui, I_ADD, tr("Add keys: press them after the click. Esc leaves everything as it was."), keys.len() < MOST);
             if asked == Some(None) {
-                ui.painter().rect_stroke(add.rect, CornerRadius::same(5), Stroke::new(1.0_f32, if clash { WARN() } else { ACCENT() }), StrokeKind::Inside);
+                ui.painter().rect_stroke(add.rect, CornerRadius::same(R_BUTTON()), Stroke::new(1.0_f32, if clash { WARN() } else { ACCENT() }), StrokeKind::Inside);
             }
             let mut slot = |resp: Response, n: Option<usize>| {
                 if asked == Some(n) {
@@ -695,18 +695,18 @@ fn key_chip(ui: &mut Ui, c: Combo, most: f32, on: bool, asked: bool, clash: bool
     let (r, resp) = ui.allocate_exact_size(vec2((g.size().x + 18.0 + cross).max(30.0), 26.0), if on { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, &text));
     let p = ui.painter();
-    p.rect_filled(r, CornerRadius::same(5), CONTROL());
+    p.rect_filled(r, CornerRadius::same(R_BUTTON()), CONTROL());
     if on && resp.hovered() {
-        p.rect_filled(r, CornerRadius::same(5), HOVER());
+        p.rect_filled(r, CornerRadius::same(R_BUTTON()), HOVER());
     }
     let line = if !asked { LINE() } else if clash { WARN() } else { ACCENT() };
-    p.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, line), StrokeKind::Inside);
+    p.rect_stroke(r, CornerRadius::same(R_BUTTON()), Stroke::new(1.0_f32, line), StrokeKind::Inside);
     if asked {
         p.text(r.center(), Align2::CENTER_CENTER, "…", FontId::proportional(12.5), DIM());
         return (resp, false);
     }
     if resp.has_focus() {
-        p.rect_stroke(r, CornerRadius::same(5), Stroke::new(2.0_f32, TEXT()), StrokeKind::Inside);
+        p.rect_stroke(r, CornerRadius::same(R_BUTTON()), Stroke::new(2.0_f32, TEXT()), StrokeKind::Inside);
     }
     let cut = g.elided;
     p.galley(r.center() - vec2(cross / 2.0, 0.0) - g.size() / 2.0, g, TEXT());

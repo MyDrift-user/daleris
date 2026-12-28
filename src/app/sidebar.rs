@@ -3,6 +3,7 @@
 //! reordered (drag or right-click) and folders can be pinned by dragging them in.
 
 use super::*;
+use crate::motion;
 
 pub(super) struct SideItem {
     pub key: String,
@@ -287,10 +288,13 @@ impl App {
     }
 
     pub(super) fn sidebar(&mut self, root: &mut Ui, t: &Tab) {
-        let frame = egui::Frame::new().fill(SIDE()).inner_margin(egui::Margin { left: 8, right: 6, top: 2, bottom: 8 });
-        egui::Panel::left("sidebar").resizable(true).default_size(if self.picker.is_some() { 190.0 } else { 236.0 }).size_range(140.0..=420.0).frame(frame).show_separator_line(false).show(root, |ui| {
+        let frame = if own() { shapes::side_sheet(egui::Margin { left: 8, right: 8, top: 4, bottom: 8 }) } else { egui::Frame::new().fill(SIDE()).inner_margin(egui::Margin { left: 8, right: 6, top: 2, bottom: 8 }) };
+        let (usual, least, most) = by_look((236.0, 140.0, 420.0), (228.0, 156.0, 436.0));
+        egui::Panel::left("sidebar").resizable(true).default_size(if self.picker.is_some() { 190.0 } else { usual }).size_range(least..=most).frame(frame).show_separator_line(false).show(root, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.spacing_mut().item_spacing.y = by_look(1.0, 0.0);
+                let marker = shapes::Marker::new(ui, "sidebar");
+                let mut folds = shapes::Folds::default();
                 // what's open: a saved search, or else the place
                 let cur = match &t.saved {
                     Some(o) => Err(o.id.as_str()),
@@ -304,7 +308,9 @@ impl App {
                     if sec.items.iter().all(|i| !i.visible) && !sec.custom && !sec.accepts_pins && sec.id != "network" {
                         continue; // e.g. no cloud drives on this PC
                     }
+                    folds.next(ui, &sec.id, sec.collapsed);
                     self.side_header(ui, sec, si, n);
+                    folds.head(ui);
                     if sec.collapsed {
                         continue;
                     }
@@ -314,9 +320,11 @@ impl App {
                     }
                     let count = shown.len();
                     for (ii, item) in shown.into_iter().enumerate() {
-                        self.side_row(ui, sec, item, cur, now.as_ref(), ii, count);
+                        self.side_row(ui, sec, item, cur, now.as_ref(), ii, count, &marker);
                     }
                 }
+                folds.end(ui);
+                marker.end(ui);
             });
         });
     }
@@ -334,7 +342,7 @@ impl App {
     }
 
     fn side_header(&mut self, ui: &mut Ui, sec: &SideSection, index: usize, count: usize) {
-        ui.add_space(8.0);
+        ui.add_space(if index == 0 { by_look(8.0, 0.0) } else { 8.0 });
         if let Some((id, buf)) = &mut self.renaming_section {
             if *id == sec.id {
                 let r = ui.add(egui::TextEdit::singleline(buf).desired_width(ui.available_width() - 8.0).font(FontId::proportional(12.0)));
@@ -354,21 +362,28 @@ impl App {
                 return;
             }
         }
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), by_look(22.0, 32.0)), Sense::click());
         // only folders can be pinned, and only once
         let pinned = |p: &PathBuf| self.settings.sections.iter().any(|s| s.id == sec.id && s.pins.iter().any(|x| fsx::same_path(x, p)));
         let pins: Vec<PathBuf> = resp.dnd_hover_payload::<DragFiles>().filter(|_| sec.accepts_pins && !policy::current().sidebar_locked()).map(|d| d.2.iter().filter(|p| !pinned(p)).cloned().collect()).unwrap_or_default();
         if !pins.is_empty() {
             self.pin_hint = Some(tr_dyn(&sec.title).to_string());
-            ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
         }
         let chev = if sec.collapsed { I_CHEV_R } else { I_CHEV_D };
-        let col = if resp.hovered() { DIM() } else { FAINT() };
-        ui.painter().text(rect.left_center() + vec2(7.0, 0.0), Align2::CENTER_CENTER, ic(chev), icon_font(8.0), col);
-        let name = truncated(ui, &tr_dyn(&sec.title), FontId::proportional(11.5), col, rect.width() - 22.0);
+        let col = if own() { if resp.hovered() { TEXT() } else { DIM() } } else if resp.hovered() { DIM() } else { FAINT() };
+        // in Daleris's own look the icons are under the arrows, and the names under the titles
+        let (arrow_x, name_x) = by_look((7.0, 16.0), (19.0, 38.0));
+        if own() {
+            let turned = motion::part(ui.ctx(), egui::Id::unique(("side-arrow", &sec.id)), sec.collapsed, motion::MOVE);
+            shapes::arrow(ui.painter(), rect.left_center() + vec2(arrow_x, 0.0), turned, col);
+        } else {
+            ui.painter().text(rect.left_center() + vec2(arrow_x, 0.0), Align2::CENTER_CENTER, ic(chev), icon_font(8.0), col);
+        }
+        let name = truncated(ui, &tr_dyn(&sec.title), FontId::proportional(by_look(11.5, 12.0)), col, rect.width() - name_x - 6.0);
         let cut = name.elided;
-        ui.painter().galley(rect.left_center() + vec2(16.0, -name.size().y / 2.0), name, col);
-        focus_ring(ui, rect, 5, &resp);
+        ui.painter().galley(rect.left_center() + vec2(name_x, -name.size().y / 2.0), name, col);
+        focus_ring(ui, rect, R_BUTTON(), &resp);
         if resp.clicked() {
             if let Some(s) = self.settings.section_mut(&sec.id) {
                 s.collapsed = !s.collapsed;
@@ -438,10 +453,10 @@ impl App {
 
     /// `cur`: the place that's open, or the id of the saved search. `now`: what's looked for in the tab.
     #[allow(clippy::too_many_arguments)]
-    fn side_row(&mut self, ui: &mut Ui, sec: &SideSection, item: &SideItem, cur: Result<&Loc, &str>, now: Option<&crate::saved_search::SavedSearch>, index: usize, count: usize) {
+    fn side_row(&mut self, ui: &mut Ui, sec: &SideSection, item: &SideItem, cur: Result<&Loc, &str>, now: Option<&crate::saved_search::SavedSearch>, index: usize, count: usize, marker: &shapes::Marker) {
         // a drive that's just come and is still being looked at: a place for its bar, so nothing jumps when it's known
         let loading = matches!(&item.loc, Some(Loc::Dir(p)) if self.drives.iter().any(|d| !d.checked && d.kind != DriveKind::Network && fsx::same_path(&d.root, p)));
-        let h = if item.usage.is_some() || loading { 38.0 } else { 28.0 };
+        let h = if item.usage.is_some() || loading { by_look(38.0, 40.0) } else { by_look(28.0, 32.0) };
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
         if item.search && self.search_name_field(ui, rect, &item.key) {
             return;
@@ -452,33 +467,32 @@ impl App {
         };
         let files_hover = item.loc.as_ref().is_some_and(|l| matches!(l, Loc::Dir(_))) && resp.dnd_hover_payload::<DragFiles>().is_some();
         let reorder_hover = resp.dnd_hover_payload::<SideDrag>().is_some_and(|d| d.section == sec.id && d.key != item.key);
-        if active {
-            ui.painter().rect_filled(rect, CornerRadius::same(5), ROW_SEL());
-            glass::rim(ui.painter(), rect, 5);
-            // Explorer marks the open place by its colour alone
-            if !pal().explorer {
-                ui.painter().rect_filled(Rect::from_min_size(rect.left_top() + vec2(0.0, 7.0), vec2(3.0, 14.0)), CornerRadius::same(2), ACCENT());
-            }
+        if active && own() {
+            marker.at(rect);
+        } else if active {
+            ui.painter().rect_filled(rect, CornerRadius::same(R_BUTTON()), ROW_SEL());
+            glass::rim(ui.painter(), rect, R_BUTTON());
         } else if resp.hovered() || files_hover {
-            ui.painter().rect_filled(rect, CornerRadius::same(5), ROW_HOVER());
+            ui.painter().rect_filled(rect, CornerRadius::same(R_BUTTON()), SIDE_HOVER());
         }
         if let (true, Some(Loc::Dir(d))) = (files_hover, &item.loc) {
             let ok = self.drop_look(ui.ctx(), d);
-            list::drop_mark(ui.painter(), rect, 5, ok);
+            list::drop_mark(ui.painter(), rect, R_BUTTON(), ok);
         }
         if reorder_hover {
             ui.painter().line_segment([rect.left_top(), rect.right_top()], Stroke::new(2.0_f32, ACCENT()));
         }
-        let ic_c = pos2(rect.left() + 18.0, rect.top() + 14.0);
+        let (icon_x, name_x, bar_y) = by_look((18.0, 36.0, 27.0), (19.0, 38.0, 31.0));
+        let ic_c = pos2(rect.left() + icon_x, rect.top() + by_look(14.0, 16.0));
         let ic_r = Rect::from_center_size(ic_c, vec2(18.0, 18.0));
         self.side_icon(ui, ic_r, item);
         let offline = item.net.is_some_and(|l| self.drives.iter().any(|d| d.letter == l && self.drive_offline(d)));
         let col = if offline {
-            FAINT()
+            by_look(FAINT(), DIM())
         } else if active {
             TEXT()
         } else {
-            TEXT().gamma_multiply(0.88)
+            by_look(TEXT().gamma_multiply(0.88), TEXT())
         };
         if offline {
             // over the icon: this one isn't there at the moment
@@ -487,20 +501,20 @@ impl App {
             ui.painter().circle_filled(at, 3.0, WARN());
         }
         let gal = truncated(ui, &item.label, FontId::proportional(13.5), col, rect.width() - if item.eject.is_some() { 66.0 } else { 44.0 });
-        ui.painter().galley(pos2(rect.left() + 36.0, ic_c.y - gal.size().y / 2.0), gal, col);
+        ui.painter().galley(pos2(rect.left() + name_x, ic_c.y - gal.size().y / 2.0), gal, col);
         if loading {
-            chrome::shimmer(ui, Rect::from_min_size(pos2(rect.left() + 36.0, rect.top() + 27.0), vec2(rect.width() - 48.0, 4.0)));
+            chrome::shimmer(ui, Rect::from_min_size(pos2(rect.left() + name_x, rect.top() + bar_y), vec2(rect.width() - 48.0, 4.0)));
         }
         if let Some(u) = item.usage {
-            let bar = Rect::from_min_size(pos2(rect.left() + 36.0, rect.top() + 27.0), vec2(rect.width() - 48.0, 4.0));
-            ui.painter().rect_filled(bar, CornerRadius::same(2), LINE());
+            let bar = Rect::from_min_size(pos2(rect.left() + name_x, rect.top() + bar_y), vec2(rect.width() - 48.0, 4.0));
+            ui.painter().rect_filled(bar, CornerRadius::same(2), TRACK());
             let fill = Rect::from_min_size(bar.min, vec2(bar.width() * u.clamp(0.0, 1.0), 4.0));
-            ui.painter().rect_filled(fill, CornerRadius::same(2), if u > 0.9 { WARN() } else { ACCENT() });
+            ui.painter().rect_filled(fill, CornerRadius::same(2), if u > by_look(0.9, 0.95) { WARN() } else { USED() });
         }
         if let Some(letter) = item.eject {
             self.eject_button(ui, Rect::from_center_size(pos2(rect.right() - 18.0, ic_c.y), vec2(24.0, 22.0)), letter);
         }
-        focus_ring(ui, rect, 5, &resp);
+        focus_ring(ui, rect, R_BUTTON(), &resp);
         if resp.clicked() {
             self.acts.push(match &item.loc {
                 Some(l) => Act::Navigate(l.clone()),

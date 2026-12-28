@@ -1,7 +1,9 @@
 //! Window chrome: tab strip, navigation + address bar, search box, command bar,
 //! status bar, sidebar and the "This PC" page.
 
+use super::shapes::{part_button, word_button, Part};
 use super::*;
+use crate::motion;
 
 /// How long dragged files are held over a tab before it opens.
 const TAB_OPENS_AFTER: Duration = Duration::from_millis(600);
@@ -11,6 +13,11 @@ const TAB_OPENS_AFTER: Duration = Duration::from_millis(600);
 const WINDOW_BUTTON: f32 = if cfg!(windows) { 47.0 } else { 46.0 };
 const WINDOW_BUTTON_H: f32 = if cfg!(windows) { 30.0 } else { 40.0 };
 const WINDOW_BUTTON_EDGE: f32 = if cfg!(windows) { 1.0 } else { 0.0 };
+
+/// How high the title bar is, Daleris's own.
+fn title_h() -> f32 {
+    by_look(40.0, 44.0)
+}
 
 /// What's drawn in a button of the title bar.
 enum TitleSign {
@@ -27,14 +34,14 @@ const PAGE_BUTTON: f32 = 32.0;
 /// A button in the title bar, at the top of it. Close turns red under the pointer, and `edge` reaches to the window's.
 fn title_button(ui: &mut Ui, sign: TitleSign, tip: &str, edge: bool) -> Response {
     let more = if edge { WINDOW_BUTTON_EDGE } else { 0.0 };
-    let (slot, _) = ui.allocate_exact_size(vec2(WINDOW_BUTTON + more, 40.0), Sense::hover());
-    let r = Rect::from_min_size(slot.min, vec2(WINDOW_BUTTON, WINDOW_BUTTON_H));
+    let (slot, _) = ui.allocate_exact_size(vec2(WINDOW_BUTTON + more, title_h()), Sense::hover());
+    let r = Rect::from_min_size(slot.min, vec2(WINDOW_BUTTON, if cfg!(windows) { WINDOW_BUTTON_H } else { title_h() }));
     let lit = r.with_max_x(slot.right());
     let resp = ui.interact(lit, ui.scope_id().with(("title-button", tip)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
     let red = matches!(sign, TitleSign::Close) && resp.hovered();
     if resp.hovered() {
-        ui.painter().rect_filled(lit, CornerRadius::ZERO, if red { Color32::from_rgb(0xc4, 0x2b, 0x1c) } else { HOVER() });
+        ui.painter().rect_filled(lit, CornerRadius::ZERO, if red { Color32::from_rgb(0xc4, 0x2b, 0x1c) } else { GROUND_HOVER() });
     }
     // greyed while another window is in front, as every window's are
     let front = ui.input(|i| i.viewport().focused).unwrap_or(true);
@@ -120,13 +127,29 @@ const BAR_GAP: f32 = 2.0;
 
 /// A button's place in the ribbon bar, as high as the bar: the buttons aren't all alike, and what they open is on one line.
 fn under_bar(button: Rect) -> Rect {
+    if own() {
+        return button;
+    }
     Rect::from_x_y_ranges(button.x_range(), button.center().y - 20.0..=button.center().y + 20.0)
 }
 
 /// A button in the ribbon bar that opens a menu.
 fn bar_menu<'a>(ui: &mut Ui, label: impl egui::IntoAtoms<'a>, add: impl FnOnce(&mut Ui)) -> Response {
     let b = ui.add(egui::Button::new(label));
-    glass::show(egui::Popup::menu(&b).anchor(under_bar(b.rect)).align(egui::RectAlign::BOTTOM_START).align_alternatives(&[egui::RectAlign::BOTTOM_END]).gap(BAR_GAP), ui.ctx(), add);
+    bar_list(ui, &b, add);
+    b
+}
+
+/// The list a button in the ribbon bar opens.
+fn bar_list(ui: &Ui, b: &Response, add: impl FnOnce(&mut Ui)) {
+    glass::show_below(egui::Popup::menu(b).anchor(under_bar(b.rect)).align(egui::RectAlign::BOTTOM_START).align_alternatives(&[egui::RectAlign::BOTTOM_END]).gap(BAR_GAP), ui.ctx(), add);
+}
+
+/// Such a button of Daleris's own look: a word in a group of commands, `widest` as wide as it can be, with an arrow for a
+/// list below it.
+fn part_menu(ui: &mut Ui, part: Part, glyph: &'static str, word: &str, widest: f32, arrow: Option<&'static str>, add: impl FnOnce(&mut Ui)) -> Response {
+    let b = word_button(ui, part, glyph, word, widest, arrow, false, false);
+    bar_list(ui, &b, add);
     b
 }
 
@@ -135,12 +158,12 @@ fn choice(ui: &mut Ui, on: bool, many: bool, glyph: Option<&'static str>, label:
     let start = if glyph.is_some() { 56.0 } else { 30.0 };
     let need = start + text_w(ui, label, 13.5) + if shortcut.is_empty() { 14.0 } else { 34.0 + text_w(ui, shortcut, 12.0) };
     let w = if ui.is_sizing_pass() { need.max(140.0) } else { ui.available_width().max(need) };
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, by_look(28.0, 32.0)), if enabled { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::selected(if many { egui::Role::CheckBox } else { egui::Role::RadioButton }, enabled, on, label));
     if enabled && (resp.hovered() || resp.has_focus()) {
-        ui.painter().rect_filled(rect, CornerRadius::same(4), glass::hover());
+        ui.painter().rect_filled(rect, CornerRadius::same(R_ROW()), glass::hover());
     }
-    let (strong, weak) = if enabled { (TEXT(), DIM()) } else { (FAINT(), FAINT()) };
+    let (strong, weak) = if enabled { (TEXT(), DIM()) } else { (OFF(), OFF()) };
     let at = |x: f32| rect.left_center() + vec2(x, 0.0);
     if on && many {
         ui.painter().text(at(14.0), Align2::CENTER_CENTER, ic(I_CHECK), icon_font(12.0), strong);
@@ -157,6 +180,12 @@ fn choice(ui: &mut Ui, on: bool, many: bool, glyph: Option<&'static str>, label:
     resp.clicked()
 }
 
+/// Words in a menu that aren't a line to choose, in Daleris's own look as far in as those begin.
+fn menu_text(ui: &mut Ui, text: &str) {
+    let side = by_look(0, 10);
+    egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top: side / 2, bottom: side / 5 }).show(ui, |ui| ui.add(egui::Label::new(egui::RichText::new(text).size(12.0).color(DIM())).wrap()));
+}
+
 /// Whether one of these tabs has a search in this index.
 fn waits_for(tabs: &[Tab], index: &Arc<Index>) -> bool {
     tabs.iter().any(|t| t.search.as_ref().is_some_and(|s| Arc::ptr_eq(&s.index, index)))
@@ -164,24 +193,28 @@ fn waits_for(tabs: &[Tab], index: &Arc<Index>) -> bool {
 
 fn command_before(ui: &Ui, button: Rect, glyph: &'static str, on: bool) {
     if is_drawn(glyph) {
-        command(ui.painter(), pos2(button.left() + ui.spacing().button_padding.x + 13.5 / 2.0, button.center().y), glyph, 13.5, FAINT(), on);
+        command(ui.painter(), pos2(button.left() + ui.spacing().button_padding.x + 13.5 / 2.0, button.center().y), glyph, 13.5, OFF(), on);
     }
 }
 
 impl App {
     pub(super) fn tab_bar(&mut self, root: &mut Ui, t: &mut Tab) {
         let ctx = &root.ctx().clone();
+        self.front_tab = None;
         let custom = self.settings.title_custom;
         // without tabs, the bar says which folder this is. Tabs from before that was chosen stay until they're closed
         let strip = !self.settings.no_tabs || self.tabs.len() > if self.panes.is_some() { 2 } else { 1 };
         if !strip && !custom && self.settings.title_glyphs().next().is_none() {
+            if own() {
+                egui::Panel::top("above-sheet").exact_size(shapes::GAP).frame(egui::Frame::NONE).show_separator_line(false).show(root, |_| {});
+            }
             return; // the system's title bar says it already
         }
         let buttons = crate::theme::window_buttons(&self.settings.window_buttons);
         // a button in the corner reaches into it, as the pointer does
         let left = if custom && !buttons.0.is_empty() { 0 } else { 8 };
-        let frame = egui::Frame::new().fill(CHROME()).inner_margin(egui::Margin { left, right: if custom { 0 } else { 8 }, top: if custom { 0 } else { 6 }, bottom: 0 });
-        egui::Panel::top("tabs").exact_size(if custom { 40.0 } else { 38.0 }).frame(frame).show_separator_line(false).show(root, |ui| {
+        let frame = egui::Frame::new().fill(if own() { Color32::TRANSPARENT } else { CHROME() }).inner_margin(egui::Margin { left, right: if custom { 0 } else { 8 }, top: if custom { 0 } else { 6 }, bottom: 0 });
+        egui::Panel::top("tabs").exact_size(if custom { title_h() } else { 6.0 + tab_h() }).frame(frame).show_separator_line(false).show(root, |ui| {
             // anywhere but a tab or a button is title bar: drag to move, double-click to maximize, right-click for
             // Windows's window menu. Under everything else, so they keep their own clicks.
             let bg = ui.interact(ui.max_rect(), ui.scope_id().with("titlebar_bg"), Sense::click_and_drag());
@@ -204,29 +237,31 @@ impl App {
                     let name_w = if self.settings.shows_name() { ui.fonts_mut(|f| f.layout_no_wrap("Daleris".into(), FontId::proportional(13.0), TEXT()).size().x) + 10.0 } else { 0.0 }; // i18n-ignore: the app's name
                     // the logo in the middle between the edge and the first tab, or the name after it
                     let logo_w = if !self.settings.shows_logo() { 0.0 } else if self.settings.shows_name() { 30.0 } else { 26.0 };
-                    let (r, resp) = ui.allocate_exact_size(vec2(logo_w + name_w + 8.0, 40.0), Sense::click_and_drag());
+                    let (r, resp) = ui.allocate_exact_size(vec2(logo_w + name_w + by_look(8.0, if buttons.0.is_empty() { 20.0 } else { 12.0 }), title_h()), Sense::click_and_drag());
                     window_menu |= custom && resp.secondary_clicked();
                     let button = brand_tab;
                     // as Settings's tab: shaped and lit like a tab, in front while Settings is
-                    let tab_r = Rect::from_min_max(pos2(r.left() - 4.0, r.bottom() - TAB_H), pos2(r.right() - 2.0, r.bottom()));
+                    let tab_r = Rect::from_min_max(pos2(r.left() - by_look(4.0, 0.0), r.bottom() - tab_h()), pos2(r.right() - 2.0, r.bottom()));
                     let open = matches!(t.loc, Loc::Settings);
                     if button && strip {
                         brand_rect = Some(tab_r);
-                        if open {
+                        if open && own() {
+                            self.front_tab = Some(tab_r);
+                        } else if open {
                             ui.painter().rect_filled(tab_r, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, TOP());
                         } else if resp.hovered() {
-                            let fill = if resp.is_pointer_button_down_on() { HOVER() } else { HOVER().gamma_multiply(0.6) };
-                            ui.painter().rect_filled(tab_hover_box(tab_r), CornerRadius::same(6), fill);
+                            let fill = if own() { GROUND_HOVER() } else if resp.is_pointer_button_down_on() { HOVER() } else { HOVER().gamma_multiply(0.6) };
+                            ui.painter().rect_filled(tab_hover_box(tab_r), CornerRadius::same(r_tab_hover()), fill);
                         }
                     } else if button && (open || resp.hovered()) {
-                        ui.painter().rect_filled(tab_hover_box(tab_r).translate(vec2(0.0, r.center().y - tab_r.center().y)), CornerRadius::same(6), if open { SEL() } else { HOVER().gamma_multiply(0.6) });
+                        ui.painter().rect_filled(tab_hover_box(tab_r).translate(vec2(0.0, r.center().y - tab_r.center().y)), CornerRadius::same(r_tab_hover()), if own() { GROUND_HOVER() } else if open { SEL() } else { HOVER().gamma_multiply(0.6) });
                     }
                     let cy = if button && strip { tab_r.center().y } else { r.center().y };
                     if self.settings.shows_logo() {
-                        paint_logo(ui.painter(), Rect::from_center_size(pos2(r.left() + 14.0, cy), vec2(18.0, 18.0)));
+                        paint_logo(ui.painter(), Rect::from_center_size(pos2(r.left() + by_look(14.0, 20.0), cy), vec2(18.0, 18.0)));
                     }
                     if self.settings.shows_name() {
-                        ui.painter().text(pos2(r.left() + logo_w, cy), Align2::LEFT_CENTER, "Daleris", FontId::proportional(13.0), if button && (resp.hovered() || open) { TEXT() } else { DIM() }); // i18n-ignore: the app's name
+                        ui.painter().text(pos2(r.left() + logo_w + by_look(0.0, 8.0), cy), Align2::LEFT_CENTER, "Daleris", FontId::proportional(13.0), if button && (resp.hovered() || open) { TEXT() } else { DIM() }); // i18n-ignore: the app's name
                     }
                     if button {
                         if resp.clicked() {
@@ -258,6 +293,8 @@ impl App {
                 let avail = ui.available_width() - 40.0 - right_w - 24.0;
                 let _ = left_w;
                 let w = tab_width(avail, shown);
+                // closing one after the other, the next cross comes under the pointer
+                let w = if own() { self.held_tab_width(ui, w) } else { w };
                 // room for its icon alone: the cross takes that place on the tab in front, the others close with the middle button
                 let small = w < 56.0;
                 let mut tab_under_drag = None;
@@ -267,36 +304,58 @@ impl App {
                 let place = (t.id, count, avail as i32);
                 let moved = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(egui::Id::unique("tab-in-front")), place)) != place;
                 ui.style_mut().always_scroll_the_only_direction = true;
+                if own() {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                }
                 // more tabs than fit scroll with the wheel, so that what's right of them stays in the window
                 let area = egui::ScrollArea::horizontal().id_salt("tabs").max_width(avail.max(TAB_LEAST)).animated(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL);
-                let seen = strip.then(|| area.show(ui, |ui| for i in 0..count {
-                    // Settings's tab is the logo: here it takes no room, but keeps its place in the order for dragging
-                    if hidden == Some(i) {
-                        let at = ui.cursor().min;
-                        slots.push(Rect::from_min_max(pos2(at.x, at.y + tab_y), pos2(at.x, at.y + tab_y + TAB_H)));
-                        continue;
+                let seen = strip.then(|| area.show(ui, |ui| {
+                    for i in 0..count {
+                        // Settings's tab is the logo: here it takes no room, but keeps its place in the order for dragging
+                        if hidden == Some(i) {
+                            let at = ui.cursor().min;
+                            slots.push(Rect::from_min_max(pos2(at.x, at.y + tab_y), pos2(at.x, at.y + tab_y + tab_h())));
+                            continue;
+                        }
+                        // the tab is only what's drawn of it: the strip above it is title bar
+                        let (slot, _) = ui.allocate_exact_size(vec2(w, tab_h() + tab_y), Sense::hover());
+                        slots.push(Rect::from_min_max(slot.min + vec2(0.0, tab_y), slot.max));
                     }
+                    let drawn = if own() { self.tabs_on_their_way(ui, t.id, &slots, avail) } else { slots.clone() };
+                    // one that's dragged is over the others
+                    let mut order: Vec<usize> = (0..count).filter(|i| hidden != Some(*i)).collect();
+                    order.sort_by_key(|i| own() && self.tab_drag == Some(*i));
+                    for i in order {
                     let (loc, loading) = if i == self.active { (t.loc.clone(), t.waits()) } else { (self.tabs[i].loc.clone(), self.tabs[i].waits()) };
                     let active = i == self.active;
-                    // the tab is only what's drawn of it: the strip above it is title bar
-                    let (slot, _) = ui.allocate_exact_size(vec2(w, TAB_H + tab_y), Sense::hover());
-                    let rect = Rect::from_min_max(slot.min + vec2(0.0, tab_y), slot.max);
-                    let resp = ui.interact(rect, ui.scope_id().with(("tab", i)), Sense::click_and_drag());
-                    slots.push(rect);
+                    // what can be clicked is there at once, what's drawn comes after
+                    let (place, rect) = (slots[i], drawn[i]);
+                    let resp = ui.interact(place, ui.scope_id().with(("tab", i)), Sense::click_and_drag());
+                    let whole_clip = ui.clip_rect();
+                    if own() {
+                        ui.set_clip_rect(whole_clip.intersect(rect));
+                    }
                     if active && moved {
-                        ui.scroll_to_rect(rect, None);
+                        ui.scroll_to_rect(place, None);
                     }
                     if resp.drag_started() {
                         self.tab_drag = Some(i);
+                        let from = ui.input(|i| i.pointer.press_origin()).map_or(0.0, |p| p.x - place.left());
+                        ui.data_mut(|d| d.insert_temp(tab_grip_id(), from));
                     }
-                    if active {
+                    if active && own() {
+                        // a part of the front sheet, which is drawn below everything. Over the others while it's dragged
+                        if self.tab_drag == Some(i) && TOP().is_opaque() {
+                            ui.painter().rect_filled(rect, CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 }, TOP());
+                        }
+                    } else if active {
                         ui.painter().rect_filled(rect, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, TOP());
                         // it goes on into the bar below
                         if !pal().explorer {
                             glass::rim(&ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())), rect.with_max_y(rect.bottom() + 8.0), CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 });
                         }
-                    } else if resp.hovered() {
-                        ui.painter().rect_filled(tab_hover_box(rect), CornerRadius::same(6), HOVER().gamma_multiply(0.6));
+                    } else if resp.hovered() || (own() && self.tab_drag == Some(i)) {
+                        ui.painter().rect_filled(tab_hover_box(rect), CornerRadius::same(r_tab_hover()), if own() { GROUND_HOVER() } else { HOVER().gamma_multiply(0.6) });
                     }
                     let icon_r = Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(16.0, 16.0));
                     if !(small && active) {
@@ -314,18 +373,21 @@ impl App {
                         ui.painter().circle_filled(c + vec2(a.cos(), a.sin()) * 3.0, 1.6, ACCENT());
                         ctx.request_repaint_after(Duration::from_millis(30));
                     }
-                    let close_r = Rect::from_center_size(if small { rect.center() } else { rect.right_center() - vec2(16.0, 0.0) }, vec2(20.0, 20.0));
+                    let close_r = Rect::from_center_size(if small { rect.center() } else { rect.right_center() - vec2(by_look(16.0, 18.0), 0.0) }, vec2(20.0, 20.0));
+                    let close_at = close_r.translate(place.min - rect.min + vec2(if small { 0.0 } else { place.width() - rect.width() }, 0.0));
                     let has_cross = !small || active;
-                    let close = ui.interact(close_r, ui.scope_id().with(("close", i)), if has_cross { Sense::click() } else { Sense::hover() });
+                    let close = ui.interact(close_at, ui.scope_id().with(("close", i)), if has_cross { Sense::click() } else { Sense::hover() });
                     if has_cross && (resp.hovered() || active || close.hovered() || close.has_focus()) {
                         if close.hovered() {
-                            ui.painter().rect_filled(close_r, CornerRadius::same(4), HOVER());
+                            ui.painter().rect_filled(close_r, CornerRadius::same(R_ROW()), HOVER());
                         }
                         ui.painter().text(close_r.center(), Align2::CENTER_CENTER, ic(I_CLOSE), icon_font(10.0), DIM());
                     }
-                    focus_ring(ui, tab_hover_box(rect), 6, &resp);
-                    focus_ring(ui, close_r, 4, &close);
+                    focus_ring(ui, tab_hover_box(rect), r_tab_hover(), &resp);
+                    focus_ring(ui, close_r, R_ROW(), &close);
+                    ui.set_clip_rect(whole_clip);
                     if close.clicked() || resp.middle_clicked() {
+                        ui.data_mut(|d| d.insert_temp(tab_held_id(), w));
                         self.acts.push(Act::CloseTab(i));
                     } else if resp.clicked() {
                         self.acts.push(Act::SwitchTab(i));
@@ -335,7 +397,7 @@ impl App {
                         tab_under_drag = Some(i);
                         if let Loc::Dir(d) = &loc {
                             let ok = self.drop_zone(ui, &resp, d).unwrap_or(list::DropLook::Fine);
-                            list::drop_mark(ui.painter(), tab_hover_box(rect), 6, ok);
+                            list::drop_mark(ui.painter(), tab_hover_box(rect), r_tab_hover(), ok);
                         }
                         match self.drag_tab_hover {
                             Some((at, since)) if at == i => {
@@ -353,6 +415,7 @@ impl App {
                         Loc::Dir(p) => p.to_string_lossy().to_string(),
                         other => loc_title(other),
                     });
+                    }
                 }).inner_rect).unwrap_or(Rect::NOTHING);
                 if tab_under_drag.is_none() {
                     self.drag_tab_hover = None;
@@ -364,18 +427,22 @@ impl App {
                     if let Some(r) = front {
                         tab_outline(ui, r, ctx.content_rect().x_range());
                     } else {
-                        let y = ui.max_rect().top() + tab_y + TAB_H - 0.5;
+                        let y = ui.max_rect().top() + tab_y + tab_h() - 0.5;
                         ui.ctx().layer_painter(ui.layer_id()).hline(ctx.content_rect().x_range(), y, Stroke::new(1.0_f32, LINE()));
                     }
                 }
+                if let Some(r) = self.front_tab.filter(|_| own() && hidden != Some(self.active)) {
+                    // as much of it as is in view, when they're scrolled
+                    self.front_tab = Some(r.intersect(seen)).filter(|r| r.width() > 16.0);
+                }
                 self.tab_dragging(ui, &slots, seen);
-                ui.add_space(2.0);
+                ui.add_space(by_look(2.0, 5.0));
                 if !self.settings.no_tabs {
                     ui.vertical(|ui| {
                         // its hover the same height as an inactive tab's, clear of the line under the strip
-                        ui.add_space(tab_y + 1.0 + TAB_HOVER_INSET);
+                        ui.add_space(tab_y + tab_inset());
                         let tip = [(tr("New tab"), "newtab"), (tr("With Shift: the same folder again"), "sametab"), (tr("Reopen the last closed tab"), "reopentab")].map(|(name, id)| self.keys.tip(name, id)).join("\n");
-                        if icon_button_sized(ui, I_ADD, vec2(32.0, TAB_H - 2.0 - 2.0 * TAB_HOVER_INSET), &tip, true).clicked() {
+                        if icon_button_sized(ui, I_ADD, vec2(32.0, tab_h() - 2.0 * tab_inset()), &tip, true).clicked() {
                             self.acts.push(Act::NewTab { same: ui.input(|i| i.modifiers.shift) });
                         }
                     });
@@ -384,7 +451,7 @@ impl App {
                 // nothing between it and the buttons, or they'd be pushed over the window's edge
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let free = (ui.available_width() - right_w).max(0.0);
-                let (free_r, rest) = ui.allocate_exact_size(vec2(free, if custom { 40.0 } else { 32.0 }), Sense::click_and_drag());
+                let (free_r, rest) = ui.allocate_exact_size(vec2(free, if custom { title_h() } else { tab_h() }), Sense::click_and_drag());
                 if !strip {
                     self.place_name(ui, t, free_r);
                 }
@@ -404,8 +471,8 @@ impl App {
                     } else {
                         // on the tabs' line, as high as what lights up on them
                         ui.vertical(|ui| {
-                            ui.add_space(tab_y + 1.0 + TAB_HOVER_INSET);
-                            icon_button_sized(ui, g, vec2(PAGE_BUTTON, TAB_H - 2.0 - 2.0 * TAB_HOVER_INSET), &tip, true).clicked()
+                            ui.add_space(tab_y + tab_inset());
+                            icon_button_sized(ui, g, vec2(PAGE_BUTTON, tab_h() - 2.0 * tab_inset()), &tip, true).clicked()
                         })
                         .inner
                     };
@@ -477,15 +544,15 @@ impl App {
         let busy = self.ejecting.contains(&letter);
         let resp = ui.interact(r, ui.scope_id().with(("eject", letter)), if busy { Sense::hover() } else { Sense::click() });
         if resp.hovered() && !busy {
-            ui.painter().rect_filled(r, CornerRadius::same(4), if resp.is_pointer_button_down_on() { SEL() } else { HOVER() });
+            ui.painter().rect_filled(r, CornerRadius::same(R_ROW()), if resp.is_pointer_button_down_on() { SEL() } else { HOVER() });
         }
-        let col = if busy { FAINT() } else if resp.hovered() { TEXT() } else { DIM() };
+        let col = if busy { OFF() } else if resp.hovered() { TEXT() } else { DIM() };
         // a triangle over a bar, drawn here as not every version of Windows's icon font has it
         let c = r.center();
         let stroke = Stroke::new(1.2_f32, col);
         ui.painter().add(egui::Shape::closed_line(vec![c + vec2(0.0, -4.5), c + vec2(5.0, 1.0), c + vec2(-5.0, 1.0)], stroke));
         ui.painter().line_segment([c + vec2(-5.0, 4.5), c + vec2(5.0, 4.5)], stroke);
-        focus_ring(ui, r, 4, &resp);
+        focus_ring(ui, r, R_ROW(), &resp);
         if resp.clicked() {
             self.acts.push(Act::Eject(letter));
         }
@@ -544,6 +611,9 @@ impl App {
     }
 
     pub(super) fn toolbar(&mut self, root: &mut Ui, t: &mut Tab) {
+        if own() {
+            return self.front_bar(root, t);
+        }
         let frame = egui::Frame::new().fill(TOP()).inner_margin(egui::Margin::symmetric(8, 7));
         egui::Panel::top("toolbar").exact_size(46.0).frame(frame).show_separator_line(false).show(root, |ui| {
             ui.horizontal_centered(|ui| {
@@ -566,6 +636,39 @@ impl App {
                 self.address_bar(ui, t, addr_w);
                 ui.add_space(8.0);
                 self.search_box(ui, t, search_w);
+            });
+        });
+    }
+
+    /// Back, forward, up and refresh, as one group.
+    fn ways(&mut self, ui: &mut Ui, t: &Tab) {
+        let can_up = t.dir().is_some();
+        for (n, (glyph, name, id, can, act)) in [(I_BACK, tr("Back"), "back", !t.back.is_empty(), Act::Back), (I_FWD, tr("Forward"), "forward", !t.fwd.is_empty(), Act::Forward), (I_UP, tr("Up one folder"), "up", can_up, Act::Up), (I_REFRESH, tr("Refresh"), "refresh", true, Act::Refresh)].into_iter().enumerate() {
+            let part = Part { bar: "ways", n, first: n == 0, last: n == 3 };
+            if part_button(ui, part, 32.0, &self.keys.tip(name, id), can, false, |p, c, col| command(p, c, glyph, 15.0, col, can)).clicked() {
+                self.acts.push(act);
+            }
+        }
+    }
+
+    /// The first row of the front sheet: the ways to go, the address, the search, and what's going on.
+    fn front_bar(&mut self, root: &mut Ui, t: &mut Tab) {
+        let frame = egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 8, bottom: 8 });
+        egui::Panel::top("toolbar").exact_size(48.0).frame(frame).show_separator_line(false).show(root, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal_centered(|ui| {
+                self.ways(ui, t);
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(6.0);
+                // at the right end, the place of the activity button
+                let activity = 32.0;
+                let room = ui.available_width() - activity - 16.0;
+                let search_w = (room * 0.284).clamp(214.0, 420.0).round();
+                self.address_bar(ui, t, room - search_w);
+                ui.add_space(8.0);
+                self.search_box(ui, t, search_w);
+                ui.add_space(8.0);
+                let (_activity, _) = ui.allocate_exact_size(vec2(activity, 32.0), Sense::hover());
             });
         });
     }
@@ -603,9 +706,10 @@ impl App {
                 crumbs.push((label, Loc::Dir(acc.clone())));
             }
         }
-        let inner = rect.shrink2(vec2(6.0, 2.0));
+        let inner = rect.shrink2(vec2(by_look(6.0, 8.0), 2.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)));
         child.spacing_mut().item_spacing.x = 0.0;
+        child.spacing_mut().button_padding.x = 8.0;
         child.set_clip_rect(rect);
         // when the path is too long, show its tail
         let widths: Vec<f32> = crumbs.iter().map(|(l, _)| child.fonts_mut(|f| f.layout_no_wrap(l.clone(), FontId::proportional(13.5), TEXT()).size().x) + 30.0).collect();
@@ -630,7 +734,7 @@ impl App {
             // each part of the path takes dropped files into that folder
             if let Loc::Dir(d) = loc {
                 if let Some(ok) = self.drop_zone(ui, &b, d) {
-                    list::drop_mark(child.painter(), b.rect, 4, ok);
+                    list::drop_mark(child.painter(), b.rect, R_ROW(), ok);
                 }
             }
         }
@@ -695,7 +799,7 @@ impl App {
 
         // right side, from the edge inwards: help (?), regex (.*), inside files, subfolders, clear (×); each but the last
         // can be switched off in Settings, and the rest move up
-        let mut edge = rect.right() - 3.0;
+        let mut edge = rect.right() - by_look(3.0, 5.0);
         let mut slot = |show: bool, gap: f32| {
             show.then(|| {
                 let r = Rect::from_center_size(pos2(edge - gap, cy), vec2(24.0, 24.0));
@@ -746,7 +850,7 @@ impl App {
             self.focus_search = false;
         }
         if r.has_focus() {
-            ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, CornerRadius::same(R_FIELD()), Stroke::new(by_look(1.0_f32, 2.0), ACCENT()), StrokeKind::Inside);
             if ui.input(|i| i.key_pressed(Key::Escape)) {
                 t.query.clear();
                 self.query_changed(t);
@@ -766,7 +870,7 @@ impl App {
         if !t.query.is_empty() {
             let x = ui.interact(clear_r, ui.scope_id().with("clear-search"), Sense::click());
             if x.hovered() {
-                ui.painter().rect_filled(clear_r, CornerRadius::same(4), HOVER());
+                ui.painter().rect_filled(clear_r, CornerRadius::same(R_ROW()), HOVER());
             }
             ui.painter().text(clear_r.center(), Align2::CENTER_CENTER, ic(I_CLOSE), icon_font(10.0), DIM());
             if x.clicked() {
@@ -833,7 +937,7 @@ impl App {
             self.query_changed(t);
         }
         if let Some(e) = t.query_error.clone().filter(|_| !t.query.trim().is_empty()) {
-            ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, WARN()), StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, CornerRadius::same(R_FIELD()), Stroke::new(by_look(1.0_f32, 2.0), WARN()), StrokeKind::Inside);
             let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("search-err")));
             tip_box(&painter, trf!("Invalid regex: {e}", e = e), FontId::proportional(12.0), Color32::WHITE, rect.left_bottom() + vec2(0.0, 4.0), WARN());
         }
@@ -1074,8 +1178,8 @@ impl App {
         if left.is_empty() && right.is_empty() {
             return;
         }
-        let frame = egui::Frame::new().fill(RIBBON()).inner_margin(egui::Margin { left: 8, right: 8, top: 3, bottom: 3 });
-        egui::Panel::top("commands").exact_size(40.0).frame(frame).show_separator_line(!pal().explorer).show(root, |ui| {
+        let frame = if own() { egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 0, bottom: 8 }) } else { egui::Frame::new().fill(RIBBON()).inner_margin(egui::Margin { left: 8, right: 8, top: 3, bottom: 3 }) };
+        egui::Panel::top("commands").exact_size(40.0).frame(frame).show_separator_line(false).show(root, |ui| {
             // right-click the empty part of the bar to customize it
             glass::context_menu(&ui.interact(ui.max_rect(), ui.scope_id().with("ribbon_bg"), Sense::click()), |ui| {
                 if menu_item(ui, I_SETTINGS, tr("Customize ribbon bar…"), "") {
@@ -1086,17 +1190,23 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 // what lights up under the pointer is as far from the bar's edges as from the next button
                 ui.spacing_mut().interact_size.y = BAR_BUTTON_H;
-                for id in &left {
-                    self.ribbon_item(ui, t, id);
+                // a group of commands is what's between two dividers
+                let divides = |id: Option<&String>| id.is_none_or(|id| is_bar_divider(id));
+                let part = |bar: &'static str, side: &[String], n: usize| Part { bar, n, first: n == 0 || divides(side.get(n - 1)), last: divides(side.get(n + 1)) };
+                for (n, id) in left.iter().enumerate() {
+                    self.ribbon_item(ui, t, id, part("left", &left, n));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    for id in right.iter().rev() {
+                    for (n, id) in right.iter().enumerate().rev() {
                         // in a narrow window, the ones next to the left side give way to it
-                        if ui.available_width() < 34.0 {
+                        let one = by_look(34.0, 46.0);
+                        if ui.available_width() < one {
                             break;
                         }
-                        self.ribbon_item(ui, t, id);
+                        let mut p = part("right", &right, n);
+                        p.first |= own() && ui.available_width() < one + 36.0;
+                        self.ribbon_item(ui, t, id, p);
                     }
                 });
             });
@@ -1104,22 +1214,37 @@ impl App {
     }
 
     /// One item of the ribbon bar (see `RIBBON_ITEMS`).
-    fn ribbon_item(&mut self, ui: &mut Ui, t: &mut Tab, id: &str) {
+    fn ribbon_item(&mut self, ui: &mut Ui, t: &mut Tab, id: &str, part: Part) {
         // what's in an archive can be opened and copied out, not changed
         let sealed = archives::in_archive(t);
         let in_dir = t.dir().is_some() && !t.searching() && !sealed;
         let has_sel = !t.sel.is_empty();
         let can_change = has_sel && !sealed;
-        let command = |ui: &mut Ui, glyph: &'static str, tip: &str, enabled: bool| icon_button_in(ui, glyph, vec2(32.0, BAR_BUTTON_H), tip, enabled, true);
+        let lit = |ui: &mut Ui, glyph: &'static str, tip: &str, enabled: bool, on: bool| {
+            if own() {
+                return part_button(ui, part, 34.0, tip, enabled, on, |p, c, col| command(p, c, glyph, 15.0, col, enabled));
+            }
+            let r = icon_button_in(ui, glyph, vec2(32.0, BAR_BUTTON_H), tip, enabled, true);
+            if on {
+                ui.painter().rect_stroke(r.rect, CornerRadius::same(R_BUTTON()), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+            }
+            r
+        };
+        let command = |ui: &mut Ui, glyph: &'static str, tip: &str, enabled: bool| lit(ui, glyph, tip, enabled, false);
         if let Some(e) = self.bar_commands.iter().find(|e| e.key == id) {
             // it runs in the folder that's open, so it needs one that's on this PC
             let on = !sealed && t.dir().is_some_and(|d| !fsx::is_remote(d) && !fsx::is_shell(d));
-            let (r, resp) = ui.allocate_exact_size(vec2(32.0, BAR_BUTTON_H), if on { Sense::click() } else { Sense::hover() });
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, &e.label));
-            if on && resp.hovered() {
-                ui.painter().rect_filled(r, CornerRadius::same(5), HOVER());
-            }
-            menu::entry_icon(ui.painter(), r.center(), e, 15.0, if on { TEXT() } else { FAINT() }, on);
+            let resp = if own() {
+                part_button(ui, part, 34.0, &e.label, on, false, |p, c, col| menu::entry_icon(p, c, e, 15.0, col, on))
+            } else {
+                let (r, resp) = ui.allocate_exact_size(vec2(32.0, BAR_BUTTON_H), if on { Sense::click() } else { Sense::hover() });
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, &e.label));
+                if on && resp.hovered() {
+                    ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), HOVER());
+                }
+                menu::entry_icon(ui.painter(), r.center(), e, 15.0, if on { TEXT() } else { FAINT() }, on);
+                resp
+            };
             if let (true, menu::MKind::Act(a)) = (resp.on_hover_text(&e.label).clicked(), &e.kind) {
                 self.acts.push(a.clone());
             }
@@ -1130,7 +1255,7 @@ impl App {
                 ui.add_enabled_ui(in_dir, |ui| {
                     // the arrow says it opens a list, as Explorer's does
                     let label = (room_for(I_ADD), egui::RichText::new(format!(" {}", tr("New"))).font(icon_font(13.5)), egui::RichText::new(ic(I_CHEV_D)).font(icon_font(9.0)).color(DIM()));
-                    let b = bar_menu(ui, label, |ui| {
+                    let list = |ui: &mut Ui| {
                         ui.set_max_width(280.0);
                         if menu_item(ui, I_NEWFOLDER, tr("Folder"), &self.keys.text("newfolder")) {
                             self.acts.push(Act::NewFolder);
@@ -1155,12 +1280,15 @@ impl App {
                                 self.acts.push(make);
                             }
                         }
-                    });
+                    };
+                    let b = if own() { part_menu(ui, part, I_ADD, tr("New"), 0.0, Some(I_CHEV_D), list) } else { bar_menu(ui, label, list) };
                     // asked before it's clicked, so that the list is there with what's new
                     if let Some(d) = t.dir().filter(|_| b.hovered() || b.clicked()) {
                         self.look_for_new_items(d);
                     }
-                    command_before(ui, b.rect, I_ADD, in_dir);
+                    if !own() {
+                        command_before(ui, b.rect, I_ADD, in_dir);
+                    }
                 });
             }
             "cut" => {
@@ -1194,12 +1322,13 @@ impl App {
             }
             // the downloads and duplicates have an order of their own
             "sort" => {
-                ui.add_enabled_ui(!t.loc.is_page(), |ui| self.sort_button(ui, t));
+                ui.add_enabled_ui(!t.loc.is_page(), |ui| self.sort_button(ui, t, part));
             }
-            "filter" => self.filter_button(ui, t),
+            "filter" => self.filter_button(ui, t, part),
             "view" => {
                 let view_glyph = if self.settings.view == View::Details { I_LIST } else { I_GRID };
-                let b = bar_menu(ui, (room_for(view_glyph), worded(tr("View"))), |ui| {
+                let part = Part { first: part.first || (part.n > 0 && t.filter.is_active()), ..part };
+                let list = |ui: &mut Ui| {
                     let free = |key: &str| !policy::is_fixed(key);
                     for (view, glyph, label, id) in [(View::Details, I_LIST, tr("Details"), "details"), (View::Icons, I_GRID, tr("Large icons"), "icons")] {
                         if choice(ui, self.settings.view == view, false, Some(glyph), label, &self.keys.text(id), free("view")) {
@@ -1224,8 +1353,13 @@ impl App {
                     if choice(ui, self.settings.show_ext, true, Some(I_ENDING), tr("File name extensions"), "", free("ext")) {
                         self.settings.show_ext = !self.settings.show_ext;
                     }
-                });
-                command_before(ui, b.rect, view_glyph, true);
+                };
+                if own() {
+                    part_menu(ui, part, view_glyph, tr("View"), 0.0, Some(I_CHEV_D), list);
+                } else {
+                    let b = bar_menu(ui, (room_for(view_glyph), worded(tr("View"))), list);
+                    command_before(ui, b.rect, view_glyph, true);
+                }
             }
             "more" => {
                 let r = command(ui, I_MORE, tr("Menu for this folder"), t.dir().is_some());
@@ -1233,7 +1367,7 @@ impl App {
                 let shut = ui.input(|i| i.time) - self.popup_shut < 0.4;
                 if let (true, false, Some(dir)) = (r.clicked(), shut, t.dir().map(Path::to_path_buf)) {
                     let (extended, m) = (ui.input(|i| i.modifiers.shift), self.menu_ctx(t, None));
-                    self.ask_for_popup(m, true, (Vec::new(), dir), extended, Some(pos2(r.rect.left(), under_bar(r.rect).bottom() + BAR_GAP)));
+                    self.ask_for_popup(m, true, (Vec::new(), dir), extended, Some(pos2(r.rect.left(), under_bar(r.rect).bottom() + by_look(BAR_GAP, 0.0))));
                 }
             }
             "terminal" => {
@@ -1243,10 +1377,7 @@ impl App {
             }
             "hidden" => {
                 let fixed = policy::is_fixed("hidden");
-                let hid = command(ui, I_EYE, if fixed { tr(settings_page::MANAGED) } else { tr("Show hidden items") }, !fixed);
-                if self.settings.show_hidden {
-                    ui.painter().rect_stroke(hid.rect, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
-                }
+                let hid = lit(ui, I_EYE, if fixed { tr(settings_page::MANAGED) } else { tr("Show hidden items") }, !fixed, self.settings.show_hidden);
                 if hid.clicked() {
                     self.settings.show_hidden = !self.settings.show_hidden;
                     self.tabs.iter_mut().for_each(|o| o.dirty = true);
@@ -1262,31 +1393,25 @@ impl App {
                     k if k.is_empty() => tr("Two panes").to_string(),
                     k => trf!("Two panes ({keys} goes to the other one)", keys = k),
                 };
-                let r = command(ui, I_PANES, &tip, !t.loc.is_page());
-                if there {
-                    ui.painter().rect_stroke(r.rect, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
-                }
+                let r = lit(ui, I_PANES, &tip, !t.loc.is_page(), there);
                 if r.clicked() {
                     self.acts.push(Act::TwoPanes);
                 }
             }
             "preview" => {
                 let fixed = policy::is_fixed("preview");
-                let pv = command(ui, I_PANE, &if fixed { tr(settings_page::MANAGED).to_string() } else { self.keys.tip(tr("Preview pane"), "preview") }, !fixed);
-                if self.settings.show_preview {
-                    ui.painter().rect_stroke(pv.rect, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
-                }
+                let pv = lit(ui, I_PANE, &if fixed { tr(settings_page::MANAGED).to_string() } else { self.keys.tip(tr("Preview pane"), "preview") }, !fixed, self.settings.show_preview);
                 if pv.clicked() {
                     self.settings.show_preview = !self.settings.show_preview;
                 }
             }
             "shelf" => {
                 let name = self.keys.tip(tr("Shelf"), "shelf");
-                let r = command(ui, I_SHELF, &trf!("{shelf}: keeps files from several places at hand, to copy or move them together later", shelf = name), true);
+                let r = lit(ui, I_SHELF, &trf!("{shelf}: keeps files from several places at hand, to copy or move them together later", shelf = name), true, self.shelf.is_open());
                 // files can be let go of on it while the shelf is closed
                 let over = self.shelf_zone(ui.ctx(), &r);
-                if self.shelf.is_open() || over {
-                    ui.painter().rect_stroke(r.rect, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+                if over {
+                    ui.painter().rect_stroke(r.rect, CornerRadius::same(R_FIELD().min(R_CARD())), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
                 }
                 self.shelf.button = Some(r.rect);
                 if r.clicked() {
@@ -1316,19 +1441,23 @@ impl App {
             }
             _ => {
                 // a divider shorter than the bar, centred, as a full-height one runs into the edges
-                let (r, _) = ui.allocate_exact_size(vec2(11.0, 20.0), Sense::hover());
+                let (r, _) = ui.allocate_exact_size(vec2(by_look(11.0, 8.0), 20.0), Sense::hover());
+                if own() {
+                    return;
+                }
                 ui.painter().vline(r.center().x, r.y_range(), Stroke::new(1.0_f32, LINE()));
             }
         }
     }
 
     /// The Sort menu: what by, which way round, whether folders stay on top, and whether this folder has its own.
-    fn sort_button(&mut self, ui: &mut Ui, t: &mut Tab) {
+    fn sort_button(&mut self, ui: &mut Ui, t: &mut Tab, part: Part) {
         let caret = if t.asc { I_CHEV_U } else { I_CHEV_D };
-        let b = bar_menu(ui, (room_for(I_SORT), worded(&format!("{}  {}", tr(t.sort.label()), ic(caret)))), |ui| {
+        let (sort, asc) = (t.sort, t.asc);
+        let list = |ui: &mut Ui| {
             ui.set_min_width(250.0);
             ui.set_max_width(280.0);
-            ui.label(egui::RichText::new(tr("Sort by")).size(12.0).color(DIM()));
+            menu_text(ui, tr("Sort by"));
             for k in SortKey::ALL {
                 if choice(ui, t.sort == k, false, None, tr(k.label()), "", true) {
                     self.acts.push(Act::Sort(k, None));
@@ -1356,30 +1485,45 @@ impl App {
                 } else {
                     tr("This is your default. Changing it here keeps your choice for this folder.")
                 };
-                ui.add(egui::Label::new(egui::RichText::new(note).size(12.0).color(DIM())).wrap());
+                menu_text(ui, note);
                 ui.add_space(2.0);
-                if ui.add_enabled(own, egui::Button::new(tr("Reset this folder to default"))).clicked() {
+                if ui.add_enabled(own, egui::Button::new(tr("Reset this folder to default")).min_size(vec2(0.0, by_look(0.0, 32.0)))).clicked() {
                     self.acts.push(Act::ResetSort);
                     ui.close();
                 }
             }
-        });
-        command_before(ui, b.rect, I_SORT, ui.is_enabled());
+        };
+        let b = if own() {
+            // as wide with any of them, so that nothing beside it moves
+            let short = |k: SortKey| if matches!(k, SortKey::Modified | SortKey::Created) { tr("Date") } else { tr(k.label()) };
+            let widest = SortKey::ALL.into_iter().filter(|k| *k != SortKey::Extension).map(|k| text_w(ui, short(k), 13.5)).fold(0.0, f32::max);
+            part_menu(ui, part, I_SORT, short(sort), widest, Some(if asc { I_CHEV_U } else { I_CHEV_D }), list)
+        } else {
+            let b = bar_menu(ui, (room_for(I_SORT), worded(&format!("{}  {}", tr(sort.label()), ic(caret)))), list);
+            command_before(ui, b.rect, I_SORT, ui.is_enabled());
+            b
+        };
         b.on_hover_text(tr("How this folder is sorted"));
     }
 
     /// The Filter button, and while something's filtered, how much of the folder is showing.
-    fn filter_button(&mut self, ui: &mut Ui, t: &mut Tab) {
+    fn filter_button(&mut self, ui: &mut Ui, t: &mut Tab, part: Part) {
         let n = t.filter.count();
         let label = if n > 0 { trf!("Filter ({n})", n = n) } else { tr("Filter").to_string() };
         // a saved search of all drives brings a filter to a tab without a folder
         let button = egui::Button::new((room_for(I_FILTER), worded(&label))).selected(t.filter_open || n > 0);
-        let b = ui.scope(|ui| {
-            chosen_look(ui);
-            ui.add_enabled(t.dir().is_some() || t.saved.is_some(), button)
-        });
-        let b = b.inner;
-        command_before(ui, b.rect, I_FILTER, b.enabled());
+        let can = t.dir().is_some() || t.saved.is_some();
+        let b = if own() {
+            let part = Part { last: part.last || t.filter.is_active(), ..part };
+            ui.add_enabled_ui(can, |ui| word_button(ui, part, I_FILTER, &label, 0.0, None, t.filter_open || n > 0, t.filter_open)).inner
+        } else {
+            let b = ui.scope(|ui| {
+                chosen_look(ui);
+                ui.add_enabled(can, button)
+            });
+            command_before(ui, b.inner.rect, I_FILTER, b.inner.enabled());
+            b.inner
+        };
         if b.clicked() {
             t.filter_open = !t.filter_open;
             // the panel offers what's in this folder
@@ -1408,7 +1552,7 @@ impl App {
             t.filter_open = false;
             return;
         }
-        let at = t.filter_anchor.map_or(pos2(200.0, 100.0), |r| pos2(r.left(), under_bar(r).bottom() + BAR_GAP));
+        let at = t.filter_anchor.map_or(pos2(200.0, 100.0), |r| pos2(r.left(), under_bar(r).bottom() + by_look(BAR_GAP, 0.0)));
         let screen = ctx.content_rect();
         let width = 400.0_f32.min(screen.width() - 24.0);
         let at = pos2(at.x.min(screen.right() - width - 12.0).max(screen.left() + 12.0), at.y);
@@ -1417,7 +1561,7 @@ impl App {
         let id = egui::Id::unique(("filter_panel", t.id));
         let under = glass::under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id)));
         let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
-            glass::thin(egui::Frame::new().fill(PANEL()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(10).inner_margin(egui::Margin::same(14)).shadow(ui.visuals().popup_shadow)).show(ui, |ui| {
+            glass::thin(egui::Frame::new().fill(by_look(PANEL(), RAISED())).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(CornerRadius { nw: by_look(10, 0), ..CornerRadius::same(R_SHEET()) }).inner_margin(egui::Margin::same(14)).shadow(ui.visuals().popup_shadow)).show(ui, |ui| {
                 ui.set_width(width - 28.0);
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 egui::ScrollArea::vertical().max_height((screen.height() - at.y - 80.0).max(160.0)).auto_shrink([false, true]).show(ui, |ui| {
@@ -1526,8 +1670,9 @@ impl App {
             });
         });
         if let Some(u) = under {
-            u.lay(area.response.rect, 10.0);
+            u.lay(area.response.rect, f32::from(R_SHEET()));
         }
+        motion::grow(ctx, area.response.layer_id, area.response.rect);
         if t.filter != before {
             t.dirty = true;
             if t.searching() {
@@ -1543,32 +1688,36 @@ impl App {
 
     /// The top of a dialog: where it is, and how the list is arranged.
     pub(super) fn picker_top(&mut self, root: &mut Ui, t: &mut Tab) {
-        let frame = egui::Frame::new().fill(PANEL()).inner_margin(egui::Margin::symmetric(10, 8));
-        egui::Panel::top("picker_top").exact_size(48.0).frame(frame).show_separator_line(true).show(root, |ui| {
+        let frame = if own() { egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 16, bottom: 8 }) } else { egui::Frame::new().fill(PANEL()).inner_margin(egui::Margin::symmetric(10, 8)) };
+        egui::Panel::top("picker_top").exact_size(by_look(48.0, 56.0)).frame(frame).show_separator_line(!own()).show(root, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if icon_button(ui, I_BACK, &self.keys.tip(tr("Back"), "back"), !t.back.is_empty()).clicked() {
-                    self.acts.push(Act::Back);
-                }
-                if icon_button(ui, I_FWD, &self.keys.tip(tr("Forward"), "forward"), !t.fwd.is_empty()).clicked() {
-                    self.acts.push(Act::Forward);
-                }
-                if icon_button(ui, I_UP, &self.keys.tip(tr("Up one folder"), "up"), t.dir().is_some()).clicked() {
-                    self.acts.push(Act::Up);
-                }
-                if icon_button(ui, I_REFRESH, &self.keys.tip(tr("Refresh"), "refresh"), true).clicked() {
-                    self.acts.push(Act::Refresh);
+                if own() {
+                    self.ways(ui, t);
+                } else {
+                    if icon_button(ui, I_BACK, &self.keys.tip(tr("Back"), "back"), !t.back.is_empty()).clicked() {
+                        self.acts.push(Act::Back);
+                    }
+                    if icon_button(ui, I_FWD, &self.keys.tip(tr("Forward"), "forward"), !t.fwd.is_empty()).clicked() {
+                        self.acts.push(Act::Forward);
+                    }
+                    if icon_button(ui, I_UP, &self.keys.tip(tr("Up one folder"), "up"), t.dir().is_some()).clicked() {
+                        self.acts.push(Act::Up);
+                    }
+                    if icon_button(ui, I_REFRESH, &self.keys.tip(tr("Refresh"), "refresh"), true).clicked() {
+                        self.acts.push(Act::Refresh);
+                    }
                 }
                 ui.add_space(6.0);
                 // narrow windows lose the search box first: the address matters more
                 let room = ui.available_width();
                 let search_w = if room > 620.0 { (room * 0.26).clamp(150.0, 260.0) } else { 0.0 };
-                let tools = 190.0;
+                let tools = by_look(190.0, 260.0);
                 let addr_w = (room - search_w - tools - 16.0).max(120.0);
                 self.address_bar(ui, t, addr_w);
                 ui.add_space(6.0);
-                self.sort_button(ui, t);
-                self.filter_button(ui, t);
+                self.sort_button(ui, t, Part { last: !own(), ..Part::alone("picker") });
+                self.filter_button(ui, t, Part { bar: "picker", n: 1, first: !own(), last: true });
                 let glyph = if self.settings.view == View::Details { I_GRID } else { I_LIST };
                 if icon_button(ui, glyph, tr("Switch between details and large icons"), !policy::is_fixed("view")).clicked() {
                     let next = if self.settings.view == View::Details { View::Icons } else { View::Details };
@@ -1640,7 +1789,7 @@ impl App {
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, free, tr("Back to 100 %")));
         if now != 100 && free {
             if resp.hovered() || resp.has_focus() {
-                ui.painter().rect_filled(r, CornerRadius::same(4), HOVER());
+                ui.painter().rect_filled(r, CornerRadius::same(R_ROW()), HOVER());
             }
             ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_UNDO), icon_font(11.0), if resp.hovered() { TEXT() } else { DIM() });
             if resp.on_hover_text(tr("Back to 100 %")).clicked() {
@@ -1661,7 +1810,7 @@ impl App {
         let x = line.left() + line.width() * at;
         p.circle_filled(pos2(x, y), if resp.hovered() || resp.dragged() { 6.0 } else { 5.0 }, if free { ACCENT() } else { FAINT() });
         if resp.has_focus() {
-            p.rect_stroke(r, CornerRadius::same(4), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+            p.rect_stroke(r, CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
             settings_page::keep_arrows(&resp, egui::EventFilter { horizontal_arrows: true, ..Default::default() });
             let by = ui.input(|i| i.num_presses(Key::ArrowRight) as i32 - i.num_presses(Key::ArrowLeft) as i32);
             if by != 0 {
@@ -1693,7 +1842,7 @@ impl App {
         let col = if resp.hovered() { TEXT() } else { ACCENT() };
         p.text(pos2(r.left() + 7.0, y), Align2::CENTER_CENTER, ic(glyph), icon_font(12.0), ACCENT());
         let bar = Rect::from_min_size(pos2(r.left() + 20.0, y - 2.0), vec2(78.0, 4.0));
-        p.rect_filled(bar, CornerRadius::same(2), LINE());
+        p.rect_filled(bar, CornerRadius::same(2), TRACK());
         match frac {
             // nothing to go by yet
             None => chrome::shimmer(ui, bar),
@@ -1743,8 +1892,8 @@ impl App {
     }
 
     pub(super) fn status_bar(&mut self, root: &mut Ui, t: &Tab) {
-        let frame = egui::Frame::new().fill(STATUS()).inner_margin(egui::Margin::symmetric(12, 4));
-        egui::Panel::bottom("status").exact_size(26.0).frame(frame).show_separator_line(false).show(root, |ui| {
+        let frame = if own() { egui::Frame::new().inner_margin(egui::Margin::symmetric(24, 0)) } else { egui::Frame::new().fill(STATUS()).inner_margin(egui::Margin::symmetric(12, 4)) };
+        egui::Panel::bottom("status").exact_size(by_look(26.0, 32.0)).frame(frame).show_separator_line(false).show(root, |ui| {
             ui.horizontal_centered(|ui| {
                 self.transfer_status(ui);
                 self.download_status(ui);
@@ -1791,9 +1940,11 @@ impl App {
                         ui.label(small(trn!(t.view.len(), "{n} item", "{n} items")));
                     }
                     if t.sel_info.0 > 0 {
-                        ui.add_space(14.0);
+                        // always at the same place, unless what's before it needs that
+                        let gap = if own() { (ui.max_rect().left() + 80.0 - ui.cursor().left()).max(14.0) } else { 14.0 };
+                        ui.add_space(gap);
                         let selected = trn!(t.sel_info.0, "{n} item selected", "{n} items selected");
-                        let line = if t.sel_info.1 > 0 { format!("{selected}  {}", fmt_size(t.sel_info.1)) } else { selected };
+                        let line = if t.sel_info.1 > 0 { format!("{selected}{}{}", by_look("  ", ", "), fmt_size(t.sel_info.1)) } else { selected };
                         ui.label(small(line));
                     }
                     if t.waits() {
@@ -1862,7 +2013,7 @@ impl App {
                 if !places.is_empty() {
                     heading(ui, tr("Folders"));
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                        ui.spacing_mut().item_spacing = egui::Vec2::splat(by_look(10.0, 3.0));
                         for p in &places {
                             self.place_tile(ui, &p.name, &p.path);
                         }
@@ -1871,7 +2022,7 @@ impl App {
                 if !local.is_empty() || !devices.is_empty() {
                     heading(ui, tr("Drives and devices"));
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                        ui.spacing_mut().item_spacing = egui::Vec2::splat(by_look(10.0, 3.0));
                         for d in &local {
                             self.drive_card(ui, d);
                         }
@@ -1884,7 +2035,7 @@ impl App {
                 if !net.is_empty() || !servers.is_empty() {
                     heading(ui, tr("Network locations"));
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                        ui.spacing_mut().item_spacing = egui::Vec2::splat(by_look(10.0, 3.0));
                         for d in net {
                             self.drive_card(ui, d);
                         }
@@ -1897,7 +2048,7 @@ impl App {
                     heading(ui, tr("Cloud drives"));
                     let clouds = self.clouds.clone();
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                        ui.spacing_mut().item_spacing = egui::Vec2::splat(by_look(10.0, 3.0));
                         for c in &clouds {
                             self.place_tile(ui, &c.name, &c.path);
                         }
@@ -1908,18 +2059,18 @@ impl App {
     }
 
     fn place_tile(&mut self, ui: &mut Ui, name: &str, path: &Path) {
-        let (rect, resp) = ui.allocate_exact_size(vec2(200.0, 56.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(by_look(200.0, 246.0), 56.0), Sense::click());
         let path = path.to_path_buf();
         let drop = self.drop_zone(ui, &resp, &path);
         let drop_here = drop.is_some();
-        ui.painter().rect_filled(rect, CornerRadius::same(8), if resp.hovered() || drop_here { ROW_HOVER() } else { TILE() });
+        ui.painter().rect_filled(rect, CornerRadius::same(R_CARD()), if resp.hovered() || drop_here { ROW_HOVER() } else { TILE() });
         if let Some(ok) = drop {
-            list::drop_mark(ui.painter(), rect, 8, ok);
+            list::drop_mark(ui.painter(), rect, R_CARD(), ok);
         }
         self.draw_icon(ui, Rect::from_center_size(rect.left_center() + vec2(28.0, 0.0), vec2(32.0, 32.0)), &path, "", true, fsx::A_READONLY);
         let g = truncated(ui, &tr_dyn(name), FontId::proportional(14.0), TEXT(), rect.width() - 64.0);
         ui.painter().galley(pos2(rect.left() + 54.0, rect.center().y - g.size().y / 2.0), g, TEXT());
-        focus_ring(ui, rect, 8, &resp);
+        focus_ring(ui, rect, R_CARD(), &resp);
         if resp.clicked() {
             self.acts.push(Act::Navigate(Loc::Dir(path.clone())));
         }
@@ -1930,18 +2081,18 @@ impl App {
 
     /// A phone, camera or other device without a drive letter, with Windows's icon for it.
     fn device_card(&mut self, ui: &mut Ui, d: &fsx::Device) {
-        let (rect, resp) = ui.allocate_exact_size(vec2(290.0, 72.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(by_look(290.0, 246.0), 72.0), Sense::click());
         let drop = self.drop_zone(ui, &resp, &d.root);
-        ui.painter().rect_filled(rect, CornerRadius::same(8), if resp.hovered() || drop.is_some() { ROW_HOVER() } else { TILE() });
+        ui.painter().rect_filled(rect, CornerRadius::same(R_CARD()), if resp.hovered() || drop.is_some() { ROW_HOVER() } else { TILE() });
         if let Some(ok) = drop {
-            list::drop_mark(ui.painter(), rect, 8, ok);
+            list::drop_mark(ui.painter(), rect, R_CARD(), ok);
         }
         self.draw_icon(ui, Rect::from_center_size(rect.left_center() + vec2(30.0, 0.0), vec2(36.0, 36.0)), &d.root, "", true, 0);
         let x = rect.left() + 60.0;
         let g = truncated(ui, &d.name, FontId::proportional(14.0), TEXT(), rect.width() - 72.0);
         ui.painter().galley(pos2(x, rect.top() + 14.0), g, TEXT());
         ui.painter().text(pos2(x, rect.top() + 40.0), Align2::LEFT_TOP, tr("Portable device"), FontId::proportional(12.0), DIM());
-        focus_ring(ui, rect, 8, &resp);
+        focus_ring(ui, rect, R_CARD(), &resp);
         if resp.clicked() {
             self.acts.push(Act::Navigate(Loc::Dir(d.root.clone())));
         }
@@ -1960,13 +2111,13 @@ impl App {
     }
 
     fn drive_card(&mut self, ui: &mut Ui, d: &Drive) {
-        let (rect, resp) = ui.allocate_exact_size(vec2(290.0, 72.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(by_look(290.0, 246.0), 72.0), Sense::click());
         // an offline drive takes nothing, and says why
         let drop = self.drop_zone(ui, &resp, &d.root);
         let drop_here = drop.is_some();
-        ui.painter().rect_filled(rect, CornerRadius::same(8), if resp.hovered() || drop_here { ROW_HOVER() } else { TILE() });
+        ui.painter().rect_filled(rect, CornerRadius::same(R_CARD()), if resp.hovered() || drop_here { ROW_HOVER() } else { TILE() });
         if let Some(ok) = drop {
-            list::drop_mark(ui.painter(), rect, 8, ok);
+            list::drop_mark(ui.painter(), rect, R_CARD(), ok);
         }
         self.draw_icon(ui, Rect::from_center_size(rect.left_center() + vec2(30.0, 0.0), vec2(36.0, 36.0)), &d.root, "", true, 0);
         let x = rect.left() + 60.0;
@@ -1987,10 +2138,11 @@ impl App {
             ui.painter().text(pos2(x, rect.top() + 48.0), Align2::LEFT_TOP, tr("Looking at the drive…"), FontId::proportional(12.0), FAINT());
         } else if d.ready && d.total > 0 {
             let u = 1.0 - d.free as f32 / d.total as f32;
-            ui.painter().rect_filled(bar, CornerRadius::same(3), LINE());
-            ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * u, 6.0)), CornerRadius::same(3), if u > 0.9 { WARN() } else { ACCENT() });
+            ui.painter().rect_filled(bar, CornerRadius::same(3), TRACK());
+            ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * u, 6.0)), CornerRadius::same(3), if u > by_look(0.9, 0.95) { WARN() } else { USED() });
             let sub = trf!("{free} free of {total}, {fs}", free = fmt_size(d.free), total = fmt_size(d.total), fs = d.fs);
-            ui.painter().text(pos2(x, rect.top() + 48.0), Align2::LEFT_TOP, sub, FontId::proportional(12.0), DIM());
+            let g = truncated(ui, &sub, FontId::proportional(12.0), DIM(), if own() { rect.width() - 72.0 } else { f32::INFINITY });
+            ui.painter().galley(pos2(x, rect.top() + 48.0), g, DIM());
         } else {
             let sub = if d.locked { tr("Locked by BitLocker. Open it to unlock").to_string() } else { d.remote.clone().unwrap_or_else(|| tr("Not ready").into()) };
             ui.painter().text(pos2(x, rect.top() + 36.0), Align2::LEFT_TOP, sub, FontId::proportional(12.0), DIM());
@@ -1998,7 +2150,7 @@ impl App {
         if eject_w > 0.0 {
             self.eject_button(ui, Rect::from_center_size(rect.right_top() + vec2(-22.0, 19.0), vec2(24.0, 24.0)), d.letter);
         }
-        focus_ring(ui, rect, 8, &resp);
+        focus_ring(ui, rect, R_CARD(), &resp);
         if resp.clicked() {
             self.acts.push(Act::Navigate(Loc::Dir(d.root.clone())));
         }
@@ -2037,6 +2189,11 @@ fn section(ui: &mut Ui, title: &str) {
 
 /// An on/off choice in the filter panel.
 fn chip(ui: &mut Ui, label: &str, on: bool) -> bool {
+    if own() {
+        // chosen as everything else is: neutral, and strong enough to be told from the rest
+        let words = egui::RichText::new(label).size(12.5).color(if on { on_accent(pal().dark) } else { TEXT() });
+        return ui.add(egui::Button::new(words).fill(if on { ACCENT() } else { CONTROL() }).corner_radius(13).min_size(vec2(0.0, 26.0))).clicked();
+    }
     let fill = if on { ACCENT().gamma_multiply(0.28) } else { CONTROL() };
     let stroke = if on { Stroke::new(1.0_f32, ACCENT()) } else { Stroke::new(1.0_f32, LINE()) };
     ui.add(egui::Button::new(egui::RichText::new(label).size(12.5).color(TEXT())).fill(fill).stroke(stroke).corner_radius(13).min_size(vec2(0.0, 26.0))).clicked()
@@ -2057,18 +2214,23 @@ pub(super) struct Filled(pub egui::Button<'static>);
 impl egui::Widget for Filled {
     fn ui(self, ui: &mut Ui) -> Response {
         let r = ui.add(self.0);
-        focus_ring(ui, r.rect.expand(4.0), 9, &r);
+        focus_ring(ui, r.rect.expand(4.0), by_look(9, 20), &r);
         r
     }
 }
 
 pub(super) fn primary_button(label: &str, enabled: bool) -> Filled {
-    let fill = if enabled { ACCENT() } else { ACCENT().gamma_multiply(0.45) };
-    Filled(egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(Color32::WHITE)).fill(fill).stroke(Stroke::NONE).corner_radius(6).min_size(vec2(96.0, 32.0)))
+    let fill = if enabled { ACCENT() } else if own() { CONTROL() } else { ACCENT().gamma_multiply(0.45) };
+    Filled(egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(if !own() { Color32::WHITE } else if enabled { on_accent(pal().dark) } else { OFF() })).fill(fill).stroke(Stroke::NONE).corner_radius(R_FIELD()).min_size(vec2(96.0, 32.0)))
 }
 
 pub(super) fn secondary_button(label: &str) -> Filled {
-    Filled(egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(TEXT())).fill(CONTROL()).stroke(Stroke::new(1.0_f32, FAINT())).corner_radius(6).min_size(vec2(96.0, 32.0)))
+    Filled(egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(TEXT())).fill(CONTROL()).stroke(edge()).corner_radius(R_FIELD()).min_size(vec2(96.0, 32.0)))
+}
+
+/// One of the buttons of a dialog that has no fill in Explorer's look.
+pub(super) fn plain_button(ui: &mut Ui, label: &str) -> Response {
+    if own() { ui.add(secondary_button(label)) } else { ui.button(label) }
 }
 
 /// A centred column for a page that says something instead of a list.
@@ -2082,36 +2244,40 @@ pub(super) fn page_column(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     });
 }
 
+fn by_hover(resp: &Response, usual: Color32, lit: Color32) -> Color32 {
+    if resp.hovered() { lit } else { usual }
+}
+
 /// A small square on/off button with a custom-drawn icon.
 fn square_toggle(ui: &mut Ui, r: Rect, id: &str, on: bool, enabled: bool, tip: &str, draw: impl FnOnce(&egui::Painter, Rect, Color32)) -> bool {
     let resp = ui.interact(r, ui.scope_id().with(id), if enabled { Sense::click() } else { Sense::hover() });
     let fill = if on {
-        ACCENT().gamma_multiply(if resp.hovered() { 0.42 } else { 0.28 })
+        if own() { by_hover(&resp, SEL(), DOWN()) } else { ACCENT().gamma_multiply(if resp.hovered() { 0.42 } else { 0.28 }) }
     } else if resp.hovered() && enabled {
         HOVER()
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(r, CornerRadius::same(5), fill);
+    ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), fill);
     let col = if on { ACCENT() } else { DIM() };
     draw(ui.painter(), r, col);
-    focus_ring(ui, r, 5, &resp);
+    focus_ring(ui, r, R_BUTTON(), &resp);
     resp.on_hover_text(tip).clicked() && enabled
 }
 
 /// The box behind the address bar and the search box.
 fn text_field(ui: &Ui, rect: Rect) {
-    ui.painter().rect_filled(rect, CornerRadius::same(6), FIELD());
-    glass::rim(ui.painter(), rect, 6);
+    ui.painter().rect_filled(rect, CornerRadius::same(R_FIELD()), FIELD());
+    glass::rim(ui.painter(), rect, R_FIELD());
     if FIELD_LINE() != Color32::TRANSPARENT {
-        ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, FIELD_LINE()), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, CornerRadius::same(R_FIELD()), Stroke::new(1.0_f32, FIELD_LINE()), StrokeKind::Inside);
     }
 }
 
 /// A bar with light moving along it: something is on its way.
 pub(super) fn shimmer(ui: &Ui, bar: Rect) {
     let p = ui.painter();
-    p.rect_filled(bar, CornerRadius::same(2), LINE());
+    p.rect_filled(bar, CornerRadius::same(2), TRACK());
     let t = (ui.input(|i| i.time) * 0.8).fract() as f32;
     let w = bar.width() * 0.35;
     let x = bar.left() - w + (bar.width() + w) * t;
@@ -2123,20 +2289,78 @@ pub(super) fn shimmer(ui: &Ui, bar: Rect) {
 }
 
 impl App {
+    /// `w`, or less after one was closed until the pointer leaves the strip.
+    fn held_tab_width(&self, ui: &Ui, w: f32) -> f32 {
+        let over = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| ui.max_rect().contains(p));
+        match ui.data(|d| d.get_temp::<f32>(tab_held_id())) {
+            Some(held) if over => w.min(held),
+            Some(_) => {
+                ui.data_mut(|d| d.remove_temp::<f32>(tab_held_id()));
+                w
+            }
+            None => w,
+        }
+    }
+
+    /// Where the tabs are drawn: on their way to `slots`, with a new one growing, the front one's sheet running to it, and
+    /// one that's dragged at the pointer while the others make room. Places count from the strip's start, which scrolls.
+    fn tabs_on_their_way(&mut self, ui: &Ui, front: u64, slots: &[Rect], room: f32) -> Vec<Rect> {
+        let ctx = ui.ctx();
+        let start = ui.max_rect().left();
+        let id = |i: usize| if i == self.active { front } else { self.tabs[i].id };
+        let key = |i: usize, what: &str| egui::Id::unique(("tab-way", id(i), what));
+        // the window's size changed, or they were just shown: everything is where it belongs
+        let known = egui::Id::unique("tab-way-room");
+        let fresh = ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<i32>(known), room as i32)) != room as i32;
+        let mut to: Vec<Rect> = slots.to_vec();
+        let mut held = None;
+        if let (Some(from), Some(p)) = (self.tab_drag.filter(|i| *i < slots.len()), ui.input(|i| i.pointer.latest_pos())) {
+            if let Some(at) = tab_lands(slots, from, p, ui.clip_rect()) {
+                let w = slots[from].width();
+                for (i, r) in to.iter_mut().enumerate() {
+                    let by = if i > from && i <= at { -w } else if i < from && i >= at { w } else { 0.0 };
+                    *r = r.translate(vec2(by, 0.0));
+                }
+                let ends = slots.iter().fold(Rect::NOTHING, |a, r| a.union(*r));
+                let left = (p.x - ui.data(|d| d.get_temp::<f32>(tab_grip_id())).unwrap_or(w / 2.0)).clamp(ends.left(), (ends.right() - w).max(ends.left()));
+                held = Some(from);
+                to[from] = Rect::from_min_size(pos2(left, slots[from].top()), slots[from].size());
+            }
+        }
+        let run = |key: egui::Id, from: f32, to: f32, at_once: bool| {
+            if at_once {
+                motion::put(ctx, key, to);
+                return to;
+            }
+            motion::spring_from(ctx, key, from, to, motion::MOVE, 0.1)
+        };
+        let new = |i: usize| !fresh && slots.len() > 1 && !motion::known(ctx, key(i, "x"));
+        let drawn: Vec<Rect> = (0..to.len()).map(|i| {
+            let (r, now) = (to[i], fresh || held == Some(i));
+            let from_w = if new(i) { 0.0 } else { r.width() };
+            let w = run(key(i, "w"), from_w, r.width(), now);
+            let x = run(key(i, "x"), r.left() - start, r.left() - start, now);
+            Rect::from_min_size(pos2(start + x, r.top()), vec2(w, r.height()))
+        }).collect();
+        if let Some(r) = to.get(self.active).filter(|r| r.width() > 0.0) {
+            let now = fresh || held == Some(self.active);
+            let x = run(egui::Id::unique("tab-front-x"), r.left() - start, r.left() - start, now);
+            let w = run(egui::Id::unique("tab-front-w"), r.width(), r.width(), now);
+            self.front_tab = Some(Rect::from_min_size(pos2(start + x, r.top()), vec2(w, r.height())));
+        }
+        drawn
+    }
+
     /// A tab being dragged: along the strip it moves to where it's let go; let go off the strip, it leaves this window,
     /// for another Daleris window under the pointer or for a new one. `seen`: where tabs show, when they're scrolled.
     fn tab_dragging(&mut self, ui: &mut Ui, slots: &[Rect], seen: Rect) {
         let Some(from) = self.tab_drag else { return };
         let (pointer, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
-        let strip = slots.iter().fold(Rect::NOTHING, |a, r| a.union(*r)).intersect(seen).expand2(vec2(40.0, 12.0));
-        // the place it would take: before the first tab whose middle is right of the pointer
-        let to = pointer.filter(|p| strip.contains(*p)).map(|p| {
-            let x = p.x.clamp(seen.left(), seen.right());
-            let at = slots.iter().position(|r| x < r.center().x).unwrap_or(slots.len());
-            if at > from { at - 1 } else { at }
-        });
+        let to = pointer.and_then(|p| tab_lands(slots, from, p, seen));
         if down {
             match (to, pointer) {
+                // in Daleris's look they make room
+                (Some(_), _) if own() => {}
                 (Some(to), _) => {
                     let r = slots[to];
                     let x = if to > from { r.right() } else { r.left() };
@@ -2162,24 +2386,53 @@ impl App {
     }
 }
 
+/// The place a tab dragged from place `from` would take: before the first one whose middle is right of the pointer. None
+/// off the strip.
+fn tab_lands(slots: &[Rect], from: usize, p: egui::Pos2, seen: Rect) -> Option<usize> {
+    let strip = slots.iter().fold(Rect::NOTHING, |a, r| a.union(*r)).intersect(seen).expand2(vec2(40.0, 12.0));
+    strip.contains(p).then(|| {
+        let x = p.x.clamp(seen.left(), seen.right());
+        let at = slots.iter().position(|r| x < r.center().x).unwrap_or(slots.len());
+        if at > from { at - 1 } else { at }
+    })
+}
+
 /// How wide a tab gets at least: its icon with the room around it.
 const TAB_LEAST: f32 = 36.0;
 
 /// How wide each of `shown` tabs is with `room` for all of them and the gaps between.
 fn tab_width(room: f32, shown: usize) -> f32 {
-    (room / shown as f32 - 2.0).clamp(TAB_LEAST, 230.0)
+    (room / shown as f32 - by_look(2.0, 0.0)).clamp(TAB_LEAST, by_look(230.0, 208.0))
 }
 
 /// A tab's height, from its top to the bottom of the strip
-const TAB_H: f32 = 32.0;
+fn tab_h() -> f32 {
+    by_look(32.0, 36.0)
+}
 
-/// Room above and below a tab's hover, to the top of the tab and to the line under the strip
-const TAB_HOVER_INSET: f32 = 3.0;
+/// How far a tab's hover is from its top and from the strip's end. In Explorer's look it's 3 clear of the lines there.
+fn tab_inset() -> f32 {
+    4.0
+}
+
+fn r_tab_hover() -> u8 {
+    by_look(6, 10)
+}
+
+/// Where on a tab the pointer took hold of it.
+fn tab_grip_id() -> egui::Id {
+    egui::Id::unique("tab-grip")
+}
+
+/// How wide the tabs are kept, while the pointer that closed one is still over them.
+fn tab_held_id() -> egui::Id {
+    egui::Id::unique("tab-width-held")
+}
 
 /// Where an inactive tab lights up under the pointer: as far below the line along the tab in front's top as above
 /// the line under the strip (each a point thick, see `tab_outline`), so it touches neither.
 fn tab_hover_box(tab: Rect) -> Rect {
-    Rect::from_min_max(pos2(tab.left(), tab.top() + 1.0 + TAB_HOVER_INSET), pos2(tab.right(), tab.bottom() - 1.0 - TAB_HOVER_INSET))
+    Rect::from_min_max(pos2(tab.left(), tab.top() + tab_inset()), pos2(tab.right(), tab.bottom() - tab_inset()))
 }
 
 /// Where a panel that was just drawn meets what's still free of the window.
@@ -2287,8 +2540,9 @@ pub(super) fn text_menu(ui: &Ui, r: &egui::Response, buf: &mut String) -> bool {
         });
     });
     if let Some(u) = under {
-        u.lay(area.response.rect, f32::from(ctx.global_style().visuals.menu_corner_radius.nw));
+        u.lay(area.response.rect, f32::from(R_MENU()));
     }
+    motion::grow(&ctx, area.response.layer_id, area.response.rect);
     let pressed_outside = any_press && !opening && pointer.is_some_and(|p| !area.response.rect.contains(p));
     let open = chosen.is_none() && !pressed_outside && !ctx.input(|i| i.key_pressed(Key::Escape));
     if let Some((from, to)) = chosen {
@@ -2310,10 +2564,13 @@ mod tests {
 
     #[test]
     fn tabs_leave_the_buttons_their_room_until_only_icons_are_left() {
-        assert_eq!((tab_width(900.0, 1), tab_width(900.0, 12)), (230.0, 73.0));
-        // with the gap after each
-        assert!((3..=23).all(|n| (tab_width(900.0, n) + 2.0) * n as f32 <= 900.0));
-        assert_eq!(tab_width(900.0, 60), TAB_LEAST, "from here on they scroll");
+        for (p, wide, gap) in [(Palette::explorer(true, ACCENTS[0].1), 230.0, 2.0), (Palette::new(true, ACCENTS[0].1), 208.0, 0.0)] {
+            apply(&egui::Context::default(), p);
+            assert_eq!((tab_width(900.0, 1), tab_width(900.0, 12)), (wide, 75.0 - gap));
+            // with the gap after each
+            assert!((3..=23).all(|n| (tab_width(900.0, n) + gap) * n as f32 <= 900.0));
+            assert_eq!(tab_width(900.0, 60), TAB_LEAST, "from here on they scroll");
+        }
     }
 
     #[test]

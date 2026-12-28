@@ -907,6 +907,8 @@ fn window() -> eframe::Result<()> {
         options,
         Box::new(move |cc| {
             install(&cc.egui_ctx);
+            crate::motion::choose(&settings.animations);
+            bg::spawn("still", || crate::motion::set_system_still(crate::motion::system_still()));
             apply(&cc.egui_ctx, settings.palette());
             work(|w| w.ctx = Some(cc.egui_ctx.clone()));
             Ok(Box::new(Window { height: 0.0, grown: 5, title: String::new(), put: None }))

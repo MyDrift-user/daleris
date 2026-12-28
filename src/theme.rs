@@ -53,6 +53,20 @@ pub struct Palette {
     pub control: Color32,
     /// what several of them, or things to drag, lie in
     pub well: Color32,
+    /// what can't be used
+    pub off: Color32,
+    /// a command that's pressed, or whose list is open
+    pub down: Color32,
+    /// rows of the sidebar: pointed at, and the open place
+    pub side_hover: Color32,
+    pub side_sel: Color32,
+    /// what's pointed at in the title bar and the bottom line
+    pub ground_hover: Color32,
+    /// the one that's chosen, in a well
+    pub knob: Color32,
+    /// bars: the empty part, and the used part of a drive
+    pub track: Color32,
+    pub used: Color32,
     /// Explorer's look, where it differs in shape as well as colour
     pub explorer: bool,
 }
@@ -63,7 +77,7 @@ pub const ACCENTS: [(&str, Color32, Color32); 7] = [
     (tx("Teal"), Color32::from_rgb(0x2e, 0xc4, 0xb6), Color32::from_rgb(0x00, 0x7a, 0x70)),
     (tx("Purple"), Color32::from_rgb(0xa8, 0x8b, 0xff), Color32::from_rgb(0x6b, 0x3f, 0xd4)),
     (tx("Pink"), Color32::from_rgb(0xff, 0x6f, 0xb1), Color32::from_rgb(0xc2, 0x18, 0x6b)),
-    (tx("Orange"), Color32::from_rgb(0xff, 0xa2, 0x4c), Color32::from_rgb(0xc2, 0x5a, 0x00)),
+    (tx("Orange"), Color32::from_rgb(0xff, 0xa2, 0x4c), Color32::from_rgb(0xb3, 0x52, 0x00)),
     (tx("Green"), Color32::from_rgb(0x5f, 0xd0, 0x7a), Color32::from_rgb(0x1e, 0x7e, 0x34)),
     (tx("Red"), Color32::from_rgb(0xff, 0x6b, 0x6b), Color32::from_rgb(0xc4, 0x2b, 0x1c)),
 ];
@@ -85,9 +99,19 @@ fn veil(under: Color32, wanted: Color32) -> Color32 {
 }
 
 impl Palette {
+    /// Daleris's own colours: the ground, the sheets on it, what floats over them, and what's cut into them.
     pub fn new(dark: bool, accent: Color32) -> Palette {
         let p = Palette::own(dark, accent);
-        Palette { top: p.panel, ribbon: p.panel, side: p.panel, status: p.chrome, tile: p.panel, row_hover: p.hover, row_sel: p.sel, row_cursor: p.sel_strong, field: p.raised, behind: p.bg, back: p.bg, card: p.panel, control: p.raised, well: p.bg, ..p }
+        Palette { top: p.bg, ribbon: p.bg, side: p.panel, status: p.chrome, tile: p.panel, row_cursor: p.row_sel, behind: p.chrome, back: p.bg, card: p.panel, ..p }
+    }
+
+    /// The same colours for the shapes of the look in use: in Daleris's, a tab, its bars and its list are one sheet.
+    pub fn shaped(self, explorer: bool) -> Palette {
+        if explorer || !self.explorer {
+            return Palette { explorer, ..self };
+        }
+        // Explorer's colours, whose fields would be white on white there
+        Palette { explorer, top: self.bg, field: self.chrome, side: self.panel, status: self.chrome, behind: self.chrome, well: self.chrome, knob: self.bg, control: self.hover, card: self.panel, tile: self.panel, ..self }
     }
 
     /// Windows Explorer's colours, from the visual style it draws its lists with and the WinUI colours of its bars.
@@ -100,6 +124,7 @@ impl Palette {
         } else {
             (0xffffff, 0xf9f9f9, 0xf3f3f3, 0xf0f0f0, 0xcce8ff, 0xe5f3ff, 0x1a1a1a, 0x5d5d5d, 0x8d8d8d, 0xe5e5e5)
         };
+        let under = if dark { rgb(0x1b1b1d) } else { rgb(0xfbfbfc) };
         // Explorer's address and search boxes stand out by their fill alone, with no outline
         let (field, field_line) = if dark { (rgb(0x373737), Color32::TRANSPARENT) } else { (rgb(0xffffff), Color32::TRANSPARENT) };
         Palette {
@@ -127,6 +152,21 @@ impl Palette {
             card: rgb(bar),
             control: rgb(bar),
             well: rgb(bg),
+            green: if dark { rgb(0x3fc16b) } else { rgb(0x1e8e45) },
+            cloud: if dark { rgb(0x6cb4ff) } else { rgb(0x1f74d1) },
+            warn: if dark { rgb(0xe86a5a) } else { rgb(0xc4413a) },
+            caution: if dark { rgb(0xe8a23d) } else { rgb(0xb4620c) },
+            code_bg: if dark { rgb(0x161618) } else { rgb(0xeeeff2) },
+            sel: mix(under, accent, if dark { 0.28 } else { 0.16 }),
+            sel_strong: mix(under, accent, if dark { 0.40 } else { 0.26 }),
+            off: rgb(faint),
+            down: rgb(hover),
+            side_hover: rgb(idle),
+            side_sel: rgb(sel),
+            ground_hover: rgb(hover),
+            knob: rgb(bar),
+            track: rgb(line),
+            used: accent,
             explorer: true,
             ..own
         }
@@ -140,13 +180,13 @@ impl Palette {
         let film = |dark: u8, light: u8| Color32::from_white_alpha(if self.dark { dark } else { light });
         let none = Color32::TRANSPARENT;
         Palette {
-            behind: self.bg.gamma_multiply(solid),
+            behind: if self.explorer { self.bg } else { self.chrome }.gamma_multiply(solid),
             back: none,
             chrome: none,
             ribbon: none,
-            side: none,
+            side: if self.explorer { none } else { film(0x0a, 0x38) },
             status: none,
-            top: film(0x14, 0x60),
+            top: if self.explorer { film(0x14, 0x60) } else { film(0x12, 0x70) },
             field: film(0x14, 0x80),
             code_bg: film(0x0e, 0x60),
             card: film(0x0e, 0x60),
@@ -160,6 +200,10 @@ impl Palette {
             row_hover: veil(self.bg, self.row_hover),
             row_sel: veil(self.bg, self.row_sel),
             row_cursor: veil(self.bg, self.row_cursor),
+            down: veil(self.bg, self.down),
+            side_hover: veil(self.bg, self.side_hover),
+            side_sel: veil(self.bg, self.side_sel),
+            ground_hover: veil(self.chrome, self.ground_hover),
             // a line as light as the background would be the brightest thing over a dark picture
             line: self.text.gamma_multiply(0.13),
             // grey text needs more against what may be behind it
@@ -170,83 +214,54 @@ impl Palette {
     }
 
     fn own(dark: bool, accent: Color32) -> Palette {
+        let c = |light: u32, night: u32| {
+            let v = if dark { night } else { light };
+            Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+        };
         let none = Color32::TRANSPARENT;
-        if dark {
-            let bg = Color32::from_rgb(0x1b, 0x1b, 0x1d);
-            Palette {
-                dark,
-                bg,
-                panel: Color32::from_rgb(0x22, 0x22, 0x25),
-                chrome: Color32::from_rgb(0x16, 0x16, 0x18),
-                raised: Color32::from_rgb(0x2c, 0x2c, 0x30),
-                hover: Color32::from_rgb(0x2e, 0x2f, 0x34),
-                sel: mix(bg, accent, 0.28),
-                sel_strong: mix(bg, accent, 0.40),
-                accent,
-                text: Color32::from_rgb(0xe8, 0xe8, 0xea),
-                dim: Color32::from_rgb(0x9c, 0x9e, 0xa6),
-                faint: Color32::from_rgb(0x5d, 0x5f, 0x66),
-                line: Color32::from_rgb(0x33, 0x34, 0x39),
-                green: Color32::from_rgb(0x3f, 0xc1, 0x6b),
-                cloud: Color32::from_rgb(0x6c, 0xb4, 0xff),
-                warn: Color32::from_rgb(0xe8, 0x6a, 0x5a),
-                caution: Color32::from_rgb(0xe8, 0xa2, 0x3d),
-                code_bg: Color32::from_rgb(0x16, 0x16, 0x18),
-                ribbon: none,
-                side: none,
-                status: none,
-                tile: none,
-                row_hover: none,
-                row_sel: none,
-                row_cursor: none,
-                field: none,
-                field_line: none,
-                top: none,
-                behind: none,
-                back: none,
-                card: none,
-                control: none,
-                well: none,
-                explorer: false,
-            }
-        } else {
-            let bg = Color32::from_rgb(0xfb, 0xfb, 0xfc);
-            Palette {
-                dark,
-                bg,
-                panel: Color32::from_rgb(0xf3, 0xf3, 0xf5),
-                chrome: Color32::from_rgb(0xe6, 0xe7, 0xea),
-                raised: Color32::from_rgb(0xff, 0xff, 0xff),
-                hover: Color32::from_rgb(0xe4, 0xe5, 0xe9),
-                sel: mix(bg, accent, 0.16),
-                sel_strong: mix(bg, accent, 0.26),
-                accent,
-                text: Color32::from_rgb(0x1b, 0x1b, 0x1f),
-                dim: Color32::from_rgb(0x5c, 0x5e, 0x66),
-                faint: Color32::from_rgb(0x9a, 0x9c, 0xa4),
-                line: Color32::from_rgb(0xd9, 0xda, 0xde),
-                green: Color32::from_rgb(0x1e, 0x8e, 0x45),
-                cloud: Color32::from_rgb(0x1f, 0x74, 0xd1),
-                warn: Color32::from_rgb(0xc4, 0x41, 0x3a),
-                caution: Color32::from_rgb(0xb4, 0x62, 0x0c),
-                code_bg: Color32::from_rgb(0xee, 0xef, 0xf2),
-                ribbon: none,
-                side: none,
-                status: none,
-                tile: none,
-                row_hover: none,
-                row_sel: none,
-                row_cursor: none,
-                field: none,
-                field_line: none,
-                top: none,
-                behind: none,
-                back: none,
-                card: none,
-                control: none,
-                well: none,
-                explorer: false,
-            }
+        Palette {
+            dark,
+            accent,
+            bg: c(0xfdfdfe, 0x232326),
+            panel: c(0xf4f5f7, 0x1b1b1e),
+            chrome: c(0xe6e7eb, 0x121214),
+            raised: c(0xffffff, 0x2b2b30),
+            hover: c(0xe2e4e9, 0x38393f),
+            sel: c(0xdde0e7, 0x3d3f47),
+            sel_strong: c(0xd3d6de, 0x484a53),
+            text: c(0x1b1c20, 0xe9e9ec),
+            dim: c(0x565963, 0xa6a8b1),
+            faint: c(0x5c5f69, 0x9c9ea8),
+            off: c(0xa4a7b0, 0x5f626b),
+            line: c(0xdcdee4, 0x3a3b41),
+            green: c(0x1e7e34, 0x3fc16b),
+            cloud: c(0x1b68be, 0x6cb4ff),
+            warn: c(0xb9352c, 0xf0796a),
+            caution: c(0x9a5400, 0xe8a23d),
+            code_bg: c(0xfdfdfe, 0x232326),
+            row_hover: c(0xeff0f3, 0x2d2d32),
+            row_sel: c(0xdde0e7, 0x3d3f47),
+            field: c(0xeff0f3, 0x18181a),
+            control: c(0xe6e8ec, 0x303036),
+            well: c(0xe2e4e9, 0x121214),
+            knob: c(0xffffff, 0x3d3f47),
+            down: c(0xd3d6de, 0x484a53),
+            side_hover: c(0xe9ebef, 0x26262a),
+            side_sel: c(0xdcdfe6, 0x33343b),
+            ground_hover: c(0xd9dbe1, 0x232327),
+            track: c(0xc6c9d1, 0x4b4d55),
+            used: c(0x7c808b, 0x7c7f8a),
+            field_line: none,
+            ribbon: none,
+            side: none,
+            status: none,
+            tile: none,
+            row_cursor: none,
+            top: none,
+            behind: none,
+            back: none,
+            card: none,
+            explorer: false,
         }
     }
 }
@@ -283,7 +298,53 @@ macro_rules! colour_fns {
 }
 colour_fns!(BG => bg, PANEL => panel, TOP => top, CHROME => chrome, RAISED => raised, HOVER => hover, SEL => sel, SEL_STRONG => sel_strong,
     ACCENT => accent, TEXT => text, DIM => dim, FAINT => faint, LINE => line, GREEN => green, CLOUD_BLUE => cloud, WARN => warn, CAUTION => caution,
-    RIBBON => ribbon,     SIDE => side, STATUS => status, TILE => tile, ROW_HOVER => row_hover, ROW_SEL => row_sel, ROW_CURSOR => row_cursor, FIELD => field, FIELD_LINE => field_line, BACK => back, CARD => card, CONTROL => control, WELL => well);
+    RIBBON => ribbon,     SIDE => side, STATUS => status, TILE => tile, ROW_HOVER => row_hover, ROW_SEL => row_sel, ROW_CURSOR => row_cursor, FIELD => field, FIELD_LINE => field_line, BACK => back, CARD => card, CONTROL => control, WELL => well, OFF => off, DOWN => down, SIDE_HOVER => side_hover, SIDE_SEL => side_sel, GROUND_HOVER => ground_hover, KNOB => knob, TRACK => track, USED => used);
+
+/// Whether the window has Daleris's own shapes rather than Explorer's.
+pub fn own() -> bool {
+    !pal().explorer
+}
+
+/// The line around fields and buttons, which in Daleris's own look stand out by their fill alone.
+pub fn edge() -> egui::Stroke {
+    by_look(egui::Stroke::new(1.0_f32, FAINT()), egui::Stroke::NONE)
+}
+
+/// The button that deletes something.
+#[allow(non_snake_case)]
+pub fn DANGER() -> Color32 {
+    by_look(Color32::from_rgb(0xc4, 0x2b, 0x1c), WARN())
+}
+
+/// A measure that differs between the looks.
+pub fn by_look<T>(explorer: T, own: T) -> T {
+    if pal().explorer { explorer } else { own }
+}
+
+macro_rules! radius_fns {
+    ($($(#[$about:meta])* $name:ident => $explorer:expr, $own:expr);* $(;)?) => {
+        $( $(#[$about])* #[allow(non_snake_case)] #[inline] pub fn $name() -> u8 { by_look($explorer, $own) } )*
+    };
+}
+// The corners, for Explorer's look and Daleris's. What lies in something has its corner less the gap between them.
+radius_fns!(
+    /// rows of lists and menus, small crosses, a name being typed
+    R_ROW => 4, 8;
+    /// icon buttons and square switches
+    R_BUTTON => 5, 8;
+    /// rows and parts that are larger
+    R_PART => 6, 8;
+    /// fields to write in and buttons with words: half of their height
+    R_FIELD => 6, 16;
+    /// tiles
+    R_TILE => 6, 16;
+    /// cards, places and drives
+    R_CARD => 8, 16;
+    /// menus and small messages
+    R_MENU => 8, 12;
+    /// dialogs, quick look, the filter panel
+    R_SHEET => 10, 16;
+);
 
 /// A picture as large as an icon in a menu, on whole pixels so that it stays sharp.
 pub fn small_picture(p: &egui::Painter, c: egui::Pos2, tex: egui::TextureId) {
@@ -450,8 +511,8 @@ pub fn own_icon(p: &egui::Painter, c: egui::Pos2, icon: &OwnIcon, plain: Color32
 }
 
 /// What's written on the accent colour.
-fn on_accent(dark: bool) -> Color32 {
-    if dark { Color32::BLACK } else { Color32::WHITE }
+pub fn on_accent(dark: bool) -> Color32 {
+    if !dark { Color32::WHITE } else if own() { Color32::from_rgb(0x10, 0x13, 0x1a) } else { Color32::BLACK }
 }
 
 /// A text field with the focus has an outline in the accent colour, where egui takes the one of selected text.
@@ -530,7 +591,7 @@ pub fn system_accent() -> Option<Color32> {
 
 /// An answer: when it was asked for, when the desktop's settings had last been written then, and what it was.
 #[cfg(not(windows))]
-type Asked = std::sync::Mutex<Option<(std::time::Instant, Option<std::time::SystemTime>, Option<String>)>>;
+pub type Asked = std::sync::Mutex<Option<(std::time::Instant, Option<std::time::SystemTime>, Option<String>)>>;
 
 /// When the desktop last wrote its settings, where it's known which file they're in: dconf's, or macOS's own.
 #[cfg(not(windows))]
@@ -549,7 +610,7 @@ fn still_true(age: std::time::Duration, written: Option<std::time::SystemTime>, 
 
 /// Run a small system query and keep its answer for a while (it is polled every couple of seconds).
 #[cfg(not(windows))]
-fn cached_query(slot: &'static Asked, cmd: &str, args: &[&str]) -> Option<String> {
+pub fn cached_query(slot: &'static Asked, cmd: &str, args: &[&str]) -> Option<String> {
     let mut g = slot.lock().unwrap();
     if let Some((at, written, v)) = g.as_ref() {
         if still_true(at.elapsed(), *written, settings_written) {
@@ -710,7 +771,7 @@ pub fn apply(ctx: &egui::Context, p: Palette) {
     *v = if p.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     v.panel_fill = p.panel;
     v.window_fill = p.raised;
-    v.extreme_bg_color = if p.dark { Color32::from_rgb(0x14, 0x14, 0x16) } else { Color32::WHITE };
+    v.extreme_bg_color = if !p.explorer { p.field } else if p.dark { Color32::from_rgb(0x14, 0x14, 0x16) } else { Color32::WHITE };
     // text fields
     if is_see_through() {
         v.extreme_bg_color = p.well;
@@ -724,7 +785,7 @@ pub fn apply(ctx: &egui::Context, p: Palette) {
     v.window_stroke = egui::Stroke::new(1.0_f32, p.line);
     v.window_corner_radius = egui::CornerRadius::same(8);
     v.menu_corner_radius = egui::CornerRadius::same(8);
-    v.window_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(if p.dark { 110 } else { 40 }) };
+    v.window_shadow = if !p.explorer { egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: if p.dark { Color32::from_black_alpha(140) } else { Color32::from_rgba_unmultiplied(0x18, 0x1a, 0x22, 51) } } } else { egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(if p.dark { 110 } else { 40 }) } };
     v.popup_shadow = v.window_shadow;
     for (w, fill) in [
         (&mut v.widgets.noninteractive, p.panel),
@@ -735,14 +796,52 @@ pub fn apply(ctx: &egui::Context, p: Palette) {
     ] {
         w.bg_fill = fill;
         w.weak_bg_fill = fill;
-        w.corner_radius = egui::CornerRadius::same(5);
+        w.corner_radius = egui::CornerRadius::same(R_BUTTON());
         w.bg_stroke = egui::Stroke::NONE;
         w.fg_stroke.color = p.text;
     }
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, p.line);
     v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    // Explorer's look keeps the sizes it was measured with, which in light are egui's own
+    if p.dark || !p.explorer {
+        sizes(&mut style, p.explorer);
+    } else {
+        let own = egui::Style::default();
+        (style.text_styles, style.spacing) = (own.text_styles, own.spacing);
+    }
+    let still = crate::motion::still();
+    style.animation_time = match (p.explorer, still) {
+        (true, false) => 0.2,
+        (true, true) => 0.0,
+        (false, _) => 0.09,
+    };
+    style.scroll_animation = if still { egui::style::ScrollAnimation::none() } else { Default::default() };
     ctx.set_global_style(style);
+}
+
+/// How large text is, and the room around things.
+fn sizes(style: &mut egui::Style, explorer: bool) {
+    style.text_styles = [
+        (TextStyle::Small, FontId::proportional(if explorer { 11.5 } else { 12.0 })),
+        (TextStyle::Body, FontId::proportional(13.5)),
+        (TextStyle::Button, FontId::proportional(13.5)),
+        (TextStyle::Heading, FontId::proportional(if explorer { 18.0 } else { 16.0 })),
+        (TextStyle::Monospace, FontId::monospace(12.5)),
+    ]
+    .into();
+    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+    style.spacing.button_padding = egui::vec2(if explorer { 8.0 } else { 12.0 }, 4.0);
+    style.spacing.menu_margin = egui::Margin::same(if explorer { 6 } else { 8 });
+    style.spacing.interact_size.y = 26.0;
+    style.spacing.scroll.bar_width = 8.0;
+    style.spacing.scroll.floating = true;
+    if !explorer {
+        // there, but not the darkest line of the window
+        style.spacing.scroll.dormant_handle_opacity = 0.35;
+        style.spacing.scroll.active_handle_opacity = 0.35;
+        style.spacing.scroll.interact_handle_opacity = 0.6;
+    }
 }
 
 static BUNDLED_ICONS: AtomicBool = AtomicBool::new(false);
@@ -1072,22 +1171,6 @@ pub fn install(ctx: &egui::Context) {
     #[cfg(windows)]
     ctx.options_mut(|o| o.input_options.max_double_click_delay = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() } as f64 / 1000.0);
 
-    let mut style = (*ctx.global_style()).clone();
-    style.text_styles = [
-        (TextStyle::Small, FontId::proportional(11.5)),
-        (TextStyle::Body, FontId::proportional(13.5)),
-        (TextStyle::Button, FontId::proportional(13.5)),
-        (TextStyle::Heading, FontId::proportional(18.0)),
-        (TextStyle::Monospace, FontId::monospace(12.5)),
-    ]
-    .into();
-    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
-    style.spacing.button_padding = egui::vec2(8.0, 4.0);
-    style.spacing.menu_margin = egui::Margin::same(6);
-    style.spacing.interact_size.y = 26.0;
-    style.spacing.scroll.bar_width = 8.0;
-    style.spacing.scroll.floating = true;
-    ctx.set_global_style(style);
     apply(ctx, pal());
 }
 
@@ -1201,6 +1284,31 @@ mod tests {
                     assert!((f32::from(c) + f32::from(u) * (1.0 - f32::from(v.a()) / 255.0) - f32::from(w)).abs() < 2.0, "{v:?} for {wanted:?}");
                 }
                 assert!(v.a() < 130, "{v:?} still lets through");
+            }
+        }
+    }
+
+    #[test]
+    fn everything_can_be_read_in_daleriss_own_look() {
+        let light = |c: Color32| {
+            let part = |v: u8| { let v = f32::from(v) / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+            0.2126 * part(c.r()) + 0.7152 * part(c.g()) + 0.0722 * part(c.b()) + 0.05
+        };
+        let contrast = |a, b| { let (a, b) = (light(a), light(b)); if a > b { a / b } else { b / a } };
+        PAL.with(|c| c.set(Palette::new(true, ACCENTS[0].1)));
+        for dark in [false, true] {
+            for (_, on_dark, on_light) in ACCENTS {
+                let accent = if dark { on_dark } else { on_light };
+                let p = Palette::new(dark, accent);
+                for under in [p.bg, p.panel, p.chrome, p.raised, p.field, p.row_hover, p.side_hover] {
+                    for (name, c) in [("text", p.text), ("dim", p.dim), ("faint", p.faint), ("warn", p.warn), ("caution", p.caution)] {
+                        assert!(contrast(c, under) >= 4.5, "{name} on {under:?}, dark: {dark}, {}", contrast(c, under));
+                    }
+                }
+                for under in [p.sel, p.side_sel] {
+                    assert!(contrast(p.text, under) >= 4.5 && contrast(p.dim, under) >= 4.4, "chosen, dark: {dark}");
+                }
+                assert!(contrast(on_accent(dark), accent) >= 4.5, "{accent:?}, dark: {dark}: {}", contrast(on_accent(dark), accent));
             }
         }
     }

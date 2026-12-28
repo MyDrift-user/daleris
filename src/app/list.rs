@@ -14,7 +14,14 @@ pub(super) struct ColSpec {
 
 /// Space left of the first column, and right of the last.
 const COL_LEFT: f32 = 12.0;
-const COL_RIGHT: f32 = 16.0;
+/// How large the text of the columns beside the name is.
+fn cell() -> f32 {
+    by_look(12.5, 13.5)
+}
+
+fn col_right() -> f32 {
+    by_look(16.0, 8.0)
+}
 
 impl App {
     /// The columns and their widths: what you set by dragging, otherwise sensible defaults.
@@ -23,7 +30,7 @@ impl App {
     fn columns(&self, ui: &Ui, t: &Tab, full: f32) -> Vec<ColSpec> {
         // widths are kept as they are without zoom
         let z = self.settings.zoom();
-        let mut cols = self.columns_unzoomed(ui, t, (full - COL_LEFT - COL_RIGHT) / z + COL_LEFT + COL_RIGHT);
+        let mut cols = self.columns_unzoomed(ui, t, (full - COL_LEFT - col_right()) / z + COL_LEFT + col_right());
         cols.iter_mut().for_each(|c| c.w *= z);
         cols
     }
@@ -49,13 +56,13 @@ impl App {
         } else {
             let w = user("type").unwrap_or_else(|| {
                 let (max_w, avg_w) = self.type_widths(ui, t);
-                let room = full - COL_LEFT - COL_RIGHT - fixed - 260.0; // keep ~260 px for names
+                let room = full - COL_LEFT - col_right() - fixed - 260.0; // keep ~260 px for names
                 if room >= max_w { max_w } else { avg_w.max(70.0) }
             });
             fixed += w;
             w
         };
-        let room = full - COL_LEFT - COL_RIGHT - fixed;
+        let room = full - COL_LEFT - col_right() - fixed;
         // Where in the files it was found. The folder is there too, unless it's the same for all or there's no room:
         // then pointing at the text says it.
         let reads = t.search.as_ref().filter(|s| s.reads());
@@ -94,7 +101,7 @@ impl App {
     fn type_widths(&self, ui: &Ui, t: &Tab) -> (f32, f32) {
         let (mut max_w, mut sum, mut count) = (0.0f32, 0.0f32, 0usize);
         for (ext, is_dir, n) in &t.type_stats {
-            let w = text_w(ui, &self.type_name(ext, *is_dir), 12.5) + 24.0;
+            let w = text_w(ui, &self.type_name(ext, *is_dir), cell()) + 24.0;
             max_w = max_w.max(w);
             sum += w * *n as f32;
             count += n;
@@ -126,20 +133,20 @@ impl App {
         match id {
             "name" => 40.0 + widest(rows.iter().map(|r| display_name(r, self.settings.show_ext)).collect(), 13.5) + 8.0,
             // a whole line of text can be wider than any screen
-            "found" => (8.0 + widest(t.search.iter().flat_map(|s| (0..n.min(SAMPLE)).filter_map(|i| s.found(i))).map(|f| f.short()).collect(), 12.5) + 18.0).min(700.0),
-            "folder" => 8.0 + widest(rows.iter().filter_map(|r| r.folder.clone()).collect(), 12.5) + 18.0,
-            "modified" => widest(rows.iter().map(|r| fmt_filetime(r.mtime)).collect(), 12.5) + 24.0,
-            "created" => widest(rows.iter().map(|r| fmt_filetime(r.ctime)).collect(), 12.5) + 24.0,
-            "ext" => widest(rows.iter().map(|r| r.ext.clone()).collect(), 12.5) + 24.0,
-            "type" => widest(rows.iter().map(|r| self.type_name(&r.ext, r.is_dir)).collect(), 12.5) + 24.0,
+            "found" => (8.0 + widest(t.search.iter().flat_map(|s| (0..n.min(SAMPLE)).filter_map(|i| s.found(i))).map(|f| f.short()).collect(), cell()) + 18.0).min(700.0),
+            "folder" => 8.0 + widest(rows.iter().filter_map(|r| r.folder.clone()).collect(), cell()) + 18.0,
+            "modified" => widest(rows.iter().map(|r| fmt_filetime(r.mtime)).collect(), cell()) + 24.0,
+            "created" => widest(rows.iter().map(|r| fmt_filetime(r.ctime)).collect(), cell()) + 24.0,
+            "ext" => widest(rows.iter().map(|r| r.ext.clone()).collect(), cell()) + 24.0,
+            "type" => widest(rows.iter().map(|r| self.type_name(&r.ext, r.is_dir)).collect(), cell()) + 24.0,
             "size" => {
                 let sizes = rows
                     .iter()
                     .map(|r| if r.is_dir { self.sizer.known(&r.path).map(fmt_size).unwrap_or_default() } else { fmt_size(r.size) })
                     .collect();
-                widest(sizes, 12.5) + 26.0
+                widest(sizes, cell()) + 26.0
             }
-            "gitmsg" | "gitwho" | "gitdate" => (widest(rows.iter().map(|r| self.git_known(&r.path, id)).collect(), 12.5) + 24.0).min(700.0),
+            "gitmsg" | "gitwho" | "gitdate" => (widest(rows.iter().map(|r| self.git_known(&r.path, id)).collect(), cell()) + 24.0).min(700.0),
             _ => 60.0,
         }
         .max(48.0)
@@ -148,9 +155,11 @@ impl App {
     /// The column titles. Click a title to sort; drag the line at a column's right edge to
     /// resize it, or double-click that line to fit the column to its longest entry.
     fn header(&mut self, ui: &mut Ui, t: &mut Tab, cols: &[ColSpec], hoff: f32) {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), by_look(30.0, 28.0)), Sense::hover());
         let painter = ui.painter_at(rect);
-        painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0_f32, LINE()));
+        if !own() {
+            painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0_f32, LINE()));
+        }
         let mut x = rect.left() + COL_LEFT - hoff;
         let mut edges = Vec::new();
         // a press on (or right next to) a column edge resizes; it must never also sort
@@ -162,15 +171,20 @@ impl App {
             if visible.width() > 1.0 {
                 let resp = ui.interact(visible, ui.scope_id().with(("hdr", c.id)), if c.sort.is_some() { Sense::click() } else { Sense::hover() });
                 if resp.hovered() && c.sort.is_some() {
-                    painter.rect_filled(r.shrink(2.0), CornerRadius::same(4), HOVER());
+                    painter.rect_filled(r.shrink(2.0), CornerRadius::same(R_ROW()), by_look(HOVER(), ROW_HOVER()));
                 }
-                let label = truncated(ui, tr(c.label), FontId::proportional(12.5), DIM(), c.w - 24.0);
-                painter.galley(r.left_center() + vec2(8.0, -label.size().y / 2.0), label, DIM());
-                focus_ring(ui, visible, 4, &resp);
+                let label = truncated(ui, tr(c.label), FontId::proportional(by_look(12.5, 12.0)), DIM(), c.w - 24.0);
+                // the arrow stands beside the title, or above numbers, which are on the right, before it
+                let numbers = own() && c.id == "size";
+                let x = if numbers { r.width() - 12.0 - label.size().x } else { 8.0 };
+                let after = if numbers { x - 6.0 } else { x + label.size().x + 16.0 };
+                painter.galley(r.left_center() + vec2(x, -label.size().y / 2.0), label, DIM());
+                focus_ring(ui, visible, R_ROW(), &resp);
                 if let Some(k) = c.sort {
                     if t.sort == k {
                         let caret = if t.asc { I_CHEV_U } else { I_CHEV_D };
-                        painter.text(r.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, ic(caret), icon_font(9.0), DIM());
+                        let at = if own() { pos2(r.left() + after, r.center().y) } else { r.right_center() - vec2(10.0, 0.0) };
+                        painter.text(at, Align2::RIGHT_CENTER, ic(caret), icon_font(9.0), DIM());
                     }
                     if resp.clicked() && !near_edge {
                         let mut s = t.spec();
@@ -184,7 +198,7 @@ impl App {
                     }
                 }
             }
-            if i > 0 {
+            if i > 0 && !own() {
                 painter.line_segment([pos2(x, rect.top() + 8.0), pos2(x, rect.bottom() - 8.0)], Stroke::new(1.0_f32, LINE()));
             }
             x += c.w;
@@ -478,9 +492,11 @@ impl App {
             return;
         }
         self.stalled_banner(ui, t);
+        // in Daleris's own look a row begins where the one before ends
+        ui.spacing_mut().item_spacing.y = by_look(ui.spacing().item_spacing.y, 0.0);
         let full = ui.available_width();
         let cols = self.columns(ui, t, full);
-        let total = COL_LEFT + cols.iter().map(|c| c.w).sum::<f32>() + COL_RIGHT;
+        let total = COL_LEFT + cols.iter().map(|c| c.w).sum::<f32>() + col_right();
         let content_w = total.max(full);
         // the header follows the list when it is scrolled sideways
         let hkey = egui::Id::unique(("hscroll", t.id));
@@ -519,13 +535,41 @@ impl App {
         let out = sa.show_rows(ui, row_h, n + 1, |ui, range| {
             let mut naming = None;
             let start = range.start.min(n);
-            for (k, row) in self.rows(t, start..range.end.min(n)).into_iter().enumerate() {
+            let rows = self.rows(t, start..range.end.min(n));
+            if own() {
+                // chosen rows below each other are one box
+                let is = |r: &Row| t.sel.contains(&r.key);
+                let top = ui.cursor().min;
+                let mut k = 0;
+                while k < rows.len() {
+                    let many = rows[k..].iter().take_while(|r| is(r)).count();
+                    if many > 0 {
+                        let mut block = Rect::from_min_size(top + vec2(0.0, k as f32 * row_h), vec2(content_w, many as f32 * row_h)).shrink2(vec2(8.0, 0.0));
+                        // it goes on out of sight
+                        if k == 0 && start > 0 && self.rows(t, start - 1..start).first().is_some_and(is) {
+                            block.min.y -= 20.0;
+                        }
+                        if k + many == rows.len() && start + rows.len() < n && self.rows(t, start + rows.len()..start + rows.len() + 1).first().is_some_and(is) {
+                            block.max.y += 20.0;
+                        }
+                        shapes::chosen(ui.painter(), block);
+                    }
+                    k += many + 1;
+                }
+            }
+            for (k, row) in rows.into_iter().enumerate() {
                 let i = start + k;
                 let (rect, resp) = ui.allocate_exact_size(vec2(content_w, row_h), Sense::click_and_drag());
                 let selected = t.sel.contains(&row.key);
                 let drop_target = row.is_dir && resp.dnd_hover_payload::<DragFiles>().is_some();
-                let inner = rect.shrink2(vec2(6.0, 1.0));
-                let bg = if selected {
+                let inner = rect.shrink2(by_look(vec2(6.0, 1.0), vec2(8.0, 0.0)));
+                let bg = if selected && own() {
+                    // the one the keys go on from, when it isn't the only one
+                    if t.cursor == Some(i) && t.sel.len() > 1 {
+                        ui.painter().rect_stroke(inner, CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+                    }
+                    None
+                } else if selected {
                     Some(if t.cursor == Some(i) { ROW_CURSOR() } else { ROW_SEL() })
                 } else if resp.hovered() || drop_target {
                     Some(ROW_HOVER())
@@ -533,14 +577,14 @@ impl App {
                     None
                 };
                 if let Some(c) = bg {
-                    ui.painter().rect_filled(inner, CornerRadius::same(4), c);
+                    ui.painter().rect_filled(inner, CornerRadius::same(R_ROW()), c);
                     if selected {
-                        glass::rim(ui.painter(), inner, 4);
+                        glass::rim(ui.painter(), inner, R_ROW());
                     }
                 }
                 if drop_target {
                     let ok = self.drop_look(ui.ctx(), &row.path);
-                    drop_mark(ui.painter(), inner, 4, ok);
+                    drop_mark(ui.painter(), inner, R_ROW(), ok);
                 }
                 let cy = rect.center().y;
                 let mut x = rect.left() + COL_LEFT;
@@ -551,6 +595,9 @@ impl App {
                     match c.id {
                         "name" => {
                             let icon = Rect::from_center_size(pos2(x + 17.0 * z, cy), vec2(18.0, 18.0) * z);
+                            if t.cursor == Some(i) {
+                                self.cursor_pic = Some((ui.ctx().cumulative_pass_nr(), icon));
+                            }
                             self.in_hand = selected || resp.hovered();
                             let mark = git.as_ref().map_or(0, |g| g.mark(&row.path));
                             let faint = mark & crate::git::IGNORED != 0;
@@ -593,7 +640,7 @@ impl App {
                         "found" => {
                             let found = t.search.as_ref().and_then(|s| s.found(i));
                             if let Some(f) = found {
-                                let g = highlighted(ui, &f.short(), &[f.marked().to_lowercase()], w - 16.0, 12.5 * z);
+                                let g = highlighted(ui, &f.short(), &[f.marked().to_lowercase()], w - 16.0, cell() * z);
                                 ui.painter().galley(pos2(x + 8.0, cy - g.size().y / 2.0), g, TEXT());
                             }
                             if ui.rect_contains_pointer(Rect::from_min_size(pos2(x, rect.top()), vec2(w, row_h))) {
@@ -602,7 +649,7 @@ impl App {
                         }
                         "folder" => {
                             if let Some(f) = &row.folder {
-                                let g = truncated(ui, f, FontId::proportional(12.5 * z), DIM(), w - 16.0);
+                                let g = truncated(ui, f, FontId::proportional(cell() * z), DIM(), w - 16.0);
                                 ui.painter().galley(pos2(x + 8.0, cy - g.size().y / 2.0), g, DIM());
                             }
                         }
@@ -633,15 +680,15 @@ impl App {
                                 _ => String::new(),
                             };
                             // a folder still being counted is shown fainter
-                            let col = if id == "size" && row.is_dir && text.ends_with('…') { FAINT() } else { DIM() };
-                            let g = truncated(ui, &text, FontId::proportional(12.5 * z), col, w - 16.0);
+                            let col = if id == "size" && row.is_dir && text.ends_with('…') { FAINT() } else if own() && selected { TEXT() } else { DIM() };
+                            let g = truncated(ui, &text, FontId::proportional(cell() * z), col, w - 16.0);
                             let gx = if id == "size" { x + w - 12.0 - g.size().x } else { x + 8.0 };
                             ui.painter().galley(pos2(gx, cy - g.size().y / 2.0), g, col);
                         }
                     }
                     x += w;
                 }
-                focus_ring(ui, inner, 4, &resp);
+                focus_ring(ui, inner, R_ROW(), &resp);
                 self.row_interact(ui, t, &resp, &row, i, name_rect, name_rect);
             }
             // over what's in the columns beside it
@@ -664,7 +711,7 @@ impl App {
         });
         // rows touched by the rectangle: those its height reaches, anywhere along them, as in Explorer's details
         let band_rows = |r: Rect| -> Vec<usize> {
-            if n == 0 || r.max.y < 0.0 || r.max.x < COL_LEFT || r.min.x > total - COL_RIGHT {
+            if n == 0 || r.max.y < 0.0 || r.max.x < COL_LEFT || r.min.x > total - col_right() {
                 return Vec::new();
             }
             let lo = (r.min.y.max(0.0) / step) as usize;
@@ -723,11 +770,13 @@ impl App {
             return;
         }
         self.stalled_banner(ui, t);
+        ui.spacing_mut().item_spacing.y = by_look(ui.spacing().item_spacing.y, 0.0);
         let bg = self.background_claim(ui, t);
-        let full = ui.available_width();
+        // while the preview comes or goes, the tiles are at their last places already
+        let full = ui.available_width() + self.list_settles;
         let z = self.settings.zoom();
         let (tile_w, tile_h) = tile_size(z);
-        let cols = ((full - 16.0) / tile_w).floor().max(1.0) as usize;
+        let cols = ((full - by_look(16.0, 13.0)) / tile_w).floor().max(1.0) as usize;
         let n = self.row_count(t);
         let lines = n.div_ceil(cols);
         let mut sa = egui::ScrollArea::vertical().auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() }).id_salt(("grid", t.id));
@@ -763,19 +812,26 @@ impl App {
                     for (k, row) in rows.into_iter().enumerate() {
                         let i = line * cols + k;
                         let (rect, resp) = ui.allocate_exact_size(vec2(tile_w, tile_h), Sense::click_and_drag());
-                        let inner = rect.shrink(4.0);
+                        let inner = rect.shrink(by_look(4.0, 1.5));
                         let drop_target = row.is_dir && resp.dnd_hover_payload::<DragFiles>().is_some();
                         if t.sel.contains(&row.key) {
-                            ui.painter().rect_filled(inner, CornerRadius::same(6), ROW_SEL());
-                            glass::rim(ui.painter(), inner, 6);
+                            ui.painter().rect_filled(inner, CornerRadius::same(R_TILE()), ROW_SEL());
+                            glass::rim(ui.painter(), inner, R_TILE());
+                            if own() {
+                                ui.painter().rect_stroke(inner, CornerRadius::same(R_TILE()), Stroke::new(2.0_f32, ACCENT()), StrokeKind::Inside);
+                            }
                         } else if resp.hovered() || drop_target {
-                            ui.painter().rect_filled(inner, CornerRadius::same(6), ROW_HOVER());
+                            ui.painter().rect_filled(inner, CornerRadius::same(R_TILE()), ROW_HOVER());
                         }
                         if drop_target {
                             let ok = self.drop_look(ui.ctx(), &row.path);
-                            drop_mark(ui.painter(), inner, 6, ok);
+                            drop_mark(ui.painter(), inner, R_TILE(), ok);
                         }
-                        let img = Rect::from_min_size(inner.min + vec2(10.0, 6.0), vec2(inner.width() - 20.0, 76.0 * z));
+                        let (pad, high) = by_look((vec2(10.0, 6.0), 76.0), (vec2(8.0, 8.0), 96.0));
+                        let img = Rect::from_min_size(inner.min + pad, vec2(inner.width() - 2.0 * pad.x, high * z));
+                        if t.cursor == Some(i) {
+                            self.cursor_pic = Some((ui.ctx().cumulative_pass_nr(), img));
+                        }
                         self.in_hand = t.sel.contains(&row.key) || resp.hovered();
                         let mark = git.as_ref().map_or(0, |g| g.mark(&row.path));
                         let faint = mark & crate::git::IGNORED != 0;
@@ -799,7 +855,7 @@ impl App {
                             self.draw_openers(ui, &openers, right, img.top() + 12.0, 18.0);
                         }
                         let shown = display_name(&row, self.settings.show_ext);
-                        let mut job = egui::text::LayoutJob::simple(shown, FontId::proportional(12.5), transit.as_ref().map_or(if faint { DIM() } else { TEXT() }, |tr| tr.text()), inner.width() - 8.0);
+                        let mut job = egui::text::LayoutJob::simple(shown, FontId::proportional(by_look(12.5, 13.5)), transit.as_ref().map_or(if faint { DIM() } else { TEXT() }, |tr| tr.text()), inner.width() - 8.0);
                         job.halign = egui::Align::Center;
                         job.wrap = egui::text::TextWrapping { max_width: inner.width() - 8.0, max_rows: 2, break_anywhere: false, overflow_character: Some('…') };
                         let g = ui.fonts_mut(|f| f.layout_job(job));
@@ -812,7 +868,7 @@ impl App {
                         if let Some(f) = t.search.as_ref().and_then(|s| s.found(i)) {
                             resp.clone().on_hover_ui_at_pointer(|ui| found_tip(ui, Some(f), row.folder.as_deref()));
                         }
-                        focus_ring(ui, inner, 6, &resp);
+                        focus_ring(ui, inner, R_TILE(), &resp);
                         self.row_interact(ui, t, &resp, &row, i, rect, label);
                     }
                 });
@@ -830,7 +886,7 @@ impl App {
             let y = p.y - out.inner_rect.top();
             let first = ((out.state.clamped_offset().y + y) / (tile_h + gap)) as usize * cols;
             let (w, h) = tile_size(self.settings.zoom());
-            let now = ((full - 16.0) / w).floor().max(1.0) as usize;
+            let now = ((full - by_look(16.0, 13.0)) / w).floor().max(1.0) as usize;
             let to = (first / now) as f32 * (h + gap) - (y - h / 2.0).max(0.0);
             ui.ctx().memory_mut(|m| m.data.insert_temp(band_scroll_id(t), to.max(0.0)));
         }
@@ -845,7 +901,7 @@ impl App {
             let last = (r.max.y / line_h) as usize;
             for line in first..=last.min(lines.saturating_sub(1)) {
                 for c in 0..cols {
-                    let tile = Rect::from_min_size(pos2(8.0 + c as f32 * tile_w, line as f32 * line_h), vec2(tile_w, tile_h)).shrink(4.0);
+                    let tile = Rect::from_min_size(pos2(8.0 + c as f32 * tile_w, line as f32 * line_h), vec2(tile_w, tile_h)).shrink(by_look(4.0, 1.5));
                     let i = line * cols + c;
                     if i < n && tile.intersects(r) {
                         hit.push(i);
@@ -872,8 +928,8 @@ impl App {
         let w = (text.x + 2.0 * pad + size).clamp(60.0_f32.min(at.width()), at.width());
         let field = if tile { Rect::from_min_size(pos2(at.center().x - w / 2.0, at.top()), vec2(w, text.y.max(line) + 6.0)) } else { at.with_max_x(at.left() + w) };
         let line_at = if tile { field.shrink2(vec2(pad, 3.0)) } else { Rect::from_center_size(field.center(), vec2(w - 2.0 * pad, line)) };
-        ui.painter().rect_filled(field, CornerRadius::same(4), ui.visuals().text_edit_bg_color());
-        ui.painter().rect_stroke(field, CornerRadius::same(4), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+        ui.painter().rect_filled(field, CornerRadius::same(R_ROW()), by_look(ui.visuals().text_edit_bg_color(), BG()));
+        ui.painter().rect_stroke(field, CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(line_at));
         child.spacing_mut().interact_size.y = 0.0;
         let edit = if tile { egui::TextEdit::multiline(&mut r.buf).desired_rows(1).return_key(None).align(Align2::CENTER_TOP) } else { egui::TextEdit::singleline(&mut r.buf) };
@@ -1081,8 +1137,8 @@ impl App {
         let screen = |p: egui::Pos2| p - offset + view.min.to_vec2();
         let on_screen = Rect::from_two_pos(screen(from), screen(to));
         let painter = ui.painter().with_clip_rect(view);
-        painter.rect_filled(on_screen, CornerRadius::ZERO, ACCENT().gamma_multiply(0.18));
-        painter.rect_stroke(on_screen, CornerRadius::ZERO, Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+        painter.rect_filled(on_screen, CornerRadius::same(by_look(0, 4)), if own() { DIM().gamma_multiply(0.14) } else { ACCENT().gamma_multiply(0.18) });
+        painter.rect_stroke(on_screen, CornerRadius::same(by_look(0, 4)), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
     }
 
     fn background_area(&mut self, ui: &mut Ui, t: &mut Tab, resp: Response) {
@@ -1220,10 +1276,10 @@ impl App {
         };
         let at = pos + vec2(14.0, 14.0);
         match mark {
-            None => _ = tip_box(&painter, text, FontId::proportional(13.0), TEXT(), at, SEL_STRONG()),
+            None => _ = tip_box(&painter, text, FontId::proportional(13.0), TEXT(), at, by_look(SEL_STRONG(), RAISED())),
             Some((icon, colour)) => {
                 let r = tip_box(&painter, format!("{}  {text}", ic(icon)), icon_font(13.0), TEXT(), at, RAISED());
-                painter.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, colour), StrokeKind::Inside);
+                painter.rect_stroke(r, CornerRadius::same(R_BUTTON()), Stroke::new(1.0_f32, colour), StrokeKind::Inside);
             }
         }
     }
@@ -1234,8 +1290,13 @@ impl App {
             self.toast = None;
             return;
         }
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("toast")));
-        toast_box(&painter, msg, *err);
+        // it rises a little while it comes
+        let mut painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("toast")));
+        let there = crate::motion::spring_from(ctx, egui::Id::unique(("toast", at)), 0.0, 1.0, crate::motion::MOVE, 0.004);
+        painter.multiply_opacity(there);
+        let from = painter.add(egui::Shape::Noop);
+        toast_box(&painter, msg, *err, self.list_area);
+        crate::motion::lower(ctx, painter.layer_id(), from, 8.0 * (1.0 - there), None);
         ctx.request_repaint_after(Duration::from_millis(200));
     }
 
@@ -1249,12 +1310,12 @@ impl App {
         }
         let (mut install, mut later) = (false, false);
         egui::Area::new(egui::Id::unique("update_notice")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -16.0)).show(ctx, |ui| {
-            egui::Frame::new().fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(8).inner_margin(12).show(ui, |ui| {
+            egui::Frame::new().fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(R_CARD()).inner_margin(12).show(ui, |ui| {
                 ui.label(trf!("Daleris {version} is available.", version = version));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    install = ui.button(tr("Install")).clicked();
-                    later = ui.button(tr("Later")).clicked();
+                    install = chrome::plain_button(ui, tr("Install")).clicked();
+                    later = chrome::plain_button(ui, tr("Later")).clicked();
                 });
             });
         });
@@ -1289,7 +1350,7 @@ impl App {
         });
     }
 
-    pub(super) fn preview_panel(&mut self, root: &mut Ui, t: &Tab) {
+    pub(super) fn preview_panel(&mut self, root: &mut Ui, t: &Tab, there: f32, stays: bool) {
         // in every frame, and with a hundred thousand selected that's a long list of paths
         let target: Option<PathBuf> = if t.sel.len() == 1 { self.selected_paths(t).pop() } else { None };
         // from the list, which has it already; a look at the disk could stop the window on a dead server
@@ -1327,8 +1388,36 @@ impl App {
                 self.read_preview();
             }
         }
+        if own() {
+            // it slides in from the right, as wide as it stays, and takes with it what's below it
+            let frame = shapes::side_sheet(egui::Margin::same(8));
+            let body = |app: &mut App, ui: &mut Ui| app.preview_body(ui, t);
+            let id = egui::Id::unique("preview-body");
+            if there >= 1.0 {
+                let r = egui::Panel::right("preview").resizable(true).default_size(self.preview_w).size_range(236.0..=656.0).frame(frame).show_separator_line(false).show(root, |ui| {
+                    let room = ui.available_rect_before_wrap();
+                    ui.scope_builder(egui::UiBuilder::new().scope_id(id).max_rect(room), |ui| body(self, ui));
+                    ui.advance_cursor_after_rect(room);
+                });
+                self.preview_w = r.response.rect.width();
+                return;
+            }
+            let w = self.preview_w;
+            self.list_settles = if stays { (there - 1.0) * w } else { there * w };
+            // its room first, and then the whole of it, of which only that much is in the window
+            let room = egui::Panel::right("preview-moves").resizable(false).exact_size((w * there).max(1.0)).frame(egui::Frame::NONE).show_separator_line(false).show(root, |ui| ui.max_rect()).inner;
+            let whole = Rect::from_min_size(room.min, vec2(w, room.height()));
+            root.painter().add(frame.paint(whole - frame.total_margin()));
+            let mut ui = root.new_child(egui::UiBuilder::new().scope_id(id).max_rect(whole - frame.total_margin()));
+            ui.set_clip_rect(whole.intersect(root.clip_rect()));
+            body(self, &mut ui);
+            return;
+        }
         let frame = egui::Frame::new().fill(SIDE()).inner_margin(egui::Margin::same(14));
-        egui::Panel::right("preview").resizable(true).default_size(300.0).size_range(220.0..=640.0).frame(frame).show_separator_line(false).show(root, |ui| {
+        egui::Panel::right("preview").resizable(true).default_size(300.0).size_range(220.0..=640.0).frame(frame).show_separator_line(false).show(root, |ui| self.preview_body(ui, t));
+    }
+
+    fn preview_body(&mut self, ui: &mut Ui, t: &Tab) {
             let Some(e) = self.preview.entry.clone() else {
                 self.preview_summary(ui, t, t.sel.len());
                 return;
@@ -1336,28 +1425,39 @@ impl App {
             let path = self.preview.path.clone().unwrap();
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 let w = ui.available_width();
-                if !matches!(self.preview.content, PvContent::Text { .. }) {
+                if own() && !matches!(self.preview.content, PvContent::Text { .. }) {
+                    // pictures as wide as the sheet, icons in the middle
+                    let r = Rect::from_min_size(ui.cursor().min, vec2(w, (w * 2.0 / 3.0).min(320.0)));
+                    let shown = self.preview.copy.clone().unwrap_or_else(|| path.clone());
+                    let media = matches!(kind_of(e.ext(), e.is_dir), Kind::Image | Kind::Video | Kind::Document);
+                    self.draw_thumb(ui, if media { r } else { r.shrink2(vec2(0.0, 24.0)) }, &shown, e.ext(), e.is_dir, e.attrs, e.mtime);
+                    ui.add_space(r.height() + 12.0);
+                } else if !matches!(self.preview.content, PvContent::Text { .. }) {
                     let side = w.min(320.0);
                     let r = Rect::from_min_size(ui.cursor().min + vec2((w - side) / 2.0, 0.0), vec2(side, side * 0.78));
-                    ui.painter().rect_filled(r, CornerRadius::same(8), pal().code_bg);
-                    glass::rim(ui.painter(), r, 8);
+                    ui.painter().rect_filled(r, CornerRadius::same(R_CARD()), pal().code_bg);
+                    glass::rim(ui.painter(), r, R_CARD());
                     let shown = self.preview.copy.clone().unwrap_or_else(|| path.clone());
                     self.draw_thumb(ui, r.shrink(12.0), &shown, e.ext(), e.is_dir, e.attrs, e.mtime);
                     ui.add_space(side * 0.78 + 12.0);
                 }
+                // words stand a little further in than pictures
+                let pad = by_look(0, 12);
+                egui::Frame::new().inner_margin(egui::Margin { left: pad, right: pad, top: by_look(0, 4), bottom: 0 }).show(ui, |ui| {
+                let w = ui.available_width();
                 ui.add(egui::Label::new(egui::RichText::new(&*e.name).size(16.0).strong()).wrap());
                 ui.label(egui::RichText::new(self.type_name(e.ext(), e.is_dir)).color(DIM()));
                 ui.add_space(8.0);
                 match &self.preview.content {
                     PvContent::Text { text, truncated, lines } => {
-                        egui::Frame::new().fill(pal().code_bg).corner_radius(6).inner_margin(10).show(ui, |ui| {
+                        egui::Frame::new().fill(pal().code_bg).corner_radius(by_look(6, 8)).inner_margin(10).show(ui, |ui| {
                             ui.set_width(w - 20.0);
                             egui::ScrollArea::both().id_salt("pvtext").max_height(440.0).auto_shrink([false, true]).show(ui, |ui| {
                                 ui.add(egui::Label::new(egui::RichText::new(text).monospace().size(12.0).color(TEXT())).extend());
                             });
                         });
                         let note = if *truncated { trn!(*lines, "{n} line, preview truncated", "{n} lines, preview truncated") } else { trn!(*lines, "{n} line", "{n} lines") };
-                        ui.label(egui::RichText::new(note).size(11.5).color(FAINT()));
+                        ui.label(egui::RichText::new(note).size(by_look(11.5, 12.0)).color(FAINT()));
                     }
                     PvContent::CloudOnly => {
                         let msg = format!("{}  {}", ic(I_CLOUD), tr("Online-only file. Open it, or choose \"Always keep on this device\", to download it."));
@@ -1391,7 +1491,7 @@ impl App {
                     rows.push((tr("Status"), cloud_text(st).to_string()));
                 }
                 rows.push((tr("Location"), path.parent().map(fsx::readable).unwrap_or_default()));
-                egui::Grid::new("pvinfo").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+                egui::Grid::new("pvinfo").num_columns(2).min_row_height(by_look(ui.spacing().interact_size.y, 24.0)).spacing(vec2(12.0, by_look(6.0, 4.0))).show(ui, |ui| {
                     for (k, v) in rows {
                         ui.label(egui::RichText::new(k).color(DIM()).size(12.5));
                         ui.add(egui::Label::new(egui::RichText::new(v).size(12.5)).wrap());
@@ -1400,15 +1500,16 @@ impl App {
                 });
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    if ui.button(tr("Open")).clicked() {
+                    let button = |ui: &mut Ui, label: &'static str| if own() { ui.add(chrome::Filled(egui::Button::new(label).fill(if pal().dark { DOWN() } else { CONTROL() }).corner_radius(R_FIELD()).min_size(vec2(0.0, 32.0)))) } else { ui.button(label) };
+                    if button(ui, tr("Open")).clicked() {
                         self.acts.push(if e.is_dir { Act::Navigate(Loc::Dir(path.clone())) } else { Act::Open(path.clone()) });
                     }
-                    if ui.button(tr("Properties")).clicked() {
+                    if button(ui, tr("Properties")).clicked() {
                         self.acts.push(Act::Properties(path.clone()));
                     }
                 });
+                });
             });
-        });
     }
 
     fn preview_summary(&mut self, ui: &mut Ui, t: &Tab, n_sel: usize) {
@@ -1446,16 +1547,24 @@ fn toast_time(msg: &str) -> Duration {
 }
 
 /// A message at the bottom of the window. A long one takes more lines, upwards. Gives back where it is.
-fn toast_box(painter: &egui::Painter, msg: &str, err: bool) -> Rect {
+fn toast_box(painter: &egui::Painter, msg: &str, err: bool, list: Rect) -> Rect {
     let screen = painter.ctx().content_rect();
+    // in Daleris's own look it's in the middle of the list, above the end of its sheet
+    let (middle, end) = if own() && list.is_positive() { (list.center().x, list.bottom() - 12.0) } else { (screen.center().x, screen.bottom() - 44.0) };
     let g = wrapped(painter, msg.to_string(), FontId::proportional(13.5), TEXT(), (screen.width() - 48.0).min(560.0), 8);
-    let size = g.size() + vec2(28.0, 16.0);
-    let r = Rect::from_min_size(pos2(screen.center().x - size.x / 2.0, screen.bottom() - 44.0 - size.y), size);
-    painter.rect_filled(r, CornerRadius::same(8), RAISED());
-    if err {
-        painter.rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0_f32, WARN()), StrokeKind::Inside);
+    let size = g.size() + by_look(vec2(28.0, 16.0), vec2(40.0, 24.0));
+    let r = Rect::from_min_size(pos2((middle - size.x / 2.0).clamp(screen.left() + 8.0, (screen.right() - 8.0 - size.x).max(8.0)), end - size.y), size);
+    let corner = CornerRadius::same(by_look(8, 20));
+    if own() {
+        painter.add(painter.ctx().global_style().visuals.popup_shadow.as_shape(r, corner));
+        painter.rect(r, corner, RAISED(), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+    } else {
+        painter.rect_filled(r, corner, RAISED());
     }
-    painter.galley(r.min + vec2(14.0, 8.0), g, TEXT());
+    if err {
+        painter.rect_stroke(r, corner, Stroke::new(1.0_f32, WARN()), StrokeKind::Inside);
+    }
+    painter.galley(r.min + (size - g.size()) / 2.0, g, TEXT());
     r
 }
 
@@ -1474,6 +1583,10 @@ fn found_tip(ui: &mut Ui, found: Option<&crate::inside::Found>, folder: Option<&
 /// Where a selection rectangle pulled past the list's edge leaves the scrolling for the next frame.
 /// How large a tile of the large icons is, its picture and two lines of name, at this zoom. The name keeps its size.
 pub(super) fn tile_size(zoom: f32) -> (f32, f32) {
+    if own() {
+        // the picture and 8 around it, two lines of name, and 3 to the next
+        return ((19.0 + 132.0 * zoom).round(), (65.0 + 96.0 * zoom).round());
+    }
     ((28.0 + 88.0 * zoom).round(), (56.0 + 76.0 * zoom).round())
 }
 
@@ -1507,12 +1620,16 @@ pub(super) enum DropLook {
 /// administrator rights, the warning colour where they can't.
 pub(super) fn drop_mark(p: &egui::Painter, r: Rect, radius: u8, look: DropLook) {
     if look == DropLook::Fine {
-        p.rect_stroke(r, CornerRadius::same(radius), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+        p.rect_stroke(r, CornerRadius::same(radius), Stroke::new(by_look(1.0_f32, 2.0), ACCENT()), StrokeKind::Inside);
     } else if look == DropLook::AsAdmin {
-        p.rect_filled(r, CornerRadius::same(radius), CAUTION().gamma_multiply(0.12));
+        if !own() {
+            p.rect_filled(r, CornerRadius::same(radius), CAUTION().gamma_multiply(0.12));
+        }
         p.rect_stroke(r, CornerRadius::same(radius), Stroke::new(1.5_f32, CAUTION()), StrokeKind::Inside);
     } else {
-        p.rect_filled(r, CornerRadius::same(radius), WARN().gamma_multiply(0.12));
+        if !own() {
+            p.rect_filled(r, CornerRadius::same(radius), WARN().gamma_multiply(0.12));
+        }
         p.rect_stroke(r, CornerRadius::same(radius), Stroke::new(1.5_f32, WARN()), StrokeKind::Inside);
     }
 }
@@ -1536,7 +1653,7 @@ mod toast_tests {
         let long = format!("Rename failed: {}", "/a-folder-with-a-long-name".repeat(40));
         let (mut boxes, mut tip) = (Vec::new(), Rect::NOTHING);
         let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
-            boxes = ["Copied", "Rename failed: it's in use", &long].map(|m| toast_box(ui.painter(), m, true)).to_vec();
+            boxes = ["Copied", "Rename failed: it's in use", &long].map(|m| toast_box(ui.painter(), m, true, Rect::NOTHING)).to_vec();
             // beside the pointer in the window's last corner
             tip = tip_box(ui.painter(), long.clone(), FontId::proportional(13.0), TEXT(), pos2(690.0, 490.0), RAISED());
         });

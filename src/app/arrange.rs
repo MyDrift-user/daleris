@@ -212,9 +212,9 @@ impl Dragging {
         let mut top = ui.new_child(egui::UiBuilder::new().layer_id(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("arrange-held"))).max_rect(rect));
         top.set_clip_rect(ctx.content_rect());
         let shadow = egui::epaint::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if pal().dark { 110 } else { 50 }) };
-        top.painter().add(shadow.as_shape(rect, CornerRadius::same(6)));
-        top.painter().rect_filled(rect, CornerRadius::same(6), RAISED());
-        top.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, FAINT()), StrokeKind::Inside);
+        top.painter().add(shadow.as_shape(rect, CornerRadius::same(R_PART())));
+        top.painter().rect_filled(rect, CornerRadius::same(R_PART()), RAISED());
+        top.painter().rect_stroke(rect, CornerRadius::same(R_PART()), Stroke::new(1.0_f32, FAINT()), StrokeKind::Inside);
         draw(&mut top, rect);
         ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
         // faster the closer to the edge, and on past it
@@ -248,11 +248,11 @@ pub(super) fn grabbable(ui: &Ui, resp: &Response, rect: Rect) {
         resp.request_focus();
     }
     if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER());
+        ui.painter().rect_filled(rect, CornerRadius::same(R_BUTTON()), HOVER());
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
     if resp.has_focus() {
-        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, CornerRadius::same(R_BUTTON()), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
     }
 }
 
@@ -268,11 +268,11 @@ pub(super) fn end_button(ui: &mut Ui, row: Rect, nth: usize, glyph: &'static str
     let resp = ui.interact(r, ui.scope_id().with(("end", nth, row.min.x as i32, row.min.y as i32, tip)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
     if resp.hovered() {
-        ui.painter().rect_filled(r, CornerRadius::same(5), LINE());
+        ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), LINE());
         ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
     }
     if resp.has_focus() {
-        ui.painter().rect_stroke(r, CornerRadius::same(5), Stroke::new(2.0_f32, TEXT()), StrokeKind::Inside);
+        ui.painter().rect_stroke(r, CornerRadius::same(R_BUTTON()), Stroke::new(2.0_f32, TEXT()), StrokeKind::Inside);
     }
     if lit || resp.has_focus() {
         ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(12.0), if resp.hovered() { TEXT() } else { DIM() });

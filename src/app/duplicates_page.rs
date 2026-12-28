@@ -444,7 +444,7 @@ impl App {
             Stage::Looking => chrome::shimmer(ui, r),
             Stage::Comparing => {
                 let done = if p.total == 0 { 1.0 } else { (p.done as f64 / p.total as f64).min(1.0) as f32 };
-                ui.painter().rect_filled(r, CornerRadius::same(2), LINE());
+                ui.painter().rect_filled(r, CornerRadius::same(2), TRACK());
                 ui.painter().rect_filled(r.with_max_x(r.left() + r.width() * done), CornerRadius::same(2), ACCENT());
             }
             Stage::Over => {}
@@ -591,9 +591,9 @@ impl App {
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("{name}, {folder}")));
         let lit = r.shrink2(vec2(0.0, 1.0));
         if self.duplicates.at.as_ref() == Some(path) {
-            ui.painter().rect_filled(lit, CornerRadius::same(6), ROW_SEL());
+            ui.painter().rect_filled(lit, CornerRadius::same(R_PART()), ROW_SEL());
         } else if resp.contains_pointer() || resp.has_focus() {
-            ui.painter().rect_filled(lit, CornerRadius::same(6), ROW_HOVER());
+            ui.painter().rect_filled(lit, CornerRadius::same(R_PART()), ROW_HOVER());
         }
 
         let mut on = it.tick || it.leaving;

@@ -735,7 +735,7 @@ fn bar_part(ui: &mut Ui, w: f32, name: &str) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(w, 18.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     if resp.hovered() || resp.has_focus() || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
-        ui.painter().rect_filled(r.expand2(vec2(5.0, 1.0)), CornerRadius::same(4), HOVER());
+        ui.painter().rect_filled(r.expand2(vec2(5.0, 1.0)), CornerRadius::same(R_ROW()), HOVER());
     }
     resp
 }

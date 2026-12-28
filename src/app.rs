@@ -55,6 +55,7 @@ mod rename_many;
 mod saved_searches;
 mod servers;
 mod settings_page;
+mod shapes;
 mod shelf;
 mod shortcuts;
 mod sidebar;
@@ -432,13 +433,18 @@ static COLOURS_CHANGED: AtomicBool = AtomicBool::new(false);
 /// Looks for a change of the system's theme and accent without drawing for it.
 fn watch_colours(ctx: egui::Context) {
     bg::spawn("colours", move || {
-        let look = || (system_dark(), system_accent());
-        let mut was = look();
+        // on Linux, asking about motion starts three programs, so that's done once a minute
+        let every = if cfg!(target_os = "linux") { 30 } else { 1 };
+        let mut was = (system_dark(), system_accent(), crate::motion::system_still());
+        let mut round = 0;
+        crate::motion::set_system_still(was.2);
         loop {
             std::thread::sleep(Duration::from_secs(2));
-            let is = look();
+            round += 1;
+            let is = (system_dark(), system_accent(), if round % every == 0 { crate::motion::system_still() } else { was.2 });
             if is != was {
                 was = is;
+                crate::motion::set_system_still(is.2);
                 COLOURS_CHANGED.store(true, Ordering::Relaxed);
                 ctx.request_repaint();
             }
@@ -1091,6 +1097,8 @@ pub struct Settings {
     skip_patterns: Vec<String>,
     /// how far one can see through the window, in percent, and whether what's behind it is blurred
     window_clear: u16,
+    /// whether things move, one of `motion::CHOICES`
+    animations: String,
     window_frost: bool,
     /// how far one can see through menus, and how blurred that is, in percent
     menu_clear: u16,
@@ -1363,6 +1371,7 @@ impl Settings {
             skip_types: Vec::new(),
             skip_patterns: Vec::new(),
             window_clear: 0,
+            animations: crate::motion::CHOICES[0].into(),
             window_frost: true,
             menu_clear: 0,
             menu_blur: 60,
@@ -1573,7 +1582,7 @@ impl Settings {
     }
 
     fn row_h(&self) -> f32 {
-        ([24.0, 28.0, 34.0][self.density().min(2) as usize] * self.zoom()).round()
+        (by_look([24.0, 28.0, 34.0], [28.0, 32.0, 36.0])[self.density().min(2) as usize] * self.zoom()).round()
     }
 
     /// How large the files are drawn in the view in use: 1 is as they come.
@@ -1608,8 +1617,7 @@ impl Settings {
     }
 
     fn palette(&self) -> Palette {
-        let mut p = self.colours();
-        p.explorer = self.explorer_lines;
+        let mut p = self.colours().shaped(self.explorer_lines);
         // Mica shows where the tab strip leaves its background empty
         if self.wants_mica() && crate::theme::can_see_through() {
             (p.chrome, p.behind) = (Color32::TRANSPARENT, Color32::TRANSPARENT);
@@ -1746,6 +1754,7 @@ impl Settings {
             "badges" => self.badges = if policy::BADGES.contains(&v) { v.to_string() } else { policy::BADGES[0].into() },
             "app_icon" => self.app_icon = if LOGOS.iter().any(|(l, _)| *l == v) { v.to_string() } else { LOGOS[0].0.into() },
             "iconpack" => self.icon_pack = if v == "system" && prefers_bundled_icons() { "flat".to_string() } else { v.to_string() },
+            "animations" if crate::motion::CHOICES.contains(&v) => self.animations = v.to_string(),
             "window_clear" => self.window_clear = v.trim().parse().unwrap_or(0).min(100),
             "window_frost" => self.window_frost = on,
             "menu_clear" => self.menu_clear = v.trim().parse().unwrap_or(0).min(100),
@@ -1844,6 +1853,7 @@ impl Settings {
             ("icon_gaps", self.icon_gaps.clone()),
             ("app_icon", self.app_icon.clone()),
             ("density", self.density.to_string()),
+            ("animations", self.animations.clone()),
             ("window_clear", self.window_clear.to_string()),
             ("window_frost", b(self.window_frost)),
             ("menu_clear", self.menu_clear.to_string()),
@@ -2310,6 +2320,18 @@ impl Settings {
 }
 
 pub struct App {
+    /// Daleris's own look: where the tab in front is drawn, the list of the pane in front when there are two, the list's
+    /// place in the last frame, and how much wider it's going to be
+    front_tab: Option<Rect>,
+    front_pane: Option<Rect>,
+    list_area: Rect,
+    list_settles: f32,
+    preview_w: f32,
+    /// where the picture of the item the cursor is on was drawn, and in which pass
+    cursor_pic: Option<(u64, Rect)>,
+    /// what quick look showed last, and its way back once it's gone
+    look_shown: Option<quick_look::Shown>,
+    look_leaves: Option<quick_look::Shown>,
     tabs: Vec<Tab>,
     active: usize,
     next_id: u64,
@@ -2725,6 +2747,14 @@ impl App {
             drive_wait: HashMap::new(),
             drop_checks: HashMap::new(),
             drive_poll: Instant::now(),
+            front_tab: None,
+            front_pane: None,
+            list_area: Rect::NOTHING,
+            list_settles: 0.0,
+            preview_w: 284.0,
+            cursor_pic: None,
+            look_shown: None,
+            look_leaves: None,
             preview_wanted: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             transfers: Default::default(),
             did: Vec::new(),
@@ -4324,10 +4354,19 @@ impl App {
                     _ => rect.size(),
                 };
                 let r = fit_rect(rect, size);
-                if matches!(kind, Kind::Image | Kind::Video | Kind::Document) && self.solid_thumbs.contains(&key) {
+                let solid = matches!(kind, Kind::Image | Kind::Video | Kind::Document) && self.solid_thumbs.contains(&key);
+                // photos have round corners in Daleris's own look, pages stay pages
+                let corner = if own() && solid && kind != Kind::Document { 8 } else { 0 };
+                if solid && corner == 0 {
                     preview_edge(ui.painter(), r);
                 }
-                ui.painter().image(id, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                if corner > 0 {
+                    ui.painter().add(egui::epaint::RectShape::filled(r, CornerRadius::same(corner), Color32::WHITE).with_texture(id, all));
+                    ui.painter().rect_stroke(r, CornerRadius::same(corner), Stroke::new(1.0_f32, TEXT().gamma_multiply(0.1)), StrokeKind::Inside);
+                } else {
+                    ui.painter().image(id, r, all, Color32::WHITE);
+                }
             }
             None => {
                 // the same size as icons that never ask for a preview, when a pack draws both
@@ -4419,7 +4458,10 @@ fn tip_box(painter: &egui::Painter, text: String, font: FontId, color: Color32, 
     let g = wrapped(painter, text, font, color, (room.width() - 16.0).min(360.0), 6);
     let size = g.size() + vec2(16.0, 10.0);
     let r = Rect::from_min_size(at.min(room.max - size).max(room.min), size);
-    painter.rect_filled(r, CornerRadius::same(5), fill);
+    if own() && fill == RAISED() {
+        painter.add(painter.ctx().global_style().visuals.popup_shadow.as_shape(r, CornerRadius::same(R_BUTTON())));
+    }
+    painter.rect_filled(r, CornerRadius::same(R_BUTTON()), fill);
     painter.galley(r.min + vec2(8.0, 5.0), g, color);
     r
 }
@@ -4457,7 +4499,7 @@ fn highlighted(ui: &Ui, text: &str, terms: &[String], width: f32, size: f32) -> 
         }
     }
     let normal = egui::TextFormat { font_id: FontId::proportional(size), color: TEXT(), ..Default::default() };
-    let hi = egui::TextFormat { font_id: FontId::proportional(size), color: if pal().dark { Color32::from_rgb(0xff, 0xd3, 0x6b) } else { Color32::from_rgb(0xb3, 0x6b, 0x00) }, ..Default::default() };
+    let hi = egui::TextFormat { font_id: FontId::proportional(size), color: if own() { ACCENT() } else if pal().dark { Color32::from_rgb(0xff, 0xd3, 0x6b) } else { Color32::from_rgb(0xb3, 0x6b, 0x00) }, ..Default::default() };
     let mut job = egui::text::LayoutJob::default();
     let mut start = 0;
     let mut cur = marks.first().copied().unwrap_or(false);
@@ -4488,15 +4530,16 @@ fn icon_button_in(ui: &mut Ui, glyph: &'static str, size: egui::Vec2, tip: &str,
     // named by its tooltip for a screen reader
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
     if enabled && resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(5), HOVER());
+        // of another size only those in the title bar are, which lie on the ground
+        ui.painter().rect_filled(rect, CornerRadius::same(R_BUTTON()), if size.y == 30.0 || ribbon { HOVER() } else { GROUND_HOVER() });
     }
-    let col = if enabled { TEXT() } else { FAINT() };
+    let col = if enabled { TEXT() } else { OFF() };
     if ribbon {
         command(ui.painter(), rect.center(), glyph, 15.0, col, enabled);
     } else {
         sign(ui.painter(), rect.center(), glyph, 15.0, col);
     }
-    focus_ring(ui, rect, 5, &resp);
+    focus_ring(ui, rect, R_BUTTON(), &resp);
     resp.on_hover_text(tip)
 }
 
@@ -4523,13 +4566,13 @@ fn menu_row(ui: &mut Ui, glyph: &'static str, label: &str, shortcut: &str, enabl
     // the menu is measured before it's shown, and is as wide as its longest line
     let need = 32.0 + text_w(ui, label, 13.5) + if sub.is_some() { 34.0 } else if shortcut.is_empty() { 14.0 } else { 34.0 + text_w(ui, shortcut, 12.0) };
     let w = if ui.is_sizing_pass() { need.max(140.0) } else { ui.available_width().max(need) };
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, by_look(28.0, 32.0)), if enabled { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if enabled && (resp.hovered() || resp.has_focus() || sub == Some(true)) {
-        ui.painter().rect_filled(rect, CornerRadius::same(4), glass::hover());
+        ui.painter().rect_filled(rect, CornerRadius::same(R_ROW()), glass::hover());
     }
-    command(ui.painter(), rect.left_center() + vec2(14.0, 0.0), glyph, 14.0, if enabled { DIM() } else { FAINT() }, enabled);
-    ui.painter().text(rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), if enabled { TEXT() } else { FAINT() });
+    command(ui.painter(), rect.left_center() + vec2(14.0, 0.0), glyph, 14.0, if enabled { DIM() } else { OFF() }, enabled);
+    ui.painter().text(rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), if enabled { TEXT() } else { OFF() });
     if !shortcut.is_empty() {
         ui.painter().text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, shortcut, FontId::proportional(12.0), FAINT());
     }
@@ -4625,23 +4668,34 @@ impl App {
         self.dropped_files(ctx, &t);
         let in_settings = t.loc == Loc::Settings;
         let in_downloads = t.loc == Loc::Downloads;
+        // Daleris's own look: what the front sheet looks like is only known once everything on it was drawn
+        let sheet = own().then(|| shapes::place(root));
+        let window = root.max_rect();
+        let (strip_end, bars_end);
         // A picker is a dialog: what's for managing files or the window it doesn't need.
         if self.picker.is_some() {
             self.picker_top(root, &mut t);
+            (strip_end, bars_end) = (window.top() + shapes::GAP, root.available_rect_before_wrap().top());
+            self.front_tab = None;
             self.picker_bar(root, &mut t);
             self.sidebar(root, &t);
             chrome::edge_line(root, chrome::Edge::Left);
         } else {
             self.tab_bar(root, &mut t);
+            strip_end = root.available_rect_before_wrap().top();
             self.toolbar(root, &mut t);
             chrome::edge_line(root, chrome::Edge::Above);
             if !in_settings {
                 self.command_bar(root, &mut t);
                 chrome::edge_line(root, chrome::Edge::Above);
             }
+            bars_end = root.available_rect_before_wrap().top();
             // Settings has the window to itself: its own list of pages is where the sidebar is
             if !in_settings {
                 self.status_bar(root, &t);
+            } else if own() {
+                // the sheets end where they always do
+                egui::Panel::bottom("status").exact_size(32.0).frame(egui::Frame::NONE).show_separator_line(false).show(root, |_| {});
             }
             if std::mem::take(&mut self.net_deep_asked) {
                 t.net_deep_for = t.dir().map(Path::to_path_buf);
@@ -4650,18 +4704,37 @@ impl App {
             if !in_settings {
                 self.sidebar(root, &t);
                 chrome::edge_line(root, chrome::Edge::Left);
+            } else if own() {
+                self.settings_nav(root, &mut t);
             }
             // two lists and a preview beside them need the room, and one list some of it. The setting stays as it is
-            let left = root.available_width() - egui::PanelState::load(ctx, egui::Id::unique("preview")).map_or(300.0, |p| p.outer_rect.width());
+            let left = root.available_width() - self.preview_w;
             let room = if other.is_none() { left >= LIST_LEAST } else { ctx.content_rect().width() >= 1000.0 };
-            if self.settings.show_preview && !t.loc.is_page() && room {
-                self.preview_panel(root, &t);
+            let shown = self.settings.show_preview && !t.loc.is_page() && room;
+            // by the tab, so that going to another one moves nothing
+            let there = if own() { crate::motion::part(ctx, egui::Id::unique(("preview-there", t.id)), shown, crate::motion::SHEET) } else { f32::from(u8::from(shown)) };
+            self.list_settles = 0.0;
+            if there > 0.0 {
+                self.preview_panel(root, &t, there, shown);
                 chrome::edge_line(root, chrome::Edge::Right);
             }
             self.shelf_ui(root, &t);
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BACK())).show(root, |ui| {
-            if in_settings {
+        let mut list = root.available_rect_before_wrap();
+        let mut frame = egui::Frame::new().fill(BACK());
+        if own() {
+            (list.min.x, list.max.x) = (list.left().max(window.left() + shapes::GAP), list.right().min(window.right() - shapes::GAP));
+            let left = (list.left() - root.available_rect_before_wrap().left()) as i8;
+            let right = (root.available_rect_before_wrap().right() - list.right()) as i8;
+            // what scrolls ends above the round corners
+            frame = egui::Frame::new().inner_margin(egui::Margin { left, right, top: 0, bottom: 3 });
+        }
+        self.list_area = list;
+        self.front_pane = None;
+        egui::CentralPanel::default().frame(frame).show(root, |ui| {
+            if in_settings && own() {
+                self.settings_body(ui, &mut t);
+            } else if in_settings {
                 self.settings_ui(ui, &mut t);
             } else if in_downloads {
                 self.downloads_ui(ui, &mut t);
@@ -4673,6 +4746,10 @@ impl App {
                 self.list_ui(ui, &mut t);
             }
         });
+        if let Some(at) = sheet {
+            let bars = Rect::from_min_max(pos2(window.left() + shapes::GAP, strip_end), pos2(window.right() - shapes::GAP, bars_end));
+            root.painter().set(at, shapes::front(ctx.pixels_per_point(), TOP(), self.front_tab, bars, self.front_pane.unwrap_or(list)));
+        }
         self.git_own_tend();
         self.filter_panel(ctx, &mut t);
         if self.picker.is_none() {
@@ -4806,6 +4883,8 @@ impl eframe::App for App {
             raw.events.push(egui::Event::PointerGone);
         }
         let Some(shot) = &self.shot else { return };
+        // what moves is always as far in the same frame
+        raw.time = Some(f64::from(shot.frames) / 60.0);
         // a test window never has real focus; keyboard steps still have to reach the widgets
         raw.focused = true;
         let Ok(spec) = std::env::var("DALERIS_TEST_CLICK") else { return };

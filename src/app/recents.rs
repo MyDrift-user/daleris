@@ -4,7 +4,9 @@
 use super::*;
 use crate::recent::{self, Recent, What};
 
-const ROW: f32 = 28.0;
+fn row_h() -> f32 {
+    by_look(28.0, 32.0)
+}
 /// As many lines show before the list scrolls.
 const SHOWN: f32 = 11.0;
 /// A folder counts as gone to once it was open that long: those clicked through on the way don't.
@@ -152,20 +154,20 @@ impl Offer {
         self.at = if keys.by != 0 { step(self.at, keys.by, lines.len()) } else { self.at.filter(|a| *a < lines.len()) };
         self.tab_to = self.at.or_else(|| lines.iter().position(|l| !l.known)).filter(|i| lines[*i].clone.is_none());
         // said, as it would otherwise stay as low as it was with fewer lines
-        let high = ROW * (lines.len() as f32).min(SHOWN);
+        let high = row_h() * (lines.len() as f32).min(SHOWN);
         let popup = egui::Popup::new(popup_id(name), ui.ctx().clone(), field, ui.layer_id()).align(egui::RectAlign::BOTTOM_START).align_alternatives(&[]).width(field.width()).open(true);
-        glass::show(popup, ui.ctx(), |ui| {
-            ui.set_width(field.width() - 14.0);
+        glass::show_below(popup, ui.ctx(), |ui| {
+            ui.set_width(field.width() - by_look(14.0, 10.0));
             ui.spacing_mut().item_spacing.y = 0.0;
             egui::ScrollArea::vertical().min_scrolled_height(high).max_height(high).auto_shrink([false, true]).show(ui, |ui| {
                 for (i, l) in lines.iter().enumerate() {
-                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+                    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h()), Sense::click());
                     let shown = l.clone.as_ref().unwrap_or(&l.text);
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, self.at == Some(i), shown));
                     if self.at == Some(i) {
-                        ui.painter().rect_filled(r, CornerRadius::same(5), SEL());
+                        ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), SEL());
                     } else if resp.contains_pointer() {
-                        ui.painter().rect_filled(r, CornerRadius::same(5), glass::hover());
+                        ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), glass::hover());
                     }
                     if self.at == Some(i) && keys.by != 0 {
                         resp.scroll_to_me(None);
@@ -297,7 +299,7 @@ impl App {
             let resp = ui.interact(r, ui.scope_id().with("address-arrow"), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Recent addresses")));
             if resp.hovered() {
-                ui.painter().rect_filled(r, CornerRadius::same(4), HOVER());
+                ui.painter().rect_filled(r, CornerRadius::same(R_ROW()), HOVER());
             }
             ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_CHEV_D), icon_font(10.0), DIM());
             resp.on_hover_text(tr("Recent addresses"))
@@ -307,10 +309,10 @@ impl App {
     /// The address bar while it's typed in.
     pub(super) fn edit_address(&mut self, ui: &mut Ui, t: &Tab, bar: Rect) {
         let Some(mut buf) = self.editing_address.take() else { return };
-        ui.painter().rect_stroke(bar, CornerRadius::same(6), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+        ui.painter().rect_stroke(bar, CornerRadius::same(R_FIELD()), Stroke::new(by_look(1.0_f32, 2.0), ACCENT()), StrokeKind::Inside);
         let arrow = self.address_arrow(ui, bar);
         // as tall as the bar, with its text in the middle, where the path was before
-        let mut field = bar.shrink2(vec2(12.0, 2.0));
+        let mut field = bar.shrink2(vec2(by_look(12.0, 16.0), 2.0));
         if let Some(a) = &arrow {
             field.max.x = a.rect.left() - 4.0;
         }
