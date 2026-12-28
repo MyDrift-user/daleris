@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- A file that was just moved, copied or saved isn't grey with a pencil for seconds any more. Only one that really keeps growing is
 - Settings, Downloads and the other pages let a see-through window show in every button, field, list and switch
 - Menus over a see-through window match it, and what's behind them is blurred for real: Settings > Appearance > Menus > Same as the window
 - The lists under the address bar and the search box, the filter and every other small window are as see-through as the menus
