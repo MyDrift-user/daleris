@@ -156,6 +156,11 @@ fn choice(ui: &mut Ui, on: bool, many: bool, glyph: Option<&'static str>, label:
     resp.clicked()
 }
 
+/// Whether one of these tabs has a search in this index.
+fn waits_for(tabs: &[Tab], index: &Arc<Index>) -> bool {
+    tabs.iter().any(|t| t.search.as_ref().is_some_and(|s| Arc::ptr_eq(&s.index, index)))
+}
+
 fn command_before(ui: &Ui, button: Rect, glyph: &'static str, on: bool) {
     if is_drawn(glyph) {
         command(ui.painter(), pos2(button.left() + ui.spacing().button_padding.x + 13.5 / 2.0, button.center().y), glyph, 13.5, FAINT(), on);
@@ -874,9 +879,8 @@ impl App {
         help.on_hover_text(tr("Search syntax and options"));
         if rescan {
             if let Some(s) = &t.search {
-                s.index.cancel.store(true, Ordering::Relaxed);
                 let roots = s.index.roots.clone();
-                self.indexes.retain(|i| !search::roots_equal(&i.roots, &roots));
+                self.forget_indexes(|i| search::roots_equal(&i.roots, &roots));
             }
             self.query_changed(t);
         } else if before != t.scope {
@@ -946,7 +950,7 @@ impl App {
             t.search = None;
             return;
         }
-        let index = self.index_for(roots, shallow);
+        let index = self.index_for(roots, shallow, t.search.as_ref().map(|s| s.index.clone()));
         let panel = t.filter.is_active().then(|| t.filter.compile_now());
         let mut s = Search::new(index, &q, query, self.settings.show_hidden, self.settings.hides_dotfiles(), panel);
         s.pump();
@@ -965,27 +969,84 @@ impl App {
         }
     }
 
-    fn index_for(&mut self, roots: Vec<PathBuf>, shallow: bool) -> Arc<Index> {
+    /// `before`: the index of the search that goes on with another letter or switch, none for one in an empty box.
+    fn index_for(&mut self, roots: Vec<PathBuf>, shallow: bool, before: Option<Arc<Index>>) -> Arc<Index> {
         let mut skip = self.settings.search_skip(&policy::current());
         skip.shallow = shallow;
         let skip = skip.from(&roots);
-        // one folder is listed again in no time
-        let lasts = Duration::from_secs(if shallow { 10 } else { 600 });
         // an index built before what search never finds changed would still find it
-        let fresh = |i: &Arc<Index>| search::roots_equal(&i.roots, &roots) && i.skip.key == skip.key && (!i.is_done() || i.started.elapsed() < lasts);
+        let fresh = |i: &Arc<Index>| search::roots_equal(&i.roots, &roots) && i.skip.key == skip.key && i.serves(before.as_ref().is_some_and(|b| Arc::ptr_eq(b, i)));
         if let Some(i) = self.indexes.iter().find(|i| fresh(i)) {
             return i.clone();
         }
-        self.indexes.retain(|i| i.skip.shallow != shallow || !search::roots_equal(&i.roots, &roots));
+        self.forget_indexes(|i| i.skip.shallow == shallow && search::roots_equal(&i.roots, &roots));
         let lanes: Vec<_> = roots.iter().map(|r| self.lanes_for(r)).collect();
         log::info!("crawling {:?} with {lanes:?}", roots.iter().map(crate::logging::private).collect::<Vec<_>>());
         let i = Index::build(roots, lanes, skip, self.ctx.clone());
         self.indexes.push(i.clone());
         while self.indexes.len() > 6 {
-            let old = self.indexes.remove(0);
-            old.cancel.store(true, Ordering::Relaxed);
+            let old = self.indexes[0].clone();
+            self.forget_indexes(|i| Arc::ptr_eq(i, &old));
         }
         i
+    }
+
+    /// Lets go of indexes. One still being read stops, unless the search of another tab waits for it.
+    pub(super) fn forget_indexes(&mut self, which: impl Fn(&Arc<Index>) -> bool) {
+        let tabs = &self.tabs;
+        self.indexes.retain(|i| {
+            let go = which(i);
+            if go && !waits_for(tabs, i) {
+                i.cancel.store(true, Ordering::Relaxed);
+            }
+            !go
+        });
+    }
+
+    /// A tab was closed: what its search was still reading is of no use, unless another tab waits for it too.
+    pub(super) fn search_closed(&mut self, gone: &Tab) {
+        if let Some(i) = gone.search.as_ref().map(|s| &s.index).filter(|i| !i.is_done() && !waits_for(&self.tabs, i)) {
+            i.cancel.store(true, Ordering::Relaxed);
+            self.indexes.retain(|x| !Arc::ptr_eq(x, i));
+        }
+    }
+
+    /// Something was deleted, moved, made or put back at `touched`, or renamed. Open searches leave out what's gone and
+    /// have the new names, and the next one that starts in an empty box reads everything anew. Not while a tab that
+    /// may be searching is out of the list.
+    pub(super) fn search_follows(&mut self, touched: Vec<PathBuf>, renamed: Vec<(PathBuf, PathBuf)>) {
+        let mut all = self.indexes.clone();
+        for s in self.tabs.iter().filter_map(|t| t.search.as_ref()) {
+            if !all.iter().any(|i| Arc::ptr_eq(i, &s.index)) {
+                all.push(s.index.clone());
+            }
+        }
+        for i in &all {
+            if touched.iter().chain(renamed.iter().map(|r| &r.0)).any(|p| i.roots.iter().any(|r| fsx::is_under(p, r))) {
+                i.stale.store(true, Ordering::Relaxed);
+            }
+        }
+        // one where nothing ever happened has nothing that could have come back either
+        all.retain(|i| i.stale.load(Ordering::Relaxed));
+        if all.is_empty() {
+            return;
+        }
+        self.aside("search-follows", move || all.iter().flat_map(|i| i.follow(&touched, &renamed)).collect::<Vec<_>>(), |app, went| {
+            let now: HashMap<String, &Path> = went.iter().filter_map(|(was, is)| Some((folder_key(was), is.as_deref()?))).collect();
+            let gone: HashSet<String> = went.iter().filter(|(_, is)| is.is_none()).map(|(was, _)| folder_key(was)).collect();
+            for t in &mut app.tabs {
+                let Some(s) = &mut t.search else { continue };
+                s.leave_out_gone();
+                let last = s.results.len().checked_sub(1);
+                (t.cursor, t.anchor) = (t.cursor.min(last), t.anchor.min(last));
+                if went.is_empty() || t.sel.is_empty() {
+                    continue;
+                }
+                let sel = std::mem::take(&mut t.sel).into_iter().filter(|k| !Path::new(k).ancestors().any(|a| gone.contains(&folder_key(a))));
+                t.sel = sel.map(|k| shelf::now_at(Path::new(&k), &now).map_or(k, |p| p.to_string_lossy().into_owned())).collect();
+                t.sel_info = (t.sel.len(), 0);
+            }
+        });
     }
 
     pub(super) fn command_bar(&mut self, root: &mut Ui, t: &mut Tab) {
@@ -1512,6 +1573,7 @@ impl App {
         let (sort, asc, first) = (t.sort, t.asc, t.dirs_first);
         if let Some(s) = &mut t.search {
             let data = s.index.data.read().unwrap();
+            let ext = |i: u32| data.lower_name(i).rsplit_once('.').filter(|(name, _)| !name.is_empty()).map_or("", |(_, e)| e);
             s.results.sort_by(|&a, &b| {
                 let (x, y) = (&data.items[a as usize], &data.items[b as usize]);
                 let (dx, dy) = (x.attrs & fsx::A_DIR != 0, y.attrs & fsx::A_DIR != 0);
@@ -1519,11 +1581,11 @@ impl App {
                     return dy.cmp(&dx);
                 }
                 let o = match sort {
-                    SortKey::Name => natural_cmp(&data.name(a).to_lowercase(), &data.name(b).to_lowercase()),
+                    SortKey::Name => natural_cmp(data.lower_name(a), data.lower_name(b)),
                     // the search index only has the one date
                     SortKey::Modified | SortKey::Created => x.mtime.cmp(&y.mtime),
                     SortKey::Size => x.size.cmp(&y.size),
-                    SortKey::Type | SortKey::Extension => ext_of(data.name(a), false).cmp(&ext_of(data.name(b), false)),
+                    SortKey::Type | SortKey::Extension => ext(a).cmp(ext(b)),
                 };
                 if asc {
                     o

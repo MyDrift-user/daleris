@@ -65,7 +65,8 @@ impl App {
         // keep it in
         let front = self.tabs[self.active].id;
         if let Some(i) = self.tabs.iter().position(|t| t.id == p.other() && (p.made == Some(t.id) || self.settings.no_tabs)) {
-            self.tabs.remove(i);
+            let gone = self.tabs.remove(i);
+            self.search_closed(&gone);
             self.active = self.tabs.iter().position(|t| t.id == front).unwrap_or(0);
         }
     }

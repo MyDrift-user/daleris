@@ -91,7 +91,7 @@ fn trail_of(steps: &[(PathBuf, PathBuf)]) -> HashMap<String, &Path> {
 }
 
 /// Where `p` is after the steps in `trail`: moved itself, or with a folder it's in.
-fn now_at(p: &Path, trail: &HashMap<String, &Path>) -> Option<PathBuf> {
+pub(super) fn now_at(p: &Path, trail: &HashMap<String, &Path>) -> Option<PathBuf> {
     p.ancestors().find_map(|a| {
         let to = trail.get(&folder_key(a))?;
         let rest = p.strip_prefix(a).ok().filter(|r| !r.as_os_str().is_empty());
@@ -478,12 +478,9 @@ impl App {
         if op == Op::Move {
             // on their way already, as after a double-click
             srcs.retain(|p| !self.transfers.jobs.iter().any(|j| matches!(j.kind, Job::Move | Job::Delete) && j.leaving(p).is_some()));
-            // what's in a folder that's moved goes along with it
-            let all: HashSet<String> = srcs.iter().map(|p| folder_key(p)).collect();
-            srcs.retain(|p| !p.ancestors().skip(1).any(|a| all.contains(&folder_key(a))));
             // and what's there already has nowhere to go
             let there: Vec<PathBuf>;
-            (there, srcs) = srcs.into_iter().partition(|p| p.parent().is_some_and(|d| fsx::same_path(d, &dest)));
+            (there, srcs) = ops::without_inner(srcs).into_iter().partition(|p| p.parent().is_some_and(|d| fsx::same_path(d, &dest)));
             if !there.is_empty() {
                 self.shelf.tell(move |k| k.take_off(&there));
             }

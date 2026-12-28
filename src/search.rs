@@ -4,7 +4,7 @@
 //! the finished index in milliseconds. A search for what's written inside files (see `inside`) opens those the index
 //! leaves in question, a few at a time, and forgets what it read.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use crate::fsx::{for_each_raw, A_DIR, A_HIDDEN, A_REPARSE, A_SYSTEM};
 use crate::i18n::{tr, tx};
 use crate::inside::{self, Find, Found, Want};
+use crate::listing::{folder_key, parse_size};
 use crate::util::*;
 
 pub const NO_PARENT: u32 = u32::MAX;
@@ -37,6 +38,8 @@ pub struct Data {
     pub items: Vec<Item>,
     /// the few names that aren't valid Unicode, as the disk has them: `names` holds them with stand-ins
     pub raw: std::collections::HashMap<u32, std::ffi::OsString>,
+    /// what was deleted or moved away since it was read, without what's in it
+    gone: HashSet<u32>,
 }
 
 impl Data {
@@ -47,6 +50,34 @@ impl Data {
     fn lower(&self, it: &Item) -> &[u8] {
         &self.lower.as_bytes()[it.lower_off as usize..it.lower_off as usize + it.lower_len as usize]
     }
+    /// The name in lower case, as it's sorted by.
+    pub fn lower_name(&self, i: u32) -> &str {
+        let it = &self.items[i as usize];
+        &self.lower[it.lower_off as usize..it.lower_off as usize + it.lower_len as usize]
+    }
+
+    /// Is it, or a folder it's in, gone from the disk?
+    fn is_gone(&self, i: u32) -> bool {
+        let mut cur = i;
+        while cur != NO_PARENT {
+            if self.gone.contains(&cur) {
+                return true;
+            }
+            cur = self.items[cur as usize].parent;
+        }
+        false
+    }
+
+    fn rename(&mut self, i: u32, name: &std::ffi::OsStr) {
+        let it = self.items[i as usize];
+        self.push(&name.to_string_lossy(), it.parent, it.attrs, it.size, it.mtime);
+        self.items.swap_remove(i as usize);
+        match name.to_str() {
+            Some(_) => self.raw.remove(&i),
+            None => self.raw.insert(i, name.into()),
+        };
+    }
+
     /// Is it somewhere inside a folder whose name starts with a dot? The roots of a search don't count: if that's
     /// where the search was started, that's where the person wants to look.
     pub fn under_dot_folder(&self, i: u32) -> bool {
@@ -123,6 +154,8 @@ pub struct Index {
     pub len: AtomicUsize,
     pub done: AtomicBool,
     pub cancel: AtomicBool,
+    /// something was made, deleted, moved or renamed here since: the next search reads anew
+    pub stale: AtomicBool,
     pub started: Instant,
     pub took: Mutex<Option<Duration>>,
     pub dirs: AtomicUsize,
@@ -163,6 +196,7 @@ impl Index {
             len: AtomicUsize::new(0),
             done: AtomicBool::new(false),
             cancel: AtomicBool::new(false),
+            stale: AtomicBool::new(false),
             started: Instant::now(),
             took: Mutex::new(None),
             dirs: AtomicUsize::new(0),
@@ -172,9 +206,18 @@ impl Index {
         {
             let mut d = idx.data.write().unwrap();
             for (r, l) in roots.iter().zip(lanes.iter().chain(std::iter::repeat(&Lanes::ONE))) {
-                let name = r.to_string_lossy().trim_end_matches('\\').to_string();
-                let name = if name.ends_with(':') { format!("{name}\\") } else { name };
+                let mut name = r.to_string_lossy().to_string();
+                // elsewhere both are part of a name
+                if cfg!(windows) {
+                    name.truncate(name.trim_end_matches('\\').len());
+                    if name.ends_with(':') {
+                        name.push('\\');
+                    }
+                }
                 let i = d.push(&name, NO_PARENT, A_DIR, 0, 0);
+                if r.to_str().is_none() {
+                    d.raw.insert(i, r.clone().into_os_string());
+                }
                 // started somewhere search never finds anything: nothing to crawl
                 if !idx.skip.skips_start(r) {
                     pools.push((vec![(i, r.clone())], *l));
@@ -224,7 +267,63 @@ impl Index {
     pub fn count(&self) -> usize {
         self.len.load(Ordering::Acquire)
     }
+
+    /// How long ago it was read to the end.
+    pub fn age(&self) -> Duration {
+        self.started.elapsed().saturating_sub(self.took.lock().unwrap_or_else(std::sync::PoisonError::into_inner).unwrap_or_default())
+    }
+
+    /// Is it good for a search? One that `goes_on` stays with what it began with. One that starts in an empty box reads
+    /// anew what may have changed, the sooner the less time that takes.
+    pub fn serves(&self, goes_on: bool) -> bool {
+        let longest = if self.skip.shallow { SHALLOW_LASTS } else { INDEX_LASTS };
+        let took = self.took.lock().unwrap_or_else(std::sync::PoisonError::into_inner).unwrap_or_default();
+        !self.is_done() || (self.age() < longest && (goes_on || (!self.stale.load(Ordering::Relaxed) && self.age() < took * 10)))
+    }
+
+    /// Something was deleted, moved, made or put back at `touched`, and renamed as `renamed` says, in that order. Asks
+    /// the disk what's gone, as some may have been left where it was. Gives back where things were and where they are
+    /// now, None for those that are gone. Takes its time: not for the window's thread.
+    pub fn follow(&self, touched: &[PathBuf], renamed: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, Option<PathBuf>)> {
+        let is_gone = |p: &Path| if crate::fsx::is_remote(p) { crate::fsx::stat(p).is_none() } else { matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound) };
+        let read = || self.data.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // several steps can lead to a name, as when two change places
+        let mut from: HashMap<&Path, &Path> = HashMap::new();
+        for (was, is) in renamed {
+            let first = from.remove(was.as_path()).unwrap_or(was);
+            from.insert(is, first);
+        }
+        let before: Vec<(u32, PathBuf)> = { let d = read(); d.gone.iter().map(|&i| (i, d.full_path(i))).collect() };
+        let back: Vec<u32> = before.iter().filter(|(_, p)| !from.contains_key(p.as_path()) && !is_gone(p)).map(|(i, _)| *i).collect();
+        let mut to: HashMap<String, Option<&Path>> = touched.iter().filter(|p| is_gone(p)).map(|p| (folder_key(p), None)).collect();
+        to.extend(from.into_iter().map(|(is, was)| (folder_key(was), Some(is))));
+        let names: HashSet<String> = touched.iter().chain(renamed.iter().map(|r| &r.0)).filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned())).collect();
+        let hits: Vec<(u32, PathBuf, Option<&Path>)> = {
+            let d = read();
+            let named = (0..d.items.len() as u32).filter(|&i| names.contains(d.name(i)) && !d.gone.contains(&i));
+            named.filter_map(|i| { let p = d.full_path(i); to.get(&folder_key(&p)).map(|to| (i, p, *to)) }).collect()
+        };
+        let mut d = self.data.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        back.iter().for_each(|i| _ = d.gone.remove(i));
+        for (i, was, is) in &hits {
+            match is.and_then(Path::file_name) {
+                Some(name) => {
+                    // one that's gone had that name: it takes the old one, or it would seem to be back
+                    if let Some((other, _)) = before.iter().find(|(o, p)| d.gone.contains(o) && Some(p.as_path()) == *is) {
+                        d.rename(*other, was.file_name().unwrap_or_default());
+                    }
+                    d.rename(*i, name);
+                }
+                None => _ = d.gone.insert(*i),
+            }
+        }
+        hits.into_iter().map(|(i, was, is)| (was, is.map(|_| d.full_path(i)))).collect()
+    }
 }
+
+/// How long an index is of use: once read, and of one folder, which is listed again in no time.
+pub const INDEX_LASTS: Duration = Duration::from_secs(600);
+const SHALLOW_LASTS: Duration = Duration::from_secs(10);
 
 type Shared = Arc<(Mutex<(Vec<(u32, PathBuf)>, usize)>, Condvar)>;
 
@@ -501,6 +600,8 @@ enum Term {
     Before(u64),
     Hidden(bool),
     Regex(regex::bytes::Regex, bool),
+    /// not all of these, as a date can be two
+    Not(Vec<Term>),
     /// an invalid regex: matches nothing (the error is shown to the person)
     Never,
 }
@@ -508,7 +609,7 @@ enum Term {
 /// Parsed query.
 ///
 /// `report final`: names containing both words, `*.rs` / `img_??.png`: wildcards,
-/// `"exact name.txt"`, `-draft`: exclude, `ext:pdf,docx`, `kind:image|video|audio|doc|code|archive|app|folder`,
+/// `"exact name.txt"`, `-draft`: exclude (as does a minus before anything else here), `ext:pdf,docx`, `kind:image|video|audio|doc|code|archive|app|folder`,
 /// `size:>10mb` `size:<1k` `size:1mb..1gb`, `modified:today|yesterday|week|month|year|>2026-01-01|2025`,
 /// `hidden:no`, `re:^img_\d+` or `/^img_\d+/`: regular expression (case-insensitive),
 /// `content:word` `content:"two words"`: written inside the file
@@ -555,18 +656,24 @@ impl Query {
             let lower = t.to_lowercase();
             if let Some((k, v)) = lower.split_once(':') {
                 if let Some(terms) = parse_filter(k, v) {
-                    out.terms.extend(terms);
+                    if neg {
+                        out.terms.push(Term::Not(terms));
+                    } else {
+                        out.terms.extend(terms);
+                    }
                     continue;
                 }
             }
-            if tok.starts_with('"') {
+            if t.starts_with('"') {
                 let inner = lower.trim_matches('"').to_string();
-                out.highlight.push(inner.clone());
+                if !neg {
+                    out.highlight.push(inner.clone());
+                }
                 let name = Term::Exact(inner.into_bytes());
                 if inside {
                     out.push_text(&t, neg, Some(name));
                 } else {
-                    out.terms.push(name);
+                    out.terms.push(if neg { Term::Not(vec![name]) } else { name });
                 }
             } else if lower.contains('*') || lower.contains('?') {
                 out.terms.push(Term::Glob(lower.into_bytes(), neg));
@@ -701,6 +808,7 @@ impl Term {
             Term::Before(t) => mtime < *t,
             Term::Hidden(want) => (attrs & (A_HIDDEN | A_SYSTEM) != 0) == *want,
             Term::Regex(r, neg) => r.is_match(lower_name) != *neg,
+            Term::Not(terms) => !terms.iter().all(|t| t.hit(lower_name, attrs, size, mtime)),
             Term::Text { .. } | Term::Never => false,
         }
     }
@@ -792,60 +900,46 @@ fn parse_filter(k: &str, v: &str) -> Option<Vec<Term>> {
 impl Query {
     /// Hide hidden/system items unless the query asks about them explicitly.
     pub fn without_hidden(mut self) -> Query {
-        if !self.terms.iter().any(|t| matches!(t, Term::Hidden(_))) {
+        let asks = |t: &Term| matches!(t, Term::Hidden(_));
+        if !self.terms.iter().any(|t| asks(t) || matches!(t, Term::Not(terms) if terms.iter().any(asks))) {
             self.terms.push(Term::Hidden(false));
         }
         self
     }
 }
 
-fn parse_size(s: &str) -> Option<u64> {
-    let s = s.trim();
-    let split = s.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(s.len());
-    let n: f64 = s[..split].parse().ok()?;
-    let mul = match s[split..].trim() {
-        "" | "b" => 1.0,
-        "k" | "kb" => 1024.0,
-        "m" | "mb" => 1024.0 * 1024.0,
-        "g" | "gb" => 1024.0 * 1024.0 * 1024.0,
-        "t" | "tb" => 1024.0f64.powi(4),
-        _ => return None,
-    };
-    Some((n * mul) as u64)
-}
-
 fn parse_date(v: &str) -> Option<Vec<Term>> {
     let now = now_filetime();
     let st = filetime_local(now);
-    let today = filetime_from_ymd(st.year as i64, st.month as i64, st.day as i64)?;
+    let day = |days: i64| local_day(st.year as i64, st.month as i64, st.day as i64, days);
     Some(match v {
-        "today" => vec![Term::After(today)],
-        "yesterday" => vec![Term::After(today - FT_DAY), Term::Before(today)],
+        "today" => vec![Term::After(day(0)?)],
+        "yesterday" => vec![Term::After(day(-1)?), Term::Before(day(0)?)],
         "week" | "thisweek" => vec![Term::After(now - 7 * FT_DAY)],
         "month" | "thismonth" => vec![Term::After(now - 30 * FT_DAY)],
         "year" | "thisyear" => vec![Term::After(now - 365 * FT_DAY)],
         _ => {
             if let Some(r) = v.strip_prefix('>') {
-                vec![Term::After(parse_ymd(r)?)]
+                vec![Term::After(parse_ymd(r, 0)?)]
             } else if let Some(r) = v.strip_prefix('<') {
-                vec![Term::Before(parse_ymd(r)?)]
+                vec![Term::Before(parse_ymd(r, 0)?)]
             } else if v.len() == 4 {
                 let y: i64 = v.parse().ok()?;
-                vec![Term::After(filetime_from_ymd(y, 1, 1)?), Term::Before(filetime_from_ymd(y + 1, 1, 1).unwrap_or(u64::MAX))]
+                vec![Term::After(local_day(y, 1, 1, 0)?), Term::Before(local_day(y + 1, 1, 1, 0).unwrap_or(u64::MAX))]
             } else {
-                let d = parse_ymd(v)?;
-                vec![Term::After(d), Term::Before(d + FT_DAY)]
+                vec![Term::After(parse_ymd(v, 0)?), Term::Before(parse_ymd(v, 1)?)]
             }
         }
     })
 }
 
-fn parse_ymd(s: &str) -> Option<u64> {
+/// The start of a day, or of the one `days` after it.
+fn parse_ymd(s: &str, days: i64) -> Option<u64> {
     let mut it = s.trim_start_matches('=').split(['-', '.', '/']);
     let y = it.next()?.parse().ok()?;
     let m = it.next().map(|x| x.parse().ok()).unwrap_or(Some(1))?;
     let d = it.next().map(|x| x.parse().ok()).unwrap_or(Some(1))?;
-    filetime_from_ymd(y, m, d)
+    local_day(y, m, d, days)
 }
 
 // ---------------------------------------------------------------- running a query
@@ -863,6 +957,8 @@ pub struct Search {
     pub text: String,
     query: Arc<Query>,
     pub results: Vec<u32>,
+    /// results that aren't shown, as they're gone from the disk
+    gone: Vec<u32>,
     /// where in their text the results were found that weren't by their name
     found: HashMap<u32, Found>,
     reading: Reading,
@@ -964,6 +1060,7 @@ impl Search {
             text: text.to_string(),
             query: Arc::new(q),
             results: Vec::new(),
+            gone: Vec::new(),
             found: HashMap::new(),
             reading: Reading::new(),
             began: Instant::now(),
@@ -1053,6 +1150,24 @@ impl Search {
             self.rx = Some(rx);
         }
         changed
+    }
+
+    /// Leaves out the results that are gone from the disk, and has those again that came back.
+    pub fn leave_out_gone(&mut self) {
+        let data = self.index.data.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if data.gone.is_empty() && self.gone.is_empty() {
+            return;
+        }
+        let (mut gone, back): (Vec<u32>, Vec<u32>) = self.gone.drain(..).partition(|&i| data.is_gone(i));
+        self.results.extend(back);
+        self.results.retain(|&i| {
+            let left = data.is_gone(i);
+            if left {
+                gone.push(i);
+            }
+            !left
+        });
+        self.gone = gone;
     }
 }
 
@@ -1386,6 +1501,108 @@ mod inside_tests {
         assert!(!Query::parse("main ext:rs *.rs", false).reads() && !Query::parse("ext:rs *.rs", true).reads());
         assert_eq!(Query::regex_whole("^fn", true).judge(b"a.rs", 0, 1, 1), Look);
         assert!(Query::regex_whole("(", true).error.is_some());
+    }
+
+    #[test]
+    fn a_minus_leaves_out_whatever_comes_after_it() {
+        let old = filetime_from_ymd(2020, 5, 5).unwrap();
+        let finds = |q: &str, name: &str| Query::parse(q, false).matches(name.as_bytes(), 0, 5, old);
+        for (q, out, fine) in [("-ext:pdf", "a.pdf", "a.txt"), ("-kind:image", "a.png", "a.txt"), ("-\"a b.txt\"", "a b.txt", "a b.txt.bak"), ("-draft", "draft.txt", "a.txt"), ("-*.txt", "a.txt", "a.pdf")] {
+            assert!(!finds(q, out) && finds(q, fine), "{q}");
+        }
+        assert!(finds("-size:>1mb", "a") && !finds("-size:<1mb", "a") && finds("-size:1mb..2mb", "a"));
+        assert!(finds("-modified:yesterday", "a") && !finds("-modified:2020", "a") && finds("-modified:2021", "a"));
+        assert!(Query::parse("-\"a b\" -c", false).highlight.is_empty());
+        let hidden = |q: &str, attrs: u32| Query::parse(q, false).without_hidden().matches(b"a", attrs, 5, old);
+        assert!(hidden("-hidden:no", A_HIDDEN) && !hidden("-hidden:no", 0) && !hidden("-hidden:yes", A_HIDDEN) && !hidden("a", A_HIDDEN));
+        // a wildcard is a letter, however many bytes it has, and a comma does in a size
+        assert!(finds("m?ller.txt", "müller.txt") && finds("*?ller.*", "müller.txt") && !finds("m??ller.txt", "müller.txt") && finds("日?.txt", "日本.txt"));
+        assert!(finds("size:<1,5mb", "a") && !finds("size:>1,5kb", "a"));
+    }
+
+    #[test]
+    fn an_index_follows_what_happens_to_its_files() {
+        let dir = std::env::temp_dir().join(format!("daleris-follow-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("in/report")).unwrap();
+        for f in ["report1.txt", "report2.txt", "in/report/report3.txt"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let idx = index(&dir, false);
+        let mut s = Search::new(idx.clone(), "", Query::parse("report", false), true, false, None);
+        assert_eq!(run(&mut s), ["report", "report1.txt", "report2.txt", "report3.txt"]);
+        let after = |s: &mut Search, touched: &[&str], renamed: &[(&str, &str)]| {
+            let went = idx.follow(&touched.iter().map(|p| dir.join(p)).collect::<Vec<_>>(), &renamed.iter().map(|(a, b)| (dir.join(a), dir.join(b))).collect::<Vec<_>>());
+            s.leave_out_gone();
+            (run(s), went)
+        };
+        // one deleted, one that couldn't be
+        std::fs::remove_file(dir.join("report1.txt")).unwrap();
+        let (names, went) = after(&mut s, &["report1.txt", "report2.txt"], &[]);
+        assert_eq!((names, went), (own(&["report", "report2.txt", "report3.txt"]), vec![(dir.join("report1.txt"), None)]));
+        // a folder takes along what's in it, for the next letter as well, and comes back with it
+        std::fs::rename(dir.join("in"), dir.join("out")).unwrap();
+        assert_eq!(after(&mut s, &["in"], &[]).0, ["report2.txt"]);
+        let mut next = Search::new(idx.clone(), "", Query::parse("report3", false), true, false, None);
+        run(&mut next);
+        next.leave_out_gone();
+        assert!(next.results.is_empty());
+        std::fs::rename(dir.join("out"), dir.join("in")).unwrap();
+        assert_eq!(after(&mut s, &[], &[]).0, ["report", "report2.txt", "report3.txt"]);
+        // renamed to the name of the one that's gone, which doesn't come back by that
+        std::fs::rename(dir.join("report2.txt"), dir.join("report1.txt")).unwrap();
+        let (names, went) = after(&mut s, &[], &[("report2.txt", "report1.txt")]);
+        assert_eq!((names, went), (own(&["report", "report1.txt", "report3.txt"]), vec![(dir.join("report2.txt"), Some(dir.join("report1.txt")))]));
+        assert_eq!(after(&mut s, &[], &[]).0, ["report", "report1.txt", "report3.txt"]);
+        // two change places
+        let steps = [("report1.txt", "for now"), ("in", "report1.txt"), ("for now", "in")];
+        after(&mut s, &[], &steps);
+        let data = idx.data.read().unwrap();
+        let mut paths: Vec<PathBuf> = s.results.iter().map(|&i| data.full_path(i)).collect();
+        paths.sort();
+        assert_eq!(paths, ["in", "report1.txt/report", "report1.txt/report/report3.txt"].map(|p| dir.join(p)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_search_in_an_empty_box_reads_again_what_may_have_changed() {
+        let read = |took: u64, ago: u64, stale: bool, shallow: bool| {
+            let mut i = Index::build(Vec::new(), Vec::new(), Skip { shallow, ..Default::default() }, eframe::egui::Context::default());
+            let x = Arc::get_mut(&mut i).unwrap();
+            x.started = Instant::now() - Duration::from_secs(took + ago);
+            (x.took, x.stale) = (Mutex::new(Some(Duration::from_secs(took))), AtomicBool::new(stale));
+            (x.serves(true), x.serves(false))
+        };
+        assert_eq!(read(1, 5, false, false), (true, true));
+        assert_eq!(read(1, 5, true, false), (true, false), "something was done in it");
+        assert_eq!(read(1, 60, false, false), (true, false), "it's read again in no time");
+        assert_eq!(read(90, 599, false, false), (true, true), "that one isn't");
+        assert_eq!(read(900, 5, false, false), (true, true), "counted from its end");
+        assert_eq!(read(90, 601, false, false), (false, false));
+        assert_eq!(read(1, 11, false, true), (false, false), "one folder");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_search_that_starts_in_an_oddly_named_folder_finds_real_paths() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = std::env::temp_dir().join(format!("daleris-root-test-{}", std::process::id()));
+        for name in [&b"plain"[..], b"Notes:", b"back\\", b"caf\xe9"] {
+            let root = dir.join(std::ffi::OsStr::from_bytes(name));
+            // macOS has no names that aren't Unicode
+            if std::fs::create_dir_all(&root).is_err() && name.ends_with(b"\xe9") {
+                continue;
+            }
+            std::fs::write(root.join("a.txt"), "needle").unwrap();
+            let mut s = Search::new(index(&root, false), "", Query::parse("content:needle", false), true, false, None);
+            assert_eq!(run(&mut s), ["a.txt"], "{root:?}");
+            assert_eq!(s.index.data.read().unwrap().full_path(s.results[0]), root.join("a.txt"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn own(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
     }
 
     #[test]

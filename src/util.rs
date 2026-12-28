@@ -341,7 +341,28 @@ pub fn now_filetime() -> u64 {
 
 pub const FT_DAY: u64 = 24 * 3600 * 10_000_000;
 
-/// FILETIME for a local calendar date (approximate: UTC midnight).
+/// When the clock here showed what `wall` says when read as UTC. Goes by `filetime_local`, so it agrees with the times
+/// shown.
+pub fn from_local(wall: u64) -> u64 {
+    // how far the zone is off at a time, in whole minutes
+    let off = |at: u64| {
+        let l = filetime_local(at);
+        let shown = filetime_from_ymd(l.year as i64, l.month as i64, l.day as i64).unwrap_or(at) as i64 + (l.hour as i64 * 60 + l.minute as i64) * 600_000_000;
+        shown - (at as i64 / 600_000_000 * 600_000_000)
+    };
+    // the clocks may change between that time in UTC and here
+    let near = wall.saturating_add_signed(-off(wall));
+    wall.saturating_add_signed(-off(near))
+}
+
+/// When the day `days` after this date begins here. None for a date there isn't, such as 2026-02-31.
+pub fn local_day(y: i64, m: i64, d: i64, days: i64) -> Option<u64> {
+    let date = filetime_from_ymd(y, m, d)?;
+    let next_month = if m == 12 { filetime_from_ymd(y + 1, 1, 1) } else { filetime_from_ymd(y, m + 1, 1) };
+    (date < next_month?).then(|| from_local(date.saturating_add_signed(days * FT_DAY as i64)))
+}
+
+/// FILETIME for the start of a calendar date in UTC.
 pub fn filetime_from_ymd(y: i64, m: i64, d: i64) -> Option<u64> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) || y < 1601 {
         return None;
@@ -421,8 +442,12 @@ pub fn glob_match(pat: &[u8], s: &[u8]) -> bool {
     let (mut star, mut mark) = (usize::MAX, 0usize);
     while i < s.len() {
         if p < pat.len() && (pat[p] == b'?' || pat[p] == s[i]) {
-            p += 1;
             i += 1;
+            // `?` takes a whole character, which can be several bytes
+            while pat[p] == b'?' && i < s.len() && s[i] & 0xC0 == 0x80 {
+                i += 1;
+            }
+            p += 1;
         } else if p < pat.len() && pat[p] == b'*' {
             star = p;
             p += 1;

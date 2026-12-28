@@ -111,7 +111,7 @@ impl App {
             Act::Refresh => {
                 if let Some(s) = &t.search {
                     let roots = s.index.roots.clone();
-                    self.indexes.retain(|i| !search::roots_equal(&i.roots, &roots));
+                    self.forget_indexes(|i| search::roots_equal(&i.roots, &roots));
                     self.query_changed(&mut t);
                 } else if t.loc == Loc::Duplicates {
                     self.look_for_duplicates();
@@ -136,6 +136,7 @@ impl App {
                     // a second close in the same frame, from when the list was longer
                 } else if self.tabs.len() > 1 {
                     let gone = self.tabs.remove(i);
+                    self.search_closed(&gone);
                     if self.closed.len() == CLOSED_KEPT {
                         self.closed.remove(0);
                     }
@@ -433,11 +434,14 @@ impl App {
                     if elevate {
                         // Windows's own copy asks for administrator rights, as when dropping there in Explorer
                         let tx = self.tx.clone();
+                        let srcs = if op == Op::Move { ops::without_inner(srcs) } else { srcs };
                         let leaving = if shelf && op == Op::Move { srcs.clone() } else { Vec::new() };
+                        let touched = [srcs.clone(), vec![dest.clone()]].concat();
                         shell::file_op(op, srcs, Some(dest), move |r| {
                             if !leaving.is_empty() {
                                 shelf::left(&leaving);
                             }
+                            let _ = tx.send(Msg::Then(Box::new(move |app| app.search_follows(touched, Vec::new()))));
                             let _ = tx.send(Msg::OpDone(r));
                         });
                     } else if shelf {
@@ -652,6 +656,7 @@ impl App {
     /// To the Recycle Bin or Trash. With `copies`, only those of `files` go that can while a copy of each stays.
     pub(super) fn recycle(&self, files: Vec<PathBuf>, copies: Option<crate::duplicates::Plan>) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let files = super::ops::without_inner(files);
         bg::spawn("recycle", move || {
             let (files, left) = copies.as_ref().map_or((files, Vec::new()), crate::duplicates::last_look);
             let asked = files.clone();
@@ -701,6 +706,7 @@ impl App {
         // never over something else of that name, which the system's rename would replace without a word
         self.away(&r.path.clone(), "rename", move || crate::fileops::rename_no_replace(&from, &to), move |app, renamed| match renamed {
             Ok(()) => {
+                app.search_follows(Vec::new(), vec![(r.path.clone(), r.path.with_file_name(&new))]);
                 app.with_tab(id, |app, t| {
                     if let super::ops::Did::Rename(steps) = &done {
                         t.renamed(steps);
@@ -819,6 +825,7 @@ impl App {
                 Err(e) => return app.toast(trf!("Couldn't create it: {error}", error = e), true),
             };
             crate::history::note_aside(crate::history::Deed::New, vec![p.clone()], Vec::new());
+            app.search_follows(vec![p.clone()], Vec::new());
             // Windows's wizard asks what it points to and names it
             if shortcut {
                 let (prog, args) = crate::newitems::command_line("rundll32.exe appwiz.cpl,NewLinkHere %1", &p); // i18n-ignore: a command line

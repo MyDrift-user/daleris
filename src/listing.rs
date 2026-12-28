@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::i18n::{tr, tx};
-use crate::util::{filetime_from_ymd, filetime_local, kind_of, natural_cmp, now_filetime, Kind, FT_DAY};
+use crate::util::{filetime_from_ymd, filetime_local, kind_of, local_day, natural_cmp, now_filetime, Kind, FT_DAY};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SortKey {
@@ -289,7 +289,7 @@ impl ListFilter {
 
     /// What to write instead, in the language shown. The example stays as `parse_day` reads it in every language.
     pub fn date_error(&self) -> Option<&'static str> {
-        (self.date == DateRange::Custom && [&self.date_from, &self.date_to].iter().any(|d| !d.trim().is_empty() && parse_day(d).is_none())).then(|| tr("Write dates as 2026-11-05"))
+        (self.date == DateRange::Custom && [&self.date_from, &self.date_to].iter().any(|d| !d.trim().is_empty() && parse_day(d, 0).is_none())).then(|| tr("Write dates as 2026-11-05"))
     }
 
     /// What to write instead, in the language shown.
@@ -343,26 +343,26 @@ pub fn parse_size(s: &str) -> Option<u64> {
     Some((n * mul) as u64)
 }
 
-/// The start of a day written 2026-11-05.
-pub fn parse_day(s: &str) -> Option<u64> {
+/// The start of a day written 2026-11-05, or of the one `days` after it.
+pub fn parse_day(s: &str, days: i64) -> Option<u64> {
     let mut f = s.trim().split(['-', '.', '/']);
     let (y, m, d) = (f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?.parse().ok()?);
-    if f.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+    if f.next().is_some() {
         return None;
     }
-    filetime_from_ymd(y, m, d)
+    local_day(y, m, d, days)
 }
 
 fn date_bounds(f: &ListFilter, now: u64) -> (Option<u64>, Option<u64>) {
     let st = filetime_local(now);
-    let today = filetime_from_ymd(st.year as i64, st.month as i64, st.day as i64).unwrap_or(now);
+    let (y, m, d) = (st.year as i64, st.month as i64, st.day as i64);
     match f.date {
         DateRange::Any => (None, None),
-        DateRange::Today => (Some(today), None),
+        DateRange::Today => (local_day(y, m, d, 0), None),
         // weeks start on Monday. 1601-01-01, tick 0, was a Monday.
-        DateRange::Week => (Some(today - (today / FT_DAY) % 7 * FT_DAY), None),
-        DateRange::Month => (Some(filetime_from_ymd(st.year as i64, st.month as i64, 1).unwrap_or(today)), None),
-        DateRange::Custom => (parse_day(&f.date_from), parse_day(&f.date_to).map(|d| d + FT_DAY)),
+        DateRange::Week => (local_day(y, m, d, -((filetime_from_ymd(y, m, d).unwrap_or(0) / FT_DAY % 7) as i64)), None),
+        DateRange::Month => (local_day(y, m, 1, 0), None),
+        DateRange::Custom => (parse_day(&f.date_from, 0), parse_day(&f.date_to, 1)),
     }
 }
 
@@ -512,7 +512,35 @@ mod tests {
     }
 
     fn day(y: i64, m: i64, d: i64) -> u64 {
-        filetime_from_ymd(y, m, d).unwrap()
+        local_day(y, m, d, 0).unwrap()
+    }
+
+    #[test]
+    fn a_day_begins_at_midnight_here() {
+        let mut at = day(2026, 1, 1) - FT_DAY;
+        for n in 0..366 {
+            let start = local_day(2026, 1, 1, n).unwrap();
+            let l = filetime_local(start);
+            assert_eq!((l.hour, l.minute), (0, 0), "day {n}");
+            assert!(start - at > FT_DAY / 24 * 22, "and it's the next one");
+            at = start;
+            // three quarters of an hour into it
+            let today = ListFilter { date: DateRange::Today, ..Default::default() }.compile(start + FT_DAY / 32);
+            assert!(today.matches("a", "", false, 1, start) && !today.matches("a", "", false, 1, start - 1));
+        }
+        let word = |q: &str, at: u64| crate::search::Query::parse(q, false).matches(b"a", 0, 1, at);
+        assert!(word("modified:2026-03-29", day(2026, 3, 30) - 1) && !word("modified:2026-03-29", day(2026, 3, 30)));
+        assert!(word("modified:2026", day(2026, 1, 1)) && !word("modified:2026", day(2027, 1, 1)));
+        assert!(parse_day("2026-02-31", 0).is_none() && parse_day("2028-02-29", 0).is_some() && parse_day("2026-13-01", 0).is_none());
+        // the same elsewhere: a zone is a whole program's, so by one of its own
+        #[cfg(unix)]
+        if std::env::var_os("DALERIS_TEST_ZONE").is_none() {
+            for zone in ["CET-1CEST,M3.5.0,M10.5.0/3", "AEST-10AEDT,M10.1.0,M4.1.0/3", "PST8PDT,M3.2.0,M11.1.0", "IST-5:30"] {
+                let run = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "listing::tests::a_day_begins_at_midnight_here"]).env("TZ", zone).env("DALERIS_TEST_ZONE", "1").output().unwrap();
+                let said = String::from_utf8_lossy(&run.stdout);
+                assert!(run.status.success() && said.contains("1 passed"), "{zone}: {said}");
+            }
+        }
     }
 
     fn shows(f: &ListFilter, name: &str, is_dir: bool, size: u64, mtime: u64) -> bool {

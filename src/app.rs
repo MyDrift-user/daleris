@@ -3245,6 +3245,7 @@ impl App {
                 }
                 Msg::Recycled { asked, left, gone, no_bin, result } => {
                     self.sizer.clear();
+                    self.search_follows(asked.clone(), Vec::new());
                     self.duplicates_recycled(asked, left, &no_bin);
                     if !gone.is_empty() {
                         crate::history::note_aside(crate::history::Deed::Recycle, gone.clone(), Vec::new());
@@ -3440,6 +3441,7 @@ impl App {
                     // copies, moves and deletes change folder sizes
                     self.sizer.clear();
                     self.duplicates_back();
+                    self.search_follows(Vec::new(), Vec::new());
                     // a phone tells about changes late, if at all: look again
                     for t in self.tabs.iter_mut().filter(|t| t.dir().is_some_and(|d| fsx::is_shell(d) || fsx::is_remote(d))) {
                         t.refresh_at = Some(Instant::now());
@@ -3461,6 +3463,8 @@ impl App {
                 }
             }
         }
+        // of no use to anybody any more
+        self.indexes.retain(|i| !i.is_done() || i.age() < search::INDEX_LASTS);
         self.loader.keep_going();
         while let Ok(r) = self.loader.rx.try_recv() {
             self.icon_asked.remove(&r.key);
@@ -3817,7 +3821,9 @@ impl App {
 
     fn selected_paths(&self, t: &Tab) -> Vec<PathBuf> {
         if t.searching() {
-            let mut v: Vec<PathBuf> = t.sel.iter().map(PathBuf::from).collect();
+            // a name that isn't Unicode is only right in its row
+            let odd = t.sel.iter().any(|k| k.contains(char::REPLACEMENT_CHARACTER));
+            let mut v: Vec<PathBuf> = if odd { self.selected_kinds(t).into_iter().map(|(p, _)| p).collect() } else { t.sel.iter().map(PathBuf::from).collect() };
             v.sort();
             v
         } else if let Some(d) = t.dir() {
@@ -4406,6 +4412,7 @@ impl App {
         if let Some(s) = &mut t.search {
             let changed = s.pump();
             if changed {
+                s.leave_out_gone();
                 t.sel_info = (t.sel.len(), 0);
             }
             let busy = s.busy();

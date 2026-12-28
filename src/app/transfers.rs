@@ -503,6 +503,13 @@ impl Transfers {
 
 pub struct TransferNews(Told);
 
+impl TransferNews {
+    /// Whether something was taken back: that has no number of its own.
+    pub fn took_back(&self) -> bool {
+        matches!(self.0, Told::Done { id: 0, .. })
+    }
+}
+
 // ---------------------------------------------------------------- the process that does it
 
 /// How long a job goes on before there's a window for it: most are over by then, and one that comes and goes is worse
@@ -650,6 +657,10 @@ fn end(id: Option<u64>, job: &Arc<Job>, shelf: bool) {
     });
     if let Some(id) = id.filter(|_| told) {
         tell(&Told::Done { id, can_undo: job.can_undo(), failed, first });
+    }
+    if job.kind == Kind::Undo {
+        // the numbers start at 1: 0 only says that something was taken back, which the searches of that window go by
+        tell(&Told::Done { id: 0, can_undo: false, failed: 0, first: String::new() });
     }
     if let Some(ctx) = ctx {
         ctx.request_repaint();
