@@ -455,6 +455,14 @@ pub fn release(old: &Place, now: &[Place]) {
     }
 }
 
+/// Another way in was tried in vain, and `had` was there before: that counts again, and nothing of the other is kept.
+pub fn take_back(site: &Site, had: Access, now: &[Place]) {
+    release(&Place { name: String::new(), at: site.path("/"), key: access(site).key, pin: None, keep: false }, now);
+    // a certificate someone said yes to meanwhile stays, as the place has it
+    let pin = now.iter().filter(|p| of(&p.at).is_some_and(|(s, _)| s == *site)).find_map(|p| p.pin.clone()).or(had.pin);
+    set_access(site, Access { pin, ..had });
+}
+
 static ACCESS: Mutex<Option<HashMap<Site, Access>>> = Mutex::new(None);
 
 /// Servers whose certificate the system trusts by now, so the one that was accepted for them is of no more use.
@@ -899,6 +907,21 @@ fn unfound() -> io::Error {
     io::Error::new(ErrorKind::HostUnreachable, tr("There's no server of this name"))
 }
 
+/// The same for what the system says on the way there, which is English and has a number. The kind stays what it is, as
+/// others go by it.
+fn plain(e: io::Error) -> io::Error {
+    let words = match e.kind() {
+        // it has words of ours
+        _ if e.get_ref().is_some() => return e,
+        ErrorKind::ConnectionRefused => tr("The server refuses the connection. Is the port right?"),
+        ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable => tr("The server can't be reached from here"),
+        ErrorKind::TimedOut | ErrorKind::WouldBlock => return slow(),
+        _ if is_cut(&e) => return lost(),
+        _ => return e,
+    };
+    io::Error::new(e.kind(), words)
+}
+
 /// The error with words of our own for what a server means by it.
 fn said(kind: ErrorKind, answer: &str) -> io::Error {
     let words = match kind {
@@ -935,6 +958,7 @@ fn join(site: &Site) -> io::Result<(Box<dyn Server>, Access)> {
         Scheme::Dav | Scheme::DavPlain => dav::join(site, &a).map(|s| Box::new(s) as _),
         _ => ftp::join(site, &a).map(|s| Box::new(s) as _),
     };
+    let made = made.map_err(plain);
     let host = crate::logging::private(format!("/{}", site.host));
     match &made {
         Ok(_) => log::info!("connected to {host} by {} in {} ms", site.scheme.word(), began.elapsed().as_millis()),
@@ -1697,13 +1721,16 @@ fn up(src: &Path, site: &Site, at: &str, dst: &Path, how: &How) -> io::Result<()
     // a server hangs up on a copy that's paused, which says nothing against trying again
     let paused = std::cell::Cell::new(false);
     let mut again = false;
+    // what's added to it meanwhile, as to a log, isn't part of it. One that's said to be empty can be more than that
+    let all = if len == 0 { u64::MAX } else { len };
     let r = loop {
         let r = on(&mut held, &mut |s| {
             resumes = s.resumes();
             if let Some(was) = &was {
                 io::Seek::seek(&mut file, io::SeekFrom::Start(0))?;
                 let mut n = 0u64;
-                let onto = s.put_onto(at, (len, mtime), was, again, &mut |buf| io::Read::read(&mut file, buf), &mut |x| {
+                let mut rest = io::Read::take(&mut file, all);
+                let onto = s.put_onto(at, (len, mtime), was, again, &mut |buf| io::Read::read(&mut rest, buf), &mut |x| {
                     n += x as u64;
                     if (how.tick)(n) { Ok(()) } else { Err(stop()) }
                 });
@@ -1719,6 +1746,7 @@ fn up(src: &Path, site: &Site, at: &str, dst: &Path, how: &How) -> io::Result<()
             }
             io::Seek::seek(&mut file, io::SeekFrom::Start(done))?;
             let from = done;
+            let mut rest = io::Read::take(&mut file, all - from);
             let sent = &mut |n| {
                 done += n as u64;
                 let since = Instant::now();
@@ -1726,7 +1754,7 @@ fn up(src: &Path, site: &Site, at: &str, dst: &Path, how: &How) -> io::Result<()
                 paused.set(paused.get() || since.elapsed() > Duration::from_secs(3));
                 if go_on { Ok(()) } else { Err(stop()) }
             };
-            s.store(&part, from, len, how.over.then_some(at.as_str()), &mut |buf| io::Read::read(&mut file, buf), sent).map(|()| false)
+            s.store(&part, from, len, how.over.then_some(at.as_str()), &mut |buf| io::Read::read(&mut rest, buf), sent).map(|()| false)
         });
         match r {
             // as long as each gets further where it can go on, else three more: a busy web server hangs up on

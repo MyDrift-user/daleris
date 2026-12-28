@@ -136,6 +136,8 @@ pub const T: &[(&str, &str)] = &[
     ("The connection to the server was lost", "La connessione al server si è interrotta"),
     ("The server doesn't answer", "Il server non risponde"),
     ("There's no server of this name", "Non c'è nessun server con questo nome"),
+    ("The server refuses the connection. Is the port right?", "Il server rifiuta la connessione. La porta è giusta?"),
+    ("The server can't be reached from here", "Il server non è raggiungibile da qui"),
     ("It isn't there", "Non c'è"),
     ("The server doesn't allow it", "Il server non lo consente"),
     ("The name is taken", "Il nome è già in uso"),

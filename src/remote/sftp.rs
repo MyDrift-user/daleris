@@ -1,6 +1,7 @@
 //! SFTP, over one SSH connection for everything that goes on with a server at the same time.
 
 use std::io::{self, ErrorKind};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,6 +13,7 @@ use russh::client::{self, AuthResult, KeyboardInteractiveAuthResponse as Asked};
 use russh::keys::{Algorithm, HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate, agent};
 use russh_sftp::client::{RawSftpSession, error::Error as Sftp, rawsession::Limits};
 use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
+use tokio::net::TcpStream;
 
 use super::{Access, Found, JOIN, Listing, Sent, Server, Sink, Site, Source, Trouble, WORD, What, from_unix, hosts, lock, lost, name, raw, rt, said, slow, unfound, unix_of};
 
@@ -20,6 +22,8 @@ const PIECE: u64 = 128 << 10;
 const AT_ONCE: usize = 32;
 /// The longest list there is, in bytes; more is no list.
 const MOST_LIST: usize = 128 << 20;
+/// How long an address may take to answer while the server has another one.
+const NEXT: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 5_000 });
 
 struct Session {
     raw: RawSftpSession,
@@ -90,6 +94,18 @@ async fn soon<T>(wait: Duration, f: impl Future<Output = T>) -> io::Result<T> {
     tokio::time::timeout(wait, f).await.map_err(|_| slow())
 }
 
+/// One address after the other: a home server's first is often one the router lets nothing through to.
+async fn dial(all: &[SocketAddr]) -> io::Result<TcpStream> {
+    let mut why = unfound();
+    for (i, a) in all.iter().enumerate() {
+        match soon(if i + 1 < all.len() { NEXT } else { JOIN }, TcpStream::connect(a)).await.flatten() {
+            Ok(s) => return Ok(s),
+            Err(e) => why = e,
+        }
+    }
+    Err(why)
+}
+
 pub fn join(site: &Site, a: &Access) -> io::Result<Link> {
     rt().block_on(async {
         let found = Arc::new(Mutex::new(None));
@@ -104,7 +120,7 @@ pub fn join(site: &Site, a: &Access) -> io::Result<Link> {
         let shown = Arc::new(AtomicBool::new(false));
         let door = Door { host: site.host.clone(), port: site.port, found: found.clone(), shown: shown.clone() };
         let found_at: Vec<_> = soon(JOIN, tokio::net::lookup_host((site.host.as_str(), site.port))).await?.map_err(|_| unfound())?.collect();
-        let socket = soon(JOIN, tokio::net::TcpStream::connect(&found_at[..])).await??;
+        let socket = dial(&found_at).await?;
         let _ = socket.set_nodelay(true);
         let opened = soon(WORD, client::connect_stream(Arc::new(config), socket, door)).await?;
         let mut ssh_handle = opened.map_err(|e| {
@@ -524,5 +540,28 @@ impl Server for Link {
             return Ok(false);
         }
         rt().block_on(self.0.raw.posix_rename(raw(from), raw(to))).map(|_| true).map_err(sftp)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_second_address_is_tried_when_the_first_is_silent() {
+        rt().block_on(async {
+            // one whose queue is full: it answers nobody any more
+            let full = tokio::net::TcpSocket::new_v4().unwrap();
+            full.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+            let full = full.listen(0).unwrap();
+            let silent = full.local_addr().unwrap();
+            let mut waiting = Vec::new();
+            while let Ok(Ok(s)) = tokio::time::timeout(Duration::from_millis(100), TcpStream::connect(silent)).await {
+                waiting.push(s);
+            }
+            let works = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let works = works.local_addr().map(|a| (a, works)).unwrap();
+            assert_eq!(dial(&[silent, works.0]).await.unwrap().peer_addr().unwrap(), works.0);
+        });
     }
 }

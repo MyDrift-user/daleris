@@ -10,7 +10,7 @@ use suppaftp::list::ListParser;
 use suppaftp::types::FileType;
 use suppaftp::{Encoding, FtpError, Mode, RustlsConnector, RustlsFtpStream, Status};
 
-use super::{Access, Found, JOIN, Listing, Scheme, Sent, Server, Sink, Site, Source, Trouble, WORD, What, from_unix, hold, lock, lost, name, raw, said, slow, text, tls, unfound, unix_of};
+use super::{Access, Found, JOIN, Listing, Scheme, Sent, Server, Sink, Site, Source, Trouble, WORD, What, from_unix, hold, lock, lost, name, plain, raw, said, text, tls, unfound, unix_of};
 
 /// The longest list there is; more is no list.
 const MOST_LIST: u64 = 128 << 20;
@@ -58,8 +58,7 @@ impl Encoding for Names {
 
 fn wrong(e: FtpError) -> io::Error {
     match e {
-        FtpError::ConnectionError(e) if e.kind() == ErrorKind::WouldBlock => slow(),
-        FtpError::ConnectionError(e) => e,
+        FtpError::ConnectionError(e) => plain(e),
         FtpError::UnexpectedResponse(r) => {
             let text = String::from_utf8_lossy(&r.body).into_owned();
             let low = text.to_ascii_lowercase();
@@ -445,7 +444,7 @@ impl Link {
                 Ok(0) => break stream.flush(),
                 Ok(n) => {
                     if let Err(e) = stream.write_all(&buf[..n]).and_then(|()| sent(n)) {
-                        break Err(if e.kind() == ErrorKind::WouldBlock { slow() } else { e });
+                        break Err(plain(e));
                     }
                 }
                 Err(e) => break Err(e),
@@ -574,8 +573,7 @@ impl Server for Link {
                 }
                 // no goodbye in TLS: whoever asked compares the length
                 Err(e) if e.kind() == ErrorKind::UnexpectedEof => break Ok(()),
-                Err(e) if e.kind() == ErrorKind::WouldBlock => break Err(slow()),
-                Err(e) => break Err(e),
+                Err(e) => break Err(plain(e)),
             }
         };
         let finished = stream.finish().map_err(wrong);

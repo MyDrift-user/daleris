@@ -246,15 +246,25 @@ impl Server for Fake {
     fn stat(&mut self, at: &str) -> io::Result<Found> {
         // each text is another version
         match lock(&self.files).get(at) {
-            Some(x) => Ok(Found { tag: x.to_string(), ..Found::new(at, What::File) }),
+            Some(x) => Ok(Found { tag: x.to_string(), len: x.len() as u64, ..Found::new(at, What::File) }),
             None => Err(said(ErrorKind::NotFound, "")),
         }
     }
     fn fetch(&mut self, _: &str, _: u64, _: &mut String, _: Sink) -> io::Result<()> {
         unreachable!()
     }
-    fn store(&mut self, _: &str, _: u64, _: u64, _: Option<&str>, _: Source, _: Sent) -> io::Result<()> {
-        unreachable!()
+    fn store(&mut self, at: &str, _: u64, _: u64, _: Option<&str>, source: Source, sent: Sent) -> io::Result<()> {
+        let (mut all, mut buf) = (Vec::new(), [0; 4]);
+        loop {
+            let n = source(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            all.extend_from_slice(&buf[..n]);
+            sent(n)?;
+        }
+        lock(&self.files).insert(at.into(), String::from_utf8(all).unwrap().leak());
+        Ok(())
     }
     fn make_dir(&mut self, _: &str) -> io::Result<()> {
         unreachable!()
@@ -334,6 +344,56 @@ fn replacing_never_ends_with_nothing_under_the_name() {
     let files = Arc::new(Mutex::new(HashMap::from([("/d/a".to_string(), "a"), ("/d/b".to_string(), "b")])));
     let r = into_place(&mut |f| f(&mut Fake { files: files.clone(), left: 9, heard: false }), "/d/a", "/d/b", false, None);
     assert_eq!((r.unwrap_err().kind(), lock(&files).len()), (ErrorKind::AlreadyExists, 2));
+}
+
+#[test]
+fn a_log_that_grows_goes_up_as_it_was() {
+    let log = std::env::temp_dir().join(format!("daleris-log-{}", std::process::id()));
+    std::fs::write(&log, "one line\n").unwrap();
+    let site = at("log", 1);
+    let files: Arc<Mutex<HashMap<String, &'static str>>> = Arc::default();
+    lock(&pool(&site).state).idle.push(Box::new(Fake { files: files.clone(), left: 9, heard: false }));
+    let grows = |_| std::fs::OpenOptions::new().append(true).open(&log).and_then(|mut f| f.write_all(b"more\n")).is_ok();
+    copy(&log, &site.path("/d/log"), false, &grows).unwrap();
+    assert_eq!(*lock(&files), HashMap::from([("/d/log".to_string(), "one line\n")]));
+    std::fs::remove_file(log).unwrap();
+}
+
+#[test]
+fn what_the_system_says_on_the_way_is_put_into_words() {
+    // a port nobody listens on
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    for scheme in [Scheme::Sftp, Scheme::FtpPlain, Scheme::FtpExplicit, Scheme::DavPlain] {
+        let e = try_out(&Site { scheme, ..at("nobody", port) }, "").unwrap_err();
+        assert_eq!((e.kind(), e.to_string().as_str()), (ErrorKind::ConnectionRefused, "The server refuses the connection. Is the port right?"), "{scheme:?}");
+    }
+    let says = |k: ErrorKind| plain(k.into()).to_string();
+    assert_eq!(says(ErrorKind::NetworkUnreachable), "The server can't be reached from here");
+    assert_eq!(says(ErrorKind::TimedOut), slow().to_string());
+    assert_eq!(says(ErrorKind::ConnectionReset), lost().to_string());
+    assert_eq!(plain(unfound()).to_string(), unfound().to_string(), "words of ours stay");
+}
+
+#[test]
+fn what_was_tried_in_vain_does_not_lock_a_place_out() {
+    let (port, ..) = pretend("right");
+    let site = at("tried", port);
+    let all = [place(&site, "/a", false)];
+    learn(&all);
+    give(&site, "right").unwrap();
+    let had = access(&site);
+    assert!(give(&site, "wrong").is_err() && trouble(&site).is_some());
+    take_back(&site, had.clone(), &all);
+    assert!(trouble(&site).is_none() && access(&site) == had);
+    assert_eq!(look(&site, &mut |s| s.home("")).unwrap(), "/", "without asking");
+    let pinned = Place { pin: Some("AA".into()), ..all[0].clone() };
+    take_back(&site, had.clone(), &[pinned]);
+    assert_eq!(access(&site).pin.as_deref(), Some("AA"), "accepted between the tries");
+    // and nothing stays of one that never became a place
+    let other = at("tried-new", port);
+    assert!(give(&other, "wrong").is_err());
+    take_back(&other, Access::default(), &all);
+    assert!(trouble(&other).is_none() && access(&other) == Access::default());
 }
 
 #[test]
