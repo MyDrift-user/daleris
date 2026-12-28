@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Windows: the icons for well-known folders show with large icons too, not only in the list
 - A photo that has just been copied into a folder shows its picture, not only an icon
 - A file that was just moved, copied or saved isn't grey with a pencil for seconds any more. Only one that really keeps growing is
 - Settings, Downloads and the other pages let a see-through window show in every button, field, list and switch

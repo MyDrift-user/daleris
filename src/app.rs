@@ -4038,13 +4038,10 @@ impl App {
             }
         }
         // with the Windows icons, folders with a well-known name can have the icon one of Daleris's packs has for them
-        if self.settings.pack() == "system" && is_dir && self.settings.folder_pack != policy::GAPS[0] && place.is_none() && cloud.is_none() && !is_drive {
+        if is_dir && place.is_none() && cloud.is_none() && !is_drive && self.names_folder(&name) {
             let pack = self.settings.folder_pack.clone();
-            let known = if pack == "phosphor" { phosphor_icons::knows_folder(&name) } else { file_icons::knows_folder(&name) };
-            if known {
-                self.draw_from(ui, rect, &IconFor { named_folders: true, badge: false, ..target }, &pack);
-                return;
-            }
+            self.draw_from(ui, rect, &IconFor { named_folders: true, badge: false, ..target }, &pack);
+            return;
         }
         // Only Windows has system icons to ask for; a custom pack's gaps get the built-in ones.
         if prefers_bundled_icons() {
@@ -4110,6 +4107,12 @@ impl App {
         !is_dir && self.settings.gap_pack().is_some() && self.nobody_knows.contains(ext)
     }
 
+    /// Whether a folder of this name has an icon from one of Daleris's packs, among the Windows icons.
+    fn names_folder(&self, name: &str) -> bool {
+        let pack = &self.settings.folder_pack;
+        self.settings.pack() == "system" && *pack != policy::GAPS[0] && if pack == "phosphor" { phosphor_icons::knows_folder(name) } else { file_icons::knows_folder(name) }
+    }
+
     fn draw_thumb(&mut self, ui: &Ui, rect: Rect, path: &Path, row_ext: &str, is_dir: bool, attrs: u32, mtime: u64) {
         let px = (rect.width().max(rect.height()) * ui.ctx().pixels_per_point()).round().clamp(32.0, 512.0) as i32;
         // zoomed, only in a few sizes, so not every step makes every picture again
@@ -4125,7 +4128,8 @@ impl App {
         let own_icons = self.settings.pack() != "system" || self.fills_gap(row_ext, is_dir);
         // with an icon pack, a picture or video only replaces its icon when it has a real preview
         let packed = own_icons && (online_only || !matches!(kind, Kind::Image | Kind::Video));
-        if packed || (is_dir && self.place_of(path).is_some()) {
+        let named = is_dir && path.file_name().is_some_and(|n| self.names_folder(&n.to_string_lossy().to_lowercase()));
+        if packed || named || (is_dir && self.place_of(path).is_some()) {
             let side = rect.width().min(rect.height()) * 0.8;
             self.draw_icon(ui, Rect::from_center_size(rect.center(), vec2(side, side)), path, row_ext, is_dir, attrs);
             return;
