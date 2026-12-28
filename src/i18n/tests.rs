@@ -330,6 +330,7 @@ fn no_middle_dots_or_arrow_characters() {
         walk(&base.join(dir), &mut all);
     }
     all.push(base.join("README.md"));
+    walk(&base.join("docs"), &mut all);
     let mut found = Vec::new();
     for f in all {
         let Ok(text) = std::fs::read_to_string(&f) else { continue };
