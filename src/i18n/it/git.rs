@@ -164,7 +164,9 @@ pub const T: &[(&str, &str)] = &[
     ("{branch} has all there is here", "{branch} ha tutto ciò che c'è qui"),
     ("Git couldn't change {name}. It may be open in another program, or not yours to change.", "Git non è riuscito a modificare {name}. Forse il file è aperto in un altro programma, o non hai il permesso di modificarlo."),
     ("Nothing has changed, as these files are open in another program. Close them there first:", "Non è cambiato nulla, perché questi file sono aperti in un altro programma. Prima chiudili lì:"),
+    ("There's no commit here yet", "Qui non c'è ancora nessun commit"),
     // git/stash.rs
+    ("These are where a file from the last commit was, and a stash can't hold both. Commit them, or move or rename them first:", "Questi elementi si trovano dove c'era un file dell'ultimo commit, e uno stash non può contenere entrambi. Fai un commit, oppure prima spostali o rinominali:"),
     ("This repository has a setting that can't be kept in check: {name}", "Questo repository ha un'impostazione che non si può tenere sotto controllo: {name}"),
     ("This stash isn't there any more.", "Questo stash non c'è più."),
     ("Nothing was stashed", "Nessuno stash creato"),

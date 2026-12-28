@@ -589,7 +589,7 @@ impl App {
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
         // asked for a moment before they're needed
         if let Some(k) = known.as_ref().filter(|_| open || resp.contains_pointer()) {
-            self.git_branches(&top, k, Arc::as_ptr(&s) as usize);
+            self.git_branches(&top, k, &s);
         }
         glass::show(above_bar(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside), ui.ctx(), |ui| {
             if known.as_ref().is_some_and(|k| !self.branch_menu(ui, &top, k, &s)) {

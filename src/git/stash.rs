@@ -12,7 +12,7 @@
 
 use std::collections::HashSet;
 
-use super::sync::{all_free, shown, some_of, LONG};
+use super::sync::{all_free, shown, some_of, there_already, LONG};
 use super::*;
 use crate::i18n::tr;
 
@@ -275,6 +275,11 @@ impl Git {
     }
 }
 
+/// Where the path of each folder on the way to a file ends, and its own.
+fn ends(path: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    path.iter().enumerate().filter(|(_, b)| **b == b'/').map(|(i, _)| i).chain([path.len()])
+}
+
 /// Git at work on the files of a repository, with everything in it held back that would run something.
 struct Work<'a> {
     git: &'a Git,
@@ -359,13 +364,20 @@ impl Work<'_> {
     fn put_aside(&self, name: &str) -> Result<Option<Stash>, Stop> {
         let now = self.state()?;
         let (before, new) = (self.list()?, self.untracked()?);
-        let changed = self.ask(&["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "HEAD"])?;
+        let changed = self.ask(&["diff", "--name-status", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "HEAD"])?;
+        let changed: Vec<&[u8]> = changed.split(|b| *b == 0).collect();
+        // git's letter for each, and the path
+        let changed: Vec<(&[u8], &[u8])> = changed.chunks_exact(2).map(|c| (c[0], c[1])).collect();
         // git would make one with nothing in it for other line ends alone, or for a repository in the folder
         if new.is_empty() && !now.staged && changed.is_empty() {
             self.settle(&now)?;
             return Ok(None);
         }
-        all_free(&self.k.place.top, changed.split(|b| *b == 0).filter(|p| !p.is_empty()).chain(new.iter().map(Vec::as_slice)))?;
+        let instead = self.instead(&changed, &new)?;
+        if !instead.is_empty() {
+            return Err(Stop::Said(format!("{}\n\n{}", tr("These are where a file from the last commit was, and a stash can't hold both. Commit them, or move or rename them first:"), some_of(&instead))));
+        }
+        all_free(&self.k.place.top, changed.iter().map(|c| c.1).chain(new.iter().map(Vec::as_slice)))?;
         let head = now.head;
         let mut args = vec!["stash", "push"];
         if !new.is_empty() {
@@ -389,6 +401,36 @@ impl Work<'_> {
         }
     }
 
+    /// What git doesn't know where it would put back a file that's gone: a new file of its name, or a folder there, or a
+    /// file where its folder was. A stash with both couldn't be brought back, and what's ignored would be lost.
+    fn instead(&self, changed: &[(&[u8], &[u8])], new: &[Vec<u8>]) -> Result<Vec<String>, Fail> {
+        let gone: HashSet<Box<[u8]>> = changed.iter().filter(|c| c.0 == b"D").map(|c| key(c.1)).collect();
+        let mut found: Vec<String> = new.iter().filter(|p| gone.contains(&key(p))).map(|p| shown(p)).collect();
+        let mut places = Vec::new();
+        for (_, path) in changed.iter().filter(|c| matches!(c.0, b"D" | b"T")) {
+            for end in ends(path) {
+                let at = os(&path[..end]);
+                let Ok(m) = self.k.place.top.join(&at).symlink_metadata() else { break };
+                if m.is_dir() && end == path.len() && self.k.place.top.join(&at).join(".git").exists() {
+                    // a repository, which git says nothing of here and would take away
+                    found.push(shown(path));
+                } else if m.is_dir() == (end == path.len()) && !places.contains(&at) {
+                    places.push(at);
+                }
+                if !m.is_dir() {
+                    break;
+                }
+            }
+        }
+        if !places.is_empty() {
+            // also those that are ignored
+            let mut c = self.command();
+            c.env("GIT_LITERAL_PATHSPECS", "1").args(["ls-files", "--others", "-z", "--"]).args(places);
+            found.extend(output(c, None, LONG, &NEVER)?.split(|b| *b == 0).filter(|p| !p.is_empty()).map(shown));
+        }
+        Ok(found)
+    }
+
     /// Brings one back, and takes it off the list once all of it is there, unless it's to be kept.
     fn bring_back(&self, s: &Stash, keep: bool) -> Result<Option<Say>, Stop> {
         let now = self.settled()?;
@@ -404,7 +446,7 @@ impl Work<'_> {
         }
         let there = self.in_the_way(&files, true)?;
         if !there.is_empty() {
-            return Err(Stop::Said(format!("{}\n\n{}", tr("These are in the folder already, and would be overwritten. Move or rename them first:"), some_of(&there))));
+            return Err(Stop::Said(there_already(&there)));
         }
         all_free(&self.k.place.top, files.iter().map(|f| &f.path))?;
         let trees = self.ask(&["rev-parse", &format!("{base}^{{tree}}"), &format!("{index}^{{tree}}")])?;
@@ -461,8 +503,7 @@ impl Work<'_> {
         }
         let mut found = Vec::new();
         for f in files.iter().filter(|f| f.mark != 0 && (f.loose || all)) {
-            let ends = f.path.iter().enumerate().filter(|(_, b)| **b == b'/').map(|(i, _)| i).chain([f.path.len()]);
-            for end in ends {
+            for end in ends(&f.path) {
                 let at = &f.path[..end];
                 let Ok(m) = self.k.place.top.join(os(at)).symlink_metadata() else { break };
                 // a submodule stays where it is
@@ -628,7 +669,7 @@ mod tests {
 
         /// Git with something before or after a command of its own, `$git` being the real one.
         #[cfg(unix)]
-        fn git_that(&mut self, script: &str) {
+        pub(in crate::git) fn git_that(&mut self, script: &str) {
             let wrap = self.base.join("wrap");
             // written by another program: one that's started meanwhile would hold on to it, and then it can't be run
             let text = wrap.with_extension("txt");
@@ -914,6 +955,67 @@ mod tests {
             assert_eq!(r.aside(Aside::Back(id)), Ok(None));
             assert_eq!(["new", "d/deep", "f", "staged.o"].map(|f| r.read(f)), ["stashed", "stashed", &r.by_git("stashed\n"), "stashed"]);
             assert!(r.all().is_empty());
+        });
+    }
+
+    /// Something new where a file of the last commit was: no stash holds both, and git would write over what it ignores.
+    #[test]
+    fn what_a_stash_cannot_hold_is_said_first() {
+        Repo::both_ways("instead", |r| {
+            let r = r.two_branches();
+            r.write("d/x", "x\n");
+            r.commit("d");
+            r.write(".git/info/exclude", "*.o\n.env\n");
+            let gone = |p: &str| {
+                let p = r.top.join(p);
+                if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }.unwrap_or(());
+            };
+            let anew = |p: &str, file: &str| {
+                gone(p);
+                r.write(file, "mine\n");
+            };
+            type Make<'a> = &'a dyn Fn();
+            let cases: [(&str, Make); 7] = [
+                ("f", &|| r.git(&["rm", "-q", "--cached", "f"])),
+                ("f/part", &|| anew("f", "f/part")),
+                ("f/part.o", &|| anew("f", "f/part.o")),
+                ("d", &|| anew("d", "d")),
+                ("f", &|| {
+                    r.git(&["mv", "f", "h"]);
+                    r.write("f", "mine\n");
+                }),
+                ("f", &|| {
+                    gone("f");
+                    r.git(&["init", "-q", "f"]);
+                }),
+                ("f", &|| {
+                    gone("f");
+                    r.git(&["init", "-q", "f"]);
+                    assert!(r.try_git(&r.top.join("f"), &["commit", "-q", "--allow-empty", "-m", "x"]));
+                }),
+            ];
+            for (i, (what, make)) in cases.into_iter().enumerate() {
+                make();
+                let was = r.now();
+                for done in [r.aside(Aside::Put(String::new())), r.to("side", Changes::Along)] {
+                    let s = no(done);
+                    assert!(s.ends_with(&format!("\n{what}")), "{i} {what}: {s}");
+                }
+                assert_eq!((r.now(), r.all().len()), (was, 0), "{i} {what}");
+                ["f", "d", "h"].into_iter().for_each(gone);
+                r.git(&["reset", "-q", "--hard"]);
+            }
+            // these it can hold: a folder that's staged where a file was, and a file that's only ignored from now on
+            r.git(&["rm", "-q", "f"]);
+            r.write("f/part", "mine\n");
+            r.git(&["add", "f"]);
+            r.write("g", "mine\n");
+            r.git(&["rm", "-q", "--cached", "-f", "g"]);
+            r.write(".git/info/exclude", "*.o\ng\n");
+            assert_eq!(r.aside(Aside::Put(String::new())), Ok(None));
+            assert_eq!((r.read("f").starts_with('1'), r.read("g")), (true, r.by_git("g\n")));
+            assert_eq!(r.aside(Aside::Back(r.all()[0].id.clone())), Ok(None));
+            assert_eq!((r.read("f/part"), r.read("g")), (r.by_git("mine\n"), r.by_git("mine\n")));
         });
     }
 

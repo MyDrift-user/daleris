@@ -4,6 +4,11 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Git: switching branches, pulling or bringing back a stash never overwrites a file that Git ignores. It's named first, so it can be moved or renamed
+- Git: the first commit of a new repository can be pushed, and a branch that's gone from the server can be pushed again
+- Git: typing a branch's exact name and Enter switches to that one, and the list of branches is always the present one
+- Git: a clone that's cut off by a crash or power cut no longer leaves a folder in which every file counts as deleted
+- Git: fetching by itself from a server that hangs no longer blocks the branch menu
 - Ctrl+Z takes back everything it can. When a name is in use it says which one, and pressing it again goes on with what was left
 - "Take it back" in the history only moves what was really moved there, also under a new name. For moves from 0.0.9 and before, where that isn't known, it's no longer offered
 - Messages about copying and moving are in the chosen language also when no transfer window is open
