@@ -3400,6 +3400,8 @@ impl App {
                 self.type_names.insert(r.key.split('|').next().unwrap_or(&r.key).to_string(), tn);
             }
             self.nobody_knows.extend(r.nobody_knows);
+            // a photo that's still being written has no preview yet, and Windows gives its plain icon in its place
+            let too_early = r.key.starts_with("t:") && !r.img.as_ref().is_some_and(|i| fills_its_corners(i.w, i.h, &i.rgba)) && self.just_arrived(&r.key);
             let slot = match r.img {
                 Some(img) => {
                     if r.key.starts_with("t:") && fills_its_corners(img.w, img.h, &img.rgba) {
@@ -3410,7 +3412,8 @@ impl App {
                     } else {
                         egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba)
                     };
-                    if let Some((_, n)) = self.icon_retry.remove(&r.key) {
+                    if too_early {
+                    } else if let Some((_, n)) = self.icon_retry.remove(&r.key) {
                         log::info!("Windows gave the icon for {} on try {}", crate::logging::private(&r.key), n + 1);
                     }
                     let opts = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
@@ -3426,7 +3429,13 @@ impl App {
                     Slot::Failed
                 }
             };
-            if r.key.starts_with("t:") {
+            if too_early {
+                let now = self.ctx.input(|i| i.time);
+                let n = self.icon_retry.get(&r.key).map_or(0, |(_, n)| n + 1);
+                self.icon_retry.insert(r.key.clone(), (now, n));
+                self.ctx.request_repaint_after(Duration::from_secs_f64(icon_retry_after(n)));
+            }
+            if r.key.starts_with("t:") && !self.thumb_order.contains(&r.key) {
                 self.thumb_order.push_back(r.key.clone());
                 while self.thumb_order.len() > 800 {
                     if let Some(k) = self.thumb_order.pop_front() {
@@ -3788,12 +3797,28 @@ impl App {
         (key.clone(), ImgReq::Icon { key, path: format!("x.{ext}"), by_attrs: true, is_dir, px })
     }
 
+    /// Whether the file a preview's key is for turned up, or grew, in one of the tabs within the last seconds.
+    fn just_arrived(&self, key: &str) -> bool {
+        let name = name_in_key(key);
+        self.tabs.iter().any(|t| t.growing.get(name).is_some_and(|g| g.last.elapsed() < Duration::from_secs(20)))
+    }
+
     fn tex(&mut self, key: &str, req: impl FnOnce() -> ImgReq) -> Option<egui::TextureId> {
+        let due = self.icon_retry.get(key).is_some_and(|&(at, n)| n < ICON_TRIES && self.ctx.input(|i| i.time) - at >= icon_retry_after(n));
         match self.icons.get(key) {
+            // a plain icon where a preview may be ready by now: it stays until there's an answer
+            Some(Slot::Ready(t)) if due => {
+                let id = t.id();
+                if let Some(e) = self.icon_retry.get_mut(key) {
+                    e.0 = f64::MAX;
+                }
+                self.ask(key, req());
+                Some(id)
+            }
             Some(Slot::Ready(t)) => Some(t.id()),
             // a Windows icon that failed is asked for again, less often each time: Windows says "not yet" for a while
             // after signing in, and the built-in icon would otherwise stay for good
-            Some(Slot::Failed) if self.icon_retry.get(key).is_some_and(|&(at, n)| n < ICON_TRIES && self.ctx.input(|i| i.time) - at >= icon_retry_after(n)) => {
+            Some(Slot::Failed) if due => {
                 self.icons.insert(key.to_string(), Slot::Pending);
                 self.ask(key, req());
                 None
@@ -5128,6 +5153,12 @@ mod tests {
     }
 
     #[test]
+    fn a_previews_key_says_which_file_it_is_for() {
+        assert_eq!(name_in_key("t:256:false:c:\\users\\nora\\pictures\\hot air balloon.jpg:133"), "hot air balloon.jpg");
+        assert_eq!(name_in_key("t:256:true:/home/nora/a:b.jpg:0"), "a:b.jpg");
+    }
+
+    #[test]
     fn a_failed_windows_icon_is_asked_for_again_for_minutes() {
         let waits: Vec<f64> = (1..ICON_TRIES).map(icon_retry_after).collect();
         assert_eq!(&waits[..5], &[2.0, 4.0, 8.0, 16.0, 30.0]);
@@ -5429,6 +5460,12 @@ const ICON_TRIES: u8 = 12;
 /// Seconds after the `n`th failed try to ask again: 2, 4, 8, 16, then every 30.
 fn icon_retry_after(n: u8) -> f64 {
     (2.0f64).powi(n.min(5) as i32).min(30.0)
+}
+
+/// The file's name, in lower case, in the key of its preview: `t:size:pack:path:changed`
+fn name_in_key(key: &str) -> &str {
+    let path = key.rsplit_once(':').map_or(key, |(p, _)| p);
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
 }
 
 /// Keys of icons asked of Windows, as opposed to thumbnails and icon packs.
