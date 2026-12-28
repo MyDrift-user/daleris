@@ -448,6 +448,8 @@ fn watch_colours(ctx: egui::Context) {
 
 /// Folders with more entries than this are sorted away from the window.
 const BIG_FOLDER: usize = 30_000;
+/// The list's width at which there's room for the preview pane beside it.
+const LIST_LEAST: f32 = 360.0;
 
 /// A hundred thousand names take a moment to let go of, so that's done away from the window. The C library on Linux
 /// keeps the memory for later unless it's told to give it back.
@@ -4649,8 +4651,9 @@ impl App {
                 self.sidebar(root, &t);
                 chrome::edge_line(root, chrome::Edge::Left);
             }
-            // two lists and a preview beside them need the room
-            let room = other.is_none() || ctx.content_rect().width() >= 1000.0;
+            // two lists and a preview beside them need the room, and one list some of it. The setting stays as it is
+            let left = root.available_width() - egui::PanelState::load(ctx, egui::Id::unique("preview")).map_or(300.0, |p| p.outer_rect.width());
+            let room = if other.is_none() { left >= LIST_LEAST } else { ctx.content_rect().width() >= 1000.0 };
             if self.settings.show_preview && !t.loc.is_page() && room {
                 self.preview_panel(root, &t);
                 chrome::edge_line(root, chrome::Edge::Right);
