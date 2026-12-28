@@ -30,7 +30,7 @@ msiexec /i daleris-windows-x64.msi /qn ALLUSERS=2 MSIINSTALLPERUSER=1
 daleris-windows-x64-setup.exe /VERYSILENT /CURRENTUSER
 ```
 
-Windows is the main platform. The Linux and macOS packages are tested automatically when they're built, but aren't yet tested in daily use. After downloading an AppImage or plain program, make it runnable with `chmod +x`.
+Windows is the main platform. The Linux and macOS packages are tested automatically when they're built. Linux has seen less daily use, and the macOS version has never been tried by hand, as I don't have a Mac. After downloading an AppImage or plain program, make it runnable with `chmod +x`.
 
 Nothing is signed by a known publisher, so SmartScreen may show a warning on Windows. On macOS, run `xattr -dr com.apple.quarantine "/Applications/Daleris.app"` if it's blocked.
 

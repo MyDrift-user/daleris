@@ -233,7 +233,8 @@ Get the installer from **[Releases](../../releases)**. On Windows that's `...-wi
 Good to know before you start:
 
 - The installers aren't signed by a known publisher, so Windows SmartScreen warns you the first time.
-- Windows is the main platform. The Linux and macOS versions are built and tested automatically, but have seen far less daily use. Reports are very welcome.
+- Windows is the main platform. The Linux version has seen less daily use.
+- **I've never tried the macOS version myself**, as I don't have a Mac. It builds and passes all automatic tests on GitHub's Macs, which also install, start and update it. If you use it, please [tell me how it goes](../../issues).
 
 Found a bug? [Open an issue](../../issues) and attach the [log file](docs/install.md#settings-file-and-logs).
 
