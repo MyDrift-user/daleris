@@ -940,26 +940,34 @@ impl App {
             let name = b.it.name();
             self.toast(trf!("Putting {name} back…", name = name), false);
             let it = b.it.clone();
-            self.away(&b.it.at.clone(), "put-back", move || (opened::put_back(&it, &how), opened::theirs(&it)), move |app, (r, theirs)| match r {
-                Ok(_) => {
-                    app.toast(trf!("{name} is back on the server", name = name), false);
-                    app.preview.path = None;
-                    app.reload_servers();
+            let busy = self.activity.begins(I_COPY, trf!("Putting {name} back…", name = name));
+            self.away(&b.it.at.clone(), "put-back", move || (opened::put_back(&it, &how), opened::theirs(&it)), move |app, (r, theirs)| {
+                app.activity.ends(busy, r.is_ok());
+                match &r {
+                    Ok(_) => app.went(None, I_COPY, trf!("{name} is back on the server", name = name), None),
+                    Err(e) => app.went_wrong(I_COPY, trf!("{name} wasn't put back", name = name), e.to_string(), None),
                 }
-                // its folder can't be made again: asking the same once more leads nowhere
-                Err(e) if b.gone && e.kind() != std::io::ErrorKind::AlreadyExists => {
-                    app.toast(trf!("Couldn't put {name} back: {error}. Yours is on this PC: {path}", name = name, error = e, path = b.it.copy.display()), true);
-                }
-                Err(e) => {
-                    app.toast(trf!("Couldn't put {name} back: {error}", name = name, error = e), true);
-                    // asked again, with what's true by now
-                    let (theirs, gone) = match theirs {
-                        Ok(opened::Theirs::Changed(f)) => (Some(f), false),
-                        Ok(opened::Theirs::Gone) => (None, true),
-                        Ok(opened::Theirs::Same) => (None, false),
-                        Err(_) => (b.theirs, b.gone),
-                    };
-                    app.servers.back.push(PutBack { it: b.it, theirs, gone });
+                match r {
+                    Ok(_) => {
+                        app.toast(trf!("{name} is back on the server", name = name), false);
+                        app.preview.path = None;
+                        app.reload_servers();
+                    }
+                    // its folder can't be made again: asking the same once more leads nowhere
+                    Err(e) if b.gone && e.kind() != std::io::ErrorKind::AlreadyExists => {
+                        app.toast(trf!("Couldn't put {name} back: {error}. Yours is on this PC: {path}", name = name, error = e, path = b.it.copy.display()), true);
+                    }
+                    Err(e) => {
+                        app.toast(trf!("Couldn't put {name} back: {error}", name = name, error = e), true);
+                        // asked again, with what's true by now
+                        let (theirs, gone) = match theirs {
+                            Ok(opened::Theirs::Changed(f)) => (Some(f), false),
+                            Ok(opened::Theirs::Gone) => (None, true),
+                            Ok(opened::Theirs::Same) => (None, false),
+                            Err(_) => (b.theirs, b.gone),
+                        };
+                        app.servers.back.push(PutBack { it: b.it, theirs, gone });
+                    }
                 }
             });
         } else if !no && !modal.should_close() {

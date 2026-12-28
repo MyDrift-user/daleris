@@ -234,6 +234,12 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
+    <policy name="Fixed_ActivityButton" class="Both" displayName="$(string.ActivityButton)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="ActivityButton">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="Fixed_DefaultSortAscending" class="Both" displayName="$(string.DefaultSortAscending)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="DefaultSortAscending">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -1035,6 +1041,12 @@
       </enum></elements>
     </policy>
     <policy name="Rec_TransferStatusBar" class="Both" displayName="$(string.TransferStatusBar)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="TransferStatusBar">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_ActivityButton" class="Both" displayName="$(string.ActivityButton)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="ActivityButton">
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <enabledValue><decimal value="1" /></enabledValue>

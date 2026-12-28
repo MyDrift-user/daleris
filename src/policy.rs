@@ -39,7 +39,7 @@ pub const SHARES: &[&str] = &["off", "ratio", "always"];
 pub const BADGES: &[&str] = &["large", "always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 124] = [
+const VALUES: [(&str, &str, Kind); 125] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -76,6 +76,7 @@ const VALUES: [(&str, &str, Kind); 124] = [
     ("GitServers", "git_servers", Kind::Text),
     ("TransferWindow", "transfer_window", Kind::OneOf(PLACES)),
     ("TransferStatusBar", "transfer_bar", Kind::Bool),
+    ("ActivityButton", "activity", Kind::Bool),
     ("DefaultSort", "sort_key", Kind::Text),
     ("DefaultSortAscending", "sort_asc", Kind::Bool),
     ("FoldersFirst", "dirs_first", Kind::Bool),

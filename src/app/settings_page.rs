@@ -1054,7 +1054,7 @@ impl App {
             }
         });
         section_title(ui, tr("File transfers"), tr("Copying, moving, deleting and compressing. They go on by themselves, whatever happens to the window they were started from."), policy::is_fixed("transfer_window"));
-        let bar = self.settings.transfer_bar;
+        let bar = self.settings.transfer_bar && !self.settings.activity;
         ui.add_enabled_ui(!policy::is_fixed("transfer_window"), |ui| {
             tiles(ui, policy::PLACES.len(), (ui.available_width() / 3.6).max(130.0), 300.0, |ui, i, w| {
                 let place = policy::PLACES[i];
@@ -1075,7 +1075,10 @@ impl App {
             });
         });
         group(ui, |ui| {
-            ch |= switch_row(ui, 0.0, &mut self.settings.transfer_bar, "transfer_bar", tr("Progress in the bottom bar"), tr("In every Daleris window, whichever one started them. A click shows their window. Downloads are there too, and a click on those shows the list."), None);
+            let center = tr("Activity beside the search box");
+            ch |= switch_row(ui, 0.0, &mut self.settings.activity, "activity", center, tr("What's running and what happened: files, downloads and Git. Off, progress is in the bottom bar."), None);
+            let forced = Forced::off(self.settings.activity, &[(center, tr("On"))]);
+            ch |= switch_row_if(ui, 0.0, forced, &mut self.settings.transfer_bar, "transfer_bar", tr("Progress in the bottom bar"), tr("In every Daleris window, whichever one started them. A click shows their window. Downloads are there too, and a click on those shows the list."), None);
         });
         ui.add_space(BETWEEN);
         section(ui, tr("Network"), "", |ui| {

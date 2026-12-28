@@ -666,9 +666,14 @@ impl App {
     }
 
     /// To the Recycle Bin or Trash. With `copies`, only those of `files` go that can while a copy of each stays.
-    pub(super) fn recycle(&self, files: Vec<PathBuf>, copies: Option<crate::duplicates::Plan>) {
+    pub(super) fn recycle(&mut self, files: Vec<PathBuf>, copies: Option<crate::duplicates::Plan>) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         let files = super::ops::without_inner(files);
+        let label = match files.as_slice() {
+            [one] => trf!("Deleting \"{name}\"", name = ops::file_name(one)),
+            more => trf!("Deleting {count} items", count = if copies.is_some() { copies.iter().flatten().map(|g| g.1.len()).sum() } else { more.len() }),
+        };
+        let busy = self.activity.begins(I_DELETE, label);
         bg::spawn("recycle", move || {
             let (files, left) = copies.as_ref().map_or((files, Vec::new()), crate::duplicates::last_look);
             let asked = files.clone();
@@ -677,14 +682,14 @@ impl App {
             let mut no_bin = super::ops::Erase::on_its_drive(sent.no_bin);
             no_bin.copies = copies;
             if sent.rest.is_empty() {
-                let _ = tx.send(Msg::Recycled { asked, left, gone: sent.gone, no_bin, result: Ok(()) });
+                let _ = tx.send(Msg::Recycled { busy, asked, left, gone: sent.gone, no_bin, result: Ok(()) });
                 ctx.request_repaint();
                 return;
             }
             log::info!("{} left for the system to put in the bin", sent.rest.len());
             shell::file_op(Op::Recycle, sent.rest.clone(), None, move |result| {
                 let gone = if result.is_ok() { [sent.gone, sent.rest].concat() } else { sent.gone };
-                let _ = tx.send(Msg::Recycled { asked, left, gone, no_bin, result });
+                let _ = tx.send(Msg::Recycled { busy, asked, left, gone, no_bin, result });
                 ctx.request_repaint();
             });
         });

@@ -51,6 +51,7 @@
       <string id="GitServers">Git: cosa gira su quale server (server=github, gitlab, forgejo o other, separati da |)</string>
       <string id="TransferWindow">Finestra dei trasferimenti di file</string>
       <string id="TransferStatusBar">Trasferimenti di file nella barra inferiore</string>
+      <string id="ActivityButton">Attività accanto alla casella di ricerca</string>
       <string id="PlaceFloat">Mobile</string>
       <string id="PlaceTopLeft">In alto a sinistra</string>
       <string id="PlaceTopRight">In alto a destra</string>

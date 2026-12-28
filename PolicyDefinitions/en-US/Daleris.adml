@@ -51,6 +51,7 @@
       <string id="GitServers">Git: what runs on which server (server=github, gitlab, forgejo or other, separated by |)</string>
       <string id="TransferWindow">Window for file transfers</string>
       <string id="TransferStatusBar">File transfers in the bottom bar</string>
+      <string id="ActivityButton">Activity beside the search box</string>
       <string id="PlaceFloat">Floating</string>
       <string id="PlaceTopLeft">Top left</string>
       <string id="PlaceTopRight">Top right</string>

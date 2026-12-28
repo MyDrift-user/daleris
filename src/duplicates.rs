@@ -246,6 +246,11 @@ impl Scan {
         Scan(s)
     }
 
+    /// It was ended before it was done.
+    pub fn stopped(&self) -> bool {
+        self.0.cancelled()
+    }
+
     pub fn cancel(&self) {
         self.0.cancel.store(true, Ordering::Relaxed);
     }

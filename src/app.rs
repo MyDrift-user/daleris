@@ -21,6 +21,7 @@ use crate::theme::*;
 use crate::util::*;
 
 mod actions;
+mod activity;
 mod archives;
 mod arrange;
 mod chrome;
@@ -508,7 +509,8 @@ enum Msg {
     DrivesChanged,
     /// Of what was asked for: what went to the Recycle Bin or Trash, and what can't go there. Duplicates that changed
     /// meanwhile were left alone.
-    Recycled { asked: Vec<PathBuf>, left: Vec<PathBuf>, gone: Vec<PathBuf>, no_bin: ops::Erase, result: Result<(), String> },
+    /// `busy`: its number in the activity center
+    Recycled { busy: u64, asked: Vec<PathBuf>, left: Vec<PathBuf>, gone: Vec<PathBuf>, no_bin: ops::Erase, result: Result<(), String> },
     /// a drive someone asked to eject
     Ejected { drive: Drive, result: Result<(), crate::eject::Refused> },
     /// the contents of a file, read away from the window
@@ -984,6 +986,8 @@ pub struct Settings {
     transfer_window: String,
     /// file transfers show in the status bar, whichever window started them
     transfer_bar: bool,
+    /// the activity center beside the search box; without it, progress is in the status bar
+    activity: bool,
     /// how large the list and the large icons are drawn, in percent
     zoom_details: u16,
     zoom_icons: u16,
@@ -1302,6 +1306,7 @@ impl Settings {
             git_trusted: BTreeMap::new(),
             transfer_window: policy::PLACES[0].into(),
             transfer_bar: true,
+            activity: true,
             zoom_details: 100,
             zoom_icons: 100,
             sort_key: SortKey::Name,
@@ -1714,6 +1719,7 @@ impl Settings {
             "git_servers" => self.git_servers = git_ui::servers(v),
             "transfer_window" => self.transfer_window = if policy::PLACES.contains(&v) { v.to_string() } else { policy::PLACES[0].into() },
             "transfer_bar" => self.transfer_bar = on,
+            "activity" => self.activity = on,
             "sort_key" => self.sort_key = SortKey::from_word(v).unwrap_or(SortKey::Name),
             "sort_asc" => self.sort_asc = on,
             "dirs_first" => self.dirs_first = on,
@@ -1834,6 +1840,7 @@ impl Settings {
             ("git_servers", git_ui::servers_text(&self.git_servers)),
             ("transfer_window", self.transfer_window.clone()),
             ("transfer_bar", b(self.transfer_bar)),
+            ("activity", b(self.activity)),
             ("sort_key", self.sort_key.word().to_string()),
             ("sort_asc", b(self.sort_asc)),
             ("dirs_first", b(self.dirs_first)),
@@ -2439,6 +2446,7 @@ pub struct App {
     downloads: downloads_page::DownloadsView,
     git: git_ui::GitView,
     duplicates: duplicates_page::DuplicatesView,
+    activity: activity::Activity,
     /// the file transfers of every window, see `transfers::follow_board`
     board: Arc<std::sync::Mutex<Vec<transfers::Running>>>,
     /// when the files were last zoomed, for the slider that comes up then
@@ -2726,6 +2734,7 @@ impl App {
             downloads: Default::default(),
             git: Default::default(),
             duplicates: Default::default(),
+            activity: Default::default(),
             board: Default::default(),
             zoom_way: 0.0,
             zoomed_at: None,
@@ -3375,7 +3384,8 @@ impl App {
                     }
                     self.look_at_drives(false);
                 }
-                Msg::Recycled { asked, left, gone, no_bin, result } => {
+                Msg::Recycled { busy, asked, left, gone, no_bin, result } => {
+                    self.activity.ends(busy, !gone.is_empty() && result.is_ok());
                     self.sizer.clear();
                     self.search_follows(asked.clone(), Vec::new());
                     self.duplicates_recycled(asked, left, &no_bin);
@@ -3391,6 +3401,7 @@ impl App {
                         }
                     }
                     if let Err(e) = result {
+                        self.went_wrong(I_DELETE, e.clone(), String::new(), None);
                         self.toast(e, true);
                     }
                 }
@@ -3581,6 +3592,7 @@ impl App {
                         t.refresh_at = Some(Instant::now());
                     }
                     if let Err(e) = r {
+                        self.went_wrong(I_COPY, e.clone(), String::new(), None);
                         self.toast(e, true);
                     }
                 }
@@ -4757,6 +4769,7 @@ impl App {
         }
         self.quick_look_ui(ctx, &t);
         self.popup_ui(ctx);
+        self.activity_panel(ctx);
         self.look_for_saved();
         self.place_dialog(ctx);
         self.server_ask_dialog(ctx);
@@ -5270,7 +5283,7 @@ impl App {
         if self.record_keys(ctx) {
             return;
         }
-        if self.popup.is_some() || self.op_dialog_open() {
+        if self.popup.is_some() || self.op_dialog_open() || self.activity_keys(ctx) {
             return; // the open menu owns Enter / Escape
         }
         // Escape while dragging files puts them down where they were

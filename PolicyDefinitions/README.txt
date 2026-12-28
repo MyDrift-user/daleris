@@ -95,7 +95,9 @@ VALUES
                                       when something needs an answer
   TransferStatusBar         DWORD     1 on (the default), 0 off: every window's bottom bar shows all file transfers and
                                       downloads
-  DefaultSort               SZ        name, modified, created, type, extension or size: how a folder is sorted until someone chooses
+  ActivityButton            DWORD     1 on (the default), 0 off: a button beside the search box shows what's running and
+                                      what happened. While it's on, the bottom bar shows no progress
+  DefaultSort               SZ       name, modified, created, type, extension or size: how a folder is sorted until someone chooses
   DefaultSortAscending      DWORD     1 from A, the oldest or the smallest, 0 the other way round
   FoldersFirst              DWORD     1 keeps folders above files by default, 0 mixes them in
   DownloadsNewestFirst      DWORD     1 opens the Downloads folder newest first with folders mixed in, 0 treats it like any other
@@ -303,7 +305,7 @@ SHORTCUTS
                        deleteperm>
   Commands: open openapart quicklook properties menu classicmenu copy cut paste copypath rename delete deleteperm undo
             newfolder selectall shelfput back forward up refresh address search savesearch pane shelf downloads
-            settings icons details preview dotfiles fitcolumns larger smaller usualsize newtab sametab reopentab
+            activity settings icons details preview dotfiles fitcolumns larger smaller usualsize newtab sametab reopentab
             closetab nexttab previoustab tab1 to tab8 lasttab newwindow maximize
   Keys: Ctrl, Shift and Alt, each with a + after it, then a letter, a digit, F1 to F24, Enter, Space, Backspace, Delete,
         Insert, Tab, Left, Right, Up, Down, Home, End, PageUp, PageDown, Menu, Plus, Minus, Comma or Period. A letter, a

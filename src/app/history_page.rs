@@ -26,7 +26,8 @@ enum Line {
 
 #[derive(Default)]
 pub(super) struct HistoryView {
-    entries: Vec<Entry>,
+    /// newest first
+    pub entries: Vec<Entry>,
     /// some of them are written down, so there's something to clear
     written: bool,
     /// what the entries were read from, and when that was looked at
@@ -48,7 +49,7 @@ pub(super) fn filetime(ms: u64) -> u64 {
 }
 
 /// What was done, in a sentence.
-fn sentence(e: &Entry) -> String {
+pub(super) fn sentence(e: &Entry) -> String {
     let n = e.count;
     let name = e.from.first().map(|p| file_name(p)).unwrap_or_default();
     let to = e.to.first().map(|p| file_name(p)).unwrap_or_default();
@@ -80,7 +81,7 @@ fn sentence(e: &Entry) -> String {
     }
 }
 
-fn glyph(d: Deed) -> &'static str {
+pub(super) fn glyph(d: Deed) -> &'static str {
     match d {
         Deed::Rename => I_RENAME,
         Deed::Copy => I_COPY,
@@ -95,7 +96,7 @@ fn glyph(d: Deed) -> &'static str {
 }
 
 /// Whether the page can take it back: only what's known whole, and never by deleting something.
-fn can_undo(e: &Entry) -> bool {
+pub(super) fn can_undo(e: &Entry) -> bool {
     let known = match e.deed {
         Deed::Rename | Deed::Recycle => true,
         // by the folder alone it could be somebody else's file of that name
@@ -123,7 +124,7 @@ fn about(e: &Entry, words: &[String]) -> bool {
 
 impl App {
     /// Reads the history again when it changed, beside the window; looked at every other second while it's on screen.
-    fn follow_history(&mut self) {
+    pub(super) fn follow_history(&mut self) {
         let v = &mut self.history;
         // just opened, or back from another tab: what happened meanwhile is there at once
         if v.drawn.replace(Instant::now()).is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
@@ -360,7 +361,7 @@ impl App {
     }
 
     /// Takes back what an entry says, the way Ctrl+Z does: never over something that's there now.
-    fn take_back(&mut self, e: Entry) {
+    pub(super) fn take_back(&mut self, e: Entry) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         match e.deed {
             Deed::Move => {

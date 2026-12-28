@@ -595,6 +595,11 @@ impl Updater {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner).status(self.auto.load(std::sync::atomic::Ordering::Relaxed))
     }
 
+    /// Whether the person chose to install what's found, rather than it coming by itself.
+    pub fn asked_for(&self) -> bool {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).chosen
+    }
+
     pub fn check_now(&self, auto: bool) {
         let _ = self.orders.send(Order::Check { auto });
     }

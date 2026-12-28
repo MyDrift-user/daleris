@@ -163,6 +163,15 @@ impl Sync {
     fn end(&mut self, id: u64) {
         self.jobs.retain(|j| j.id != id);
     }
+
+    /// For the activity center: what somebody asked for, how far it is and how fast.
+    pub(super) fn under_way(&self) -> impl Iterator<Item = (u64, &str, Option<Told>)> {
+        self.jobs.iter().filter(|j| !j.quiet).map(|j| (j.id, j.label.as_str(), *j.told.lock().unwrap_or_else(PoisonError::into_inner)))
+    }
+
+    pub(super) fn stop(&self, id: u64) {
+        self.jobs.iter().filter(|j| j.id == id).for_each(|j| j.stop.store(true, Ordering::Relaxed));
+    }
 }
 
 impl BranchMenu {
@@ -329,6 +338,15 @@ impl App {
 
     /// It didn't work out: asks what there is to ask, or says why.
     fn git_stopped(&mut self, title: String, why: Stop, again: Again) {
+        if let (true, Stop::Said(text) | Stop::InTheWay { text, .. }) = (self.settings.activity, &why) {
+            // the note goes away, and the row there brings it back
+            let (t, w, a, text) = (title.clone(), why.clone(), again.clone(), text.lines().next().unwrap_or_default().to_string());
+            self.went_wrong(I_BRANCH, title.clone(), text, Some(std::rc::Rc::new(move |app: &mut App| app.git_says_why(t.clone(), w.clone(), a.clone()))));
+        }
+        self.git_says_why(title, why, again);
+    }
+
+    fn git_says_why(&mut self, title: String, why: Stop, again: Again) {
         match why {
             Stop::Ended => {}
             Stop::Said(s) => {
@@ -467,7 +485,12 @@ impl App {
             app.git.sync.end(id);
             match done {
                 None => app.toast(trf!("{name} is being cloned already", name = a.name), false),
-                Some(Ok(())) if open => app.acts.push(Act::NavigateNewTab(Loc::Dir(to))),
+                Some(Ok(())) if open || app.settings.activity => {
+                    app.went(Some(id), I_BRANCH, trf!("{name} is cloned", name = name), Some(to.clone()));
+                    if open {
+                        app.acts.push(Act::NavigateNewTab(Loc::Dir(to)));
+                    }
+                }
                 Some(Ok(())) => {
                     let n = app.note(trf!("{name} is cloned", name = name), "");
                     (n.open, n.until) = (Some(to), Some(Instant::now() + Duration::from_secs(20)));
@@ -757,6 +780,14 @@ impl App {
             app.git.sync.end(id);
             app.git_changed(&top);
             app.git.sync.next_fetch.insert(top.clone(), Instant::now() + if done.is_ok() || (quiet && done == Err(Stop::Ended)) { EACH } else { AFTER_FAIL });
+            if done.is_ok() && !quiet {
+                let title = match what {
+                    Step::Fetch => trf!("{name} fetched", name = name),
+                    Step::Pull => trf!("{name} pulled", name = name),
+                    Step::Push => trf!("{name} pushed", name = name),
+                };
+                app.went(Some(id), I_BRANCH, title, Some(top.clone()));
+            }
             match done {
                 Ok(None) => {}
                 Ok(Some(s)) => app.git_say(s),
