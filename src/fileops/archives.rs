@@ -215,10 +215,7 @@ impl Job {
                 let there_side = Side { size: if there.is_dir() { 0 } else { there.len() }, modified: there.modified().ok().map(filetime), is_dir: there.is_dir() };
                 let by = Taken { from: Side { size: f.size, modified: (f.mtime > 0).then_some(f.mtime), is_dir: false }, there: there_side };
                 match self.settle(rule, &dst, &by, ask)? {
-                    Some(Then::Replace) => {
-                        make_writable(&dst, &there);
-                        replace = true;
-                    }
+                    Some(Then::Replace) => replace = true,
                     Some(_) => dst = free_name(dst.parent().unwrap_or(dest), dst.file_name().unwrap_or_default()),
                     None => {
                         self.outcome.lock().unwrap().skipped += 1;
@@ -300,7 +297,7 @@ impl Writer<'_> {
             let _ = n.file.set_times(std::fs::FileTimes::new().set_modified(SystemTime::UNIX_EPOCH + since));
         }
         if t.replace {
-            std::fs::rename(&n.path, &t.dst)?;
+            rename_over(&n.path, &t.dst)?;
         }
         Ok(())
     }
@@ -315,14 +312,7 @@ impl Out for Writer<'_> {
         job.items[t.item].begun.store(true, Ordering::Relaxed);
         let name = t.dst.file_name().unwrap_or_default();
         *job.current.lock().unwrap() = name.to_os_string();
-        let path = if t.replace {
-            let mut part = OsString::from(".");
-            part.push(name);
-            part.push(format!(".{}-{i}.part", std::process::id()));
-            t.dst.with_file_name(part)
-        } else {
-            t.dst.clone()
-        };
+        let path = if t.replace { part_beside(&t.dst) } else { t.dst.clone() };
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(file) => {
                 self.now = Some(Now { i, file, path, written: 0 });
@@ -456,13 +446,8 @@ fn unlike(taken: &mut HashSet<String>, name: String) -> String {
 impl Job {
     /// Packs the items into the archive `dest`, which only gets its name once it's whole.
     pub(super) fn pack(&self) {
-        // two can be on their way to the same name
-        static NTH: AtomicUsize = AtomicUsize::new(0);
         let Some(dest) = self.dest.clone() else { return };
-        let mut part = OsString::from(".");
-        part.push(dest.file_name().unwrap_or_default());
-        part.push(format!(".{}-{}.part", std::process::id(), NTH.fetch_add(1, Ordering::Relaxed)));
-        let part = dest.with_file_name(part);
+        let part = part_beside(&dest);
         match self.pack_into(&part, &dest) {
             Ok(()) => {}
             Err(e) => {

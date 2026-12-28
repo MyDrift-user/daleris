@@ -292,11 +292,26 @@ impl Job {
         self.done.load(Ordering::Acquire)
     }
 
-    /// Puts up the question and waits for the window to answer it; Cancel if the job is cancelled meanwhile.
-    pub fn wait_for(&self, q: Question) -> Answer {
-        *self.question.lock().unwrap() = Some(q);
+    /// Puts up the question and waits for the window to answer it; Cancel if the job is cancelled meanwhile. Once nobody
+    /// `sees` it, what it's about is left alone and counts as failed.
+    pub fn wait_for(&self, q: Question, sees: &dyn Fn() -> bool) -> Answer {
+        *self.question.lock().unwrap() = Some(q.clone());
         let rx = self.answers.1.lock().unwrap();
         loop {
+            if !sees() {
+                *self.question.lock().unwrap() = None;
+                return match q {
+                    Question::Conflict { dst, there, .. } => {
+                        self.fail(&dst, if there.is_dir { tr("There's already a folder with this name") } else { tr("There's already a file with this name") });
+                        Answer::Conflict(Choice::Skip, false)
+                    }
+                    Question::Errors { .. } => Answer::Skip,
+                    Question::Password { file, wrong } => {
+                        self.fail(&file, &crate::archive::Problem::Password { wrong }.say());
+                        Answer::Cancel
+                    }
+                };
+            }
             if let Ok(a) = rx.recv_timeout(Duration::from_millis(100)) {
                 return a;
             }
@@ -382,7 +397,7 @@ impl Job {
         }
         let (tx, rx) = channel();
         let (workers, big) = self.lanes();
-        let crew = Crew { job: self, pool: Pool::new(big), tx };
+        let crew = Crew { job: self, pool: Pool::new(big), tx, dates: Mutex::default() };
         self.seed(&crew);
         std::thread::scope(|s| {
             for n in 0..workers {
@@ -397,6 +412,7 @@ impl Job {
             self.lead(&crew, &rx, ask);
             crew.pool.stop();
         });
+        put_dates(crew.dates.into_inner().unwrap());
     }
 
     /// Whether there's anything to take back. A file deleted for good is gone.
@@ -435,10 +451,14 @@ impl Job {
         let copied_back = |m: &Made| if kind == Kind::Move && m.how == How::Copied { m.len } else { 0 };
         self.bytes_total.store(files.iter().map(|m| copied_back(m)).sum(), Ordering::Relaxed);
         self.counted.store(true, Ordering::Relaxed);
+        let mut dates = Vec::new();
         if kind == Kind::Move {
             // as they were made from the top down, each has the one it's in by now
             for f in &folders {
-                if let Err(e) = std::fs::create_dir_all(f.src()) {
+                if f.how == How::Folder {
+                    dates.extend(date_for(&f.dst(), &f.src()));
+                }
+                if let Err(e) = private_as(&f.dst()).recursive(true).create(f.src()) {
                     self.fail(&f.src(), &reason(&f.src(), &e));
                 }
             }
@@ -464,6 +484,7 @@ impl Job {
                 });
             }
         });
+        put_dates(dates);
         if !self.cancelled() {
             // the deepest first; one that something else is in by now stays
             for f in folders.iter().rev().filter(|f| f.how == How::Folder) {
@@ -793,7 +814,8 @@ impl Folder {
         }
         let n = name.to_string_lossy();
         // a name the server couldn't have is refused by it, and says so
-        let new = if to { remote::name(n.as_bytes())? } else { remote::local_name(&n) };
+        // the bytes as they are: what isn't text is held, and the server gets it back
+        let new = if to { remote::name(name.as_encoded_bytes())? } else { remote::local_name(&n) };
         (new != n).then(|| new.into())
     }
 }
@@ -1002,6 +1024,8 @@ struct Crew<'a> {
     job: &'a Job,
     pool: Pool,
     tx: Sender<Told>,
+    /// for a move: the folders made, and the date each gets once everything is in it
+    dates: Mutex<Vec<(PathBuf, SystemTime)>>,
 }
 
 /// Whether the system said no, rather than something being wrong.
@@ -1192,12 +1216,7 @@ impl Crew<'_> {
                     Then::Replace if moving && t.what == What::File && remote::may_meet(&src, &t.dst()) && t.dir.is_one() != Some(false) => {
                         return Err(std::io::Error::other(tr("This may be the same file, reached by two addresses. It stays where it is")));
                     }
-                    Then::Replace if t.what != What::Folder && there_is != What::Folder => {
-                        if let Ok(m) = std::fs::symlink_metadata(t.dst()) {
-                            make_writable(&t.dst(), &m);
-                        }
-                        replace = true;
-                    }
+                    Then::Replace if t.what != What::Folder && there_is != What::Folder => replace = true,
                     // also when it was to be replaced and has become a folder since
                     _ => {
                         let side = |m: &Seen| Side { size: m.len, modified: m.modified, is_dir: m.what == What::Folder };
@@ -1272,7 +1291,10 @@ impl Crew<'_> {
                 self.made(t, How::Renamed);
                 return Ok(Step::Done);
             }
-            if fsx::is_remote(dst) { remote::make_dir(dst)? } else { std::fs::create_dir(dst)? }
+            if fsx::is_remote(dst) { remote::make_dir(dst)? } else { private_as(src).create(dst)? }
+            if self.job.kind == Kind::Move {
+                self.dates.lock().unwrap().extend(date_for(src, dst));
+            }
             // it's there now: trying again goes on with it instead of making another
             t.then = Then::Ask;
         }
@@ -1326,7 +1348,7 @@ impl Crew<'_> {
         if let Some(b) = before {
             let now = look(src)?;
             if (now.len, now.modified) != (b.len, b.modified) {
-                return Err(std::io::Error::other(tr("It was changed while it was being moved, so it stays where it is")));
+                return Err(was_changed());
             }
         }
         if moving {
@@ -1357,22 +1379,65 @@ fn reason(path: &Path, e: &std::io::Error) -> String {
     said.split(" (os error").next().unwrap_or_default().to_string() // i18n-ignore: how Rust ends the system's own text
 }
 
-/// A read-only file can't be written over, nor on Windows a hidden one.
-fn make_writable(path: &Path, md: &std::fs::Metadata) {
-    #[cfg(windows)]
+/// Does `f`, which deletes or replaces the file at `path`. Windows and some servers refuse that for a read-only one, so
+/// then it's tried once more with the file writable for its owner. When that fails too, it's as read-only as before.
+fn past_read_only(path: &Path, f: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    let e = match f() {
+        Err(e) if denied(&e) => e,
+        done => return done,
+    };
+    let Some(was) = std::fs::symlink_metadata(path).ok().map(|m| m.permissions()).filter(|p| p.readonly()) else { return Err(e) };
+    let mut open = was.clone();
+    #[cfg(unix)]
     {
-        let _ = md;
-        let _ = fsx::set_attrs(path, Some(false), Some(false));
+        use std::os::unix::fs::PermissionsExt;
+        open.set_mode(was.mode() | 0o200);
     }
-    #[cfg(not(windows))]
-    {
-        let mut perm = md.permissions();
-        if perm.readonly() && !md.file_type().is_symlink() {
-            #[allow(clippy::permissions_set_readonly_false)]
-            perm.set_readonly(false);
-            let _ = std::fs::set_permissions(path, perm);
-        }
+    #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)]
+    open.set_readonly(false);
+    if std::fs::set_permissions(path, open).is_err() {
+        return Err(e);
     }
+    f().inspect_err(|_| _ = std::fs::set_permissions(path, was))
+}
+
+/// Makes a folder in the place of `like` that nobody can open who couldn't open that one: what's in it can be readable
+/// for everybody and rely on that.
+pub fn private_as(like: &Path) -> std::fs::DirBuilder {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    if let Ok(m) = std::fs::metadata(like) {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        // things have to go into it, also when nothing could go into the other
+        b.mode(m.permissions().mode() & 0o777 | 0o700);
+    }
+    #[cfg(not(unix))]
+    let _ = like;
+    b
+}
+
+/// The date the folder `dir` gets, which is made in the place of `like`.
+fn date_for(like: &Path, dir: &Path) -> Option<(PathBuf, SystemTime)> {
+    Some((dir.to_path_buf(), std::fs::metadata(like).ok()?.modified().ok()?))
+}
+
+/// Whatever is put into a folder or taken out changes its date, so this comes last.
+/// ponytail: Windows opens no folder this way, so there it keeps today's; FILE_FLAG_BACKUP_SEMANTICS would do it
+fn put_dates(dates: Vec<(PathBuf, SystemTime)>) {
+    for (dir, t) in dates {
+        let _ = std::fs::File::open(&dir).and_then(|f| f.set_modified(t));
+    }
+}
+
+fn was_changed() -> std::io::Error {
+    std::io::Error::other(tr("It was changed while it was being moved, so it stays where it is"))
+}
+
+/// Whether nothing was written to a file between the two looks at it.
+fn unchanged(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    a.len() == b.len() && a.modified().ok() == b.modified().ok()
 }
 
 /// Removes a folder everything was taken out of. On Windows a file can still be on its way out for a moment, while a
@@ -1587,39 +1652,30 @@ fn erase_one(p: &Path, what: What) -> std::io::Result<()> {
 }
 
 fn rename_over(from: &Path, to: &Path) -> std::io::Result<()> {
-    if fsx::is_remote(from) || fsx::is_remote(to) { remote::rename(from, to, true) } else { std::fs::rename(from, to) }
+    if fsx::is_remote(from) || fsx::is_remote(to) { remote::rename(from, to, true) } else { past_read_only(to, || std::fs::rename(from, to)) }
 }
 
 /// Removes one file or link, also when it's read-only. A link to a folder goes, never what it points to.
 fn remove_one(path: &Path) -> std::io::Result<()> {
     // a link to a folder, or a junction, is a folder entry on Windows, whether or not what it points to is still there
-    let first = std::fs::remove_file(path).or_else(|e| if cfg!(windows) { std::fs::remove_dir(path).map_err(|_| e) } else { Err(e) });
-    match first {
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            let mut perm = std::fs::symlink_metadata(path)?.permissions();
-            if !perm.readonly() {
-                return Err(e);
-            }
-            #[allow(clippy::permissions_set_readonly_false)]
-            perm.set_readonly(false);
-            std::fs::set_permissions(path, perm)?;
-            std::fs::remove_file(path)
-        }
-        other => other,
-    }
+    past_read_only(path, || std::fs::remove_file(path).or_else(|e| if cfg!(windows) { std::fs::remove_dir(path).map_err(|_| e) } else { Err(e) }))
+}
+
+/// A name for what's written until all of it is there, in the same folder. Its own name isn't in it: with more added,
+/// a long one would be too long.
+fn part_beside(dst: &Path) -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let name = format!(".daleris-copy-{}-{}.part", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)); // i18n-ignore: a file name on disk
+    free_name(dst.parent().unwrap_or(Path::new(".")), name.as_ref())
 }
 
 /// Copies over what's at `dst` without touching it until the copy is complete: into a new name beside it, then renamed
 /// into its place in one step (MoveFileEx with MOVEFILE_REPLACE_EXISTING on Windows). A copy that fails or is stopped
 /// leaves the old one as it was.
 fn copy_over(src: &Path, dst: &Path, what: What, moving: bool, tick: &dyn Fn(u64) -> bool) -> std::io::Result<()> {
-    let dir = dst.parent().unwrap_or(Path::new("."));
-    let mut part = std::ffi::OsString::from(".");
-    part.push(dst.file_name().unwrap_or_default());
-    part.push(".daleris-part"); // i18n-ignore: a file name on disk
-    let tmp = free_name(dir, &part);
+    let tmp = part_beside(dst);
     copy_file(src, &tmp, what, moving, tick)?;
-    std::fs::rename(&tmp, dst).inspect_err(|_| {
+    rename_over(&tmp, dst).inspect_err(|_| {
         let _ = remove_one(&tmp);
     })
 }
@@ -1627,8 +1683,9 @@ fn copy_over(src: &Path, dst: &Path, what: What, moving: bool, tick: &dyn Fn(u64
 /// Copies one file with its times and attributes. `tick` hears how many bytes are done and answers whether to go on; it
 /// may take its time, which pauses the copy. A link is copied as a link. A name that's taken is refused, never written
 /// over, and nothing half done is left behind.
+/// `moving`: the original is deleted next, so it fails when that was changed meanwhile.
 #[cfg(windows)]
-fn copy_file(src: &Path, dst: &Path, what: What, _moving: bool, tick: &dyn Fn(u64) -> bool) -> std::io::Result<()> {
+fn copy_file(src: &Path, dst: &Path, what: What, moving: bool, tick: &dyn Fn(u64) -> bool) -> std::io::Result<()> {
     use std::ffi::c_void;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::*;
@@ -1645,26 +1702,66 @@ fn copy_file(src: &Path, dst: &Path, what: What, _moving: bool, tick: &dyn Fn(u6
     // with the long form, so paths past 260 characters work too
     let (s, d) = (fsx::long_path(src), fsx::long_path(dst));
     let flags = COPY_FILE_FAIL_IF_EXISTS | if what == What::Link { COPY_FILE_COPY_SYMLINK } else { COPYFILE_FLAGS(0) };
-    unsafe { CopyFileExW(PCWSTR(s.as_ptr()), PCWSTR(d.as_ptr()), Some(heard), Some(&t as *const Tick as *const c_void), None, flags) }.map_err(io_error)
+    let before = if moving { Some(std::fs::symlink_metadata(src)?) } else { None };
+    unsafe { CopyFileExW(PCWSTR(s.as_ptr()), PCWSTR(d.as_ptr()), Some(heard), Some(&t as *const Tick as *const c_void), None, flags) }.map_err(io_error)?;
+    if before.is_some_and(|b| std::fs::symlink_metadata(src).is_ok_and(|now| !unchanged(&b, &now))) {
+        let _ = remove_one(dst);
+        return Err(was_changed());
+    }
+    Ok(())
 }
 
-/// `moving`: the original is deleted next, so the copy is written out to the disk first.
+/// One file or link, for the Trash. It must not be there yet.
+#[cfg(unix)]
+pub fn copy_one(src: &Path, dst: &Path) -> std::io::Result<()> {
+    copy_file(src, dst, What::of(std::fs::symlink_metadata(src)?.file_type()), true, &|_| true)
+}
+
+/// Whether `file` is still what's at `path`: another transfer can have put its own there. Compared by what it holds too,
+/// for file systems that number their files anew.
+#[cfg(not(windows))]
+fn is_at(file: &std::fs::File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let both = file.metadata().ok().zip(std::fs::symlink_metadata(path).ok());
+    both.is_some_and(|(a, b)| (a.dev(), a.ino()) == (b.dev(), b.ino()) || unchanged(&a, &b))
+}
+
 #[cfg(not(windows))]
 fn copy_file(src: &Path, dst: &Path, what: What, moving: bool, tick: &dyn Fn(u64) -> bool) -> std::io::Result<()> {
     if what == What::Link {
         return std::os::unix::fs::symlink(std::fs::read_link(src)?, dst);
     }
+    // opening a pipe waits for somebody to write into it, and a device may never end
+    let before = std::fs::metadata(src)?;
+    if !before.is_file() && !before.is_dir() {
+        return Err(std::io::Error::other(tr("It's a pipe, a socket or a device, which can't be copied")));
+    }
     let mut from = std::fs::File::open(src)?;
     let md = from.metadata()?;
-    let mut to = std::fs::File::create_new(dst)?;
+    let mut new = std::fs::OpenOptions::new();
+    new.read(true).write(true).create_new(true);
+    // nobody else reads it before it has the rights of the original
+    std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
+    let mut to = new.open(dst)?;
     let copied = copy_bytes(&mut from, &mut to, md.len(), tick).and_then(|()| {
+        if !moving {
+            return Ok(());
+        }
         // a full disk or share can show only when the data is written out, and then the original must stay
-        if moving { to.sync_all() } else { Ok(()) }
+        to.sync_all()?;
+        if std::fs::metadata(src).is_ok_and(|now| !unchanged(&before, &now)) {
+            return Err(was_changed());
+        }
+        // another transfer put its own in the copy's place: the original is all there is, and the name is taken
+        if is_at(&to, dst) { Ok(()) } else { Err(std::io::ErrorKind::AlreadyExists.into()) }
     });
     if copied.is_err() {
         // half a file is worse than none
+        let mine = is_at(&to, dst);
         drop(to);
-        let _ = std::fs::remove_file(dst);
+        if mine {
+            let _ = std::fs::remove_file(dst);
+        }
         return copied;
     }
     // FAT drives and some shares keep no permissions, which is no reason to call the copy failed
@@ -1732,6 +1829,9 @@ fn may_leave(src: &Path) -> std::io::Result<()> {
 fn may_leave(_src: &Path) -> std::io::Result<()> {
     Ok(())
 }
+
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use tests::{as_anybody, other_drive};
 
 #[cfg(test)]
 mod tests {
@@ -2134,6 +2234,185 @@ mod tests {
         }
         lock(0o755);
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A folder on another drive than the temporary ones, where there is one.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn other_drive(name: &str) -> Option<PathBuf> {
+        use std::os::unix::fs::MetadataExt;
+        let drive = |p: &Path| std::fs::metadata(p).ok().map(|m| m.dev());
+        let shm = Path::new("/dev/shm");
+        if drive(shm)? == drive(&std::env::temp_dir())? {
+            return None;
+        }
+        let d = shm.join(format!("daleris-fileops-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).ok()?;
+        Some(d)
+    }
+
+    /// Runs `f` as an ordinary person: root may do anything, so there'd be nothing to see. The system knows this thread
+    /// and those it starts under the other number, and nothing else of the process.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn as_anybody(f: impl FnOnce() + Send) {
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                if unsafe { libc::geteuid() } == 0 {
+                    assert_eq!(unsafe { libc::syscall(libc::SYS_setresuid, 65534, 65534, 65534) }, 0);
+                }
+                f()
+            })
+            .join()
+            .unwrap()
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    fn mode(p: &Path) -> u32 {
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(p).unwrap().permissions()) & 0o777
+    }
+
+    #[cfg(target_os = "linux")]
+    fn set_mode(p: &Path, mode: u32) {
+        std::fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_private_folder_stays_private_and_a_moved_one_keeps_its_date() {
+        let d = scratch("private");
+        set_mode(&d.join("from/sub"), 0o700);
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+        let date = |p: &Path| std::fs::metadata(p).unwrap().modified().unwrap();
+        put_dates(vec![(d.join("from/sub"), old)]);
+        run(Kind::Copy, vec![d.join("from")], Some(d.join("to")), &[]);
+        assert_eq!((mode(&d.join("to/from/sub")), mode(&d.join("to/from/sub/b.txt"))), (0o700, mode(&d.join("from/sub/b.txt"))));
+        let Some(far) = other_drive("private") else { return };
+        let job = Job::new(Kind::Move, vec![d.join("from")], Some(far.clone()));
+        job.run(&|_| Answer::Cancel);
+        assert!(!d.join("from").exists());
+        assert_eq!((mode(&far.join("from/sub")), date(&far.join("from/sub"))), (0o700, old));
+        job.undo().run(&|_| Answer::Cancel);
+        assert_eq!((mode(&d.join("from/sub")), date(&d.join("from/sub")), read(d.join("from/sub/b.txt"))), (0o700, old, "new b".into()));
+        let _ = std::fs::remove_dir_all(d);
+        let _ = std::fs::remove_dir_all(far);
+    }
+
+    // Windows may not let anybody write to it meanwhile at all
+    #[cfg(unix)]
+    #[test]
+    fn a_file_changed_while_it_is_moved_stays_with_its_change() {
+        let d = scratch("changed");
+        let (src, dst) = (d.join("from/a.txt"), d.join("to/a.txt"));
+        std::fs::write(d.join("to/old.txt"), "old").unwrap();
+        for replace in [None, Some(d.join("to/old.txt"))] {
+            std::fs::write(&src, "new a").unwrap();
+            let save = |done| {
+                if done > 0 {
+                    std::fs::write(&src, "saved meanwhile").unwrap();
+                }
+                true
+            };
+            let done = match &replace {
+                None => copy_file(&src, &dst, What::File, true, &save),
+                Some(old) => copy_over(&src, old, What::File, true, &save),
+            };
+            assert!(done.is_err());
+            assert_eq!((read(src.clone()), read(d.join("to/old.txt"))), ("saved meanwhile".into(), "old".into()));
+            assert_eq!(std::fs::read_dir(d.join("to")).unwrap().count(), 1, "no old copy is left either");
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_takes_away_only_its_own_half() {
+        let d = scratch("whose");
+        let (src, dst) = (d.join("from/a.txt"), d.join("to/a.txt"));
+        // stopped, and gone through with
+        for (goes_on, moving) in [(false, false), (false, true), (true, true)] {
+            let _ = std::fs::remove_file(&dst);
+            let done = copy_file(&src, &dst, What::File, moving, &|done| {
+                if done == 0 {
+                    return true;
+                }
+                // another transfer replaces what's there so far
+                std::fs::write(d.join("other"), "from another transfer").unwrap();
+                std::fs::rename(d.join("other"), &dst).unwrap();
+                goes_on
+            });
+            assert!(done.is_err(), "or a move would delete the original next");
+            assert_eq!(read(dst.clone()), "from another transfer");
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_is_said_no_to_instead_of_waited_for() {
+        let d = scratch("pipe");
+        let pipe = std::ffi::CString::new(d.join("from/pipe").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o644) }, 0);
+        let (tx, rx) = channel();
+        let (from, to) = (d.join("from"), d.join("to"));
+        std::thread::spawn(move || tx.send(run(Kind::Copy, vec![from], Some(to), &[Answer::Skip])));
+        let (p, asked) = rx.recv_timeout(Duration::from_secs(10)).expect("it waits for the pipe");
+        assert!(matches!(&asked[..], [Question::Errors { count: 1, .. }]), "{asked:?}");
+        assert_eq!((p.failed.len(), read(d.join("to/from/a.txt"))), (1, "new a".into()));
+        assert!(!d.join("to/from/pipe").exists());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_read_only_file_that_stays_is_still_read_only() {
+        as_anybody(|| {
+            let d = scratch("read-only");
+            std::fs::write(d.join("to/a.txt"), "old a").unwrap();
+            set_mode(&d.join("to/a.txt"), 0o444);
+            set_mode(&d.join("to"), 0o555);
+            let (p, _) = run(Kind::Delete, vec![d.join("to/a.txt")], None, &[Answer::Skip]);
+            assert_eq!((p.failed.len(), mode(&d.join("to/a.txt"))), (1, 0o444));
+            let (p, _) = run(Kind::Copy, vec![d.join("from/a.txt")], Some(d.join("to")), &[Answer::Conflict(Choice::Replace, false), Answer::Skip]);
+            assert_eq!((p.failed.len(), mode(&d.join("to/a.txt")), read(d.join("to/a.txt"))), (1, 0o444, "old a".into()));
+            set_mode(&d.join("to"), 0o755);
+            let _ = std::fs::remove_dir_all(d);
+        });
+    }
+
+    #[test]
+    fn a_file_with_the_longest_name_is_replaced() {
+        let d = scratch("long");
+        let name = "n".repeat(250);
+        std::fs::write(d.join("from").join(&name), "new").unwrap();
+        std::fs::write(d.join("to").join(&name), "old").unwrap();
+        let (p, _) = run(Kind::Copy, vec![d.join("from").join(&name)], Some(d.join("to")), &[Answer::Conflict(Choice::Replace, false), Answer::Skip]);
+        assert_eq!((p.failed, read(d.join("to").join(&name))), (vec![], "new".into()));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn with_nobody_to_ask_what_it_is_about_is_left_alone_and_said() {
+        let d = scratch("nobody");
+        std::fs::write(d.join("to/a.txt"), "old a").unwrap();
+        let job = Job::new(Kind::Copy, vec![d.join("from/a.txt"), d.join("from/missing"), d.join("from/sub")], Some(d.join("to")));
+        // the window is there at first, and goes while it asks
+        let looks = AtomicUsize::new(0);
+        job.run(&|q| job.wait_for(q, &|| looks.fetch_add(1, Ordering::Relaxed) == 0));
+        let p = job.progress();
+        assert_eq!((p.failed.len(), p.cancelled, job.asking()), (2, false, false), "{:?}", p.failed);
+        assert_eq!((read(d.join("to/a.txt")), read(d.join("to/sub/b.txt"))), ("old a".into(), "new b".into()));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_text_still_leads_to_the_server() {
+        let name = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"caf\xe9.txt");
+        let dir = Folder { src: "/home/a".into(), dst: "sftp://me@nas/x".into(), fresh: false, elsewhere: AtomicBool::new(false), parent: None, left: AtomicUsize::new(1), kept: AtomicBool::new(false), item: 0, one: OnceLock::new() };
+        let new = dir.fits(name).expect("another name");
+        assert!(fsx::is_remote(&dir.dst.join(&new)), "{new:?}");
+        assert_eq!(dir.fits("cafe.txt".as_ref()), None);
     }
 
     #[test]
