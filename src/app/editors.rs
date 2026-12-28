@@ -36,7 +36,7 @@ pub(super) fn two_columns(ui: &mut Ui, mut draw: impl FnMut(&mut Ui, bool)) {
 pub(super) fn zone_frame(ui: &mut Ui, drag: &mut Dragging, zone: &str, raised: bool, add: impl FnOnce(&mut Ui, &mut Dragging)) {
     let lit = drag.over(zone);
     let r = egui::Frame::new()
-        .fill(if raised { PANEL() } else { BG() })
+        .fill(if raised { CARD() } else { WELL() })
         .stroke(Stroke::new(1.0_f32, if lit { ACCENT() } else { LINE() }))
         .corner_radius(8)
         .inner_margin(egui::Margin::same(6))
@@ -480,7 +480,7 @@ impl App {
         column_title(ui, tr("Shown"));
         let lit = drag.over("left") || drag.over("right");
         let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
-        ui.painter().rect_filled(bar, CornerRadius::same(8), PANEL());
+        ui.painter().rect_filled(bar, CornerRadius::same(8), CARD());
         ui.painter().rect_stroke(bar, CornerRadius::same(8), Stroke::new(1.0_f32, if lit { ACCENT() } else { LINE() }), StrokeKind::Inside);
         let slots = sides.each_ref().map(|s| s.iter().map(|id| Slot { key: id, lead: 0.0, size: self.command_look(ui, id, words, None), takes_in: false }).collect::<Vec<_>>());
         let ends = [pos2(bar.left() + 6.0, bar.top() + 5.0), pos2(bar.right() - 6.0, bar.top() + 5.0)];
@@ -541,7 +541,7 @@ impl App {
                         let gal = ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), FontId::proportional(13.0), TEXT()));
                         let (r, resp) = ui.allocate_exact_size(vec2(gal.size().x + 68.0, ROW), Sense::click_and_drag());
                         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), &label));
-                        ui.painter().rect_filled(r, CornerRadius::same(5), RAISED());
+                        ui.painter().rect_filled(r, CornerRadius::same(5), CONTROL());
                         arrange::grabbable(ui, &resp, r);
                         let at = pos2(r.left() + 18.0, r.center().y);
                         match (self.bar_commands.iter().find(|e| e.key == *id), RIBBON_ITEMS.iter().find(|(k, ..)| k == id)) {
@@ -570,7 +570,7 @@ impl App {
                 let gal = ui.fonts_mut(|f| f.layout_no_wrap(tr("Divider").to_string(), FontId::proportional(13.5), TEXT()));
                 let (r, resp) = ui.allocate_exact_size(vec2(gal.size().x + 50.0, 30.0), Sense::click_and_drag());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tr("Divider")));
-                ui.painter().rect_filled(r, CornerRadius::same(5), RAISED());
+                ui.painter().rect_filled(r, CornerRadius::same(5), CONTROL());
                 ui.painter().rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
                 arrange::grabbable(ui, &resp, r);
                 ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, ic(I_ADD), icon_font(13.0), DIM());

@@ -743,11 +743,11 @@ pub(super) fn field_dropdown(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt:
     let popup = ui.make_persistent_id(salt).with("popup");
     let open = egui::Popup::is_id_open(ui.ctx(), popup);
     let fill = if !enabled {
-        BG()
+        WELL()
     } else if resp.hovered() || open {
         HOVER()
     } else {
-        RAISED()
+        CONTROL()
     };
     let line = if open || resp.has_focus() { ACCENT() } else { FAINT() };
     ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
