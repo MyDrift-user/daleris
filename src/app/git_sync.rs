@@ -644,7 +644,7 @@ impl App {
                 };
                 let mut go = primary_button(label, ready);
                 if matches!(ask, Ask::Delete { .. }) {
-                    go.0 = go.0.fill(Color32::from_rgb(0xc4, 0x2b, 0x1c));
+                    go.0 = go.0.fill(DANGER());
                 }
                 yes = ui.add_enabled(ready, go).clicked();
             });
@@ -686,7 +686,7 @@ impl App {
         }
         let (mut close, mut open) = (false, None);
         egui::Area::new(egui::Id::unique("git_note")).order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -42.0)).show(ctx, |ui| {
-            egui::Frame::new().fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(8).inner_margin(14).show(ui, |ui| {
+            egui::Frame::new().fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(R_CARD()).inner_margin(14).show(ui, |ui| {
                 ui.set_width(360.0_f32.min(ctx.content_rect().width() - 60.0));
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 ui.label(egui::RichText::new(&n.title).strong());
@@ -979,7 +979,7 @@ fn net_key(top: &Path) -> String {
 pub(super) fn code_box<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
         .fill(pal().code_bg)
-        .corner_radius(6)
+        .corner_radius(by_look(6, 8))
         .inner_margin(8)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -990,12 +990,12 @@ pub(super) fn code_box<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// A line of the branch menu, like `menu_item`, that can be off, lit by the keyboard, and cut off where it's too long.
 fn menu_line(ui: &mut Ui, glyph: &'static str, label: &str, right: &str, on: bool, lit: bool, tip: &str) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), if on { Sense::click() } else { Sense::hover() });
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), by_look(28.0, 32.0)), if on { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, label));
     if on && (resp.hovered() || resp.has_focus() || lit) {
-        ui.painter().rect_filled(r, CornerRadius::same(4), if lit { SEL() } else { HOVER() });
+        ui.painter().rect_filled(r, CornerRadius::same(R_ROW()), if lit { SEL() } else { HOVER() });
     }
-    let (strong, weak) = if on { (TEXT(), DIM()) } else { (FAINT(), FAINT()) };
+    let (strong, weak) = if on { (TEXT(), DIM()) } else { (OFF(), OFF()) };
     command(ui.painter(), r.left_center() + vec2(14.0, 0.0), glyph, 14.0, weak, on);
     let mut end = r.right() - 10.0;
     if !right.is_empty() {

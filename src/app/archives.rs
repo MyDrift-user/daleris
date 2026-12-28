@@ -156,7 +156,7 @@ pub(super) fn password_field(ui: &mut Ui, text: &mut String, wrong: bool, width:
     let r = ui.add(egui::TextEdit::singleline(text).password(true).desired_width(width - 8.0).min_size(vec2(0.0, 30.0)).align(egui::Align2::LEFT_CENTER));
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Password")));
     if wrong {
-        ui.painter().rect_stroke(r.rect, CornerRadius::same(4), Stroke::new(1.0_f32, WARN()), StrokeKind::Inside);
+        ui.painter().rect_stroke(r.rect, CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, WARN()), StrokeKind::Inside);
         return r.on_hover_text(tr("That isn't the archive's password"));
     }
     r

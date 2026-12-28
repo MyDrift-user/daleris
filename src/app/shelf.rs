@@ -577,8 +577,8 @@ impl App {
             return;
         }
         let ctx = &root.ctx().clone();
-        let frame = egui::Frame::new().fill(STATUS()).inner_margin(egui::Margin::symmetric(8, 6));
-        let strip = egui::Panel::bottom("shelf").exact_size(HEIGHT).frame(frame).show(root, |ui| {
+        let frame = if own() { shapes::side_sheet(egui::Margin::symmetric(8, 6)).outer_margin(egui::Margin { top: 8, ..Default::default() }) } else { egui::Frame::new().fill(STATUS()).inner_margin(egui::Margin::symmetric(8, 6)) };
+        let strip = egui::Panel::bottom("shelf").exact_size(HEIGHT + by_look(0.0, 8.0)).show_separator_line(!own()).frame(frame).show(root, |ui| {
             let all = ui.max_rect();
             // before the tiles, which take the clicks on them
             let zone = ui.interact(all.expand2(vec2(8.0, 6.0)), ui.scope_id().with("zone"), Sense::click());
@@ -603,7 +603,7 @@ impl App {
                 self.shelf_tiles(ui, t, tiles);
             }
             if over {
-                drop_mark(ui.painter(), all.expand2(vec2(4.0, 3.0)), 6, DropLook::Fine);
+                drop_mark(ui.painter(), all.expand2(vec2(4.0, 3.0)), R_PART(), DropLook::Fine);
             }
         });
         let area = strip.response.rect;
@@ -637,10 +637,10 @@ impl App {
             }
             ours |= resp.has_focus();
             let p = ui.painter();
-            p.rect_filled(r, CornerRadius::same(5), if on[i] && resp.hovered() { HOVER() } else { CONTROL() });
-            let line = if resp.has_focus() { Stroke::new(2.0_f32, TEXT()) } else { Stroke::new(1.0_f32, if on[i] { FAINT() } else { LINE() }) };
-            p.rect_stroke(r, CornerRadius::same(5), line, StrokeKind::Inside);
-            let colour = if on[i] { TEXT() } else { FAINT() };
+            p.rect_filled(r, CornerRadius::same(by_look(5, 13)), if on[i] && resp.hovered() { by_look(HOVER(), DOWN()) } else { CONTROL() });
+            let line = if resp.has_focus() { Stroke::new(2.0_f32, TEXT()) } else { if own() { Stroke::NONE } else { Stroke::new(1.0_f32, if on[i] { FAINT() } else { LINE() }) } };
+            p.rect_stroke(r, CornerRadius::same(by_look(5, 13)), line, StrokeKind::Inside);
+            let colour = if on[i] { TEXT() } else { OFF() };
             let x = if compact { r.center().x } else { r.left() + 17.0 };
             p.text(pos2(x, r.center().y), Align2::CENTER_CENTER, ic(glyph), icon_font(12.5), colour);
             if !compact {
@@ -693,10 +693,10 @@ impl App {
         let dragging = egui::DragAndDrop::has_any_payload(ui.ctx());
         let hover = !dragging && ui.rect_contains_pointer(r) && ui.ctx().dragged_id().is_none();
         if selected || hover {
-            ui.painter().rect_filled(r, CornerRadius::same(6), if selected { ROW_SEL() } else { ROW_HOVER() });
+            ui.painter().rect_filled(r, CornerRadius::same(R_PART()), if selected { SIDE_SEL() } else { SIDE_HOVER() });
         }
         if self.shelf.keys && self.shelf.ring && self.shelf.cursor == Some(i) {
-            ui.painter().rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+            ui.painter().rect_stroke(r, CornerRadius::same(R_PART()), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
         }
 
         // ---- what it shows
@@ -765,8 +765,8 @@ impl App {
             let x = Rect::from_center_size(r.right_top() + vec2(-12.0, 12.0), vec2(18.0, 18.0));
             let off = ui.interact(x, id.with("off"), Sense::click());
             off.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Take off the shelf")));
-            ui.painter().rect_filled(x, CornerRadius::same(4), if off.hovered() { HOVER() } else { CONTROL() });
-            ui.painter().rect_stroke(x, CornerRadius::same(4), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+            ui.painter().rect_filled(x, CornerRadius::same(R_ROW()), if off.hovered() { HOVER() } else { CONTROL() });
+            ui.painter().rect_stroke(x, CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
             ui.painter().text(x.center(), Align2::CENTER_CENTER, ic(I_CLOSE), icon_font(9.0), TEXT());
             if off.on_hover_text(tr("Take off the shelf")).clicked() {
                 self.shelf_take_off(vec![p.clone()]);

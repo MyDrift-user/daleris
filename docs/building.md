@@ -36,7 +36,9 @@ src/
   fileops.rs              copying, moving, deleting and undoing, on many files at once
   recycled.rs             putting things back from the Recycle Bin
   remote/                 SFTP, FTP and WebDAV servers; installer/test/servers.sh starts some to test with
-  theme.rs                colours, icons and logo
+  theme.rs                colours, corners, sizes, icons and logo of both looks
+  motion.rs               what moves in Daleris's own look: springs, and the Animations setting
+  app/shapes.rs           the sheets, tabs and groups of commands of that look
   search.rs               parallel crawler, index and query language
   listing.rs              sorting and the filter panel
   dirsize.rs              background folder sizes

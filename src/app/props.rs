@@ -185,9 +185,9 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let btn = |ui: &mut Ui, text: &str, primary: bool| {
-                    let b = egui::Button::new(egui::RichText::new(text).color(if primary { Color32::WHITE } else { TEXT() }))
+                    let b = egui::Button::new(egui::RichText::new(text).color(if primary { by_look(Color32::WHITE, on_accent(pal().dark)) } else { TEXT() }))
                         .min_size(vec2(84.0, 30.0))
-                        .corner_radius(6)
+                        .corner_radius(R_FIELD())
                         .fill(if primary { ACCENT() } else { RAISED() })
                         .stroke(if primary { Stroke::NONE } else { Stroke::new(1.0_f32, LINE()) });
                     ui.add(b).clicked()
@@ -224,7 +224,7 @@ impl App {
             ui.vertical(|ui| {
                 ui.add_space(8.0);
                 if single {
-                    egui::Frame::new().fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
+                    egui::Frame::new().fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(by_look(6, 16)).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
                         ui.add(egui::TextEdit::singleline(&mut p.name).frame(egui::Frame::NONE).desired_width(ui.available_width()).font(FontId::proportional(15.0)));
                     });
                 } else {
@@ -249,7 +249,7 @@ impl App {
                     prop_row(ui, tr("Opens with"), |ui| {
                         ui.label(p.opens_with.clone().unwrap_or_else(|| tr("Not set").into()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(egui::Button::new(tr("Change…")).corner_radius(5)).clicked() {
+                            if ui.add(egui::Button::new(tr("Change…")).corner_radius(R_BUTTON())).clicked() {
                                 self.acts.push(Act::OpenWith(p.paths[0].clone()));
                             }
                         });
@@ -259,7 +259,7 @@ impl App {
                 prop_row(ui, tr("Location"), |ui| {
                     ui.add(egui::Label::new(&loc).truncate()).on_hover_text(&loc);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let b = ui.add(egui::Button::new(egui::RichText::new(ic(I_COPY)).font(icon_font(12.0))).corner_radius(5).min_size(vec2(28.0, 24.0)));
+                        let b = ui.add(egui::Button::new(egui::RichText::new(ic(I_COPY)).font(icon_font(12.0))).corner_radius(R_BUTTON()).min_size(vec2(28.0, 24.0)));
                         if b.on_hover_text(tr("Copy full path")).clicked() {
                             shell::clipboard_set_text(&if far { fsx::readable(&p.paths[0]) } else { p.paths[0].display().to_string() });
                         }
@@ -291,8 +291,8 @@ impl App {
                     prop_row(ui, tr("Drive"), |ui| {
                         ui.vertical(|ui| {
                             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
-                            ui.painter().rect_filled(r, CornerRadius::same(4), LINE());
-                            ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * used as f32 / d.total as f32, 8.0)), CornerRadius::same(4), ACCENT());
+                            ui.painter().rect_filled(r, CornerRadius::same(R_ROW()), TRACK());
+                            ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * used as f32 / d.total as f32, 8.0)), CornerRadius::same(R_ROW()), ACCENT());
                             ui.label(egui::RichText::new(trf!("{used} used, {free} free of {total}, {fs}", used = fmt_size(used), free = fmt_size(d.free), total = fmt_size(d.total), fs = d.fs)).color(DIM()).size(12.0));
                         });
                     });
@@ -367,8 +367,8 @@ impl PropsResult {
 fn windows_props_button(ui: &mut Ui) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(34.0, 30.0), Sense::click());
     let hot = resp.hovered();
-    ui.painter().rect_filled(r, CornerRadius::same(6), if hot { HOVER() } else { RAISED() });
-    ui.painter().rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0_f32, if hot { ACCENT() } else { LINE() }), StrokeKind::Inside);
+    ui.painter().rect_filled(r, CornerRadius::same(R_PART()), if hot { HOVER() } else { RAISED() });
+    ui.painter().rect_stroke(r, CornerRadius::same(R_PART()), Stroke::new(1.0_f32, if hot { ACCENT() } else { LINE() }), StrokeKind::Inside);
     // the four-pane logo
     let col = if hot { ACCENT() } else { DIM() };
     let (s, gap) = (6.0, 1.5);
@@ -382,7 +382,7 @@ fn windows_props_button(ui: &mut Ui) -> bool {
 
 /// A rounded group of rows.
 fn prop_card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    egui::Frame::new().fill(PANEL()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(8).inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
+    egui::Frame::new().fill(PANEL()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(R_CARD()).inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 2.0;
         add(ui);

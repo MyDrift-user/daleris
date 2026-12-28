@@ -514,7 +514,7 @@ impl App {
                     let r = ui.add(egui::TextEdit::singleline(&mut d.word).password(true).hint_text(hint).desired_width(ui.available_width()).min_size(vec2(0.0, 30.0)).align(Align2::LEFT_CENTER));
                     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Password")));
                     if d.word_wrong {
-                        ui.painter().rect_stroke(r.rect, CornerRadius::same(4), Stroke::new(1.0_f32, WARN()), StrokeKind::Inside);
+                        ui.painter().rect_stroke(r.rect, CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, WARN()), StrokeKind::Inside);
                     }
                 });
                 match kind {
@@ -667,7 +667,7 @@ impl App {
             // to be read out and compared, so it stands alone and can be copied
             let print = |ui: &mut Ui, text: &str| {
                 ui.add_space(10.0);
-                egui::Frame::new().fill(BG()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+                egui::Frame::new().fill(BG()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(by_look(6, 8)).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.add(egui::Label::new(egui::RichText::new(text).monospace().size(12.5)).wrap().selectable(true));
                 });
@@ -702,7 +702,7 @@ impl App {
                     line(ui, tr("Password"), &mut |ui| {
                         let r = archives::password_field(ui, &mut a.word, false, ui.available_width() + 8.0);
                         if *wrong {
-                            ui.painter().rect_stroke(r.rect, CornerRadius::same(4), Stroke::new(1.0_f32, WARN()), StrokeKind::Inside);
+                            ui.painter().rect_stroke(r.rect, CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, WARN()), StrokeKind::Inside);
                             r.clone().on_hover_text(a.what.to_string());
                         }
                         if first {
@@ -993,9 +993,9 @@ impl App {
     pub(super) fn server_card(&mut self, ui: &mut Ui, p: &Server) {
         let (rect, resp) = ui.allocate_exact_size(vec2(290.0, 72.0), Sense::click());
         let drop = self.drop_zone(ui, &resp, &p.at);
-        ui.painter().rect_filled(rect, CornerRadius::same(8), if resp.hovered() || drop.is_some() { ROW_HOVER() } else { TILE() });
+        ui.painter().rect_filled(rect, CornerRadius::same(R_CARD()), if resp.hovered() || drop.is_some() { ROW_HOVER() } else { TILE() });
         if let Some(ok) = drop {
-            list::drop_mark(ui.painter(), rect, 8, ok);
+            list::drop_mark(ui.painter(), rect, R_CARD(), ok);
         }
         self.draw_icon(ui, Rect::from_center_size(rect.left_center() + vec2(30.0, 0.0), vec2(36.0, 36.0)), &p.at, "", true, 0);
         let x = rect.left() + 60.0;
@@ -1003,7 +1003,7 @@ impl App {
         ui.painter().galley(pos2(x, rect.top() + 14.0), g, TEXT());
         let g = truncated(ui, &remote::shown(&p.at), FontId::proportional(12.0), DIM(), rect.width() - 72.0);
         ui.painter().galley(pos2(x, rect.top() + 40.0), g, DIM());
-        focus_ring(ui, rect, 8, &resp);
+        focus_ring(ui, rect, R_CARD(), &resp);
         if resp.clicked() {
             self.acts.push(Act::Navigate(Loc::Dir(p.at.clone())));
         }

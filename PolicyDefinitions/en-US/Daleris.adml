@@ -171,6 +171,10 @@
       <string id="ButtonsAll">All</string>
       <string id="ButtonsClose">Only Close</string>
       <string id="ButtonsNone">None</string>
+      <string id="Animations">Animations</string>
+      <string id="AnimationsSystem">Same as the system</string>
+      <string id="AnimationsOn">On</string>
+      <string id="AnimationsOff">Off</string>
       <string id="WindowTransparency">Transparency of the window</string>
       <string id="WindowFrost">Blur what's behind a transparent window</string>
       <string id="MenuTransparency">Transparency of menus</string>
@@ -290,6 +294,7 @@
       <presentation id="RowHeight"><dropdownList refId="RowHeight" noSort="true" /></presentation>
       <presentation id="TransferWindow"><dropdownList refId="TransferWindow" noSort="true" /></presentation>
       <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
+      <presentation id="Animations"><dropdownList refId="Animations" noSort="true" /></presentation>
       <presentation id="WindowTransparency"><decimalTextBox refId="WindowTransparency" defaultValue="0" spinStep="5">Percent, from 0 to 100</decimalTextBox></presentation>
       <presentation id="MenuTransparency"><decimalTextBox refId="MenuTransparency" defaultValue="0" spinStep="5">Percent, from 0 to 100</decimalTextBox></presentation>
       <presentation id="MenuBlur"><decimalTextBox refId="MenuBlur" defaultValue="60" spinStep="5">Percent, from 0 to 100</decimalTextBox></presentation>

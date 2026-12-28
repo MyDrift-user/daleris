@@ -288,7 +288,7 @@ impl App {
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &title));
             let lit = resp.contains_pointer();
             if lit || resp.has_focus() {
-                ui.painter().rect_filled(r.shrink2(vec2(0.0, 1.0)), CornerRadius::same(6), HOVER());
+                ui.painter().rect_filled(r.shrink2(vec2(0.0, 1.0)), CornerRadius::same(R_PART()), HOVER());
             }
             sign(ui.painter(), pos2(r.left() + 20.0, r.center().y), glyph(e.deed), 14.0, DIM());
             let whole = crate::util::fmt_filetime(filetime(e.at));

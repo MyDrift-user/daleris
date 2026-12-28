@@ -76,7 +76,18 @@ impl Under {
 
 /// The frame of a menu: solid, or with `under` below it.
 pub(super) fn frame(style: &egui::Style) -> egui::Frame {
-    thin(egui::Frame::menu(style))
+    thin(menu_frame(style))
+}
+
+fn menu_frame(style: &egui::Style) -> egui::Frame {
+    let f = egui::Frame::menu(style);
+    if own() { f.inner_margin(4).corner_radius(R_MENU()) } else { f }
+}
+
+/// One that hangs on what opened it, at its left end: with no corner there.
+fn hanging(style: &egui::Style) -> egui::Frame {
+    let f = menu_frame(style);
+    if own() { f.corner_radius(CornerRadius { nw: 0, ..f.corner_radius }) } else { f }
 }
 
 /// The same for the frame of anything else that opens over the window.
@@ -101,7 +112,13 @@ fn veil(under: Color32, wanted: Color32, with: Color32) -> Color32 {
 
 /// Shows a menu of egui's with that look.
 pub(super) fn show<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
-    show_in(popup, ctx, egui::Frame::menu(&ctx.global_style()), add)
+    show_in(popup, ctx, menu_frame(&ctx.global_style()), add)
+}
+
+/// The same for one below a button or a field, flush at it.
+pub(super) fn show_below<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
+    let popup = if own() { popup.gap(0.0) } else { popup };
+    show_in(popup, ctx, hanging(&ctx.global_style()), add)
 }
 
 /// The same with a frame of its own, such as one with more room in it.
@@ -116,8 +133,11 @@ pub(super) fn show_in<R>(popup: egui::Popup<'_>, ctx: &egui::Context, f: egui::F
         }
         add(ui)
     });
-    if let (Some(u), Some(s)) = (under, &shown) {
-        u.lay(s.response.rect, f32::from(ctx.global_style().visuals.menu_corner_radius.nw));
+    if let Some(s) = &shown {
+        if let Some(u) = under {
+            u.lay(s.response.rect, f32::from(R_MENU()));
+        }
+        crate::motion::grow(ctx, s.response.layer_id, s.response.rect);
     }
     shown
 }
@@ -129,10 +149,16 @@ pub(super) fn submenu(ui: &mut Ui, line: &Response, add: impl FnOnce(&mut Ui)) {
     let under = under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, SubMenu::id_from_widget_id(line.id))));
     // it takes its frame from the menu's style
     let f = frame(&ctx.global_style());
-    let style = egui::style::StyleModifier::new(move |s| (s.visuals.window_fill, s.visuals.popup_shadow) = (f.fill, f.shadow));
+    let style = egui::style::StyleModifier::new(move |s| {
+        (s.visuals.window_fill, s.visuals.popup_shadow) = (f.fill, f.shadow);
+        (s.visuals.menu_corner_radius, s.spacing.menu_margin) = (f.corner_radius, f.inner_margin);
+    });
     let shown = SubMenu::new().config(egui::containers::menu::MenuConfig::new().style(style)).show(ui, line, add);
-    if let (Some(u), Some(s)) = (under, shown) {
-        u.lay(s.response.rect, f32::from(ctx.global_style().visuals.menu_corner_radius.nw));
+    if let Some(s) = shown {
+        if let Some(u) = under {
+            u.lay(s.response.rect, f32::from(R_MENU()));
+        }
+        crate::motion::grow(&ctx, s.response.layer_id, s.response.rect);
     }
 }
 

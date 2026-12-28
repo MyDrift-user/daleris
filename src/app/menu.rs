@@ -954,9 +954,10 @@ impl App {
         let width = entries.iter().map(row).fold(150.0, f32::max).min(520.0);
         // a submenu is beside the row it belongs to, never over it: on the right if it fits there, or else on the side with
         // more room, and no wider than that. An app's names can be long, with a file's in them
-        const BESIDE: f32 = 9.0;
-        let frame = egui::Frame::menu(&ctx.global_style()).total_margin().sum().x;
-        let (right, left) = (screen.right() - anchor.right() - BESIDE, anchor.left() - BESIDE - screen.left());
+        // in Daleris's own look the first entry is level with the row
+        let (beside, above) = by_look((9.0, 7.0), (7.0, 5.0));
+        let frame = glass::frame(&ctx.global_style()).total_margin().sum().x;
+        let (right, left) = (screen.right() - anchor.right() - beside, anchor.left() - beside - screen.left());
         let on_right = right >= width + frame || right >= left;
         let width = if depth == 0 { width.min(screen.width() - frame) } else { width.min(if on_right { right } else { left } - frame) }.max(120.0);
         let size = vec2(width + frame, pp.sizes.get(&key).map_or(200.0, |s| s.y));
@@ -970,8 +971,8 @@ impl App {
             }
             p
         } else {
-            let x = if on_right { anchor.right() + BESIDE } else { anchor.left() - BESIDE - size.x };
-            let mut y = anchor.top() - 7.0;
+            let x = if on_right { anchor.right() + beside } else { anchor.left() - beside - size.x };
+            let mut y = anchor.top() - above;
             if y + size.y > screen.bottom() {
                 y = (screen.bottom() - size.y).max(screen.top());
             }
@@ -994,8 +995,9 @@ impl App {
         });
         let r = shown.response.rect;
         if let Some(u) = under {
-            u.lay(r, f32::from(ctx.global_style().visuals.menu_corner_radius.nw));
+            u.lay(r, f32::from(R_MENU()));
         }
+        crate::motion::grow(ctx, shown.response.layer_id, r);
         pp.sizes.insert(key, r.size());
         pp.rects.push(r);
     }
@@ -1025,12 +1027,12 @@ impl App {
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, act.is_some(), name));
                     pp.stop(&resp, depth, id, true, false);
                     if act.is_some() && (resp.hovered() || resp.has_focus()) {
-                        ui.painter().rect_filled(r.shrink2(vec2(1.0, 0.0)), CornerRadius::same(5), glass::hover());
+                        ui.painter().rect_filled(r.shrink2(vec2(1.0, 0.0)), CornerRadius::same(R_BUTTON()), glass::hover());
                     }
-                    if n > 0 {
+                    if n > 0 && !own() {
                         ui.painter().vline(r.left().round(), r.shrink2(vec2(0.0, 8.0)).y_range(), Stroke::new(1.0_f32, LINE()));
                     }
-                    let text = if act.is_some() { TEXT() } else { FAINT() };
+                    let text = if act.is_some() { TEXT() } else { OFF() };
                     command(ui.painter(), r.center() - vec2(0.0, 9.0), glyph, 15.0, text, act.is_some());
                     ui.painter().text(r.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, name, FontId::proportional(QUICK_TEXT), text);
                     let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
@@ -1291,7 +1293,7 @@ impl App {
                 match i {
                     4 => {
                         // the empty part of a window
-                        ui.painter().rect_stroke(pic, CornerRadius::same(4), Stroke::new(1.5_f32, DIM()), StrokeKind::Inside);
+                        ui.painter().rect_stroke(pic, CornerRadius::same(R_ROW()), Stroke::new(1.5_f32, DIM()), StrokeKind::Inside);
                         ui.painter().hline(pic.x_range(), pic.top() + 7.0, Stroke::new(1.5_f32, DIM()));
                     }
                     5 => {
@@ -1423,7 +1425,7 @@ impl App {
             // a group: its items below it, moved in, and always open, so that something can be put there
             let group = in_group(&line.e.key);
             if drag.over(&group) {
-                ui.painter().rect_stroke(block, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+                ui.painter().rect_stroke(block, CornerRadius::same(R_BUTTON()), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
             }
             if !editors::name_field(ui, drag, &line.e.key, head, |key, name| todo.push(Do::Rename(key, name))) {
                 self.editor_row(ui, drag, line, head, zone, todo);
@@ -1713,8 +1715,8 @@ fn new_tiles(ui: &mut Ui, drag: &mut arrange::Dragging, todo: &mut Vec<Do>) {
         for ((key, glyph, name, tip, high), w) in tiles.into_iter().zip(names) {
             let (r, resp) = ui.allocate_exact_size(vec2((w + room).floor(), EDIT_ROW), Sense::click_and_drag());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
-            ui.painter().rect_filled(r, CornerRadius::same(5), CONTROL());
-            ui.painter().rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+            ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), CONTROL());
+            ui.painter().rect_stroke(r, CornerRadius::same(R_BUTTON()), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
             arrange::grabbable(ui, &resp, r);
             ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, ic(glyph), icon_font(13.0), DIM());
             let gal = truncated(ui, name, FontId::proportional(13.5), TEXT(), r.width() - 42.0);
@@ -1838,17 +1840,17 @@ fn quick_cells(q: &QuickRow, keys: &shortcuts::Keys) -> Vec<(&'static str, &'sta
 
 fn pop_row(ui: &mut Ui, e: &MEntry, chevron: bool, open: bool) -> Response {
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), if e.enabled { Sense::click() } else { Sense::hover() });
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, by_look(28.0, 32.0)), if e.enabled { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, e.enabled, &e.label));
     if e.enabled && (resp.hovered() || resp.has_focus() || open) {
-        ui.painter().rect_filled(rect, CornerRadius::same(4), glass::hover());
+        ui.painter().rect_filled(rect, CornerRadius::same(R_ROW()), glass::hover());
     }
     if chevron {
         ui.painter().text(rect.right_center() - vec2(12.0, 0.0), Align2::CENTER_CENTER, ic(I_CHEV_R), icon_font(10.0), DIM());
     }
     let c = rect.left_center() + vec2(14.0, 0.0);
-    entry_icon(ui.painter(), c, e, 14.0, if e.enabled { DIM() } else { FAINT() }, e.enabled);
-    let col = if e.enabled { TEXT() } else { FAINT() };
+    entry_icon(ui.painter(), c, e, 14.0, if e.enabled { DIM() } else { OFF() }, e.enabled);
+    let col = if e.enabled { TEXT() } else { OFF() };
     // with its end when there's no room for all of it, as what an app adds often ends in what it does or the file's ending
     let room = w - 44.0 - if chevron { 16.0 } else { shortcut_room(ui.ctx(), &e.shortcut) };
     let g = shelf::both_ends(ui, &e.label, FontId::proportional(13.5), col, room, 16);

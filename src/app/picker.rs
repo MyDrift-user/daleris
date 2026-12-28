@@ -452,7 +452,7 @@ impl Picker {
         let tall_enough = ui.ctx().content_rect().height() >= 560.0;
         let open = *self.controls_open.get_or_insert(count <= FOLD_CONTROLS_OVER && tall_enough);
         let whose = if self.request.host.is_empty() { tr("Options").to_string() } else { trf!("Options from {app}", app = self.request.host) };
-        let frame = egui::Frame::new().fill(BG()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 8));
+        let frame = egui::Frame::new().fill(BG()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(R_CARD()).inner_margin(egui::Margin::symmetric(12, 8));
         frame.show(ui, |ui| {
             ui.set_width(ui.available_width());
             let (r, head) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
@@ -629,7 +629,7 @@ impl Picker {
                 ui.add_enabled(enabled, egui::Label::new(egui::RichText::new(label).color(DIM())).wrap());
             }
             ControlKind::Button => {
-                let r = ui.add_enabled(enabled, egui::Button::new(label).fill(RAISED()).stroke(Stroke::new(1.0_f32, FAINT())).corner_radius(6).min_size(vec2(84.0, 28.0)));
+                let r = ui.add_enabled(enabled, egui::Button::new(label).fill(RAISED()).stroke(edge()).corner_radius(R_FIELD()).min_size(vec2(84.0, 28.0)));
                 self.in_tab_order(ui, &r);
                 if r.clicked() {
                     tell(&PickReply::Button { id });
@@ -670,7 +670,7 @@ impl Picker {
                 }
                 // a button as well, not loose text
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = RAISED();
-                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0_f32, FAINT());
+                ui.visuals_mut().widgets.inactive.bg_stroke = edge();
                 let arrow = egui::RichText::new(ic(I_CHEV_D)).font(icon_font(9.0)).color(DIM());
                 let button = ui.add(egui::Button::new((label, arrow)).min_size(vec2(84.0, 28.0)));
                 glass::show(egui::Popup::menu(&button).gap(0.0), &button.ctx, |ui| {
@@ -789,24 +789,30 @@ const FOLD_CONTROLS_OVER: usize = 10;
 
 /// A dropdown that looks like one: a field with an arrow at its end. Gives back the choice made, if any.
 pub(super) fn field_dropdown(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt::Debug, width: f32, current: &str, items: &[(String, bool)], at: Option<usize>, enabled: bool) -> (Response, Option<usize>) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 30.0), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, by_look(30.0, 32.0)), if enabled { Sense::click() } else { Sense::hover() });
     let popup = ui.make_persistent_id(salt).with("popup");
     let open = egui::Popup::is_id_open(ui.ctx(), popup);
     let fill = if !enabled {
-        WELL()
+        by_look(WELL(), FIELD())
     } else if resp.hovered() || open {
-        HOVER()
+        by_look(HOVER(), DOWN())
     } else {
-        CONTROL()
+        by_look(CONTROL(), WELL())
     };
-    let line = if open || resp.has_focus() { ACCENT() } else { FAINT() };
-    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-    ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, line), StrokeKind::Inside);
-    let text_col = if enabled { TEXT() } else { FAINT() };
-    let gal = truncated(ui, current, FontId::proportional(13.5), text_col, width - 34.0);
-    let full = gal.size().x >= width - 35.0;
-    ui.painter().galley(pos2(rect.left() + 10.0, rect.center().y - gal.size().y / 2.0), gal, text_col);
-    ui.painter().text(rect.right_center() - vec2(14.0, 0.0), Align2::CENTER_CENTER, ic(I_CHEV_D), icon_font(10.0), if enabled { DIM() } else { FAINT() });
+    let line = if resp.has_focus() || (open && !own()) { ACCENT() } else { by_look(FAINT(), Color32::TRANSPARENT) };
+    let mut corner = CornerRadius::same(R_FIELD());
+    if own() && open {
+        // the list hangs on it
+        (corner.sw, corner.se) = (0, 0);
+    }
+    ui.painter().rect_filled(rect, corner, fill);
+    ui.painter().rect_stroke(rect, corner, Stroke::new(1.0_f32, line), StrokeKind::Inside);
+    let text_col = if enabled { TEXT() } else { OFF() };
+    let around = by_look(34.0, 40.0);
+    let gal = truncated(ui, current, FontId::proportional(13.5), text_col, width - around);
+    let full = gal.size().x >= width - around - 1.0;
+    ui.painter().galley(pos2(rect.left() + by_look(10.0, 14.0), rect.center().y - gal.size().y / 2.0), gal, text_col);
+    ui.painter().text(rect.right_center() - vec2(by_look(14.0, 16.0), 0.0), Align2::CENTER_CENTER, ic(I_CHEV_D), icon_font(10.0), if enabled { DIM() } else { OFF() });
     let mut picked = None;
     if enabled {
         // open, they go through its list
@@ -835,17 +841,17 @@ pub(super) fn field_dropdown(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt:
             }
         }
         // It opens and closes with a click on the field, which a click-to-close popup must not take for a click outside.
-        glass::show(egui::Popup::from_toggle_button_response(&resp).id(popup).close_behavior(egui::PopupCloseBehavior::CloseOnClick), ui.ctx(), |ui| {
+        glass::show_below(egui::Popup::from_toggle_button_response(&resp).id(popup).close_behavior(egui::PopupCloseBehavior::CloseOnClick), ui.ctx(), |ui| {
             // as wide as the field, or as the longest choice
             let font = egui::TextStyle::Button.resolve(ui.style());
             let longest = items.iter().map(|(l, _)| ui.fonts_mut(|f| f.layout_no_wrap(l.clone(), font.clone(), TEXT()).size().x)).fold(0.0, f32::max);
-            ui.set_width((width - 12.0).max(longest + 2.0 * ui.spacing().button_padding.x + 2.0));
+            ui.set_width((width - by_look(12.0, 10.0)).max(longest + 2.0 * ui.spacing().button_padding.x + 2.0));
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             chosen_look(ui);
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 for (i, (label, on)) in items.iter().enumerate() {
                     // as wide as the list, so all of the row lights up and takes the click
-                    let row = ui.add_enabled(*on, egui::Button::selectable(at == Some(i), (label.as_str(), egui::Atom::grow())).min_size(vec2(ui.available_width(), 26.0)));
+                    let row = ui.add_enabled(*on, egui::Button::selectable(at == Some(i), (label.as_str(), egui::Atom::grow())).min_size(vec2(ui.available_width(), by_look(26.0, 32.0))));
                     if row.clicked() {
                         picked = Some(i);
                     }
@@ -922,11 +928,11 @@ impl App {
         let frame = egui::Frame::new().fill(PANEL()).inner_margin(egui::Margin { left: 16, right: 16, top: 12, bottom: 14 });
         egui::Panel::bottom("picker").frame(frame).show_separator_line(true).show(root, |ui| {
             // fields look like fields whether they have focus or not
-            ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0_f32, FAINT());
+            ui.visuals_mut().widgets.inactive.bg_stroke = edge();
             ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0_f32, DIM());
             ui.visuals_mut().extreme_bg_color = RAISED();
             if let Some((path, sure)) = p.confirm_overwrite.clone() {
-                egui::Frame::new().fill(RAISED()).stroke(Stroke::new(1.0_f32, WARN())).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+                egui::Frame::new().fill(RAISED()).stroke(Stroke::new(1.0_f32, WARN())).corner_radius(R_CARD()).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         // the name alone, as a whole path can be wider than the window, and take the buttons with it

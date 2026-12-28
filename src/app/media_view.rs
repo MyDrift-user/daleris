@@ -126,7 +126,7 @@ fn track(ui: &mut Ui, width: f32, part: f64, enabled: bool, name: &str) -> (Resp
     let to = resp.interact_pointer_pos().filter(|_| enabled && (resp.is_pointer_button_down_on() || resp.clicked())).map(|p| f64::from(((p.x - line.left()) / line.width()).clamp(0.0, 1.0)));
     let x = line.left() + line.width() * to.unwrap_or(part).clamp(0.0, 1.0) as f32;
     let p = ui.painter();
-    p.rect_filled(line, CornerRadius::same(2), LINE());
+    p.rect_filled(line, CornerRadius::same(2), TRACK());
     p.rect_filled(Rect::from_min_max(line.min, pos2(x, line.bottom())), CornerRadius::same(2), if enabled { ACCENT() } else { FAINT() });
     if enabled {
         p.circle_filled(pos2(x, r.center().y), if resp.hovered() || to.is_some() { 7.0 } else { 6.0 }, ACCENT());

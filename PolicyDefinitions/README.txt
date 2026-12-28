@@ -123,6 +123,7 @@ VALUES
   TopicBadges               SZ        large (only with large icons, the default), always, rest (not on the selected item
                                       or the one pointed at) or never: the small badge for what a file is about, such as an invoice
   RowHeight                 DWORD     0 compact, 1 normal, 2 comfortable
+  Animations                SZ        whether things move: system (as Windows or the desktop is set, the default), on or off
   WindowTransparency        DWORD     0 to 100: how much of what's behind the window shows through it, in percent
   WindowFrost               DWORD     1 on (the default), 0 off: with WindowTransparency, what's behind is blurred. Windows 11
                                       (22H2 and later), macOS and KDE

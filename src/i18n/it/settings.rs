@@ -65,6 +65,8 @@ pub const T: &[(&str, &str)] = &[
     ("How much of what's behind a menu shows through it", "Quanto di ciò che sta dietro un menu traspare"),
     ("Solid", "Pieno"),
     ("See-through", "Trasparente"),
+    ("Animations", "Animazioni"),
+    ("Whether tabs, menus and sheets move to their places or are there at once", "Se schede, menu e superfici scorrono al loro posto o ci sono subito"),
     ("Window background", "Sfondo della finestra"),
     ("What's behind everything in the window: a colour, or what shows through it", "Ciò che sta dietro a tutto nella finestra: un colore, o ciò che traspare"),
     ("Takes effect when Daleris starts again.", "Avrà effetto al prossimo avvio di Daleris."),

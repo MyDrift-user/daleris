@@ -1,6 +1,7 @@
 //! The Settings page (opens as its own tab): the list of pages, what they're built from, and the pages themselves. The editors are in `editors` and `menu`.
 
 use super::*;
+use crate::motion;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -70,9 +71,9 @@ pub fn load_png(path: &Path) -> Option<egui::ColorImage> {
 pub(super) fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
         .fill(CARD())
-        .stroke(Stroke::new(1.0_f32, LINE()))
-        .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(16, 5))
+        .stroke(if own() { Stroke::NONE } else { Stroke::new(1.0_f32, LINE()) })
+        .corner_radius(R_CARD())
+        .inner_margin(by_look(egui::Margin::symmetric(16, 5), egui::Margin::symmetric(20, 8)))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -90,7 +91,7 @@ pub(super) fn section_title(ui: &mut Ui, title: &str, tip: &str, fixed: bool) {
     ui.data_mut(|d| d.insert_temp(section_id(), title.to_string()));
     found_here(ui, Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 24.0)), title, tip);
     ui.horizontal(|ui| {
-        let r = ui.label(egui::RichText::new(title).size(15.0).strong());
+        let r = ui.label(egui::RichText::new(title).size(by_look(15.0, 13.5)).strong());
         if !tip.is_empty() {
             r.on_hover_text(tip);
         }
@@ -140,7 +141,7 @@ fn something_above(ui: &mut Ui, now: bool) -> bool {
 /// A page's title, what the page is for in its tooltip, and the lock when a policy fixes all of it.
 pub(super) fn page_title(ui: &mut Ui, title: &str, sub: &str, locked: bool) {
     ui.horizontal(|ui| {
-        let r = ui.label(egui::RichText::new(title).size(24.0).strong());
+        let r = ui.label(egui::RichText::new(title).size(by_look(24.0, 22.0)).strong());
         if !sub.is_empty() {
             r.on_hover_text(sub);
         }
@@ -206,7 +207,7 @@ fn found_here(ui: &Ui, r: Rect, name: &str, tip: &str) {
         ui.data_mut(|d| d.remove::<Target>(target_id()));
         return;
     }
-    ui.painter().rect_stroke(r.expand2(vec2(8.0, 0.0)), CornerRadius::same(6), Stroke::new(2.0_f32, ACCENT().gamma_multiply((left * 2.0).min(1.0))), StrokeKind::Inside);
+    ui.painter().rect_stroke(r.expand2(vec2(8.0, 0.0)), CornerRadius::same(R_PART()), Stroke::new(2.0_f32, ACCENT().gamma_multiply((left * 2.0).min(1.0))), StrokeKind::Inside);
     ui.data_mut(|d| d.insert_temp(target_id(), t));
     ui.ctx().request_repaint();
 }
@@ -224,7 +225,7 @@ pub(super) fn row(ui: &mut Ui, indent: f32, label: &str, secondary: Option<egui:
     let at = ui.cursor().min;
     // the first row of a card needs no line above it
     found_here(ui, Rect::from_min_size(at, vec2(w, ROW_H)), label, tip);
-    if something_above(ui, true) {
+    if something_above(ui, true) && !own() {
         ui.painter().hline(at.x + indent..=at.x + w, at.y, Stroke::new(1.0_f32, LINE()));
     }
     // one height for every row, a second line or none
@@ -265,11 +266,29 @@ pub(super) fn row(ui: &mut Ui, indent: f32, label: &str, secondary: Option<egui:
 /// The switch, as in Windows 11: on, off, or with the knob in the middle when only part of what it stands for is on.
 /// `name` is what a screen reader calls it. Flipping it is up to the caller.
 pub(super) fn switch(ui: &mut Ui, state: Option<bool>, name: &str) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(40.0, 20.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(40.0, by_look(20.0, 22.0)), Sense::click());
     let on = state == Some(true);
     let enabled = ui.is_enabled();
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, on, name));
-    let t = ui.ctx().animate_value_with_time(resp.id, match state { Some(true) => 1.0, Some(false) => 0.0, None => 0.5 }, ui.style().animation_time);
+    // by its name too: on another page, another switch has the same place and with it the same id
+    let (id, to) = (resp.id.with(name), match state { Some(true) => 1.0, Some(false) => 0.0, None => 0.5 });
+    if own() {
+        let t = motion::spring(ui.ctx(), id, to, motion::QUICK, 0.004);
+        let held = motion::part(ui.ctx(), id.with("held"), enabled && resp.is_pointer_button_down_on(), motion::QUICK);
+        let p = ui.painter();
+        // of the colour of what it is, not on its way there
+        p.rect_filled(r, CornerRadius::same(11), if !enabled { TRACK() } else if on { ACCENT() } else { USED() });
+        let knob = Rect::from_center_size(pos2(egui::lerp(r.left() + 11.0..=r.right() - 11.0, t), r.center().y), vec2(16.0, 16.0));
+        // while it's held it's wider, towards the middle
+        let more = 4.0 * held;
+        let knob = Rect::from_min_max(knob.min - vec2(more * t, 0.0), knob.max + vec2(more * (1.0 - t), 0.0));
+        p.add(egui::epaint::RectShape::filled(knob, CornerRadius::same(8), if on { on_accent(pal().dark) } else { Color32::WHITE }).with_round_to_pixels(false));
+        if resp.has_focus() {
+            p.rect_stroke(r.expand(3.0), CornerRadius::same(14), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
+        }
+        return resp;
+    }
+    let t = ui.ctx().animate_value_with_time(id, to, ui.style().animation_time);
     let partly = state.is_none();
     let p = ui.painter();
     p.rect_filled(r, CornerRadius::same(10), if on { ACCENT() } else { CONTROL() });
@@ -371,7 +390,7 @@ pub(super) fn dropdown_row(ui: &mut Ui, indent: f32, key: &str, label: &str, tip
     // what the name leaves, on one line, with the room for the lock and the gap
     let name_w = ui.fonts_mut(|f| f.layout_no_wrap(label.to_string(), FontId::proportional(14.0), TEXT()).size().x);
     let room = ui.available_width() - indent - name_w - if fixed { 30.0 } else { 14.0 };
-    let width = (longest + 36.0).min(320.0).min(room).max(140.0);
+    let width = (longest + by_look(36.0, 44.0)).min(320.0).min(room).max(140.0);
     let mut picked = None;
     row(ui, indent, label, None, tip, |ui| {
         let enabled = ui.is_enabled() && !fixed;
@@ -392,7 +411,7 @@ pub(super) fn button(ui: &mut Ui, glyph: Option<&'static str>, label: &str, enab
         Some(g) => egui::RichText::new(format!("{}  {label}", ic(g))).font(icon_font(13.5)),
         None => egui::RichText::new(label).size(13.5),
     };
-    let b = egui::Button::new(text.color(TEXT())).fill(CONTROL()).stroke(Stroke::new(1.0_f32, FAINT())).corner_radius(6).min_size(vec2(0.0, 30.0));
+    let b = egui::Button::new(text.color(TEXT())).fill(CONTROL()).stroke(edge()).corner_radius(R_FIELD()).min_size(vec2(0.0, by_look(30.0, 32.0)));
     // on one line. Not by a style in a scope of its own, which takes the rest of the row, so the row would never wrap
     ui.add_enabled(enabled, chrome::Filled(b.wrap_mode(egui::TextWrapMode::Extend)))
 }
@@ -425,23 +444,37 @@ pub(super) fn segments(ui: &mut Ui, options: &[&str], tips: &[&str], at: usize, 
     }
     let enabled = ui.is_enabled();
     let mut picked = None;
-    let (r, resp) = ui.allocate_exact_size(vec2(widths.iter().sum::<f32>() + 4.0, 30.0), Sense::hover());
-    ui.painter().rect_filled(r, CornerRadius::same(7), WELL());
-    ui.painter().rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+    let high = by_look(26.0, 28.0);
+    let (r, resp) = ui.allocate_exact_size(vec2(widths.iter().sum::<f32>() + 4.0, high + 4.0), Sense::hover());
+    ui.painter().rect_filled(r, CornerRadius::same(by_look(7, 16)), WELL());
+    if own() {
+        // the tile runs to the one that's chosen
+        let from: f32 = widths[..at].iter().sum();
+        let id = resp.id.with(options);
+        let run = |what: &str, to: f32| motion::spring(ui.ctx(), id.with(what), to, motion::MOVE, 0.1);
+        let tile = Rect::from_min_size(pos2(r.left() + 2.0 + run("x", from), r.top() + 2.0), vec2(run("w", widths[at]), high));
+        ui.painter().rect_filled(tile, CornerRadius::same(14), KNOB());
+    } else {
+        ui.painter().rect_stroke(r, CornerRadius::same(7), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+    }
     let mut x = r.left() + 2.0;
     for (i, (o, w)) in options.iter().zip(&widths).enumerate() {
-        let part = Rect::from_min_size(pos2(x, r.top() + 2.0), vec2(*w, 26.0));
+        let part = Rect::from_min_size(pos2(x, r.top() + 2.0), vec2(*w, high));
         x += w;
         let one = ui.interact(part, resp.id.with(i), Sense::click());
         one.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, i == at, *o));
-        if i == at {
-            ui.painter().rect_filled(part, CornerRadius::same(5), CONTROL());
-            ui.painter().rect_stroke(part, CornerRadius::same(5), Stroke::new(1.0_f32, FAINT()), StrokeKind::Inside);
+        if own() {
+            if one.hovered() && i != at {
+                ui.painter().rect_filled(part, CornerRadius::same(14), DOWN());
+            }
+        } else if i == at {
+            ui.painter().rect_filled(part, CornerRadius::same(R_BUTTON()), CONTROL());
+            ui.painter().rect_stroke(part, CornerRadius::same(R_BUTTON()), edge(), StrokeKind::Inside);
         } else if one.hovered() {
-            ui.painter().rect_filled(part, CornerRadius::same(5), HOVER());
+            ui.painter().rect_filled(part, CornerRadius::same(R_BUTTON()), HOVER());
         }
         if one.has_focus() {
-            ui.painter().rect_stroke(part.expand(1.0), CornerRadius::same(6), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
+            ui.painter().rect_stroke(part.expand(1.0), CornerRadius::same(by_look(6, 15)), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
         }
         ui.painter().text(part.center(), Align2::CENTER_CENTER, o, font.clone(), if i == at { TEXT() } else { DIM() });
         if one.clicked() && i != at {
@@ -491,7 +524,7 @@ fn percent_row(ui: &mut Ui, indent: f32, value: &mut u16, key: &str, label: &str
         resp.widget_info(|| egui::WidgetInfo::slider(free, f64::from(*value), label));
         let line = r.shrink2(vec2(8.0, 0.0));
         if resp.has_focus() {
-            ui.painter().rect_stroke(r, CornerRadius::same(4), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+            ui.painter().rect_stroke(r, CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
             keep_arrows(&resp, egui::EventFilter { horizontal_arrows: true, ..Default::default() });
             let by = ui.input(|i| i.num_presses(Key::ArrowRight) as i32 - i.num_presses(Key::ArrowLeft) as i32);
             *value = (i32::from(*value) + 5 * by).clamp(0, 100) as u16;
@@ -500,8 +533,8 @@ fn percent_row(ui: &mut Ui, indent: f32, value: &mut u16, key: &str, label: &str
             *value = ((m.x - line.left()) / line.width() * 20.0).round().clamp(0.0, 20.0) as u16 * 5;
         }
         let (x, y) = (line.left() + line.width() * f32::from(*value) / 100.0, r.center().y);
-        let (p, col) = (ui.painter(), if free { ACCENT() } else { FAINT() });
-        p.rect_filled(Rect::from_x_y_ranges(line.x_range(), y - 1.5..=y + 1.5), CornerRadius::same(2), FAINT());
+        let (p, col) = (ui.painter(), if free { ACCENT() } else { OFF() });
+        p.rect_filled(Rect::from_x_y_ranges(line.x_range(), y - 1.5..=y + 1.5), CornerRadius::same(2), by_look(FAINT(), TRACK()));
         p.rect_filled(Rect::from_x_y_ranges(line.left()..=x, y - 1.5..=y + 1.5), CornerRadius::same(2), col);
         p.circle_filled(pos2(x, y), if resp.hovered() || resp.dragged() { 8.0 } else { 7.0 }, col);
         let (r, _) = ui.allocate_exact_size(vec2(48.0, 30.0), Sense::hover());
@@ -519,6 +552,13 @@ fn percent_row(ui: &mut Ui, indent: f32, value: &mut u16, key: &str, label: &str
 
 /// A choice shown as a small window: `w` wide, with `name` under it.
 fn window_tile(ui: &mut Ui, w: f32, name: &str, selected: bool, draw: impl FnOnce(&egui::Painter, Rect)) -> Response {
+    if own() {
+        // the picture itself is what's chosen, with a ring around it
+        let pic = vec2(w - 8.0, ((w - 8.0) * 0.59).round());
+        let (r, resp) = choice_tile(ui, vec2(w, pic.y + 38.0), name, selected);
+        draw(ui.painter(), Rect::from_min_size(r.min + vec2(4.0, 4.0), pic));
+        return resp;
+    }
     let pic = vec2(w - 20.0, ((w - 20.0) * 0.52).round());
     let (r, resp) = choice_tile(ui, vec2(w, pic.y + 42.0), name, selected);
     // greyed out with everything else that can't be used
@@ -539,6 +579,11 @@ impl App {
     /// With "Follow Windows" / the Windows accent, pick up changes made in Windows Settings
     /// while the app is running (checked every two seconds; two registry reads).
     pub(super) fn follow_windows_theme(&mut self, ctx: &egui::Context) {
+        // whether things move is in egui's style too
+        motion::choose(&self.settings.animations);
+        if motion::still() != (ctx.global_style().scroll_animation == egui::style::ScrollAnimation::none()) {
+            apply(ctx, pal());
+        }
         if self.settings.theme != 0 && self.settings.accent < ACCENTS.len() && !self.settings.follows_windows() {
             return;
         }
@@ -574,8 +619,7 @@ impl App {
         let mut chosen = None;
         tiles(ui, 2, 180.0, 260.0, |ui, i, w| {
             let explorer = i == 0;
-            let mut palette = if explorer { Palette::explorer(dark, accent) } else { Palette::new(p.dark, p.accent) };
-            palette.explorer = explorer;
+            let palette = if explorer { Palette::explorer(dark, accent) } else { Palette::new(p.dark, p.accent) };
             let name = if explorer { tr("Windows Explorer") } else { "Daleris" }; // i18n-ignore: the app's name
             let r = window_tile(ui, w, name, self.settings.has_look(explorer), |p, r| miniatures::window(p, r, miniatures::Mini { palette, tabs: true, dots: false, buttons: buttons.clone() }));
             if r.on_hover_text(&tip).clicked() {
@@ -643,6 +687,12 @@ impl App {
         if shell::can_frost() {
             changed |= switch_row_if(ui, SUB, Forced::off(s.window_clear == 0, &by), &mut s.window_frost, "window_frost", tr("Frosted glass"), tr("Blurs what's behind the window"), None);
         }
+        let system = if cfg!(windows) { tr("Same as Windows") } else { tr("Same as the system") };
+        let at = motion::CHOICES.iter().position(|c| *c == s.animations).unwrap_or(0);
+        if let Some(i) = choice_row(ui, "animations", tr("Animations"), tr("Whether tabs, menus and sheets move to their places or are there at once"), &[system, tr("On"), tr("Off")], at) {
+            s.animations = motion::CHOICES[i].into();
+            changed = true;
+        }
         if changed {
             self.apply_theme();
         }
@@ -682,49 +732,62 @@ impl App {
     }
 
     pub(super) fn settings_ui(&mut self, ui: &mut Ui, t: &mut Tab) {
+        self.settings_nav(ui, t);
+        self.settings_body(ui, t);
+    }
+
+    /// The list of pages, in Daleris's own look a sheet where the sidebar is.
+    pub(super) fn settings_nav(&mut self, ui: &mut Ui, t: &mut Tab) {
         // as wide as the longest page name in the language shown, and no narrower than it was
         let longest = pages().map(|(_, _, _, l)| ui.fonts_mut(|f| f.layout_no_wrap(tr(l).to_string(), FontId::proportional(14.0), TEXT()).size().x)).fold(0.0, f32::max);
-        let full = (longest + 38.0 + 16.0 + 8.0 + 14.0).max(224.0);
+        let full = by_look((longest + 38.0 + 16.0 + 8.0 + 14.0).max(224.0), (longest + 38.0 + 16.0 + 16.0 + 14.0).max(228.0).round());
         // too little room for the pages beside it: the list shows only its icons, each named in its tooltip
         let icons_only = ui.available_width() - full < 520.0;
         egui::Panel::left("settings_nav")
             .resizable(false)
-            .exact_size(if icons_only { 60.0 } else { full })
-            .frame(egui::Frame::new().fill(BACK()).inner_margin(egui::Margin { left: if icons_only { 8 } else { 16 }, right: 8, top: 14, bottom: 12 }))
+            .exact_size(if icons_only { by_look(60.0, 72.0) } else { full })
+            .frame(if own() { shapes::side_sheet(egui::Margin::symmetric(8, 8)) } else { egui::Frame::new().fill(BACK()).inner_margin(egui::Margin { left: if icons_only { 8 } else { 16 }, right: 8, top: 14, bottom: 12 }) })
             .show_separator_line(false)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().id_salt("settings-pages").show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().item_spacing.y = by_look(2.0, 0.0);
+                    let marker = shapes::Marker::new(ui, "pages");
                     let mut group = None;
                     for (n, p, g, label) in pages() {
                         if group.replace(n) != Some(n) {
                             // with only the icons there's no room for the title: a line parts the groups
-                            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), if icons_only { 13.0 } else if n > 0 { 34.0 } else { 22.0 }), Sense::hover());
+                            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), if icons_only { 13.0 } else if n > 0 { by_look(34.0, 42.0) } else { by_look(22.0, 28.0) }), Sense::hover());
                             if !icons_only {
-                                ui.painter().text(r.left_bottom() + vec2(12.0, -5.0), Align2::LEFT_BOTTOM, tr(PAGES[n].0), FontId::proportional(12.0), DIM());
+                                ui.painter().text(r.left_bottom() + vec2(12.0, by_look(-5.0, -9.0)), Align2::LEFT_BOTTOM, tr(PAGES[n].0), FontId::proportional(12.0), DIM());
                             } else if n > 0 {
                                 ui.painter().hline(r.shrink2(vec2(8.0, 0.0)).x_range(), r.center().y, Stroke::new(1.0_f32, LINE()));
                             }
                         }
-                        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+                        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), by_look(34.0, 32.0)), Sense::click());
                         let active = self.settings_page == p && t.query.trim().is_empty();
                         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, tr(label)));
-                        if active {
-                            ui.painter().rect_filled(r, CornerRadius::same(6), HOVER());
+                        if own() {
+                            if active {
+                                marker.at(r);
+                            } else if resp.hovered() {
+                                ui.painter().rect_filled(r, CornerRadius::same(R_PART()), SIDE_HOVER());
+                            }
+                        } else if active {
+                            ui.painter().rect_filled(r, CornerRadius::same(R_PART()), HOVER());
                             ui.painter().rect_filled(Rect::from_min_size(r.left_top() + vec2(0.0, 9.0), vec2(3.0, 16.0)), CornerRadius::same(2), ACCENT());
                         } else if resp.hovered() {
-                            ui.painter().rect_filled(r, CornerRadius::same(6), HOVER().gamma_multiply(0.6));
+                            ui.painter().rect_filled(r, CornerRadius::same(R_PART()), HOVER().gamma_multiply(0.6));
                         }
                         if resp.has_focus() {
-                            ui.painter().rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+                            ui.painter().rect_stroke(r, CornerRadius::same(R_PART()), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
                         }
                         let col = if active { TEXT() } else { DIM() };
                         let resp = if icons_only {
                             command(ui.painter(), r.center(), g, 15.0, col, true);
                             resp.on_hover_text(tr(label))
                         } else {
-                            command(ui.painter(), r.left_center() + vec2(20.0, 0.0), g, 14.5, col, true);
-                            ui.painter().text(r.left_center() + vec2(40.0, 0.0), Align2::LEFT_CENTER, tr(label), FontId::proportional(14.0), TEXT());
+                            command(ui.painter(), r.left_center() + vec2(by_look(20.0, 18.0), 0.0), g, 14.5, col, true);
+                            ui.painter().text(r.left_center() + vec2(by_look(40.0, 36.0), 0.0), Align2::LEFT_CENTER, tr(label), FontId::proportional(by_look(14.0, 13.5)), TEXT());
                             resp
                         };
                         if resp.clicked() {
@@ -732,9 +795,15 @@ impl App {
                             t.query.clear();
                         }
                     }
+                    if own() {
+                        marker.end(ui);
+                    }
                 });
             });
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BACK()).inner_margin(egui::Margin { left: 24, right: 12, top: 14, bottom: 0 })).show(ui, |ui| {
+    }
+
+    pub(super) fn settings_body(&mut self, ui: &mut Ui, t: &mut Tab) {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(by_look(BACK(), Color32::TRANSPARENT)).inner_margin(egui::Margin { left: 24, right: 12, top: 14, bottom: 0 })).show(ui, |ui| {
             // each page scrolls on its own, and opens where it was left
             let query = t.query.trim().to_lowercase();
             if query.is_empty() {
@@ -745,6 +814,10 @@ impl App {
             egui::ScrollArea::vertical().id_salt(if query.is_empty() { self.settings_page as u8 } else { u8::MAX }).auto_shrink([false, false]).show(ui, |ui| {
                 // cap the width on very wide windows; never wider than what's visible, with room kept for the scroll
                 // bar, which floats over the right edge
+                // a page that was just opened comes up a little
+                let came = motion::spring_from(ui.ctx(), egui::Id::unique(("settings-page", self.settings_page as u8, query.is_empty())), 0.0, 1.0, 0.16, 0.004);
+                ui.multiply_opacity(came);
+                let start = ui.painter().add(egui::Shape::Noop);
                 let w = (ui.available_width() - 14.0).min(860.0);
                 ui.set_max_width(w);
                 // in a narrow window long labels take a second line rather than push the page past the edge
@@ -752,14 +825,18 @@ impl App {
                 // text fields look like the file dialog's and the dropdowns: raised, with a line around them
                 let v = ui.visuals_mut();
                 v.extreme_bg_color = CONTROL();
-                v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, FAINT());
-                v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, DIM());
+                v.widgets.inactive.bg_stroke = edge();
+                if own() {
+                    v.extreme_bg_color = WELL();
+                }
+                v.widgets.hovered.bg_stroke = if own() { Stroke::NONE } else { Stroke::new(1.0_f32, DIM()) };
                 if query.is_empty() {
                     self.settings_page_ui(ui, self.settings_page);
                 } else {
                     self.settings_found(ui, t, &query);
                 }
                 ui.add_space(20.0);
+                motion::lower(ui.ctx(), ui.layer_id(), start, 6.0 * (1.0 - came), None);
             });
         });
     }
@@ -811,15 +888,15 @@ impl App {
                 let (_, _, glyph, page) = pages().find(|(_, p, ..)| *p == h.page).unwrap_or((0, h.page, I_SETTINGS, ""));
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &h.name));
-                if n > 0 {
+                if n > 0 && !own() {
                     ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0_f32, LINE()));
                 }
                 let lit = r.expand2(vec2(10.0, -2.0));
                 if resp.hovered() {
-                    ui.painter().rect_filled(lit, CornerRadius::same(5), HOVER());
+                    ui.painter().rect_filled(lit, CornerRadius::same(R_BUTTON()), HOVER());
                 }
                 if resp.has_focus() {
-                    ui.painter().rect_stroke(lit, CornerRadius::same(5), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+                    ui.painter().rect_stroke(lit, CornerRadius::same(R_BUTTON()), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
                 }
                 command(ui.painter(), pos2(r.left() + 10.0, r.center().y), glyph, 15.0, DIM(), true);
                 let place = if h.section.is_empty() || h.section == h.name { tr(page).to_string() } else { format!("{} > {}", tr(page), h.section) };
@@ -1494,9 +1571,9 @@ impl App {
             ui.label(trf!("The settings you have now are kept in {file}, in the same folder, but not the passwords.", file = BEFORE_RESET));
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                let reset = egui::Button::new(egui::RichText::new(tr("Reset")).color(Color32::WHITE)).fill(Color32::from_rgb(0xc4, 0x2b, 0x1c));
+                let reset = egui::Button::new(egui::RichText::new(tr("Reset")).color(by_look(Color32::WHITE, on_accent(pal().dark)))).fill(DANGER()).corner_radius(by_look(R_BUTTON(), R_FIELD())).min_size(by_look(egui::Vec2::ZERO, vec2(96.0, 32.0)));
                 go = ui.add(reset).clicked();
-                let c = ui.button(tr("Cancel"));
+                let c = chrome::plain_button(ui, tr("Cancel"));
                 if ui.ctx().memory(|m| m.focused().is_none()) {
                     c.request_focus();
                 }
@@ -1581,7 +1658,7 @@ impl App {
                     let (r, resp) = ui.allocate_exact_size(vec2(58.0, 30.0), Sense::click());
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !fixed, format!("{now} %")));
                     if resp.hovered() || resp.has_focus() {
-                        ui.painter().rect_filled(r, CornerRadius::same(5), HOVER());
+                        ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), HOVER());
                     }
                     ui.painter().text(r.center(), Align2::CENTER_CENTER, format!("{now} %"), FontId::proportional(13.5), TEXT());
                     if resp.clicked() {
@@ -1910,10 +1987,10 @@ pub(super) fn small_btn(ui: &mut Ui, glyph: &'static str, tip: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tip));
     if resp.hovered() {
-        ui.painter().rect_filled(r, CornerRadius::same(5), HOVER());
+        ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), HOVER());
     }
     if resp.has_focus() {
-        ui.painter().rect_stroke(r, CornerRadius::same(5), Stroke::new(2.0_f32, TEXT()), StrokeKind::Inside);
+        ui.painter().rect_stroke(r, CornerRadius::same(R_BUTTON()), Stroke::new(2.0_f32, TEXT()), StrokeKind::Inside);
     }
     ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(12.0), DIM());
     resp.on_hover_text(tip).clicked()
@@ -1947,8 +2024,23 @@ pub(super) fn choice_tile(ui: &mut Ui, size: egui::Vec2, name: &str, selected: b
     found_here(ui, r, name, "");
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, name));
     let p = ui.painter();
-    p.rect_filled(r, CornerRadius::same(8), if resp.hovered() && !selected { HOVER() } else { CARD() });
-    p.rect_stroke(r, CornerRadius::same(8), if selected { Stroke::new(2.0_f32, ACCENT()) } else { Stroke::new(1.0_f32, LINE()) }, StrokeKind::Inside);
+    if own() {
+        let pic = r.with_max_y(r.bottom() - 30.0);
+        if selected {
+            p.rect_stroke(pic, CornerRadius::same(12), Stroke::new(2.0_f32, ACCENT()), StrokeKind::Inside);
+        } else if resp.hovered() {
+            p.rect_stroke(pic, CornerRadius::same(12), Stroke::new(2.0_f32, TRACK()), StrokeKind::Inside);
+        }
+        if resp.has_focus() {
+            p.rect_stroke(pic.expand(3.0), CornerRadius::same(15), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
+        }
+        let gal = truncated(ui, name, FontId::proportional(13.5), if selected { TEXT() } else { DIM() }, size.x - 8.0);
+        let cut = gal.elided;
+        ui.painter().galley(pos2(r.center().x - gal.size().x / 2.0, r.bottom() - 13.0 - gal.size().y / 2.0), gal, TEXT());
+        return (r, if cut { resp.on_hover_text(name) } else { resp });
+    }
+    p.rect_filled(r, CornerRadius::same(R_CARD()), if resp.hovered() && !selected { HOVER() } else { CARD() });
+    p.rect_stroke(r, CornerRadius::same(R_CARD()), if selected { Stroke::new(2.0_f32, ACCENT()) } else { Stroke::new(1.0_f32, LINE()) }, StrokeKind::Inside);
     if resp.has_focus() {
         p.rect_stroke(r.expand(3.0), CornerRadius::same(10), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
     }

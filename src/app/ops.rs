@@ -257,9 +257,9 @@ impl App {
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                let delete = egui::Button::new(egui::RichText::new(tr("Delete")).color(Color32::WHITE)).fill(Color32::from_rgb(0xc4, 0x2b, 0x1c));
+                let delete = egui::Button::new(egui::RichText::new(tr("Delete")).color(by_look(Color32::WHITE, on_accent(pal().dark)))).fill(DANGER()).corner_radius(by_look(R_BUTTON(), R_FIELD())).min_size(by_look(egui::Vec2::ZERO, vec2(96.0, 32.0)));
                 go = ui.add(chrome::Filled(delete)).clicked() || enter_says_yes(ui);
-                cancel = ui.button(tr("Cancel")).clicked();
+                cancel = chrome::plain_button(ui, tr("Cancel")).clicked();
             });
         });
         if go && erase.copies.is_some() {
@@ -336,7 +336,7 @@ pub(super) fn enter_says_yes(ui: &Ui) -> bool {
 }
 
 pub(super) fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
-    egui::Frame::window(&ctx.global_style()).fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(10).inner_margin(20)
+    egui::Frame::window(&ctx.global_style()).fill(RAISED()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(R_SHEET()).inner_margin(20)
 }
 
 pub(super) fn file_name(p: &Path) -> String {

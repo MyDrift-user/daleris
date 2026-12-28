@@ -321,10 +321,10 @@ fn toggle(ui: &mut Ui, text: &str, on: bool, tip: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(32.0, 30.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, tip));
     if on || resp.hovered() {
-        ui.painter().rect_filled(r, CornerRadius::same(5), HOVER());
+        ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), HOVER());
     }
     if on {
-        ui.painter().rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
+        ui.painter().rect_stroke(r, CornerRadius::same(R_BUTTON()), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
     }
     ui.painter().text(r.center(), Align2::CENTER_CENTER, text, FontId::monospace(13.0), if on { TEXT() } else { DIM() });
     resp.on_hover_text(tip).clicked()
@@ -340,7 +340,7 @@ fn preview(ui: &mut Ui, d: &RenameMany) {
     head(ui, left + half + 8.0, tr("After"));
     ui.add_space(22.0);
     let height = (ui.ctx().content_rect().height() - 430.0).clamp(48.0, 288.0);
-    egui::Frame::new().fill(BG()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(6).show(ui, |ui| {
+    egui::Frame::new().fill(BG()).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(by_look(6, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).auto_shrink(false).show_rows(ui, LINE_H, d.items.len(), |ui, rows| {

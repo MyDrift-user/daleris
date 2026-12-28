@@ -95,7 +95,7 @@ impl App {
         let b = ui.interact(r, ui.scope_id().with("save-search"), Sense::click());
         b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
         if b.hovered() || self.naming.is_some() {
-            ui.painter().rect_filled(r, CornerRadius::same(4), HOVER());
+            ui.painter().rect_filled(r, CornerRadius::same(R_ROW()), HOVER());
         }
         ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_SAVE), icon_font(12.0), DIM());
         if b.on_hover_text(tip).clicked() {
@@ -112,7 +112,7 @@ impl App {
             ui.set_width(width - 22.0);
             let v = ui.visuals_mut();
             v.extreme_bg_color = FIELD();
-            v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, FAINT());
+            v.widgets.inactive.bg_stroke = edge();
             v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, DIM());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let ready = !n.name.trim().is_empty();
