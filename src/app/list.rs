@@ -529,6 +529,9 @@ impl App {
                 };
                 if let Some(c) = bg {
                     ui.painter().rect_filled(inner, CornerRadius::same(4), c);
+                    if selected {
+                        glass::rim(ui.painter(), inner, 4);
+                    }
                 }
                 if drop_target {
                     let ok = self.drop_look(ui.ctx(), &row.path);
@@ -751,6 +754,7 @@ impl App {
                         let drop_target = row.is_dir && resp.dnd_hover_payload::<DragFiles>().is_some();
                         if t.sel.contains(&row.key) {
                             ui.painter().rect_filled(inner, CornerRadius::same(6), ROW_SEL());
+                            glass::rim(ui.painter(), inner, 6);
                         } else if resp.hovered() || drop_target {
                             ui.painter().rect_filled(inner, CornerRadius::same(6), ROW_HOVER());
                         }
@@ -1316,6 +1320,7 @@ impl App {
                     let side = w.min(320.0);
                     let r = Rect::from_min_size(ui.cursor().min + vec2((w - side) / 2.0, 0.0), vec2(side, side * 0.78));
                     ui.painter().rect_filled(r, CornerRadius::same(8), pal().code_bg);
+                    glass::rim(ui.painter(), r, 8);
                     let shown = self.preview.copy.clone().unwrap_or_else(|| path.clone());
                     self.draw_thumb(ui, r.shrink(12.0), &shown, e.ext(), e.is_dir, e.attrs, e.mtime);
                     ui.add_space(side * 0.78 + 12.0);

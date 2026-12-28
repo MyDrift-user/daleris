@@ -406,6 +406,7 @@ impl App {
         let reorder_hover = resp.dnd_hover_payload::<SideDrag>().is_some_and(|d| d.section == sec.id && d.key != item.key);
         if active {
             ui.painter().rect_filled(rect, CornerRadius::same(5), ROW_SEL());
+            glass::rim(ui.painter(), rect, 5);
             // Explorer marks the open place by its colour alone
             if !pal().explorer {
                 ui.painter().rect_filled(Rect::from_min_size(rect.left_top() + vec2(0.0, 7.0), vec2(3.0, 14.0)), CornerRadius::same(2), ACCENT());

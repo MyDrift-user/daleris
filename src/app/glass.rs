@@ -141,6 +141,19 @@ pub(super) fn context_menu(resp: &Response, add: impl FnOnce(&mut Ui)) {
     show(egui::Popup::context_menu(resp), &resp.ctx, add);
 }
 
+/// Light along the edge of a box in a window one can see through, where its fill alone hardly stands out: brighter at
+/// the top, as if it came from there.
+pub(super) fn rim(p: &egui::Painter, r: Rect, corner: impl Into<CornerRadius>) {
+    if !(1..=254).contains(&pal().behind.a()) {
+        return;
+    }
+    let corner = corner.into();
+    let white = |dark, light| Color32::from_white_alpha(if pal().dark { dark } else { light });
+    p.rect_stroke(r, corner, Stroke::new(1.0_f32, white(0x16, 0x50)), StrokeKind::Inside);
+    let top = r.with_max_y(r.top() + f32::from(corner.nw).min(r.height() / 2.0));
+    p.with_clip_rect(p.clip_rect().intersect(top)).rect_stroke(r, corner, Stroke::new(1.0_f32, white(0x1c, 0x60)), StrokeKind::Inside);
+}
+
 /// What's kept on the graphics card.
 struct OnCard {
     program: glow::Program,
