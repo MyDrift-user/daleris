@@ -273,7 +273,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 cancel = ui.add(secondary_button(tr("Cancel"))).clicked();
-                go = ui.add_enabled(ready, primary_button(tr("Rename"), ready)).clicked() || (ready && ui.input(|i| i.key_pressed(Key::Enter)));
+                go = ui.add_enabled(ready, primary_button(tr("Rename"), ready)).clicked() || (ready && ops::enter_says_yes(ui));
             });
         });
         if go {

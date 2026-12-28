@@ -337,7 +337,7 @@ fn trouble_ui(ui: &mut Ui, t: &mut Trouble, path: &Path) -> Option<String> {
                 }
                 ui.add_space(10.0);
                 let ready = !text.is_empty();
-                go = ui.add_enabled(ready, primary_button(tr("Open"), ready)).clicked() || (ready && ui.input(|i| i.key_pressed(Key::Enter)));
+                go = ui.add_enabled(ready, primary_button(tr("Open"), ready)).clicked() || (ready && ops::enter_says_yes(ui));
             });
             go.then(|| text.clone())
         }

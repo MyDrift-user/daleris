@@ -166,6 +166,7 @@ impl App {
                 }
                 let label = truncated(ui, tr(c.label), FontId::proportional(12.5), DIM(), c.w - 24.0);
                 painter.galley(r.left_center() + vec2(8.0, -label.size().y / 2.0), label, DIM());
+                focus_ring(ui, visible, 4, &resp);
                 if let Some(k) = c.sort {
                     if t.sort == k {
                         let caret = if t.asc { I_CHEV_U } else { I_CHEV_D };
@@ -640,6 +641,7 @@ impl App {
                     }
                     x += w;
                 }
+                focus_ring(ui, inner, 4, &resp);
                 self.row_interact(ui, t, &resp, &row, i, name_rect, name_rect);
             }
             // over what's in the columns beside it
@@ -810,6 +812,7 @@ impl App {
                         if let Some(f) = t.search.as_ref().and_then(|s| s.found(i)) {
                             resp.clone().on_hover_ui_at_pointer(|ui| found_tip(ui, Some(f), row.folder.as_deref()));
                         }
+                        focus_ring(ui, inner, 6, &resp);
                         self.row_interact(ui, t, &resp, &row, i, rect, label);
                     }
                 });
@@ -1215,33 +1218,24 @@ impl App {
             DropLook::AsAdmin => Some((I_LOCK, CAUTION())),
             DropLook::No => Some((I_CLOSE, WARN())),
         };
-        let g = match mark {
-            None => painter.layout_no_wrap(text, FontId::proportional(13.0), TEXT()),
-            Some((icon, _)) => painter.layout_no_wrap(format!("{}  {text}", ic(icon)), icon_font(13.0), TEXT()),
-        };
-        let size = g.size() + vec2(16.0, 10.0);
-        // whole at the window's edges too
-        let most = ctx.content_rect().max - size - vec2(4.0, 4.0);
-        let r = Rect::from_min_size((pos + vec2(14.0, 14.0)).min(most), size);
-        painter.rect_filled(r, CornerRadius::same(5), if mark.is_none() { SEL_STRONG() } else { RAISED() });
-        if let Some((_, colour)) = mark {
-            painter.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, colour), StrokeKind::Inside);
+        let at = pos + vec2(14.0, 14.0);
+        match mark {
+            None => _ = tip_box(&painter, text, FontId::proportional(13.0), TEXT(), at, SEL_STRONG()),
+            Some((icon, colour)) => {
+                let r = tip_box(&painter, format!("{}  {text}", ic(icon)), icon_font(13.0), TEXT(), at, RAISED());
+                painter.rect_stroke(r, CornerRadius::same(5), Stroke::new(1.0_f32, colour), StrokeKind::Inside);
+            }
         }
-        painter.galley(r.min + vec2(8.0, 5.0), g, TEXT());
     }
 
     pub(super) fn toast_overlay(&mut self, ctx: &egui::Context) {
         let Some((msg, at, err)) = &self.toast else { return };
-        if at.elapsed() > Duration::from_secs(4) {
+        if at.elapsed() > toast_time(msg) {
             self.toast = None;
             return;
         }
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("toast")));
-        let screen = ctx.content_rect();
-        let g = painter.layout_no_wrap(msg.clone(), FontId::proportional(13.5), TEXT());
-        let r = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 60.0), g.size() + vec2(28.0, 16.0));
-        painter.rect_filled(r, CornerRadius::same(8), if *err { WARN().gamma_multiply(0.5) } else { RAISED() });
-        painter.galley(r.min + vec2(14.0, 8.0), g, TEXT());
+        toast_box(&painter, msg, *err);
         ctx.request_repaint_after(Duration::from_millis(200));
     }
 
@@ -1446,6 +1440,25 @@ impl App {
     }
 }
 
+/// How long a message stays: longer the more there is to read.
+fn toast_time(msg: &str) -> Duration {
+    Duration::from_secs(4 + (msg.chars().count() as u64 / 60).min(8))
+}
+
+/// A message at the bottom of the window. A long one takes more lines, upwards. Gives back where it is.
+fn toast_box(painter: &egui::Painter, msg: &str, err: bool) -> Rect {
+    let screen = painter.ctx().content_rect();
+    let g = wrapped(painter, msg.to_string(), FontId::proportional(13.5), TEXT(), (screen.width() - 48.0).min(560.0), 8);
+    let size = g.size() + vec2(28.0, 16.0);
+    let r = Rect::from_min_size(pos2(screen.center().x - size.x / 2.0, screen.bottom() - 44.0 - size.y), size);
+    painter.rect_filled(r, CornerRadius::same(8), RAISED());
+    if err {
+        painter.rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0_f32, WARN()), StrokeKind::Inside);
+    }
+    painter.galley(r.min + vec2(14.0, 8.0), g, TEXT());
+    r
+}
+
 /// More of the line something was found in, with what was looked for marked, and the folder the file is in.
 fn found_tip(ui: &mut Ui, found: Option<&crate::inside::Found>, folder: Option<&str>) {
     if let Some(f) = found {
@@ -1510,6 +1523,28 @@ fn drive_letter_of(p: &Path) -> Option<char> {
     let mut chars = s.chars();
     let (letter, colon) = (chars.next()?, chars.next()?);
     (cfg!(windows) && letter.is_ascii_alphabetic() && colon == ':').then(|| letter.to_ascii_uppercase())
+}
+
+#[cfg(test)]
+mod toast_tests {
+    use super::*;
+
+    #[test]
+    fn a_long_message_stays_in_the_window_and_up_longer() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(700.0, 500.0));
+        let long = format!("Rename failed: {}", "/a-folder-with-a-long-name".repeat(40));
+        let (mut boxes, mut tip) = (Vec::new(), Rect::NOTHING);
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+            boxes = ["Copied", "Rename failed: it's in use", &long].map(|m| toast_box(ui.painter(), m, true)).to_vec();
+            // beside the pointer in the window's last corner
+            tip = tip_box(ui.painter(), long.clone(), FontId::proportional(13.0), TEXT(), pos2(690.0, 490.0), RAISED());
+        });
+        out.textures_delta.clear();
+        assert!(boxes.iter().chain([&tip]).all(|r| screen.contains_rect(*r)), "{boxes:?} {tip:?}");
+        assert!(boxes[2].height() > 3.0 * boxes[0].height() && boxes.iter().all(|r| r.bottom() == boxes[0].bottom()));
+        assert!(toast_time("Copied") == Duration::from_secs(4) && toast_time(&long) == Duration::from_secs(12));
+    }
 }
 
 #[cfg(all(test, windows))]

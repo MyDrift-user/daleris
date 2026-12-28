@@ -274,6 +274,9 @@ fn every_marked_text_is_translated() {
             if t.trim().is_empty() {
                 problems.push(format!("{lang}: \"{en}\" has an empty translation"));
             }
+            if t.contains('\u{DF}') {
+                problems.push(format!("{lang}: \"{t}\" has a sharp s, and Swiss spelling has ss"));
+            }
             if values(en) != values(t) {
                 problems.push(format!("{lang}: \"{en}\" and \"{t}\" don't have the same {{values}}"));
             }
@@ -283,6 +286,9 @@ fn every_marked_text_is_translated() {
                 problems.push(format!("{lang}: no translation for \"{en}\" ({at})"));
             }
         }
+    }
+    if include_str!("../../PolicyDefinitions/de-DE/Daleris.adml").contains('\u{DF}') {
+        problems.push("the German policy texts have a sharp s".into());
     }
     assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
 }

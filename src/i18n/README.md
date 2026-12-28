@@ -30,7 +30,7 @@ Short, plain sentences, as in the English. Say what happens and what to do; no "
 
 - **German:** "Sie", as Windows does. Infinitives for commands in menus and buttons ("Ordner öffnen"). Windows's own
   words for Windows's own things. Keys as written on German keyboards: Strg, Umschalt, Alt, Entf, Eingabetaste,
-  Rücktaste; "Strg+C", "Strg+Umschalt+T".
+  Rücktaste; "Strg+C", "Strg+Umschalt+T". Swiss spelling: always ss, never the sharp s.
 - **Italian:** the informal "tu" in imperatives, as Microsoft's Italian does ("Scegli una cartella"); infinitives in
   menus and buttons ("Apri cartella"). Keys: Ctrl, Maiusc, Alt, Canc, Invio, Backspace; "Ctrl+C", "Ctrl+Maiusc+T".
 - Keep "Daleris", "Windows", "Explorer" (as a name: "wie im Explorer", "come in Esplora file"), "OneDrive", "Mica",
@@ -84,8 +84,8 @@ Windows 11 Explorer's own words wherever it has one.
 | Back / Forward / Up | Zurück / Vorwärts / Nach oben | Indietro / Avanti / Su |
 | Search / Filter | Suchen / Filtern | Cerca / Filtra |
 | Sort by | Sortieren nach | Ordina per |
-| Name / Date modified / Date created / Type / Size | Name / Änderungsdatum / Erstelldatum / Typ / Größe | Nome / Ultima modifica / Data creazione / Tipo / Dimensione |
-| View / Details / Large icons | Anzeigen / Details / Große Symbole | Visualizza / Dettagli / Icone grandi |
+| Name / Date modified / Date created / Type / Size | Name / Änderungsdatum / Erstelldatum / Typ / Grösse | Nome / Ultima modifica / Data creazione / Tipo / Dimensione |
+| View / Details / Large icons | Anzeigen / Details / Grosse Symbole | Visualizza / Dettagli / Icone grandi |
 | Hidden items | Ausgeblendete Elemente | Elementi nascosti |
 | File name extensions | Dateinamenerweiterungen | Estensioni nomi file |
 | File folder | Dateiordner | Cartella di file |
@@ -101,7 +101,7 @@ Windows 11 Explorer's own words wherever it has one.
 | administrator | Administrator | amministratore |
 | update(s) | Update(s) | aggiornamento/i |
 | copy / move (an operation) | Kopieren / Verschieben | copia / spostamento |
-| Cancel / OK / Close | Abbrechen / OK / Schließen | Annulla / OK / Chiudi |
+| Cancel / OK / Close | Abbrechen / OK / Schliessen | Annulla / OK / Chiudi |
 | Try again | Wiederholen | Riprova |
 | Sign in | Anmelden | Accedi |
 | share (network) | Freigabe | condivisione |

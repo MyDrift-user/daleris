@@ -489,7 +489,8 @@ impl App {
         let row = at_cursor.or_else(|| if t.sel.is_empty() { None } else { self.rows(t, 0..n).into_iter().find(|r| t.sel.contains(&r.key)) });
         let (paths, place) = if row.is_some() { (self.selected_paths(t), self.cursor_place()) } else { (Vec::new(), None) };
         let base = paths.first().and_then(|p| p.parent()).map_or(dir, Path::to_path_buf);
-        let m = self.menu_ctx(t, row.as_ref());
+        let mut m = self.menu_ctx(t, row.as_ref());
+        m.by_key = true;
         self.ask_for_popup(m, row.is_none(), (paths, base), false, place);
     }
 

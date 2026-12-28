@@ -4,6 +4,14 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Enter on the Cancel button of a question cancels, instead of deleting
+- Many tabs get smaller and then scroll, so the window's own buttons always stay in the window
+- The right-click menu can be used with the keyboard alone, and what has the keyboard shows a line around it
+- After Tab went to a button, the arrow keys still go through the list
+- Long messages and labels at the pointer take more lines instead of running out of the window, and stay long enough to be read
+- The transfers window fits its buttons in German and Italian too
+- What Linux and macOS say about a failure is in German and Italian too
+- Pressing Enter without having typed a new name leaves the old one alone, also one that begins or ends with a space
 - Saving over a file on a slow server asks first, also when the server takes its time
 - The Save dialog adds the ending to names such as "Invoice 28.12.2026", and changes it with the file type
 - The folder dialog says when a typed folder isn't there, instead of giving the app another one

@@ -917,7 +917,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 cancel = ui.add(secondary_button(tr("Cancel"))).clicked();
-                go = ui.add_enabled(ready, primary_button(tr("Download"), ready)).clicked() || (ready && ui.input(|i| i.key_pressed(Key::Enter)));
+                go = ui.add_enabled(ready, primary_button(tr("Download"), ready)).clicked() || (ready && ops::enter_says_yes(ui));
             });
         });
         if go {
@@ -1039,7 +1039,7 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 cancel = ui.add(secondary_button(tr("Cancel"))).clicked();
                 // among the addresses, Enter starts another line, unless Ctrl is held
-                let enter = ui.input(|i| i.key_pressed(Key::Enter) && (!in_urls || i.modifiers.command));
+                let enter = ops::enter_says_yes(ui) && (!in_urls || ui.input(|i| i.modifiers.command));
                 go = ui.add_enabled(ready, primary_button(tr("Add"), ready)).clicked() || (ready && enter);
                 if torrents_on() {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| file = button(ui, None, tr("Open .torrent file…"), true).clicked());
@@ -1104,7 +1104,7 @@ impl App {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 let remove = egui::Button::new(egui::RichText::new(tr("Remove")).color(Color32::WHITE)).fill(Color32::from_rgb(0xc4, 0x2b, 0x1c));
-                go = ui.add(remove).clicked() || ui.input(|i| i.key_pressed(Key::Enter));
+                go = ui.add(chrome::Filled(remove)).clicked() || ops::enter_says_yes(ui);
                 cancel = ui.button(tr("Cancel")).clicked();
             });
         });

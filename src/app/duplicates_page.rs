@@ -422,7 +422,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             for (i, f) in self.duplicates.folders.iter().enumerate() {
-                let chip = ui.push_id(i, |ui| settings_page::rule_chip(ui, &Loc::Dir(f.clone()).title(), false, None));
+                let chip = settings_page::rule_chip(ui, &Loc::Dir(f.clone()).title(), false, None);
                 chip.response.on_hover_text(f.display().to_string());
                 if chip.inner {
                     out = Some(i);

@@ -4403,6 +4403,43 @@ fn truncated(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> A
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
+/// Text on as many lines as it needs at this width, and no more than `rows`.
+fn wrapped(painter: &egui::Painter, text: String, font: FontId, color: Color32, width: f32, rows: usize) -> Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple(text, font, color, width);
+    job.wrap.max_rows = rows;
+    painter.layout_job(job)
+}
+
+/// A label over everything else at `at`, on more lines when it's long, and moved so that all of it is in the window.
+/// Gives back where it is.
+fn tip_box(painter: &egui::Painter, text: String, font: FontId, color: Color32, at: egui::Pos2, fill: Color32) -> Rect {
+    let room = painter.ctx().content_rect().shrink(4.0);
+    let g = wrapped(painter, text, font, color, (room.width() - 16.0).min(360.0), 6);
+    let size = g.size() + vec2(16.0, 10.0);
+    let r = Rect::from_min_size(at.min(room.max - size).max(room.min), size);
+    painter.rect_filled(r, CornerRadius::same(5), fill);
+    painter.galley(r.min + vec2(8.0, 5.0), g, color);
+    r
+}
+
+/// The line around what has the keyboard. Only keys give it to something that isn't a field to write in, so it shows once
+/// those are used.
+fn focus_ring(ui: &Ui, at: Rect, corner: u8, resp: &Response) {
+    if resp.has_focus() {
+        ui.painter().rect_stroke(at, CornerRadius::same(corner), Stroke::new(2.0_f32, ACCENT()), StrokeKind::Inside);
+    }
+}
+
+/// The keys that go up and down the list are its own, also after Tab went to a button: that gives the keyboard up. Not a
+/// field that's written in, nor anything while a menu is open.
+fn list_takes_keys(ctx: &egui::Context) {
+    const KEYS: [Key; 6] = [Key::ArrowDown, Key::ArrowUp, Key::PageDown, Key::PageUp, Key::Home, Key::End];
+    let for_it = |e: &egui::Event| matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if KEYS.contains(key) && !modifiers.alt && !modifiers.command);
+    if ctx.input(|i| i.events.iter().any(for_it)) && !ctx.text_edit_focused() && !egui::Popup::is_any_open(ctx) {
+        ctx.memory_mut(|m| if let Some(f) = m.focused() { m.surrender_focus(f) });
+    }
+}
+
 /// Name with matched search terms highlighted.
 fn highlighted(ui: &Ui, text: &str, terms: &[String], width: f32, size: f32) -> Arc<egui::Galley> {
     let lower = text.to_lowercase();
@@ -4457,6 +4494,7 @@ fn icon_button_in(ui: &mut Ui, glyph: &'static str, size: egui::Vec2, tip: &str,
     } else {
         sign(ui.painter(), rect.center(), glyph, 15.0, col);
     }
+    focus_ring(ui, rect, 5, &resp);
     resp.on_hover_text(tip)
 }
 
@@ -5160,6 +5198,10 @@ impl App {
         }
         // while the shelf has the keys, the list doesn't get them
         let on_shelf = self.shelf.keys;
+        // the file dialog has its own order for Tab, and the filter lists to choose from with these keys
+        if self.row_count(t) > 0 && !t.loc.is_page() && !on_shelf && !t.filter_open && self.picker.is_none() {
+            list_takes_keys(ctx);
+        }
         // Esc has taken the keyboard from the field by now, and is meant for it alone
         let typing = ctx.egui_wants_keyboard_input() || self.editing_address.is_some() || self.naming.is_some() || self.own_icons.picking(ctx);
         if on_shelf && !typing {
@@ -5456,6 +5498,77 @@ mod tests {
         let plan = drop_plan(&[PathBuf::from(r"\\SERVER\share\a.txt")], Path::new(r"\\server\share\b"), DropMode::Auto);
         assert!(matches!(plan, Ok((Op::Move, _))));
         assert!(matches!(drop_plan(&[PathBuf::from(r"C:\a.txt")], Path::new(r"D:\"), DropMode::Auto), Ok((Op::Copy, _))));
+    }
+
+    /// Frames of a window, each with a key pressed in it.
+    fn keys(ctx: &egui::Context, keys: &[Key], mut add: impl FnMut(&mut Ui)) {
+        for key in keys {
+            let event = egui::Event::Key { key: *key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+            ctx.run_ui(egui::RawInput { events: vec![event], ..Default::default() }, &mut add).textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn enter_on_cancel_only_cancels() {
+        for (tabs, go, cancel) in [(0, true, false), (1, true, false), (2, false, true)] {
+            let (ctx, mut said) = (egui::Context::default(), (false, false));
+            keys(&ctx, &[&[Key::Tab, Key::Tab][..tabs], &[Key::Enter]].concat(), |ui| {
+                said.0 |= ui.add(primary_button("Delete", true)).clicked() || ops::enter_says_yes(ui);
+                said.1 |= ui.add(secondary_button("Cancel")).clicked();
+            });
+            assert_eq!(said, (go, cancel), "after {tabs} times Tab");
+        }
+        // in a field it's a yes, whether that keeps the keyboard or gives it up
+        for lines in [false, true] {
+            let (ctx, mut text, mut yes) = (egui::Context::default(), String::new(), false);
+            keys(&ctx, &[Key::Tab, Key::Enter], |ui| {
+                ui.add(if lines { egui::TextEdit::multiline(&mut text) } else { egui::TextEdit::singleline(&mut text) });
+                yes |= ops::enter_says_yes(ui);
+            });
+            assert!(yes, "{lines}");
+        }
+    }
+
+    #[test]
+    fn the_list_gets_its_keys_back_from_a_button_but_not_from_a_field() {
+        let after = |key: Key, field: bool| {
+            let (ctx, mut text) = (egui::Context::default(), String::new());
+            keys(&ctx, &[Key::Tab, key], |ui| {
+                list_takes_keys(ui.ctx());
+                _ = if field { ui.text_edit_singleline(&mut text) } else { ui.button("Sort") };
+            });
+            ctx.memory(|m| m.focused().is_some())
+        };
+        assert!(!after(Key::ArrowDown, false) && !after(Key::Home, false));
+        assert!(after(Key::ArrowRight, false) && after(Key::Enter, false), "these are the button's");
+        assert!(after(Key::ArrowDown, true) && after(Key::End, true));
+    }
+
+    #[test]
+    fn arrows_change_a_dropdown_and_stay_on_it() {
+        let (ctx, mut at) = (egui::Context::default(), 1);
+        let items = ["a", "b", "c", "d"].map(|l| (l.to_string(), true));
+        keys(&ctx, &[Key::Tab, Key::F1, Key::ArrowDown, Key::ArrowDown], |ui| {
+            if let Some(i) = field_dropdown(ui, "x", 100.0, &items[at].0, &items, Some(at), true).1 {
+                at = i;
+            }
+            _ = ui.button("the next setting");
+        });
+        assert_eq!(at, 3);
+    }
+
+    #[test]
+    fn a_row_of_buttons_wraps_and_a_long_rule_keeps_to_it() {
+        let (mut buttons, mut chips) = (Vec::new(), Vec::new());
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(428.0, 600.0));
+        ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+            ui.horizontal_wrapped(|ui| buttons = ["Sostituisci", "Solo se più recente", "Mantieni entrambi", "Ignora", "Interrompi"].map(|l| settings_page::button(ui, None, l, true).rect).to_vec());
+            ui.horizontal_wrapped(|ui| chips = ["node_modules", &"/a/long/folder".repeat(20), "/x"].map(|l| settings_page::rule_chip(ui, l, false, None).response.rect).to_vec());
+        }).textures_delta.clear();
+        assert!(buttons.iter().chain(&chips).all(|r| r.right() <= 428.0), "{buttons:?} {chips:?}");
+        assert!(buttons[4].top() > buttons[0].bottom());
+        assert!(chips[1].top() > chips[0].top() && chips.iter().all(|r| r.height() == chips[0].height()), "{chips:?}");
     }
 
     #[test]

@@ -570,7 +570,7 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 cancel = ui.add(secondary_button(tr("Cancel"))).clicked();
                 let label = if d.away { tr("Add anyway") } else if d.old.is_some() { tr("Save") } else if d.kind == SMB { tr("Connect") } else { tr("Add") };
-                go = ui.add_enabled(ready, primary_button(label, ready)).clicked() || (ready && !d.away && ui.input(|i| i.key_pressed(Key::Enter)));
+                go = ui.add_enabled(ready, primary_button(label, ready)).clicked() || (ready && !d.away && ops::enter_says_yes(ui));
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if d.busy.is_some() {
                         ui.add(egui::Spinner::new().size(16.0).color(ACCENT()));
@@ -770,7 +770,7 @@ impl App {
                 cancel = ui.add(secondary_button(if yes.is_some() { tr("Cancel") } else { tr("Close") })).clicked();
                 if let Some((label, ready)) = yes {
                     // Enter says yes to a password, never to a server nobody has looked at
-                    let enter = matches!(a.what, Trouble::SignIn { .. } | Trouble::KeyLocked { .. }) && ui.input(|i| i.key_pressed(Key::Enter));
+                    let enter = matches!(a.what, Trouble::SignIn { .. } | Trouble::KeyLocked { .. }) && ops::enter_says_yes(ui);
                     go = ui.add_enabled(ready, primary_button(label, ready)).clicked() || (ready && enter);
                 }
                 if saved.is_some() && matches!(a.what, Trouble::SignIn { .. } | Trouble::KeyLocked { .. } | Trouble::KeyFile(_) | Trouble::NoTls) {
@@ -927,7 +927,7 @@ impl App {
                     beside = ui.add(primary_button(tr("Keep both"), true)).on_hover_text(tr("Yours gets a name of its own beside it")).clicked();
                     over = ui.add(secondary_button(tr("Replace it"))).clicked();
                 } else {
-                    over = ui.add(primary_button(if b.gone { tr("Put it there again") } else { tr("Put back") }, true)).clicked() || ui.input(|i| i.key_pressed(Key::Enter));
+                    over = ui.add(primary_button(if b.gone { tr("Put it there again") } else { tr("Put back") }, true)).clicked() || ops::enter_says_yes(ui);
                 }
             });
         });
@@ -1003,6 +1003,7 @@ impl App {
         ui.painter().galley(pos2(x, rect.top() + 14.0), g, TEXT());
         let g = truncated(ui, &remote::shown(&p.at), FontId::proportional(12.0), DIM(), rect.width() - 72.0);
         ui.painter().galley(pos2(x, rect.top() + 40.0), g, DIM());
+        focus_ring(ui, rect, 8, &resp);
         if resp.clicked() {
             self.acts.push(Act::Navigate(Loc::Dir(p.at.clone())));
         }

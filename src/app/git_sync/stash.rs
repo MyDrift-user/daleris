@@ -218,7 +218,7 @@ impl App {
                     ui.add_space(4.0);
                     let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text(tr("Name, if you like")).char_limit(200).desired_width(f32::INFINITY).min_size(vec2(0.0, 30.0)).align(Align2::LEFT_CENTER));
                     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Name")));
-                    let enter = ui.input(|i| i.key_pressed(Key::Enter));
+                    let enter = enter_says_yes(ui);
                     if !ui.ctx().egui_wants_keyboard_input() {
                         r.request_focus();
                     }

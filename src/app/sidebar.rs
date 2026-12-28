@@ -98,6 +98,15 @@ pub(super) fn apply_order<T>(items: &mut Vec<T>, order: &[String], key: impl Fn(
     }
 }
 
+/// The entry `key` is right before after `by` steps, past the next one shown whatever is hidden between them, or None
+/// after the last. None altogether when it isn't shown itself.
+fn steps_before<'a>(items: &'a [SideItem], key: &str, by: i32) -> Option<Option<&'a str>> {
+    let shown: Vec<&str> = items.iter().filter(|i| i.visible && i.key != key).map(|i| i.key.as_str()).collect();
+    let at = items.iter().filter(|i| i.visible).position(|i| i.key == key)?;
+    let to = (at as i32 + by).clamp(0, shown.len() as i32) as usize;
+    Some(shown.get(to).copied())
+}
+
 impl App {
     pub(super) fn sidebar_model(&self) -> Vec<SideSection> {
         let mut out = Vec::new();
@@ -188,20 +197,23 @@ impl App {
         out
     }
 
-    /// Move `key` within a section: before `target`, or by `delta` places.
+    /// Move `key` within a section: before `target`, or by `delta` places among those shown.
     pub(super) fn move_side_item(&mut self, section: &str, key: &str, target: Option<&str>, delta: i32) {
         if policy::current().sidebar_locked() {
             return;
         }
         let model = self.sidebar_model();
         let Some(sec) = model.iter().find(|s| s.id == section) else { return };
+        let Some(target) = target else {
+            if let Some(before) = steps_before(&sec.items, key, delta) {
+                self.place_side_item(section, key, before);
+            }
+            return;
+        };
         let mut keys: Vec<String> = sec.items.iter().map(|i| i.key.clone()).collect();
         let Some(from) = keys.iter().position(|k| k == key) else { return };
         let k = keys.remove(from);
-        let to = match target {
-            Some(t) => keys.iter().position(|x| x == t).unwrap_or(keys.len()),
-            None => (from as i32 + delta).clamp(0, keys.len() as i32) as usize,
-        };
+        let to = keys.iter().position(|x| x == target).unwrap_or(keys.len());
         keys.insert(to, k);
         self.settings.side_order.insert(section.to_string(), keys);
         self.save_settings();
@@ -353,7 +365,10 @@ impl App {
         let chev = if sec.collapsed { I_CHEV_R } else { I_CHEV_D };
         let col = if resp.hovered() { DIM() } else { FAINT() };
         ui.painter().text(rect.left_center() + vec2(7.0, 0.0), Align2::CENTER_CENTER, ic(chev), icon_font(8.0), col);
-        ui.painter().text(rect.left_center() + vec2(16.0, 0.0), Align2::LEFT_CENTER, tr_dyn(&sec.title), FontId::proportional(11.5), col);
+        let name = truncated(ui, &tr_dyn(&sec.title), FontId::proportional(11.5), col, rect.width() - 22.0);
+        let cut = name.elided;
+        ui.painter().galley(rect.left_center() + vec2(16.0, -name.size().y / 2.0), name, col);
+        focus_ring(ui, rect, 5, &resp);
         if resp.clicked() {
             if let Some(s) = self.settings.section_mut(&sec.id) {
                 s.collapsed = !s.collapsed;
@@ -371,7 +386,9 @@ impl App {
         let locked = policy::current().sidebar_locked();
         // mapping a drive lives on the section, not as an entry in it
         let network = id == "network";
-        let resp = if network { resp.on_hover_text(tr("Right-click to add a server or a network drive")) } else { resp };
+        let whole = if cut { tr_dyn(&title) } else { String::new() };
+        let tip = [whole.as_str(), if network { tr("Right-click to add a server or a network drive") } else { "" }].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+        let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
         glass::context_menu(&resp, |ui| {
             if network {
                 if menu_item(ui, I_NETDRIVE, tr("Add a network place…"), "") {
@@ -483,6 +500,7 @@ impl App {
         if let Some(letter) = item.eject {
             self.eject_button(ui, Rect::from_center_size(pos2(rect.right() - 18.0, ic_c.y), vec2(24.0, 22.0)), letter);
         }
+        focus_ring(ui, rect, 5, &resp);
         if resp.clicked() {
             self.acts.push(match &item.loc {
                 Some(l) => Act::Navigate(l.clone()),
@@ -615,5 +633,14 @@ mod tests {
         let mut both = [upper, lower];
         use_old_keys(&mut both, "quick", &old, &[]);
         assert!(both[0].visible && both[0].key == "/srv/Work", "the line is the other's");
+    }
+
+    #[test]
+    fn a_step_goes_past_what_is_hidden() {
+        let item = |key: &str, visible: bool| SideItem { key: key.into(), label: key.into(), loc: None, usage: None, visible, pinned: false, net: None, eject: None, search: false, tip: None };
+        let items = [item("home", true), item("documents", false), item("pictures", true), item("music", true)];
+        assert_eq!((steps_before(&items, "pictures", -1), steps_before(&items, "home", 1)), (Some(Some("home")), Some(Some("music"))));
+        assert_eq!((steps_before(&items, "pictures", 1), steps_before(&items, "home", -1)), (Some(None), Some(Some("pictures"))), "to the end, and no further than the start");
+        assert_eq!(steps_before(&items, "documents", 1), None);
     }
 }

@@ -5,7 +5,7 @@
 use std::sync::{Mutex, PoisonError, Weak};
 
 use super::git_ui::Do;
-use super::ops::{dialog_frame, file_name};
+use super::ops::{dialog_frame, enter_says_yes, file_name};
 use super::settings_page::button;
 use super::*;
 use crate::git::{self, Address, Aside, Branch, Changes, Kind, Step, Stop, To, Told};
@@ -568,7 +568,7 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 cancel = ui.add(secondary_button(tr("Cancel"))).clicked();
                 // one that comes up by itself isn't said yes to with a key that was meant for something else
-                let enter = !c.open && ui.input(|i| i.key_pressed(Key::Enter));
+                let enter = !c.open && enter_says_yes(ui);
                 go = ui.add_enabled(ready, primary_button(tr("Clone"), ready)).clicked() || (ready && enter);
             });
         });
@@ -644,7 +644,7 @@ impl App {
                 };
                 let mut go = primary_button(label, ready);
                 if matches!(ask, Ask::Delete { .. }) {
-                    go = go.fill(Color32::from_rgb(0xc4, 0x2b, 0x1c));
+                    go.0 = go.0.fill(Color32::from_rgb(0xc4, 0x2b, 0x1c));
                 }
                 yes = ui.add_enabled(ready, go).clicked();
             });
@@ -874,7 +874,7 @@ impl App {
             m.at = Some(m.at.map_or(0, |a| (a as i32 + moved).max(0) as usize));
         }
         m.at = m.at.map(|a| a.min(lines.len().saturating_sub(1)));
-        if ui.input(|i| i.key_pressed(Key::Enter)) && !busy {
+        if enter_says_yes(ui) && !busy {
             act = m.at.and_then(|a| lines.get(a)).cloned();
         }
         // as high as with all of them, so that nothing moves while they get fewer, with room for a new one

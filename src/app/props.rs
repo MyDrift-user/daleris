@@ -412,9 +412,8 @@ impl App {
     fn apply_props(&mut self, p: &PropsState) {
         let Some(e) = p.entry.clone() else { return };
         let (generation, path, readonly, hidden) = (p.generation, p.paths[0].clone(), p.readonly, p.hidden);
-        let new = p.name.trim().to_string();
-        let rename = !new.is_empty() && new != *e.name;
-        let bad = rename && new.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']);
+        let new = new_name(&p.name, &e.name);
+        let bad = new.as_ref().is_some_and(|n| n.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']));
         if bad {
             self.toast(tr("A file name can't contain any of these characters: \\ / : * ? \" < > |"), true);
         }
@@ -427,8 +426,8 @@ impl App {
                     wrong.push(trf!("Couldn't change attributes: {err}", err = err));
                 }
             }
-            if rename && !bad {
-                let dest = path.with_file_name(&new);
+            if let Some(new) = new.filter(|_| !bad) {
+                let dest = path.with_file_name(new);
                 match crate::fileops::rename_no_replace(&path, &dest) {
                     Ok(()) => path = dest,
                     Err(err) => wrong.push(trf!("Rename failed: {err}", err = err)),
