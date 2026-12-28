@@ -35,6 +35,8 @@ pub(super) struct PlaceDialog {
     /// the server didn't answer, which is no reason not to add it
     away: bool,
     word_wrong: bool,
+    /// the server that was tried, and how it let us in before
+    had: Option<(Site, Access)>,
 }
 
 /// Something about a server that a person has to decide.
@@ -109,6 +111,7 @@ impl PlaceDialog {
             failed: None,
             away: false,
             word_wrong: false,
+            had: None,
         }
     }
 
@@ -300,12 +303,16 @@ impl App {
 
     /// Signs in with what the dialog says, and saves the place once that worked.
     fn try_place(&mut self, d: &mut PlaceDialog) {
+        if d.had.as_ref().is_some_and(|(s, _)| Some(s) != d.site().as_ref()) {
+            self.untry_place(d);
+        }
         if d.kind == SMB {
             return self.connect_share(d);
         }
         let (Some(site), Some(at)) = (d.site(), d.at()) else { return };
         let p = d.place(&site, &at);
         let had = remote::access(&site);
+        d.had.get_or_insert_with(|| (site.clone(), had.clone()));
         let same_key = had.key == p.key;
         // an empty field leaves the password that's there
         let good = d.word.is_empty() && same_key && had.good;
@@ -344,6 +351,14 @@ impl App {
                 }
             }
         });
+    }
+
+    /// What was tried in vain is forgotten, and a place that got in before still does.
+    fn untry_place(&self, d: &mut PlaceDialog) {
+        if let Some((site, had)) = d.had.take() {
+            let now = self.settings.servers.clone();
+            bg::spawn("forget", move || remote::take_back(&site, had, &now));
+        }
     }
 
     /// It's a place now: into the settings, and on the screen.
@@ -578,19 +593,15 @@ impl App {
         if says(&d) != before {
             (d.failed, d.away, d.word_wrong) = (None, false, false);
         }
+        if classic || cancel || modal.should_close() {
+            self.untry_place(&mut d);
+        }
         if classic {
             #[cfg(windows)]
             self.aside("map-drive", shell::map_network_drive, |app, ()| app.refresh_drives());
             return;
         }
         if cancel || modal.should_close() {
-            // a password that was tried for nothing isn't kept in mind
-            if let (Some(site), Some(at)) = (d.site(), d.at()) {
-                let (tried, now) = (d.place(&site, &at), self.settings.servers.clone());
-                if !now.iter().any(|p| remote::of(&p.at).is_some_and(|(s, _)| s == site)) {
-                    bg::spawn("forget", move || remote::release(&tried, &now));
-                }
-            }
             return;
         }
         if pick {

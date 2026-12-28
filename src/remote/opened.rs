@@ -128,20 +128,26 @@ fn note(o: &Opened) -> io::Result<()> {
 }
 
 /// Copies nobody looks after any more, from windows that are closed: those that were changed are taken on, the others
-/// go when they're a day old.
+/// go after two weeks, as a program can still have one open, and saves to nowhere once it's gone.
 pub fn adopt() {
-    for d in root().and_then(|r| std::fs::read_dir(r).ok()).into_iter().flatten().flatten().map(|e| e.path()) {
-        let old = || std::fs::metadata(&d).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(86_400));
+    if let Some(r) = root() {
+        adopt_in(&r);
+    }
+}
+
+fn adopt_in(root: &Path) {
+    for d in std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path()) {
+        let old = |days: u64| std::fs::metadata(&d).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(days * 86_400));
         let free = std::fs::OpenOptions::new().write(true).open(d.join(".lock")).is_ok_and(|f| f.try_lock().is_ok());
         let left = std::fs::read_to_string(d.join(".from")).ok().and_then(|t| Opened::read(&d, &t));
         match left {
             Some(o) if free => match stamp(&o.copy) {
                 Some(now) if now != o.here => _ = keep(o, now),
-                _ if old() => _ = std::fs::remove_dir_all(&d),
+                _ if old(14) => _ = std::fs::remove_dir_all(&d),
                 _ => {}
             },
             // one that never got as far
-            None if old() => _ = std::fs::remove_dir_all(&d),
+            None if old(1) => _ = std::fs::remove_dir_all(&d),
             _ => {}
         }
     }
@@ -279,5 +285,26 @@ mod tests {
         assert!(!keep(read, (0, 0)));
         lock(&ALL).retain(|w| w.it.copy != o.copy);
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_may_still_be_open_stays() {
+        let root = std::env::temp_dir().join(format!("daleris-adopt-{}", std::process::id()));
+        for (days, noted, stays) in [(3, true, true), (15, true, false), (0, false, true), (3, false, false)] {
+            let d = root.join(format!("{days}-{noted}"));
+            std::fs::create_dir_all(d.join(INSIDE)).unwrap();
+            let copy = d.join(INSIDE).join("report");
+            std::fs::write(&copy, "as it came").unwrap();
+            if noted {
+                let o = Opened { at: "sftp://me@h/report".into(), here: stamp(&copy).unwrap(), copy, there: Found::new("report", What::File) };
+                std::fs::write(d.join(".lock"), "").unwrap();
+                note(&o).unwrap();
+            }
+            std::fs::File::open(&d).unwrap().set_modified(SystemTime::now() - Duration::from_secs(days * 86_400 + 60)).unwrap();
+            adopt_in(&root);
+            assert_eq!(d.exists(), stays, "{days} days, with a note: {noted}");
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 }

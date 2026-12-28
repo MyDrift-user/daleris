@@ -332,6 +332,24 @@ pub fn connect_server(url: String, user: String, pass: String, done: impl FnOnce
     crate::bg::spawn("mount", move || done(mount_url(&url, &user, &pass)));
 }
 
+/// The folder of an address in what `gio info` says about it.
+#[cfg(target_os = "linux")]
+fn local_path(info: &str) -> Option<PathBuf> {
+    info.lines().find_map(|l| l.strip_prefix("local path: ")).map(PathBuf::from) // i18n-ignore: what gio says, matched
+}
+
+/// Whether the folder GVFS calls `name`, such as `smb-share:server=nas,share=docs`, is what's at `url`: the whole name of
+/// the server, and of the share where there is one.
+#[cfg(target_os = "linux")]
+fn is_mount_of(name: &str, url: &str) -> bool {
+    let plain = |s: &str| percent_encoding::percent_decode_str(s).decode_utf8_lossy().to_lowercase();
+    let rest = url.split_once("://").map_or(url, |u| u.1);
+    let (front, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = front.rsplit('@').next().unwrap_or_default().split(':').next().unwrap_or_default();
+    let field = |key: &str| name.split_once(':')?.1.split(',').find_map(|f| f.strip_prefix(key)).map(plain);
+    field("server=").or_else(|| field("host=")) == Some(plain(host)) && field("share=").is_none_or(|s| s == plain(path.split('/').next().unwrap_or_default()))
+}
+
 #[cfg(target_os = "linux")]
 fn mount_url(url: &str, user: &str, pass: &str) -> Result<PathBuf, String> {
     use std::io::Write;
@@ -347,16 +365,20 @@ fn mount_url(url: &str, user: &str, pass: &str) -> Result<PathBuf, String> {
         let _ = writeln!(stdin, "{user}\n\n{pass}");
     }
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    // where it is, whether it was mounted just now or before. Older versions don't say
+    let info = Command::new("gio").arg("info").arg(url).env("LC_ALL", "C.UTF-8").env_remove("LANGUAGE").stdin(Stdio::null()).output();
+    if let Some(p) = info.ok().filter(|o| o.status.success()).and_then(|o| local_path(&String::from_utf8_lossy(&o.stdout))) {
+        return Ok(p);
+    }
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     if !out.status.success() && !err.contains("already mounted") { // i18n-ignore: what gio says, matched
         return Err(err.lines().last().unwrap_or(tr("Couldn't connect")).trim().to_string());
     }
-    let host = url.split("://").nth(1).unwrap_or("").split(['/', ':']).next().unwrap_or("").rsplit('@').next().unwrap_or("").to_lowercase();
     let after: Vec<PathBuf> = std::fs::read_dir(&gvfs).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default();
     after
         .iter()
         .find(|p| !before.contains(p))
-        .or_else(|| after.iter().find(|p| p.to_string_lossy().to_lowercase().contains(&host)))
+        .or_else(|| after.iter().find(|p| p.file_name().is_some_and(|n| is_mount_of(&n.to_string_lossy(), url))))
         .cloned()
         .ok_or_else(|| tr("Connected, but the share's folder wasn't found").into())
 }
@@ -796,6 +818,20 @@ mod tests {
         assert_eq!(not_an_option(Path::new("--version.txt")), Path::new("./--version.txt"));
         assert_eq!(not_an_option(Path::new("/home/a/-h")), Path::new("/home/a/-h"));
         assert_eq!(not_an_option(Path::new("a-b")), Path::new("a-b"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_share_is_opened_where_it_is_and_not_beside_it() {
+        let info = "display name: docs\nuri: smb://nas/docs\nlocal path: /run/user/1000/gvfs/smb-share:server=nas,share=my docs\nattributes:\n  a: b\n";
+        assert_eq!(local_path(info), Some("/run/user/1000/gvfs/smb-share:server=nas,share=my docs".into()));
+        assert_eq!(local_path("uri: smb://nas/docs\n"), None);
+        let fits = |url: &str| ["smb-share:server=nas2,share=docs", "smb-share:server=nas,share=photos", "smb-share:server=nas,share=docs,user=me", "nfs:host=box,prefix=%2Fexport"].map(|n| is_mount_of(n, url));
+        assert_eq!(fits("smb://nas/docs"), [false, false, true, false]);
+        assert_eq!(fits("smb://me@NAS:445/Docs/letters"), [false, false, true, false]);
+        assert_eq!(fits("smb://nas/music"), [false; 4]);
+        assert_eq!(fits("nfs://box/export"), [false, false, false, true]);
+        assert_eq!(fits("nfs://box"), [false, false, false, true]);
     }
 
     #[test]

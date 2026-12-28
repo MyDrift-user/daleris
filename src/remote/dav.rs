@@ -74,7 +74,7 @@ pub fn join(site: &Site, a: &Access) -> io::Result<Link> {
     // nothing is connected yet. A server that has nothing at its top, as Nextcloud, says no to this without a look at the
     // sign-in, so that is only proven by a later question
     if let Err(e) = l.ask("/", "0")
-        && (super::trouble_in(&e).is_some() || super::is_cut(&e) || matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::HostUnreachable))
+        && (super::trouble_in(&e).is_some() || super::is_cut(&e) || matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable))
     {
         return Err(e);
     }
@@ -90,7 +90,7 @@ fn on_the_way(e: &reqwest::Error) -> io::Error {
     let mut at: Option<&(dyn std::error::Error + 'static)> = Some(e);
     while let Some(x) = at {
         if let Some(i) = x.downcast_ref::<io::Error>().filter(|i| i.raw_os_error().is_some() || matches!(i.kind(), ErrorKind::ConnectionRefused | ErrorKind::UnexpectedEof)) {
-            return i.raw_os_error().map_or_else(lost, io::Error::from_raw_os_error);
+            return i.raw_os_error().map_or_else(lost, |n| super::plain(io::Error::from_raw_os_error(n)));
         }
         at = x.source();
     }

@@ -4,6 +4,12 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- A file from a server that's still open in a program is kept for two weeks after Daleris was closed, so nothing saved in it gets lost
+- SFTP also connects when only the second of a server's addresses answers
+- Cancel after trying other details for a network place leaves the place working as before
+- Linux: connecting to a share opens that one, not another share of the same server
+- A file that's being written to, such as a log, can be uploaded by SFTP and FTP
+- A server that's off or refuses says so in plain words, in German and Italian too
 - Continuing a download after its login ran out no longer deletes what was fetched, nor saves the login page as the file
 - A download that needs more room than there is says so before it begins, and one that runs into a full disk stops instead of asking the server again and again
 - A download whose drive isn't connected waits and says so, instead of starting over in an empty folder
