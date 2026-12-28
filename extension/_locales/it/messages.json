@@ -1,9 +1,9 @@
 {
   "name": {
-    "message": "Download con Daleris"
+    "message": "Daleris | Gestore di download"
   },
   "description": {
-    "message": "I download avviati nel browser li fa Daleris, il gestore di file, che clona anche i repository con un clic."
+    "message": "I download passano a Daleris, il tuo gestore di file, con pausa, ripresa e il tuo accesso. Clona i repository con un clic."
   },
   "menu": {
     "message": "Scarica con Daleris"

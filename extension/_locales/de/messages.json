@@ -1,9 +1,9 @@
 {
   "name": {
-    "message": "Daleris-Downloads"
+    "message": "Daleris | Download-Manager"
   },
   "description": {
-    "message": "Downloads aus dem Browser übernimmt Daleris, der Datei-Explorer, und Repositorys klont es mit einem Klick."
+    "message": "Downloads gehen an Daleris, deinen Datei-Explorer, mit Pause, Fortsetzen und deiner Anmeldung. Klont Repositorys mit einem Klick."
   },
   "menu": {
     "message": "Mit Daleris herunterladen"

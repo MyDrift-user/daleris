@@ -40,4 +40,4 @@ What to clone comes from the page's address, never from what's written in the pa
 
 ## For developers
 
-There is no build step. `extension/package.sh` makes a folder for each kind of browser in `target/extension`, to load as it is. `manifest.json` is for Chromium browsers, `manifest.firefox.json` for Firefox; `cargo test browser` checks that they agree, and that `src/browser.rs`, which answers them, knows their ids. `node extension/test.mjs` checks which addresses are taken for a repository. The `key` in the first gives the extension the same id everywhere. A store may give it another, which then has to be added to `CHROMIUM_IDS`.
+There is no build step. `extension/package.sh` makes a folder for each kind of browser in `target/extension`, to load as it is. `manifest.json` is for Chromium browsers, `manifest.firefox.json` for Firefox; `cargo test browser` checks that they agree, and that `src/browser.rs`, which answers them, knows their ids. `node extension/test.mjs` checks which addresses are taken for a repository. The `key` in the first gives the extension the same id everywhere. The Chrome Web Store gives it another. Both are in `CHROMIUM_IDS`.
