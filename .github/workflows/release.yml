@@ -251,6 +251,30 @@ jobs:
           name: screens-${{ matrix.name }}
           path: screens/*
 
+  # The browser extension, for Chromium browsers and for Firefox.
+  extension:
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test and package
+        run: |
+          node extension/test.mjs
+          sh extension/package.sh
+          cd dist
+          # by hand it only works with the key, which gives it the id Daleris knows
+          unzip -p "daleris-v$VERSION-browser-extension-chromium.zip" manifest.json | jq -e '.key and .background.service_worker' >/dev/null
+          unzip -p "daleris-v$VERSION-browser-extension-firefox.zip" manifest.json | jq -e '.browser_specific_settings.gecko.id == "daleris@mydrift.dev"' >/dev/null
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-extension
+          path: dist/*
+          if-no-files-found: error
+
   # Every kind of install really updates itself, from the old version to a new one, with a throwaway key.
   update-test:
     needs: version
@@ -308,7 +332,7 @@ jobs:
 
   release:
     if: inputs.publish
-    needs: [version, windows, linux, macos, update-test]
+    needs: [version, windows, linux, macos, extension, update-test]
     runs-on: ubuntu-latest
     # Holds the signing key, and waits for an approval on GitHub before it runs.
     environment: release
