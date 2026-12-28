@@ -1099,9 +1099,12 @@ impl App {
             ui.add_space(12.0);
             group(ui, |ui| {
                 let s = &mut self.settings;
-                let mut ch = percent_row(ui, 0.0, &mut s.menu_clear, "menu_clear", tr("Transparency"), tr("How much of what's behind a menu shows through it"), None);
+                let solid = Forced::off(s.window_clear == 0, &[(tr("Window background"), if s.wants_mica() { "Mica" } else { tr("Solid") })]); // i18n-ignore: Windows's name for it
+                let mut ch = switch_row_if(ui, 0.0, solid, &mut s.menu_match, "menu_match", tr("Same as the window"), tr("Over a see-through window, menus are as transparent as it is, on frosted glass"), None);
+                let by_window = s.menus_match().then(|| because(&[(tr("Same as the window"), tr("On"))]));
+                ch |= decided(ui, by_window.as_deref(), tr("How much of what's behind a menu shows through it"), |ui, tip| percent_row(ui, 0.0, &mut s.menu_clear, "menu_clear", tr("Transparency"), tip, None));
                 let clear = (tr("Transparency"), "0 %");
-                let why = (s.menu_clear == 0).then(|| because(&[clear]));
+                let why = by_window.or_else(|| (s.menu_clear == 0).then(|| because(&[clear])));
                 ch |= decided(ui, why.as_deref(), tr("How milky the menu is: from clear to frosted glass"), |ui, tip| percent_row(ui, 0.0, &mut s.menu_blur, "menu_blur", tr("Blur"), tip, None));
                 if ch {
                     self.save_settings();

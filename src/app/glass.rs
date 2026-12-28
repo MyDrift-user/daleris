@@ -180,11 +180,16 @@ uniform sampler2D u_behind;
 uniform vec2 u_size;
 uniform float u_corner;
 uniform float u_blur;
+uniform bool u_clear;
 in vec2 v_uv;
 out vec4 o_colour;
 void main() {
     vec2 out_by = abs(v_uv * u_size - u_size * 0.5) - (u_size * 0.5 - u_corner);
     float inside = clamp(u_corner - length(max(out_by, 0.0)) + 0.5, 0.0, 1.0);
+    if (u_clear) {
+        o_colour = vec4(inside);
+        return;
+    }
     vec4 sum = vec4(0.0);
     float all = 0.0;
     if (u_blur < 0.5) {
@@ -261,9 +266,14 @@ impl OnCard {
         gl.uniform_1_f32(at("u_blur").as_ref(), blur);
         gl.enable(glow::BLEND);
         gl.blend_equation(glow::FUNC_ADD);
-        gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
         gl.bind_vertex_array(Some(self.vertices));
-        gl.draw_arrays(glow::TRIANGLES, 0, 3);
+        // in place of what's there, not over it: a window one can see through would be half as clear below a menu
+        for (clear, from, to) in [(1, glow::ZERO, glow::ONE_MINUS_SRC_ALPHA), (0, glow::ONE, glow::ONE)] {
+            gl.uniform_1_i32(at("u_clear").as_ref(), clear);
+            gl.blend_func(from, to);
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+        }
+        gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
         gl.bind_vertex_array(None);
         gl.bind_texture(glow::TEXTURE_2D, None);
     }}

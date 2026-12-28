@@ -71,6 +71,8 @@ pub const T: &[(&str, &str)] = &[
     ("How much of what's behind the window shows through it", "Quanto di ciò che sta dietro la finestra traspare"),
     ("Frosted glass", "Vetro satinato"),
     ("Blurs what's behind the window", "Sfoca ciò che sta dietro la finestra"),
+    ("Same as the window", "Come la finestra"),
+    ("Over a see-through window, menus are as transparent as it is, on frosted glass", "Sopra una finestra trasparente i menu sono trasparenti quanto essa, su vetro satinato"),
     ("How milky the menu is: from clear to frosted glass", "Quanto è opalino il menu: da trasparente a vetro satinato"),
     ("Sets the colours, lines, row height and the search box's buttons the way Windows Explorer has them, or the way Daleris looks on its own. Each stays yours to change afterwards.", "Imposta colori, linee, altezza delle righe e pulsanti del campo di ricerca come li ha Esplora risorse di Windows, o come Daleris è di suo. Ogni cosa si può cambiare anche dopo."),
     ("The colours Windows Explorer has, light or dark as the theme is", "I colori di Esplora risorse di Windows, chiari o scuri come il tema"),

@@ -611,6 +611,12 @@
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><decimal id="MenuTransparency" valueName="MenuTransparency" minValue="0" maxValue="100" /></elements>
     </policy>
+    <policy name="Fixed_MenusLikeWindow" class="Both" displayName="$(string.MenusLikeWindow)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="MenusLikeWindow">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="Fixed_MenuBlur" class="Both" displayName="$(string.MenuBlur)" explainText="$(string.ExplainFixed)" presentation="$(presentation.MenuBlur)" key="Software\Policies\Daleris">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -1401,6 +1407,12 @@
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <elements><decimal id="MenuTransparency" valueName="MenuTransparency" minValue="0" maxValue="100" /></elements>
+    </policy>
+    <policy name="Rec_MenusLikeWindow" class="Both" displayName="$(string.MenusLikeWindow)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="MenusLikeWindow">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
     </policy>
     <policy name="Rec_MenuBlur" class="Both" displayName="$(string.MenuBlur)" explainText="$(string.ExplainRecommended)" presentation="$(presentation.MenuBlur)" key="Software\Policies\Daleris\Recommended">
       <parentCategory ref="Recommended" />

@@ -127,6 +127,8 @@ VALUES
   WindowFrost               DWORD     1 on (the default), 0 off: with WindowTransparency, what's behind is blurred. Windows 11
                                       (22H2 and later), macOS and KDE
   MenuTransparency          DWORD     0 to 100: how much of what's behind a menu shows through it, in percent
+  MenusLikeWindow           DWORD     1 on (the default), 0 off: over a see-through window, menus are as transparent as it is,
+                                      whatever the next one and the one above say
   MenuBlur                  DWORD     0 to 100: how blurred that is, in percent
   ZoomDetails               DWORD     60 to 300: how large the Details view is drawn, in percent
   ZoomLargeIcons            DWORD     60 to 300: how large the large icons are drawn, in percent
