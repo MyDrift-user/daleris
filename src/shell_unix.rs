@@ -431,19 +431,15 @@ fn free_name(dest: &Path, name: &std::ffi::OsStr) -> PathBuf {
 }
 
 fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
-    let md = std::fs::symlink_metadata(src)?;
-    if md.file_type().is_symlink() {
-        std::os::unix::fs::symlink(std::fs::read_link(src)?, dst)
-    } else if md.is_dir() {
-        std::fs::create_dir(dst)?;
-        for e in std::fs::read_dir(src)? {
-            let e = e?;
-            copy_tree(&e.path(), &dst.join(e.file_name()))?;
-        }
-        Ok(())
-    } else {
-        std::fs::copy(src, dst).map(|_| ())
+    if !std::fs::symlink_metadata(src)?.is_dir() {
+        return crate::fileops::copy_one(src, dst);
     }
+    crate::fileops::private_as(src).create(dst)?;
+    for e in std::fs::read_dir(src)? {
+        let e = e?;
+        copy_tree(&e.path(), &dst.join(e.file_name()))?;
+    }
+    Ok(())
 }
 
 fn remove_tree(p: &Path) -> std::io::Result<()> {
@@ -455,6 +451,47 @@ fn remove_tree(p: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Whether `p` and all that's in it can be taken away from where it is: as far as rights say it, and nothing is mounted
+/// there. Without that a folder would be emptied and then stay.
+fn can_go(p: &Path) -> std::io::Result<()> {
+    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+    let no = |code| Err(std::io::Error::from_raw_os_error(code));
+    let Some(dir) = p.parent() else { return no(libc::EBUSY) };
+    let (md, up) = (std::fs::symlink_metadata(p)?, std::fs::metadata(dir)?);
+    if md.is_dir() && md.dev() != up.dev() {
+        return no(libc::EBUSY);
+    }
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+    if unsafe { libc::access(c.as_ptr(), libc::W_OK | libc::X_OK) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // from a sticky folder such as /tmp everyone takes only what's their own
+    let me = unsafe { libc::getuid() };
+    if up.mode() & 0o1000 != 0 && ![md.uid(), up.uid(), 0].contains(&me) {
+        return no(libc::EPERM);
+    }
+    if md.is_dir() {
+        for e in std::fs::read_dir(p)? {
+            can_go(&e?.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Moves `p` to `to`. On another drive that's a copy, and then the original goes.
+fn move_to(p: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::rename(p, to) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
+        done => return done,
+    }
+    can_go(p)?;
+    // half a copy goes again, but not what something else put there meanwhile
+    copy_tree(p, to).inspect_err(|e| if e.kind() != std::io::ErrorKind::AlreadyExists { _ = remove_tree(to) })?;
+    // one that turns out to stay all the same is still whole when it's a file, and its copy isn't needed
+    let file = std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir());
+    remove_tree(p).inspect_err(|_| if file { _ = remove_tree(to) })
+}
+
 fn trash(paths: &[PathBuf]) -> Result<(), String> {
     if cfg!(target_os = "macos") {
         // ~/.Trash, like Finder's "Move to Bin"
@@ -462,7 +499,7 @@ fn trash(paths: &[PathBuf]) -> Result<(), String> {
         for p in paths {
             let name = p.file_name().ok_or(tr("bad path"))?;
             let to = free_name(&bin, name);
-            std::fs::rename(p, &to).or_else(|_| copy_tree(p, &to).and_then(|_| remove_tree(p))).map_err(|e| e.to_string())?;
+            move_to(p, &to).map_err(|e| e.to_string())?;
         }
         return Ok(());
     }
@@ -481,8 +518,14 @@ fn trash(paths: &[PathBuf]) -> Result<(), String> {
         let base = to.file_name().unwrap().to_string_lossy().to_string();
         let stamp = format!("{:04}-{:02}-{:02}T{:02}:{:02}:00", st.year, st.month, st.day, st.hour, st.minute);
         let abs = std::fs::canonicalize(p).unwrap_or(p.clone());
-        std::fs::write(info.join(format!("{base}.trashinfo")), format!("[Trash Info]\nPath={}\nDeletionDate={stamp}\n", trash_path(&abs))).map_err(|e| e.to_string())?; // i18n-ignore: the trash's file format
-        std::fs::rename(p, &to).or_else(|_| copy_tree(p, &to).and_then(|_| remove_tree(p))).map_err(|e| e.to_string())?;
+        let note = info.join(format!("{base}.trashinfo"));
+        std::fs::write(&note, format!("[Trash Info]\nPath={}\nDeletionDate={stamp}\n", trash_path(&abs))).map_err(|e| e.to_string())?; // i18n-ignore: the trash's file format
+        if let Err(e) = move_to(p, &to) {
+            if std::fs::symlink_metadata(&to).is_err() {
+                let _ = std::fs::remove_file(note);
+            }
+            return Err(e.to_string());
+        }
     }
     Ok(())
 }
@@ -508,8 +551,7 @@ pub fn file_op(op: Op, src: Vec<PathBuf>, dest: Option<PathBuf>, done: impl FnOn
                         let res = if op == Op::Copy {
                             copy_tree(p, &to)
                         } else {
-                            // a rename across drives fails: copy, then remove
-                            std::fs::rename(p, &to).or_else(|_| copy_tree(p, &to).and_then(|_| remove_tree(p)))
+                            move_to(p, &to)
                         };
                         res.map_err(|e| format!("{}: {e}", p.display()))?;
                     }
@@ -713,6 +755,39 @@ mod tests {
         assert_eq!(trash_path(Path::new("/home/a/notes.txt")), "/home/a/notes.txt");
         assert_eq!(trash_path(Path::new("/home/a/b c%\nPath=/etc")), "/home/a/b%20c%25%0APath%3D/etc");
         assert_eq!(trash_path(Path::new("/ä")), "/%C3%A4");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_that_may_not_go_is_never_emptied_into_the_trash() {
+        use std::os::unix::fs::PermissionsExt;
+        crate::fileops::as_anybody(|| {
+            let Some(trash) = crate::fileops::other_drive("trash") else { return };
+            let d = std::env::temp_dir().join(format!("daleris-cant-go-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            let set = |p: &str, mode| std::fs::set_permissions(d.join(p), std::fs::Permissions::from_mode(mode)).unwrap();
+            std::fs::create_dir_all(d.join("mine/sub")).unwrap();
+            std::fs::write(d.join("mine/sub/a.txt"), "a").unwrap();
+            set("mine", 0o700);
+            // the folder it's in, and one inside it
+            for closed in ["", "mine/sub"] {
+                set(closed, 0o555);
+                assert_eq!(move_to(&d.join("mine"), &trash.join("mine")).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+                assert!(d.join("mine/sub/a.txt").exists() && !trash.join("mine").exists(), "{closed}");
+                set(closed, 0o755);
+            }
+            // what can't be copied leaves no half behind, and isn't waited for
+            let pipe = std::ffi::CString::new(d.join("mine/pipe").to_str().unwrap()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o644) }, 0);
+            assert!(move_to(&d.join("mine"), &trash.join("mine")).is_err());
+            assert!(d.join("mine/sub/a.txt").exists() && !trash.join("mine").exists());
+            std::fs::remove_file(d.join("mine/pipe")).unwrap();
+            move_to(&d.join("mine"), &trash.join("mine")).unwrap();
+            assert!(!d.join("mine").exists() && trash.join("mine/sub/a.txt").exists());
+            assert_eq!(std::fs::metadata(trash.join("mine")).unwrap().permissions().mode() & 0o777, 0o700);
+            let _ = std::fs::remove_dir_all(d);
+            let _ = std::fs::remove_dir_all(trash);
+        });
     }
 
     #[test]

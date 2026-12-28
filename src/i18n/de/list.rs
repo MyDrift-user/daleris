@@ -176,6 +176,8 @@ pub const T: &[(&str, &str)] = &[
     ("Pause", "Anhalten"),
     ("Continue", "Fortsetzen"),
     ("Paused", "Angehalten"),
+    ("Stopping", "Wird abgebrochen"),
+    ("It's a pipe, a socket or a device, which can't be copied", "Das ist eine Pipe, ein Socket oder ein Gerät und lässt sich nicht kopieren"),
     ("Do the same for every other one", "Für alle anderen ebenso verfahren"),
     ("Only if newer", "Nur wenn neuer"),
     ("Replaces it if the new one was changed later, and leaves it otherwise", "Ersetzt sie, wenn die neue später geändert wurde, und lässt sie sonst stehen"),

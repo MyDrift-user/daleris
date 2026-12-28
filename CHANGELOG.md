@@ -2,6 +2,16 @@
 
 What changed for people using Daleris, compared with the version before. A release's notes on GitHub are its section here.
 
+## Unreleased
+
+- A file that's saved while it's being moved to another drive stays where it is, with its change
+- Linux and macOS: deleting something that may not be deleted says so and leaves it whole, instead of emptying it into the Trash first
+- Stopping a copy only takes away its own half file, and a copy that's cut off never stands there under the real name of a file it was to replace
+- Linux and macOS: a private folder stays private when it's copied or moved to another drive, and a moved folder keeps its date
+- Linux and macOS: pipes, sockets and devices are named as such instead of stopping the copy for ever
+- Files that couldn't be deleted or replaced are as read-only as before
+- A copy goes on when its window can't be opened
+
 ## 0.0.9
 
 The largest update so far. In short:

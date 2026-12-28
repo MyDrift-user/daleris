@@ -364,6 +364,14 @@ pub(super) struct Finished {
     pub sources: Vec<PathBuf>,
 }
 
+/// Whether there's an X server where `display` says. A session can name one that never started or is gone. One on
+/// another PC isn't asked: nobody has Wayland beside that.
+#[cfg(target_os = "linux")]
+fn x_answers(display: &str) -> bool {
+    let number = display.strip_prefix("unix").unwrap_or(display).strip_prefix(':').and_then(|n| n.split('.').next()?.parse::<u32>().ok());
+    number.is_some_and(|n| std::os::unix::net::UnixStream::connect(format!("/tmp/.X11-unix/X{n}")).is_ok())
+}
+
 /// This program, also when it was updated or moved since it was started.
 fn myself() -> std::io::Result<PathBuf> {
     if cfg!(target_os = "linux") { Ok("/proc/self/exe".into()) } else { std::env::current_exe() }
@@ -438,7 +446,7 @@ impl Transfers {
         let mut c = Command::new(myself()?);
         // Wayland lets no program say where its window goes, X11 does, which nearly every Wayland desktop runs too
         #[cfg(target_os = "linux")]
-        if in_corner && std::env::var_os("DISPLAY").is_some() {
+        if in_corner && std::env::var("DISPLAY").is_ok_and(|d| x_answers(&d)) {
             c.env_remove("WAYLAND_DISPLAY").env_remove("WAYLAND_SOCKET");
         }
         #[cfg(not(target_os = "linux"))]
@@ -518,6 +526,8 @@ struct Work {
     /// asked for, or closed although something is going on
     show: bool,
     away: bool,
+    /// no window can be made here. It isn't tried again, and nobody can be asked anything
+    blind: bool,
     /// where the window comes up, one of `policy::PLACES`
     place: String,
     ctx: Option<egui::Context>,
@@ -541,7 +551,7 @@ impl Work {
     }
 
     fn wants_window(&self) -> bool {
-        self.asking() || (!self.away && self.place != "none" && self.jobs.iter().any(Work::seen)) || (self.show && self.busy())
+        !self.blind && (self.asking() || (!self.away && self.place != "none" && self.jobs.iter().any(Work::seen)) || (self.show && self.busy()))
     }
 }
 
@@ -574,7 +584,7 @@ fn begin(id: Option<u64>, job: Job, share: bool, shelf: bool) {
     }
     let j = job.clone();
     let ran = bg::spawn("file-op", move || {
-        j.run(&|q| j.wait_for(q));
+        j.run(&|q| j.wait_for(q, &|| !work(|w| w.blind)));
         end(id, &j, shelf);
     });
     if !ran {
@@ -602,7 +612,7 @@ fn end(id: Option<u64>, job: &Arc<Job>, shelf: bool) {
         trail.extend(p.handed_off.clone());
     }
     super::shelf::follow_move(&trail, shelf);
-    if p.cancelled {
+    if p.cancelled && !work(|w| w.blind) {
         // the person did that
         (failed, first) = (0, String::new());
     }
@@ -650,8 +660,38 @@ fn note(job: &Job, p: &Progress) {
     }
 }
 
+/// When it's asked to end, as at signing out, everything is stopped first, so no half file stays that looks whole.
+/// Every thread started from here on leaves the signal to the one that waits for it.
+#[cfg(unix)]
+fn end_when_asked() {
+    let mut term: libc::sigset_t = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::sigemptyset(&mut term);
+        libc::sigaddset(&mut term, libc::SIGTERM);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &term, std::ptr::null_mut());
+    }
+    let waits = bg::spawn("asked-to-end", move || {
+        let mut which = 0;
+        unsafe { libc::sigwait(&term, &mut which) };
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until && work(|w| {
+            w.jobs.iter().for_each(|e| e.job.cancel());
+            w.busy()
+        }) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // at once: the window's thread is still drawing
+        unsafe { libc::_exit(0) };
+    });
+    if !waits {
+        unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, &term, std::ptr::null_mut()) };
+    }
+}
+
 /// `daleris --transfers`: does what comes in, until the window that asks is gone and everything is done.
 pub fn serve() -> eframe::Result<()> {
+    #[cfg(unix)]
+    end_when_asked();
     crate::remote::store::only_read();
     bg::spawn("asked", || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -683,7 +723,10 @@ pub fn serve() -> eframe::Result<()> {
     bg::spawn("progress", report);
     loop {
         if work(|w| w.wants_window()) {
-            window()?;
+            if let Err(e) = window() {
+                log::error!("no window for the file transfers, which go on without: {e}");
+                work(|w| w.blind = true);
+            }
         } else if work(|w| w.alone && !w.busy()) {
             return Ok(());
         }
@@ -986,6 +1029,10 @@ fn card(ui: &mut Ui, j: &Job) {
     let question = j.question();
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // it can take a while, as on a share that has stopped answering
+            if j.cancelled() {
+                ui.disable();
+            }
             if small_btn(ui, I_CLOSE, tr("Stop")) {
                 j.cancel();
             }
@@ -1007,6 +1054,7 @@ fn card(ui: &mut Ui, j: &Job) {
             ui.label(egui::RichText::new(&r.count).small().color(FAINT()));
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let name = match &question {
+                    _ if j.cancelled() => tr("Stopping").to_string(),
                     // everything that can be done is done
                     Some(Question::Errors { .. }) => tr("Waiting for your answer").to_string(),
                     _ if j.paused() => tr("Paused").to_string(),
@@ -1034,7 +1082,7 @@ fn card(ui: &mut Ui, j: &Job) {
     };
     let percent = r.frac.map(|f| format!("{:.0} %", f * 100.0)).unwrap_or_default();
     pair(ui, &r.amount, &percent, TEXT());
-    let moving = !j.paused() && !matches!(question, Some(Question::Errors { .. }));
+    let moving = !j.paused() && !j.cancelled() && !matches!(question, Some(Question::Errors { .. }));
     pair(ui, r.speed.as_deref().filter(|_| moving).unwrap_or(""), r.left.as_deref().filter(|_| moving).unwrap_or(""), DIM());
     if let Some(q) = question {
         ui.add_space(6.0);
@@ -1268,6 +1316,20 @@ mod tests {
         assert!(matches!(Ask::read("start\t1\tp\t0\t/a.zip\t/b"), Some(Ask::Start { kind: Kind::Pack, packing: Packing { strength: 1, password: None }, .. })), "as it was asked before there was a choice");
         assert_eq!((Ask::read("start\t1\tp7\t0\t/a.zip\t/b"), Ask::read("start\t1\tpü\t0\t/a.zip\t/b")), (None, None));
         assert_eq!(Ask::read(""), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_x_server_that_is_gone_is_not_counted_on() {
+        std::fs::create_dir_all("/tmp/.X11-unix").unwrap();
+        let n = std::process::id();
+        let at = format!("/tmp/.X11-unix/X{n}");
+        let there = std::os::unix::net::UnixListener::bind(&at).unwrap();
+        assert!(x_answers(&format!(":{n}")) && x_answers(&format!("unix:{n}.0")));
+        drop(there);
+        assert!(!x_answers(&format!(":{n}")), "its socket is still there, and nobody listens");
+        std::fs::remove_file(at).unwrap();
+        assert!(!x_answers(&format!(":{n}")) && !x_answers("") && !x_answers("pc:0") && !x_answers(":x"));
     }
 
     #[cfg(unix)]
