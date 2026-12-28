@@ -226,9 +226,54 @@ pub fn from_wide(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..end])
 }
 
-/// "file10" sorts after "file9", like Explorer.
+/// "file10" sorts after "file9", and "ärzte" beside "apfel", like Explorer. Both are in lower case.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let plain = by_bytes(a.as_bytes(), b.as_bytes());
+    if a.is_ascii() && b.is_ascii() {
+        return plain;
+    }
+    // ponytail: made for each comparison, which only names with such letters pay for
+    by_bytes(without_accents(a).as_bytes(), without_accents(b).as_bytes()).then(plain)
+}
+
+/// The Latin letters without what's above, below or through them. A Mac writes an accent as a character of its own.
+fn without_accents(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        out.push_str(match c {
+            '\u{300}'..='\u{36f}' => "",
+            'à'..='å' | 'ā' | 'ă' | 'ą' => "a",
+            'æ' => "ae",
+            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
+            'ď' | 'đ' | 'ð' => "d",
+            'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
+            'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+            'ĥ' | 'ħ' => "h",
+            'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
+            'ĵ' => "j",
+            'ķ' => "k",
+            'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
+            'ñ' | 'ń' | 'ņ' | 'ň' => "n",
+            'ò'..='ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
+            'œ' => "oe",
+            'ŕ' | 'ŗ' | 'ř' => "r",
+            'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => "s",
+            'ß' => "ss",
+            'ţ' | 'ť' | 'ŧ' | 'ț' => "t",
+            'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+            'ŵ' => "w",
+            'ý' | 'ÿ' | 'ŷ' => "y",
+            'ź' | 'ż' | 'ž' => "z",
+            c => {
+                out.push(c);
+                continue;
+            }
+        });
+    }
+    out
+}
+
+fn by_bytes(a: &[u8], b: &[u8]) -> Ordering {
     let (mut i, mut j) = (0, 0);
     while i < a.len() && j < b.len() {
         let (ca, cb) = (a[i], b[j]);
@@ -513,6 +558,13 @@ pub mod tests {
         use std::os::unix::ffi::OsStrExt;
         let name = std::ffi::CString::new(at.as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
+
+    #[test]
+    fn letters_with_accents_sort_beside_their_own() {
+        let mut names = ["zebra", "über", "ärzte", "otto", "apfel", "èz", "öl", "arzt", "a\u{308}rzte 2", "straße", "strasse", "file10", "file9", "日記"];
+        names.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(names, ["apfel", "arzt", "ärzte", "a\u{308}rzte 2", "èz", "file9", "file10", "öl", "otto", "strasse", "straße", "über", "zebra", "日記"]);
     }
 
     #[test]

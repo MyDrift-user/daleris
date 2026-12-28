@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Names with umlauts and accents sort beside the plain letter, so Ärzte comes after Arzt and no longer after Zebra
 - Enter on the Cancel button of a question cancels, instead of deleting
 - Many tabs get smaller and then scroll, so the window's own buttons always stay in the window
 - The right-click menu can be used with the keyboard alone, and what has the keyboard shows a line around it
