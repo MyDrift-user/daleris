@@ -4,6 +4,13 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Linux and macOS: a folder with a line break in its name can no longer write lines of its own into the settings file
+- With two windows open, neither writes its older settings over a change made in the other
+- "Folders first" chosen for one folder is kept after a restart
+- A Group Policy that arrives while Daleris is open no longer deletes the person's own setting and pins, which are back once the policy goes
+- When the settings can't be saved, for example on a full disk, Daleris says so and tries again
+- What's typed into a field in Settings also counts when the page is changed right after
+- Linux: unpinning a folder from the sidebar no longer unpins another one whose name only differs in upper and lower case
 - Git: switching branches, pulling or bringing back a stash never overwrites a file that Git ignores. It's named first, so it can be moved or renamed
 - Git: the first commit of a new repository can be pushed, and a branch that's gone from the server can be pushed again
 - Git: typing a branch's exact name and Enter switches to that one, and the list of branches is always the present one

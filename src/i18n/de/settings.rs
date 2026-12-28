@@ -135,6 +135,7 @@ pub const T: &[(&str, &str)] = &[
     ("Everything you set in Daleris goes, also pinned folders, saved searches, your own commands, groups and icons, and network places with their passwords. Your files, downloads and the history stay.", "Alles, was Sie in Daleris eingestellt haben, geht verloren, auch angeheftete Ordner, gespeicherte Suchen, eigene Befehle, Gruppen und Symbole sowie Netzwerkorte mit ihren Kennwörtern. Ihre Dateien, die Downloads und der Verlauf bleiben."),
     ("The settings you have now are kept in {file}, in the same folder, but not the passwords.", "Die jetzigen Einstellungen bleiben in {file} im selben Ordner erhalten, die Kennwörter aber nicht."),
     ("Everything is as after installing", "Alles ist wie nach der Installation"),
+    ("The settings couldn't be saved: {error}", "Die Einstellungen konnten nicht gespeichert werden: {error}"),
     ("Nothing was reset, as the settings couldn't be kept: {error}", "Es wurde nichts zurückgesetzt, da die Einstellungen nicht gesichert werden konnten: {error}"),
     ("Settings are a plain text file. If Daleris crashes, the details are in the log.", "Die Einstellungen sind eine einfache Textdatei. Wenn Daleris abstürzt, stehen die Details im Protokoll."),
     ("Update failed", "Update fehlgeschlagen"),

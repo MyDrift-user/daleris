@@ -1212,21 +1212,28 @@ fn limit_row(ui: &mut Ui, key: &'static str, label: &str, tip: &str, value: &mut
     let mut set = None;
     settings_page::row(ui, 0.0, label, None, tip, |ui| {
         ui.label("MB/s");
-        // what's being typed, until it's done
+        // what's being typed, and the limit from before, which Esc brings back. Each number counts at once: the field
+        // can be gone before it's done, with another page
         let id = egui::Id::unique(("limit", key));
-        let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| limit_text(now));
+        let typing = ui.memory(|m| m.has_focus(id)).then(|| ui.data(|d| d.get_temp::<(String, u32)>(id))).flatten();
+        let (mut text, before) = typing.unwrap_or_else(|| (limit_text(now), now));
         let bad = limit_from(&text).is_none();
-        let mut edit = egui::TextEdit::singleline(&mut text).hint_text(tr("No limit")).desired_width(82.0).min_size(vec2(0.0, 30.0)).align(Align2::LEFT_CENTER);
+        let mut edit = egui::TextEdit::singleline(&mut text).id(id).hint_text(tr("No limit")).desired_width(82.0).min_size(vec2(0.0, 30.0)).align(Align2::LEFT_CENTER);
         if bad {
             edit = edit.text_color(WARN());
         }
         let r = ui.add_enabled(!fixed, edit);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, !fixed, label));
-        if r.has_focus() {
-            ui.data_mut(|d| d.insert_temp(id, text));
-        } else if r.lost_focus() {
-            ui.data_mut(|d| d.remove::<String>(id));
+        if r.changed() {
             set = limit_from(&text).filter(|l| *l != now);
+        }
+        if r.has_focus() {
+            ui.data_mut(|d| d.insert_temp(id, (text, before)));
+        } else {
+            ui.data_mut(|d| d.remove::<(String, u32)>(id));
+            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                set = Some(before).filter(|l| *l != now);
+            }
         }
         if fixed {
             settings_page::managed_note(ui);

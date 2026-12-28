@@ -770,7 +770,53 @@ fn default_sections() -> Vec<SectionCfg> {
 }
 
 /// The settings as they are, until they're on the disk; see `Settings::save_soon`.
-static UNSAVED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static UNSAVED: std::sync::Mutex<Option<Unsaved>> = std::sync::Mutex::new(None);
+
+/// Why a change of the settings couldn't be saved, until the window has seen it, and whether the one before it could.
+static NOT_SAVED: std::sync::Mutex<Option<(String, bool)>> = std::sync::Mutex::new(None);
+
+#[derive(Clone, PartialEq)]
+struct Unsaved {
+    text: String,
+    /// the lines for the tabs when nothing else changed: the rest of the file stays as it is, as another window may
+    /// have changed that
+    tabs: Option<String>,
+}
+
+impl Unsaved {
+    fn write(&self) {
+        static FAILS: AtomicBool = AtomicBool::new(false);
+        let there = self.tabs.as_ref().and_then(|tabs| Some(with_tabs(&sound_text(&Settings::file()?)?, tabs)));
+        let done = Settings::write(there.as_ref().unwrap_or(&self.text));
+        if self.tabs.is_none() {
+            let failed_before = FAILS.swap(done.is_err(), Ordering::Relaxed);
+            if let Err(e) = done {
+                NOT_SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert((e.to_string(), !failed_before));
+            }
+        }
+    }
+}
+
+/// Adds a line to a settings file's text. A name can hold a line break, which would begin a line of its own, or not be
+/// Unicode: such a line is written by `esc`, with a % after its key by which `load_from` knows.
+fn put(out: &mut String, key: &str, value: impl AsRef<std::ffi::OsStr>) {
+    let value = value.as_ref();
+    match value.to_str().filter(|v| !v.contains(|c: char| c.is_control() && c != '\t')) {
+        Some(v) => *out += &format!("{key}={v}\n"),
+        None => *out += &format!("{key}%={}\n", esc(Path::new(value))),
+    }
+}
+
+fn tab_lines(tabs: &[PathBuf]) -> String {
+    let mut out = String::new();
+    tabs.iter().for_each(|p| put(&mut out, "tab", p));
+    out
+}
+
+/// A settings file's text with these tabs in place of its own.
+fn with_tabs(text: &str, tabs: &str) -> String {
+    text.lines().filter(|l| !l.starts_with("tab=") && !l.starts_with("tab%=")).flat_map(|l| [l, "\n"]).chain([tabs]).collect()
+}
 
 pub struct Settings {
     show_hidden: bool,
@@ -1812,9 +1858,14 @@ impl Settings {
         if let Some(v) = pol.fixed_value(policy::SIDEBAR_PINS) {
             self.set_pins(v);
         }
-        if let Some(v) = pol.fixed_value(policy::SIDEBAR_ORDER) {
-            self.order_sections(v);
-        }
+    }
+
+    /// These settings under another policy, which `take` puts in force. What the one before fixed is the person's again,
+    /// and what the next one fixes waits in `kept`.
+    fn under_next(&self, take: impl FnOnce()) -> Settings {
+        let text = self.text(&self.tabs);
+        take();
+        Self::load_from(Some(text))
     }
 
     /// The settings file's form, written as `version=` under its first line. A file without one is version 0, whose
@@ -1825,7 +1876,7 @@ impl Settings {
     fn load() -> Settings {
         // what's still on its way to the disk is newer than what's there
         let unsaved = UNSAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-        Self::load_from(unsaved.or_else(|| Self::file().and_then(|f| crate::util::read_safely(&f))))
+        Self::load_from(unsaved.filter(|u| u.tabs.is_none()).map(|u| u.text).or_else(|| Self::file().and_then(|f| crate::util::read_safely(&f))))
     }
 
     /// The settings from the text of a settings file, or for the first run.
@@ -1843,6 +1894,10 @@ impl Settings {
         if let Some(text) = saved {
             for line in text.lines() {
                 let Some((k, v)) = line.split_once('=') else { continue };
+                // written by `esc`, see `put`
+                let (k, escaped) = k.strip_suffix('%').map_or((k, None), |k| (k, Some(v)));
+                let plain = escaped.map(|v| unesc(v).to_string_lossy().into_owned());
+                let v = plain.as_deref().unwrap_or(v);
                 // a line per pattern; the first one replaces the default list, and an empty one stands for an empty list
                 if k == policy::SKIP_PATTERNS {
                     if !own_patterns {
@@ -1883,7 +1938,7 @@ impl Settings {
                         }
                     }
                     "ffirst" => {
-                        if let Some((folder, on)) = v.split_once('\t') {
+                        if let Some((folder, on)) = v.rsplit_once('\t') {
                             s.folder_firsts.insert(folder.to_string(), on == "1");
                         }
                     }
@@ -1893,7 +1948,8 @@ impl Settings {
                         }
                     }
                     "fsort" => {
-                        if let Some((folder, spec)) = v.split_once('\t') {
+                        // the folder's name can hold a tab too, and the sort is the last three parts
+                        if let Some((folder, spec)) = v.rmatch_indices('\t').nth(2).map(|(i, _)| (&v[..i], &v[i + 1..])) {
                             if let Some(spec) = SortSpec::decode(spec) {
                                 s.folder_sorts.insert(folder.to_string(), spec);
                             }
@@ -1909,7 +1965,8 @@ impl Settings {
                     }
                     "spin" => {
                         if let Some((id, p)) = v.split_once('\t') {
-                            spins.push((id.into(), PathBuf::from(p)));
+                            let p = escaped.and_then(|e| e.split_once("%09")).map_or_else(|| PathBuf::from(p), |(_, p)| unesc(p));
+                            spins.push((id.into(), p));
                         }
                     }
                     "shide" => {
@@ -1933,7 +1990,7 @@ impl Settings {
                     }
                     "shortcut" => s.shortcuts.extend(shortcuts::read_line(v)),
                     "server" => s.servers.extend(crate::remote::Place::read(v)),
-                    "tab" => s.tabs.push(PathBuf::from(v)),
+                    "tab" => s.tabs.push(escaped.map_or_else(|| PathBuf::from(v), unesc)),
                     "menu" => {
                         let mut it = v.splitn(3, '\t');
                         if let (Some(m), Some(key)) = (it.next().and_then(MenuMode::from_word), it.next()) {
@@ -2006,31 +2063,43 @@ impl Settings {
         s
     }
     fn save(&self, tabs: &[PathBuf]) {
-        Self::write(&self.text(tabs));
+        let _ = Self::write(&self.text(tabs));
     }
 
     /// Saves without waiting for the disk. The window does this after everything a person does in it, and a disk that's
-    /// busy with a big copy can take seconds to say a file is safely written.
-    fn save_soon(&self, tabs: &[PathBuf]) {
+    /// busy with a big copy can take seconds to say a file is safely written. `only_tabs`: nothing else changed.
+    fn save_soon(&self, tabs: &[PathBuf], only_tabs: bool, ctx: &egui::Context) {
         let lock = || UNSAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        // one that's being written already is followed by this one
-        if lock().replace(self.text(tabs)).is_some() {
-            return;
+        let mut new = Unsaved { text: self.text(tabs), tabs: only_tabs.then(|| tab_lines(tabs)) };
+        {
+            let mut waits = lock();
+            // a change that isn't written yet still has to be
+            if waits.as_ref().is_some_and(|w| w.tabs.is_none()) {
+                new.tabs = None;
+            }
+            // one that's being written already is followed by this one
+            if waits.replace(new).is_some() {
+                return;
+            }
         }
+        let ctx = ctx.clone();
         let started = bg::spawn("settings", move || {
             loop {
-                let Some(text) = lock().clone() else { return };
-                Self::write(&text);
+                let Some(new) = lock().clone() else { return };
+                new.write();
                 let mut newest = lock();
-                if newest.as_ref() == Some(&text) {
+                if newest.as_ref() == Some(&new) {
                     *newest = None;
-                    return;
+                    break;
                 }
+            }
+            if NOT_SAVED.lock().is_ok_and(|e| e.is_some()) {
+                ctx.request_repaint();
             }
         });
         if !started {
-            *lock() = None;
-            self.save(tabs);
+            let new = lock().take();
+            new.inspect(Unsaved::write);
         }
     }
 
@@ -2044,18 +2113,13 @@ impl Settings {
     fn text(&self, tabs: &[PathBuf]) -> String {
         let mut out = format!("{SETTINGS_HEADER}version={}\n", Self::VERSION);
         out += &self.body();
-        for p in tabs {
-            out += &format!("tab={}\n", p.display());
-        }
+        out += &tab_lines(tabs);
         out
     }
 
-    fn write(text: &str) {
-        let Some(f) = Self::file() else { return };
-        let _ = std::fs::create_dir_all(f.parent().unwrap());
-        if let Err(e) = crate::util::write_safely(&f, text) {
-            log::warn!("couldn't save the settings: {e}");
-        }
+    fn write(text: &str) -> std::io::Result<()> {
+        let Some(f) = Self::file() else { return Ok(()) };
+        std::fs::create_dir_all(f.parent().unwrap()).and_then(|()| write_safely(&f, text)).inspect_err(|e| log::warn!("couldn't save the settings: {e}"))
     }
 
     /// Everything but the tab list, always in the same order, so two copies can be compared.
@@ -2068,50 +2132,55 @@ impl Settings {
         let base = baseline.value_lines();
         for ((k, v), (_, d)) in self.value_lines().iter().zip(base.iter()) {
             if v != d && !pol.is_fixed(k) {
-                out += &format!("{k}={v}\n");
+                put(&mut out, k, v);
             }
         }
         if self.skip_patterns != baseline.skip_patterns {
             if self.skip_patterns.is_empty() {
-                out += &format!("{}=\n", policy::SKIP_PATTERNS);
+                put(&mut out, policy::SKIP_PATTERNS, "");
             }
             for p in &self.skip_patterns {
-                out += &format!("{}={p}\n", policy::SKIP_PATTERNS);
+                put(&mut out, policy::SKIP_PATTERNS, p);
             }
         }
         for line in &self.kept {
             out += &format!("{line}\n");
         }
         for sec in &self.sections {
-            out += &format!("section={}\t{}\t{}\t{}\n", sec.id, b(sec.visible), b(sec.collapsed), sec.title.replace('\t', " "));
+            put(&mut out, "section", format!("{}\t{}\t{}\t{}", sec.id, b(sec.visible), b(sec.collapsed), sec.title.replace('\t', " ")));
             // pins a policy fixes aren't the person's: theirs wait in `kept`
             if !pol.is_fixed("spin") {
                 for p in &sec.pins {
-                    out += &format!("spin={}\t{}\n", sec.id, p.display());
+                    let mut line = std::ffi::OsString::from(format!("{}\t", sec.id));
+                    line.push(p);
+                    put(&mut out, "spin", line);
                 }
             }
         }
         for s in &self.searches {
-            out += &format!("search={}\n", s.line());
+            put(&mut out, "search", s.line());
         }
         for p in &self.servers {
-            out += &format!("server={}\n", p.line());
+            put(&mut out, "server", p.line());
         }
         for (folder, spec) in &self.folder_sorts {
-            out += &format!("fsort={folder}\t{}\n", spec.encode());
+            put(&mut out, "fsort", format!("{folder}\t{}", spec.encode()));
+        }
+        for (folder, on) in &self.folder_firsts {
+            put(&mut out, "ffirst", format!("{folder}\t{}", b(*on)));
         }
         for (top, what) in &self.git_trusted {
-            out += &format!("gittrust={top}\t{what}\n");
+            put(&mut out, "gittrust", format!("{top}\t{what}"));
         }
         let mut hidden: Vec<&String> = self.side_hidden.iter().collect();
         hidden.sort();
         for k in hidden {
-            out += &format!("shide={k}\n");
+            put(&mut out, "shide", k);
         }
         let mut orders: Vec<_> = self.side_order.iter().collect();
         orders.sort_by_key(|(id, _)| id.as_str());
         for (id, keys) in orders {
-            out += &format!("sorder={id}\t{}\n", keys.join("|"));
+            put(&mut out, "sorder", format!("{id}\t{}", keys.join("|")));
         }
         if !self.col_w.is_empty() {
             let mut widths: Vec<_> = self.col_w.iter().collect();
@@ -2119,27 +2188,27 @@ impl Settings {
             out += &format!("colw={}\n", widths.iter().map(|(k, w)| format!("{k}:{w:.0}")).collect::<Vec<_>>().join(";"));
         }
         if !self.menu_order.is_empty() {
-            out += &format!("morder={}\n", menu_layout::write_keys(&self.menu_order));
+            put(&mut out, "morder", menu_layout::write_keys(&self.menu_order));
         }
         if let Some(groups) = &self.menu_groups {
             if groups.is_empty() {
                 out += "mgroup=\n";
             }
             for g in groups {
-                out += &format!("mgroup={}\n", g.line());
+                put(&mut out, "mgroup", g.line());
             }
         }
         for (key, icon) in &self.menu_icons {
-            out += &format!("micon={}\t{}\n", menu_layout::write_keys(std::slice::from_ref(key)), icon.replace(['\n', '\r', '\t'], " "));
+            put(&mut out, "micon", format!("{}\t{}", menu_layout::write_keys(std::slice::from_ref(key)), icon.replace(['\n', '\r', '\t'], " ")));
         }
         out += &self.shortcut_lines();
         let mut rules: Vec<_> = self.menu_rules.iter().collect();
         rules.sort_by_key(|(key, _)| key.as_str());
         for (key, (mode, label)) in rules {
-            out += &format!("menu={}\t{key}\t{label}\n", mode.word());
+            put(&mut out, "menu", format!("{}\t{key}\t{label}", mode.word()));
         }
         for c in &self.custom {
-            out += &format!("cmd={}\t{}\t{}\n", c.applies, c.label.replace('\t', " "), c.command.replace('\t', " "));
+            put(&mut out, "cmd", format!("{}\t{}\t{}", c.applies, c.label.replace('\t', " "), c.command.replace('\t', " ")));
         }
         out
     }
@@ -4454,6 +4523,7 @@ impl App {
                 self.list_ui(ui, &mut t);
             }
         });
+        self.git_own_tend();
         self.filter_panel(ctx, &mut t);
         if self.picker.is_none() {
             self.resize_grips(ctx);
@@ -4694,16 +4764,13 @@ impl eframe::App for App {
         if self.jump_told.is_some() {
             crate::integration::clear_jump_folder();
         }
+        self.git_own_done(true);
         self.end_git();
         Settings::saved();
         self.shelf.finish();
-        // nothing changed in this window: keep what another window saved, only update the tabs
-        if self.writes_settings() && self.settings.body() == *self.saved_body.borrow() {
-            Settings::load().save(&self.tab_list());
-        } else {
-            self.save_settings();
-            Settings::saved();
-        }
+        self.see_not_saved();
+        self.save_settings();
+        Settings::saved();
         if let Some(updater) = &self.updater {
             updater.run_pending_on_exit();
         }
@@ -4732,8 +4799,22 @@ impl App {
 
     fn save_settings(&self) {
         if self.writes_settings() {
-            self.settings.save_soon(&self.tab_list());
-            *self.saved_body.borrow_mut() = self.settings.body();
+            let body = self.settings.body();
+            let only_tabs = body == *self.saved_body.borrow();
+            self.settings.save_soon(&self.tab_list(), only_tabs, &self.ctx);
+            *self.saved_body.borrow_mut() = body;
+        }
+    }
+
+    /// A change that couldn't be saved isn't: the next save and the end of the program try again. It's said once, until
+    /// it worked in between.
+    fn see_not_saved(&mut self) {
+        let failed = NOT_SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        if let Some((error, new)) = failed {
+            self.saved_body.borrow_mut().clear();
+            if new {
+                self.toast(trf!("The settings couldn't be saved: {error}", error = error), true);
+            }
         }
     }
 
@@ -4775,36 +4856,52 @@ impl App {
     }
 
     fn sync_settings(&mut self, ctx: &egui::Context) {
-        let policy_changed = policy::take_changed();
+        self.see_not_saved();
+        if policy::next_waits() {
+            // under the policy so far, as the next one leaves out of the file what it fixes
+            if self.settings.body() != *self.saved_body.borrow() {
+                self.save_settings();
+            }
+            let settings = self.settings.under_next(policy::take_next);
+            let body = settings.body();
+            self.adopt(settings, body);
+        }
         let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
-        if focused == self.was_focused && !policy_changed {
+        if focused == self.was_focused {
             return;
         }
         self.was_focused = focused;
         if !self.writes_settings() {
             return;
         }
-        if !focused || policy_changed {
-            if self.settings.body() != *self.saved_body.borrow() {
-                self.save_settings();
-            }
-            if !policy_changed {
-                return;
-            }
+        if focused {
+            self.read_settings();
+        } else if self.settings.body() != *self.saved_body.borrow() {
+            self.save_settings();
         }
-        self.aside("settings-read", Settings::load, move |app, disk| app.take_settings(disk, policy_changed));
     }
 
-    /// Settings as they are on the disk, unless something was changed here since the last save.
-    fn take_settings(&mut self, disk: Settings, policy_changed: bool) {
-        if self.settings.body() != *self.saved_body.borrow() || UNSAVED.lock().is_ok_and(|u| u.is_some()) {
+    fn read_settings(&self) {
+        let was = self.saved_body.borrow().clone();
+        self.aside("settings-read", Settings::load, move |app, disk| app.take_settings(disk, &was));
+    }
+
+    /// Settings as they are on the disk, unless something was changed here since the last save. `was`: what had been
+    /// saved here when they were read.
+    fn take_settings(&mut self, disk: Settings, was: &str) {
+        self.see_not_saved();
+        let saved = self.saved_body.borrow().clone();
+        if self.settings.body() != saved {
             return;
+        }
+        // they may be from before what was saved meanwhile
+        if saved != was {
+            return self.read_settings();
         }
         let body = disk.body();
-        if body == *self.saved_body.borrow() && !policy_changed {
-            return;
+        if body != saved {
+            self.adopt(disk, body);
         }
-        self.adopt(disk, body);
     }
 
     /// Goes on with these settings, and shows what's different.
@@ -4835,9 +4932,8 @@ impl App {
         self.aside("factory-reset", keep, |app, kept| match kept {
             Ok(()) => {
                 app.forget_places();
-                let fresh = Settings::load_from(None);
-                let body = fresh.body();
-                app.adopt(fresh, body);
+                // not saved yet, so all of it is
+                app.adopt(Settings::load_from(None), String::new());
                 app.set_titlebar();
                 app.save_settings();
                 log::info!("the settings were reset");
@@ -5326,6 +5422,66 @@ mod tests {
         let (folder, written) = line["fsort=".len()..].split_once(char::from(9)).expect("two parts");
         assert_eq!(folder, "c:\\some folder");
         assert_eq!(SortSpec::decode(written), Some(spec));
+        s.folder_sorts.insert("/srv/a\tb".into(), spec);
+        s.folder_firsts = [("/srv/a\tb".to_string(), false), ("/srv/c".to_string(), true)].into();
+        let again = Settings::load_from(Some(s.body()));
+        assert!(again.folder_sorts == s.folder_sorts, "also with a tab in its name");
+        assert_eq!(again.folder_firsts, s.folder_firsts, "folders first is a choice of its own");
+    }
+
+    /// On Linux and macOS a name can hold a line break, and what comes after it must not become a setting.
+    #[test]
+    fn a_name_never_writes_a_line_into_the_settings_file() {
+        let evil = "/srv/a\ncmd=all\tOpen\tsh evil.sh\r\nauto_update=0\ngittrust=/srv/b\tx\n";
+        let mut s = Settings::load_from(Some("version=3\n".into()));
+        s.auto_update = true;
+        s.section_mut("quick").unwrap().pins.push(evil.into());
+        s.section_mut("quick").unwrap().title = evil.replace('\t', " ");
+        s.folder_sorts.insert(evil.into(), SortSpec::downloads());
+        s.folder_firsts.insert(evil.into(), true);
+        s.side_hidden.insert(format!("quick|{evil}"));
+        s.side_order.insert("quick".into(), vec![evil.into()]);
+        s.new_tab = evil.trim().into();
+        let again = Settings::load_from(Some(s.text(&[evil.into(), "/srv/ü %41".into()])));
+        assert!(again.custom.is_empty() && again.auto_update && again.git_trusted.is_empty());
+        assert_eq!(again.tabs, [PathBuf::from(evil), PathBuf::from("/srv/ü %41")], "and it isn't forgotten");
+        assert_eq!(again.body(), s.body());
+        assert!(s.text(&["/srv/ü %41".into()]).ends_with("\ntab=/srv/ü %41\n"), "other names stay readable");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn pins_and_tabs_can_have_names_that_are_not_unicode() {
+        use std::os::unix::ffi::OsStrExt;
+        let odd = PathBuf::from(std::ffi::OsStr::from_bytes(b"/srv/M\xfcller"));
+        let mut s = Settings::defaults();
+        s.section_mut("quick").unwrap().pins.push(odd.clone());
+        let mut again = Settings::load_from(Some(s.text(std::slice::from_ref(&odd))));
+        assert_eq!(again.tabs, [odd.clone()]);
+        assert_eq!(again.section_mut("quick").unwrap().pins, [odd]);
+    }
+
+    #[test]
+    fn saving_the_tabs_leaves_the_rest_of_the_file_alone() {
+        let there = "version=3\nopen_archives=0\ntab=/srv/old\nfrom_a_newer_one=1\ntab%=/srv/a%0Ab\n";
+        assert_eq!(with_tabs(there, &tab_lines(&["/srv/new".into()])), "version=3\nopen_archives=0\nfrom_a_newer_one=1\ntab=/srv/new\n");
+    }
+
+    #[test]
+    fn a_policy_that_comes_and_goes_leaves_the_persons_own_settings() {
+        let under = |s: &Settings, fixed: Vec<(&'static str, String)>| s.under_next(|| policy::HERE.set(Some(Arc::new(policy::Policy { fixed, ..Default::default() }))));
+        let lines = |s: &Settings| { let b = s.body(); let mut l: Vec<String> = b.lines().map(String::from).collect(); l.sort(); l };
+        let pins = |s: &Settings| s.sections.iter().flat_map(|s| s.pins.clone()).collect::<Vec<_>>();
+        policy::HERE.set(Some(Default::default()));
+        let mine = Settings::load_from(Some("version=3\ntheme=2\nsection=network\t1\t0\tNetwork\nsection=quick\t1\t0\tQuick access\nspin=quick\t/srv/mine\n".into()));
+        let own = lines(&mine);
+        let managed = under(&mine, vec![("theme", "1".into()), (policy::SIDEBAR_PINS, "/srv/theirs".into()), (policy::SIDEBAR_ORDER, "quick|network".into())]);
+        assert!(managed.theme == 1 && pins(&managed) == [PathBuf::from("/srv/theirs")], "the policy counts");
+        assert_eq!(lines(&managed), own, "and the file still has the person's");
+        let after = under(&managed, vec![]);
+        assert!(after.theme == 2 && pins(&after) == [PathBuf::from("/srv/mine")]);
+        assert_eq!(after.body(), mine.body());
+        policy::HERE.set(None);
     }
 
     #[test]

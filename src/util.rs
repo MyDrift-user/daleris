@@ -57,23 +57,52 @@ fn sound(bytes: &[u8]) -> bool {
     !bytes.iter().all(u8::is_ascii_whitespace) && !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok()
 }
 
+/// The text of a file, if it's there and reads well.
+pub fn sound_text(path: &std::path::Path) -> Option<String> {
+    std::fs::read(path).ok().filter(|b| sound(b)).and_then(|b| String::from_utf8(b).ok())
+}
+
 /// Writes a file so a crash or power cut leaves the old one or the new one, never half of each: the text goes to a
 /// file beside it first, which then takes its place. The file it replaces stays as `.bak`, if it read well.
 pub fn write_safely(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    // one per process, as several windows can save at once
-    let tmp = beside(path, &format!(".{}.tmp", std::process::id()));
-    let mut f = std::fs::File::create(&tmp)?;
-    f.write_all(text.as_bytes())?;
-    f.sync_all()?;
-    drop(f);
-    if std::fs::read(path).is_ok_and(|b| sound(&b)) {
-        let bak_tmp = beside(path, &format!(".{}.bak.tmp", std::process::id()));
-        if std::fs::copy(path, &bak_tmp).is_ok() {
-            let _ = std::fs::rename(&bak_tmp, beside(path, ".bak"));
+    use std::io::ErrorKind;
+    // A link stays one, and the file it leads to is written: people keep their settings with other files of theirs.
+    // Only where nothing can be written there, as in a system's store, does a file take the link's place.
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) {
+        if let Ok(real) = path.canonicalize() {
+            match replace(&real, path, text) {
+                Err(e) if matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem) => {}
+                done => return done,
+            }
         }
     }
-    let done = std::fs::rename(&tmp, path);
+    replace(path, path, text)
+}
+
+/// Puts a file with this text in the place of `file`. The one before stays as the `.bak` of `path`, where
+/// `read_safely` looks for it.
+fn replace(file: &std::path::Path, path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    // one per process, as several windows can save at once
+    let tmp = beside(file, &format!(".{}.tmp", std::process::id()));
+    let write = || {
+        let mut f = std::fs::File::create(&tmp)?;
+        #[cfg(unix)]
+        if let Some(m) = std::fs::symlink_metadata(file).ok().filter(|m| m.is_file()) {
+            let _ = f.set_permissions(m.permissions());
+        }
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        if sound_text(file).is_some() {
+            let bak_tmp = beside(path, &format!(".{}.bak.tmp", std::process::id()));
+            if std::fs::copy(file, &bak_tmp).and_then(|_| std::fs::rename(&bak_tmp, beside(path, ".bak"))).is_err() {
+                let _ = std::fs::remove_file(&bak_tmp);
+            }
+        }
+        std::fs::rename(&tmp, file)
+    };
+    let done = write();
     if done.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -84,16 +113,22 @@ pub fn write_safely(path: &std::path::Path, text: &str) -> std::io::Result<()> {
 /// `name.txt.damaged-<seconds since 1970>` and the `.bak` copy put back in its place. One that can't be read right now
 /// (another program has it open, say) is left alone, and the copy is read instead.
 pub fn read_safely(path: &std::path::Path) -> Option<String> {
-    let bak = || std::fs::read(beside(path, ".bak")).ok().filter(|b| sound(b)).and_then(|b| String::from_utf8(b).ok());
+    let bak = || sound_text(&beside(path, ".bak"));
     match std::fs::read(path) {
         Ok(b) if sound(&b) => String::from_utf8(b).ok(),
         Ok(_) => {
             let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
             let aside = beside(path, &format!(".damaged-{secs}"));
             log::warn!("the settings file was damaged: kept as {}, the copy from before is used", aside.file_name().unwrap_or_default().to_string_lossy());
-            let _ = std::fs::rename(path, &aside);
-            let text = bak()?;
-            let _ = write_safely(path, &text);
+            let Some(text) = bak() else {
+                let _ = std::fs::rename(path, &aside);
+                return None;
+            };
+            // While the good one can't be written, on a full disk say, the damaged one stays where it is: without a file
+            // there, the next to read would take it for the first start.
+            if std::fs::copy(path, &aside).and_then(|_| write_safely(path, &text)).is_err() {
+                let _ = std::fs::remove_file(&aside);
+            }
             Some(text)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -443,6 +478,32 @@ mod tests {
         std::fs::write(&file, "").unwrap();
         write_safely(&file, "a=3\n").unwrap();
         assert_eq!(std::fs::read_to_string(beside(&file, ".bak")).unwrap(), "a=1\n");
+        // nor is it gone while nothing can be written: a folder is where the new file would be
+        std::fs::write(&file, "").unwrap();
+        std::fs::create_dir(beside(&file, &format!(".{}.tmp", std::process::id()))).unwrap();
+        for _ in 0..2 {
+            assert_eq!(read_safely(&file).as_deref(), Some("a=1\n"), "each time it's read");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_linked_settings_file_stays_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("daleris-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("dotfiles")).unwrap();
+        let (file, real) = (dir.join("settings.txt"), dir.join("dotfiles/daleris.txt"));
+        std::fs::write(&real, "a=1\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink("dotfiles/daleris.txt", &file).unwrap();
+        write_safely(&file, "a=2\n").unwrap();
+        assert!(std::fs::symlink_metadata(&file).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "a=2\n", "what it leads to is written");
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600, "and stays as private as it was");
+        assert_eq!(std::fs::read_to_string(beside(&file, ".bak")).unwrap(), "a=1\n", "the copy is where it's looked for");
+        assert_eq!(std::fs::read_dir(dir.join("dotfiles")).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

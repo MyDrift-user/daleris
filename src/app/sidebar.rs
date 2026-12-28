@@ -49,8 +49,34 @@ fn drive_tip(d: &Drive) -> Option<String> {
     }
 }
 
+impl SideItem {
+    /// Is this the entry for that folder?
+    pub fn is_for(&self, p: &Path) -> bool {
+        matches!(&self.loc, Some(Loc::Dir(d)) if fsx::same_path(d, p))
+    }
+}
+
 pub(super) fn side_key(p: &Path) -> String {
-    p.to_string_lossy().trim_end_matches('\\').to_lowercase()
+    let s = p.to_string_lossy();
+    let key = s.trim_end_matches('\\');
+    // elsewhere Work and work are two folders
+    if cfg!(any(windows, target_os = "macos")) { key.to_lowercase() } else { key.to_string() }
+}
+
+/// Up to version 0.0.9 the settings file had these keys in lower case on Linux too. An entry with such a line keeps that
+/// key, unless it's another entry's own.
+fn use_old_keys(items: &mut [SideItem], section: &str, hidden: &HashSet<String>, order: &[String]) {
+    for i in 0..items.len() {
+        let old = items[i].key.to_lowercase();
+        if items.iter().any(|o| o.key == old) {
+            continue;
+        }
+        let hides = hidden.contains(&format!("{section}|{old}"));
+        if hides || order.contains(&old) {
+            items[i].visible &= !hides;
+            items[i].key = old;
+        }
+    }
 }
 
 /// Reorder `items` so the ones named in `order` follow that order, while items
@@ -141,9 +167,9 @@ impl App {
                     }
                 }
             }
-            if let Some(order) = self.settings.side_order.get(&sec.id) {
-                apply_order(&mut items, order, |i| i.key.as_str());
-            }
+            let order = self.settings.side_order.get(&sec.id).map_or(&[][..], |o| o);
+            use_old_keys(&mut items, &sec.id, &self.settings.side_hidden, order);
+            apply_order(&mut items, order, |i| i.key.as_str());
             out.push(SideSection {
                 id: sec.id.clone(),
                 title: sec.title.clone(),
@@ -153,6 +179,11 @@ impl App {
                 accepts_pins: sec.accepts_pins(),
                 items,
             });
+        }
+        // only shown that way: the person's own order stays in the settings
+        if let Some(v) = policy::current().fixed_value(policy::SIDEBAR_ORDER) {
+            let order = policy::list(v);
+            out.sort_by_key(|s| order.iter().position(|id| *id == s.id).unwrap_or(order.len()));
         }
         out
     }
@@ -511,7 +542,7 @@ impl App {
             } else if pinned {
                 if menu_item(ui, I_PIN, tr("Unpin"), "") {
                     if let Some(s) = self.settings.section_mut(&sid) {
-                        s.pins.retain(|p| side_key(p) != key);
+                        s.pins.retain(|p| !item.is_for(p));
                     }
                     self.save_settings();
                 }
@@ -561,5 +592,28 @@ impl App {
                 self.acts.push(Act::OpenSettings(Some(settings_page::Page::Sidebar)));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn folders_that_differ_in_case_are_two_entries() {
+        let entry = |p: &str| SideItem { key: side_key(Path::new(p)), label: String::new(), loc: Some(Loc::Dir(p.into())), usage: None, visible: true, pinned: true, net: None, eject: None, search: false, tip: None };
+        let (upper, lower) = (entry("/srv/Work"), entry("/srv/work"));
+        assert_ne!(upper.key, lower.key);
+        assert!(upper.is_for(Path::new("/srv/Work")) && !upper.is_for(Path::new("/srv/work")), "unpinning one leaves the other");
+        // hidden and moved in 0.0.9, which wrote both in lower case
+        let old = HashSet::from(["quick|/srv/work".to_string()]);
+        let mut alone = [entry("/srv/Work"), entry("/srv/Music")];
+        use_old_keys(&mut alone, "quick", &old, &["/srv/music".into(), "/srv/work".into()]);
+        assert!(!alone[0].visible && alone[1].visible, "it stays hidden");
+        assert_eq!([&alone[0].key, &alone[1].key], ["/srv/work", "/srv/music"], "and in its place");
+        let mut both = [upper, lower];
+        use_old_keys(&mut both, "quick", &old, &[]);
+        assert!(both[0].visible && both[0].key == "/srv/Work", "the line is the other's");
     }
 }

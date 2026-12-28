@@ -10,6 +10,8 @@ pub(super) struct PageState {
     asked: Option<Instant>,
     /// name, email and first branch: as git has them, and as they're being typed
     own: Option<([String; 3], [String; 3])>,
+    /// those are on the screen, set in each frame that draws them
+    own_shown: bool,
     new_server: String,
 }
 
@@ -150,15 +152,14 @@ impl App {
 
     /// Who the person is in their commits. These are git's own settings, for every program that uses it.
     fn git_own_card(&mut self, ui: &mut Ui, program: git::Git) {
-        let read = |app: &mut App, own: [String; 3]| app.git.page.own = Some((own.clone(), own));
+        self.git.page.own_shown = true;
         // now and then again, as they can be set in a terminal too, but not while something is typed
         let typing = self.git.page.own.as_ref().is_some_and(|(is, typed)| is != typed) || ui.ctx().egui_wants_keyboard_input();
         if !typing && self.git.page.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
             self.git.page.asked = Some(Instant::now());
-            let git = program.clone();
-            self.aside("git-own", move || git.own(), read);
+            self.aside("git-own", move || program.own(), App::git_own_read);
         }
-        let mut set = None;
+        let mut done = false;
         section(ui, tr("Your Git settings"), tr("Git's own, for all your repositories and every program that uses Git."), |ui| {
             let mut none = Default::default();
             let own = self.git.page.own.as_mut();
@@ -176,21 +177,82 @@ impl App {
                     let width = 280.0_f32.min(ui.available_width() * 0.6);
                     let r = ui.add_enabled(here, egui::TextEdit::singleline(&mut typed[i]).desired_width(width).min_size(vec2(0.0, 30.0)).align(Align2::LEFT_CENTER));
                     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, here, label));
-                    if r.lost_focus() && typed[i].trim() != is[i] {
-                        typed[i] = typed[i].trim().to_string();
-                        set = Some((git::OWN[i], typed[i].clone()));
+                    if r.lost_focus() {
+                        done = true;
+                        if ui.input(|i| i.key_pressed(Key::Escape)) {
+                            typed[i].clone_from(&is[i]);
+                        }
                     }
                     r
                 });
             }
         });
-        if let Some((key, value)) = set {
-            self.aside("git-own", move || (program.set_own(key, &value), program.own()), move |app, (done, own)| {
-                read(app, own);
-                if let Err(e) = done {
-                    app.toast(trf!("Git didn't take it: {error}", error = e), true);
-                }
-            });
+        if done {
+            self.git_own_done(false);
         }
+    }
+
+    fn git_own_read(app: &mut App, own: [String; 3]) {
+        // what's being typed meanwhile stays
+        let typed = match app.git.page.own.take() {
+            Some((is, typed)) => std::array::from_fn(|i| if typed[i] == is[i] { own[i].clone() } else { typed[i].clone() }),
+            None => own.clone(),
+        };
+        app.git.page.own = Some((own, typed));
+    }
+
+    /// Once a frame: a field that's gone because another page or tab came is done too, though it never said so.
+    pub(super) fn git_own_tend(&mut self) {
+        if !std::mem::take(&mut self.git.page.own_shown) {
+            self.git_own_done(false);
+        }
+    }
+
+    /// Hands git what was typed. `wait`: at the end of the program.
+    pub(super) fn git_own_done(&mut self, wait: bool) {
+        let Some((is, typed)) = &mut self.git.page.own else { return };
+        let set = own_changes(is, typed);
+        if set.is_empty() {
+            return;
+        }
+        let Some(program) = git::here().flatten() else { return };
+        let job = move || (set.into_iter().filter_map(|(key, value)| program.set_own(key, &value).err()).last(), program.own());
+        if wait {
+            job();
+            return;
+        }
+        self.aside("git-own", job, |app, (failed, own)| {
+            App::git_own_read(app, own);
+            if let Some(e) = failed {
+                app.toast(trf!("Git didn't take it: {error}", error = e), true);
+            }
+        });
+    }
+}
+
+/// What was typed into the fields for git's own settings and isn't git's yet. From now on it counts as that.
+fn own_changes(is: &mut [String; 3], typed: &mut [String; 3]) -> Vec<(&'static str, String)> {
+    let mut set = Vec::new();
+    for (i, key) in git::OWN.into_iter().enumerate() {
+        typed[i] = typed[i].trim().to_string();
+        if typed[i] != is[i] {
+            is[i].clone_from(&typed[i]);
+            set.push((key, typed[i].clone()));
+        }
+    }
+    set
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_typed_for_git_is_handed_over_once() {
+        let own = |s: [&str; 3]| s.map(String::from);
+        let (mut is, mut typed) = (own(["Nora", "nora@example.org", ""]), own([" Zoe ", "nora@example.org", "main"]));
+        assert_eq!(own_changes(&mut is, &mut typed), [(git::OWN[0], "Zoe".to_string()), (git::OWN[2], "main".to_string())]);
+        assert!(own_changes(&mut is, &mut typed).is_empty());
+        assert_eq!(typed[0], "Zoe");
     }
 }

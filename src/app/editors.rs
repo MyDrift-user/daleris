@@ -79,7 +79,7 @@ enum Do {
     Rename(String, String),
     /// hide it, or show it again
     Toggle(String, String),
-    Unpin(String, String),
+    Unpin(String, PathBuf),
     DeleteSearch(String),
     MoveSection(String, i32),
     MoveItem(String, String, i32),
@@ -183,8 +183,10 @@ impl App {
                     if arrange::end_button(ui, r, 0, I_HIDE, tr("Hide"), lit) {
                         todo.push(Do::Toggle(sec.id.clone(), item.key.clone()));
                     }
-                    if item.pinned && arrange::end_button(ui, r, 1, I_CLOSE, tr("Unpin"), lit) {
-                        todo.push(Do::Unpin(sec.id.clone(), item.key.clone()));
+                    if let (true, Some(Loc::Dir(p))) = (item.pinned, &item.loc) {
+                        if arrange::end_button(ui, r, 1, I_CLOSE, tr("Unpin"), lit) {
+                            todo.push(Do::Unpin(sec.id.clone(), p.clone()));
+                        }
                     }
                     if item.search {
                         if arrange::end_button(ui, r, 1, I_RENAME, tr("Rename"), lit) || resp.double_clicked() {
@@ -321,7 +323,7 @@ impl App {
             }
             Do::DeleteSearch(id) => self.delete_search(&id),
             Do::Toggle(sec, key) => self.toggle_side_item(&sec, &key),
-            Do::Unpin(sec, key) => self.set_section(&sec, |s| s.pins.retain(|p| side_key(p) != key)),
+            Do::Unpin(sec, pin) => self.set_section(&sec, |s| s.pins.retain(|p| !fsx::same_path(p, &pin))),
             Do::MoveSection(id, by) => self.move_section(&id, by),
             Do::MoveItem(sec, key, by) => {
                 // past the next one shown, whatever is hidden between them
@@ -366,14 +368,17 @@ impl App {
         };
         self.settings.side_hidden.remove(&hidden);
         let before = model.iter().find(|s| s.id == to).and_then(|s| s.items.iter().filter(|i| i.visible && !(sec == to && i.key == key)).nth(d.index)).map(|i| i.key.clone());
+        let mut key = key.to_string();
         if sec != to {
             // a pinned folder goes along to another section
+            let Some(item) = model.iter().find(|s| s.id == sec).and_then(|s| s.items.iter().find(|i| i.key == key)) else { return };
             let Some(from) = self.settings.section_mut(sec) else { return };
-            let Some(n) = from.pins.iter().position(|p| side_key(p) == key) else { return };
+            let Some(n) = from.pins.iter().position(|p| item.is_for(p)) else { return };
             let pin = from.pins.remove(n);
+            key = side_key(&pin);
             self.pin_to(to, pin);
         }
-        self.place_side_item(to, key, before.as_deref());
+        self.place_side_item(to, &key, before.as_deref());
     }
 
     fn reset_sidebar(&mut self) {
