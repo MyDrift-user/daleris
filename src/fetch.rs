@@ -75,7 +75,7 @@ pub fn start_apart(args: &[&str]) -> std::io::Result<()> {
         std::os::windows::process::CommandExt::creation_flags(&mut c, if _apart { windows::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB.0 } else { 0 });
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut c, 0);
-        c.spawn().map(drop)
+        c.spawn().map(crate::bg::let_go)
     };
     // refused where the job doesn't allow it
     start(true).or_else(|_| start(false))

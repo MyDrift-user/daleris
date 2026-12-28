@@ -473,7 +473,9 @@ impl App {
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
                 bg::submit(&p.clone(), "read", move || {
                     let p = if fsx::is_remote(&p) { crate::remote::opened::peek(&p, 64 << 20) } else { Ok(p) };
-                    let text = p.and_then(std::fs::read).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| e.to_string());
+                    let mut b = Vec::new();
+                    let read = p.and_then(|p| std::io::Read::read_to_end(&mut crate::util::open_plain(&p)?, &mut b));
+                    let text = read.map(|_| String::from_utf8_lossy(&b).into_owned()).map_err(|e| e.to_string());
                     let _ = tx.send(Msg::FileText(text));
                     ctx.request_repaint();
                 });
@@ -892,7 +894,7 @@ pub(super) fn load_preview(p: &Path, e: &Entry) -> PvContent {
     if e.is_dir {
         let (mut files, mut dirs, mut size) = (0usize, 0usize, 0u64);
         let cancel = AtomicBool::new(false);
-        let _ = fsx::list_dir(p, &cancel, |b| {
+        let read = fsx::list_dir(p, &cancel, |b| {
             for x in b {
                 if x.is_dir {
                     dirs += 1;
@@ -902,7 +904,8 @@ pub(super) fn load_preview(p: &Path, e: &Entry) -> PvContent {
                 }
             }
         });
-        return PvContent::Folder { files, dirs, size };
+        // one that can't be read isn't shown as an empty one
+        return if read.is_ok() { PvContent::Folder { files, dirs, size } } else { PvContent::Binary };
     }
     // never read an online-only file: that would download it
     if e.attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) != 0 {
@@ -912,7 +915,7 @@ pub(super) fn load_preview(p: &Path, e: &Entry) -> PvContent {
         return PvContent::Binary;
     }
     use std::io::Read;
-    let Ok(f) = std::fs::File::open(p) else { return PvContent::Binary };
+    let Ok(f) = crate::util::open_plain(p) else { return PvContent::Binary };
     let limit = 96 * 1024;
     let mut buf = Vec::with_capacity(limit);
     let _ = f.take(limit as u64 + 1).read_to_end(&mut buf);
@@ -1078,9 +1081,6 @@ impl App {
         if let Some(id) = search {
             c.arg("--search").arg(id);
         }
-        let Ok(mut window) = c.spawn() else { return false };
-        // off Windows, one that was closed stays in the process list until someone asks how it ended
-        std::thread::spawn(move || window.wait());
-        true
+        c.spawn().map(bg::let_go).is_ok()
     }
 }

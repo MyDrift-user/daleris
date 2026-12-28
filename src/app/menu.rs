@@ -1778,7 +1778,7 @@ pub(super) fn run_custom(c: &CustomCmd, paths: &[PathBuf], dir: &Path) -> Result
     #[cfg(not(windows))]
     {
         // Linux / macOS: the shell runs it (handles quoting, scripts and PATH lookups)
-        return std::process::Command::new("sh").arg("-c").arg(line).current_dir(dir).spawn().map(|_| ()).map_err(|e| trf!("Couldn't run '{name}': {error}", name = c.label, error = e));
+        return std::process::Command::new("sh").arg("-c").arg(line).current_dir(dir).spawn().map(bg::let_go).map_err(|e| trf!("Couldn't run '{name}': {error}", name = c.label, error = e));
     }
     #[cfg(windows)]
     run_custom_windows(c, line, dir)

@@ -335,6 +335,7 @@ pub const T: &[(&str, &str)] = &[
     // quick_look.rs
     ("Only online. Opening it downloads it", "Solo online. Aprendolo viene scaricato"),
     ("Too large to show out of an archive", "Troppo grande per mostrarlo da un archivio"),
+    ("It's a pipe or a device, not a file", "È una pipe o un dispositivo, non un file"),
     ("Only the beginning is shown", "È mostrato solo l'inizio"),
     ("Delete for good?", "Eliminare definitivamente?"),
     ("Daleris deletes \"{name}\" without putting it in the Recycle Bin. This can't be undone.", "Daleris elimina \"{name}\" senza spostarlo nel Cestino. L'operazione non può essere annullata."),

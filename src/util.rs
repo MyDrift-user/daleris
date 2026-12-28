@@ -139,6 +139,22 @@ pub fn read_safely(path: &std::path::Path) -> Option<String> {
     }
 }
 
+/// Opens a file to read it, and only a plain one: opening a pipe waits for somebody to write to it, and neither a pipe
+/// nor a device ever has to end. Anyone who can write to a shared folder can put one there, under any name.
+pub fn open_plain(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut how = std::fs::OpenOptions::new();
+    how.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut how, libc::O_NONBLOCK);
+    let file = how.open(path)?;
+    if file.metadata()?.is_file() { Ok(file) } else { Err(not_plain()) }
+}
+
+/// Why `open_plain` doesn't open something.
+pub fn not_plain() -> std::io::Error {
+    std::io::Error::other(crate::i18n::tr("It's a pipe or a device, not a file"))
+}
+
 /// Where the log goes:
 /// `%LOCALAPPDATA%\Daleris\logs`, `~/Library/Logs/Daleris` or `~/.local/state/daleris`.
 pub fn log_dir() -> Option<PathBuf> {
@@ -477,8 +493,16 @@ pub fn ext_of(name: &str, is_dir: bool) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// A pipe nobody ever writes to: opening it the usual way waits for good.
+    #[cfg(unix)]
+    pub fn pipe(at: &Path) {
+        use std::os::unix::ffi::OsStrExt;
+        let name = std::ffi::CString::new(at.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
 
     #[test]
     fn a_damaged_settings_file_is_kept_aside_and_the_copy_used() {

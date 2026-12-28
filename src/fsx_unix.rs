@@ -117,8 +117,15 @@ pub fn list_dir(path: &Path, cancel: &AtomicBool, mut emit: impl FnMut(Vec<Entry
     let rd = std::fs::read_dir(path).map_err(|e| classify(&e))?;
     let mut batch = Vec::with_capacity(256);
     let mut first = true;
+    let mut refused = None;
     for de in rd.flatten() {
-        let Ok(lmd) = de.metadata() else { continue };
+        let lmd = match de.metadata() {
+            Ok(m) => m,
+            Err(e) => {
+                refused = Some(e).filter(|e| e.kind() == std::io::ErrorKind::PermissionDenied).or(refused);
+                continue;
+            }
+        };
         batch.push(entry_of(path, &de.file_name(), lmd));
         if (first && batch.len() >= 256) || batch.len() >= 4096 {
             emit(std::mem::replace(&mut batch, Vec::with_capacity(4096)));
@@ -130,6 +137,9 @@ pub fn list_dir(path: &Path, cancel: &AtomicBool, mut emit: impl FnMut(Vec<Entry
     }
     if !batch.is_empty() {
         emit(batch);
+    } else if let Some(e) = refused.filter(|_| first) {
+        // a folder can let its names be read and nothing else: that isn't an empty one
+        return Err(classify(&e));
     }
     Ok(())
 }
@@ -323,6 +333,38 @@ mod visible_tests {
         }
         assert!(user_visible("/srv/nfs/projects", DriveKind::Network, home), "a share is shown wherever it's mounted");
     }
+
+    #[test]
+    fn a_share_is_listed_without_a_look_at_it() {
+        // none of these is there. A look at a share whose server is gone would never come back, so nobody may take one
+        let line = |name: &str, what: &str| format!("40 1 0:50 / /mnt/daleris-none/{name} rw - {what} rw\n"); // i18n-ignore: as the kernel writes it
+        let text = line("nfs", "nfs4 nas:/x") + &line("ssh", "fuse.sshfs me@nas:/") + &line("disk", "ext4 /dev/sda1"); // i18n-ignore: a line of the system
+        let roots: Vec<PathBuf> = mounted(&text).into_iter().map(|d| d.root).collect();
+        assert_eq!(roots, [Path::new("/mnt/daleris-none/nfs"), Path::new("/mnt/daleris-none/ssh")]);
+    }
+
+    #[test]
+    fn a_folder_that_shows_only_names_is_not_called_empty() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("daleris-names-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let list = |p: &Path| list_dir(p, &AtomicBool::new(false), |_| {}).map_err(|e| e.kind);
+        assert_eq!(list(&d), Ok(()));
+        std::fs::write(d.join("a"), "a").unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let seen = std::thread::scope(|s| {
+            s.spawn(|| {
+                // root may look at everything: this thread alone is somebody else
+                unsafe { libc::syscall(libc::SYS_setresuid, -1, 65534, -1) };
+                list(&d)
+            })
+            .join()
+            .unwrap()
+        });
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(seen, Err(FailKind::AccessDenied));
+    }
 }
 
 /// Changes when something is mounted or unmounted. Cheap enough to ask every second: the list is read without
@@ -339,8 +381,15 @@ pub fn drive_signature() -> u64 {
 /// Mounted file systems, quickly (no capacity queries, as those can hang on dead network mounts).
 #[cfg(target_os = "linux")]
 pub fn drives_quick() -> Vec<Drive> {
+    let mut out = mounted(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default());
+    gvfs_drives(&mut out);
+    out
+}
+
+/// The drives in the kernel's list of mounts.
+#[cfg(target_os = "linux")]
+fn mounted(text: &str) -> Vec<Drive> {
     let mut out: Vec<Drive> = Vec::new();
-    let text = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
     for line in text.lines() {
         // id parent major:minor root mountpoint options [optional…], then a lone "-" separator field, then fstype source superoptions
         let Some((left, right)) = line.split_once(" - ") else { continue };
@@ -352,13 +401,15 @@ pub fn drives_quick() -> Vec<Drive> {
         let mount = unescape_mount(l[4]);
         let (fs, source) = (r[0].to_string(), unescape_mount(r[1]));
         let Some(kind) = kind_for(&fs, &mount, &source) else { continue };
-        if !user_visible(&mount, kind, &home().to_string_lossy()) || !Path::new(&mount).is_dir() {
+        // one that's on a server isn't looked at: that never comes back when the server is gone
+        let far = kind == DriveKind::Network || fs.starts_with("fuse");
+        if !user_visible(&mount, kind, &home().to_string_lossy()) || (!far && !Path::new(&mount).is_dir()) {
             continue; // a system part, or a file bind-mounted over another, as containers do with /etc/hosts
         }
         if out.iter().any(|d| d.root == Path::new(&mount)) {
             continue; // bind mounts / stacked mounts
         }
-        let remote = (kind == DriveKind::Network || fs.starts_with("fuse")).then(|| source.clone());
+        let remote = far.then(|| source.clone());
         out.push(Drive {
             letter: stand_in_id(out.len()),
             root: PathBuf::from(&mount),
@@ -375,7 +426,6 @@ pub fn drives_quick() -> Vec<Drive> {
             external: false,
         });
     }
-    gvfs_drives(&mut out);
     out
 }
 

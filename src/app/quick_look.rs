@@ -85,6 +85,10 @@ fn read(p: &Path, e: &Entry, side: u32) -> Read {
         false => None,
     };
     let p = copy.as_deref().unwrap_or(p);
+    // a pipe or a device, which may never end, whatever its name says
+    if std::fs::metadata(p).is_ok_and(|m| !m.is_file()) {
+        return Read::Icon(None);
+    }
     if is_text_ext(e.ext()) || (e.ext().is_empty() && e.size < MOST_TEXT) {
         if let Some((lines, more)) = text(p) {
             return Read::Text { lines, more };
@@ -123,7 +127,7 @@ fn picture(p: &Path, side: u32) -> Option<egui::ColorImage> {
 fn text(p: &Path) -> Option<(Vec<String>, bool)> {
     use std::io::Read;
     let mut buf = Vec::new();
-    std::fs::File::open(p).ok()?.take(MOST_TEXT + 1).read_to_end(&mut buf).ok()?;
+    crate::util::open_plain(p).ok()?.take(MOST_TEXT + 1).read_to_end(&mut buf).ok()?;
     let more = buf.len() as u64 > MOST_TEXT;
     buf.truncate(MOST_TEXT as usize);
     let text = match buf.as_slice() {
@@ -362,6 +366,23 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_is_never_waited_for() {
+        let d = std::env::temp_dir().join(format!("daleris-look-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        for name in ["p", "events.log", "a.pdf", "a.png", "a.mp3", "a.zip"] {
+            let p = d.join(name);
+            crate::util::tests::pipe(&p);
+            let e = fsx::stat(&p).unwrap();
+            assert!(matches!(read(&p, &e, 64), super::Read::Icon(_)), "{name}");
+            assert!(matches!(actions::load_preview(&p, &e), PvContent::Binary), "{name}");
+            // the list's small pictures
+            assert!(shell::picture(&p, 64).is_none(), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
 
     #[test]
     fn reads_text_in_what_editors_write() {

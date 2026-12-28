@@ -62,6 +62,14 @@ fn run(job: impl FnOnce()) {
     let _ = catch_unwind(AssertUnwindSafe(job));
 }
 
+/// Leaves a program that was started to itself. Off Windows, one that has ended stays in the process list until someone
+/// asks how it ended.
+pub fn let_go(mut child: std::process::Child) {
+    if cfg!(unix) {
+        spawn("let-go", move || _ = child.wait());
+    }
+}
+
 /// Queues `job` on the lane of `path`.
 pub fn submit(path: &Path, name: &str, job: impl FnOnce() + Send + 'static) {
     submit_on(lane_of(path), name, Box::new(job));
@@ -131,6 +139,19 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar};
     use std::time::Instant;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_ended_is_gone_from_the_process_list() {
+        let child = std::process::Command::new("true").spawn().unwrap();
+        let at = std::path::PathBuf::from(format!("/proc/{}", child.id()));
+        let_go(child);
+        let start = Instant::now();
+        while at.exists() && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!at.exists());
+    }
 
     #[test]
     fn everything_on_one_server_shares_a_lane() {

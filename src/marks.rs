@@ -11,6 +11,8 @@ pub const PREFIX: &str = ".daleris-transit-";
 
 /// A note older than this is from a window that stopped without cleaning up.
 const STALE: Duration = Duration::from_secs(120);
+/// So much is read of one, in bytes. That's a copy of some 30,000 items, and anybody can leave a larger file there.
+const MOST: u64 = 4 << 20;
 
 pub fn is_mark(name: &str) -> bool {
     name.starts_with(PREFIX)
@@ -202,10 +204,14 @@ pub struct Notes {
 
 /// Every note in `dir` that's still current.
 pub fn read_all(dir: &Path, names: &[String]) -> Notes {
+    use std::io::Read;
     let now = now();
     let mut out = Notes::default();
     for n in names.iter().filter(|n| is_mark(n)) {
-        let Ok(text) = std::fs::read_to_string(dir.join(n)) else { continue };
+        let mut text = String::new();
+        if crate::util::open_plain(&dir.join(n)).and_then(|f| f.take(MOST).read_to_string(&mut text)).is_err() {
+            continue;
+        }
         let mut fresh = false;
         for m in parse(&text, now) {
             fresh = true;
@@ -264,6 +270,23 @@ mod tests {
         assert_eq!(notes.open.get("plan.docx").map(|v| v[0].clone()), Some(m));
         assert!(notes.transit.is_empty(), "open isn't on its way anywhere");
         assert_eq!(notes.faces.get("Ana on PC-7").map(|f| f.rgba.clone()), Some(face.rgba));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_pipe_named_like_a_note_holds_up_nothing() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("daleris-notes-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::util::tests::pipe(&dir.join(".daleris-transit-x"));
+        let mut large = std::fs::File::create(dir.join(".daleris-transit-y")).unwrap();
+        let line = encode(&[Mark { name: "a".into(), way: Way::Source, kind: 'c', frac: None, who: "Ana".into(), at: now(), started: now(), done: None, total: None, left: None, app: None }]);
+        large.write_all(line.as_bytes()).unwrap();
+        large.set_len(MOST * 3).unwrap();
+        // it came back, with what the start of the other one says
+        let notes = read_all(&dir, &[".daleris-transit-x".to_string(), ".daleris-transit-y".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(notes.transit.keys().collect::<Vec<_>>(), ["a"]);
     }
 
     #[test]

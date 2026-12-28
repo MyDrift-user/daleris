@@ -292,15 +292,7 @@ pub fn scan(dir: &Path, items: &[(String, bool)], share_note: Option<&str>) -> s
 /// put a pipe there under such a name, and reading one waits for good.
 fn read_head(path: &Path) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    // opening a pipe waits too, unless told not to
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
-    let mut file = options.open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(std::io::ErrorKind::InvalidInput.into());
-    }
+    let mut file = crate::util::open_plain(path)?;
     let mut buf = vec![0u8; 512];
     let n = file.read(&mut buf)?;
     buf.truncate(n);

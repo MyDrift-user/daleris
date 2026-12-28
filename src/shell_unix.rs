@@ -20,7 +20,7 @@ pub const HAS_NATIVE_PROPERTIES: bool = false;
 static CTX: OnceLock<eframe::egui::Context> = OnceLock::new();
 
 fn spawn_detached(cmd: &mut Command) -> bool {
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(crate::bg::let_go).is_ok()
 }
 
 /// A path as an argument no tool can take for one of its options: one that starts with `-` gets `./` in front. Not all
@@ -179,7 +179,8 @@ fn thumbnail(path: &Path, size: u32) -> Option<RawImg> {
     if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp") {
         return None;
     }
-    if std::fs::metadata(path).ok()?.len() > 80 * 1024 * 1024 {
+    // nor a pipe, which would be waited for
+    if std::fs::metadata(path).ok().filter(|m| m.is_file())?.len() > 80 * 1024 * 1024 {
         return None;
     }
     let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
@@ -201,7 +202,7 @@ pub fn credential_manager() {}
 
 /// Starts a program with these arguments in `dir`. The New menu only offers templates here, so this is rarely used.
 pub fn run_program(program: &str, args: &str, dir: &Path) {
-    let _ = std::process::Command::new(program).args(args.split_whitespace()).current_dir(dir).spawn();
+    spawn_detached(Command::new(program).args(args.split_whitespace()).current_dir(dir));
 }
 
 pub fn open(path: &Path) {
