@@ -477,7 +477,11 @@ impl Transfers {
         let id = match news.0 {
             Told::Going { id, .. } | Told::Over { id, .. } | Told::Done { id, .. } => id,
         };
-        let at = self.jobs.iter().position(|j| j.id == id)?;
+        let Some(at) = self.jobs.iter().position(|j| j.id == id) else {
+            // one that's over already: what came of taking it back
+            let Told::Done { failed, first, .. } = news.0 else { return None };
+            return Some(Finished { id, kind: Kind::Undo, can_undo: false, failed, first, dest: None, sources: Vec::new() });
+        };
         if let Told::Done { can_undo, failed, first, .. } = news.0 {
             let j = self.jobs.remove(at);
             // a longer one was seen, and may have been stopped
@@ -550,8 +554,25 @@ impl Work {
         e.kept || (!e.ended && (e.job.started.elapsed() > QUIET || e.job.asking()))
     }
 
+    /// There's no window but for a question, or when it's asked for, or none at all.
+    fn quiet(&self) -> bool {
+        self.away || self.blind || self.place == "none"
+    }
+
     fn wants_window(&self) -> bool {
-        !self.blind && (self.asking() || (!self.away && self.place != "none" && self.jobs.iter().any(Work::seen)) || (self.show && self.busy()))
+        !self.blind && (self.asking() || (!self.quiet() && self.jobs.iter().any(Work::seen)) || (self.show && self.busy()))
+    }
+
+    /// Takes in that a job is over. True when the window that asked is to be told: of an undo only what it had to leave,
+    /// and only when that isn't in the window here.
+    fn over(&mut self, job: &Arc<Job>, id: Option<u64>, failed: usize) -> bool {
+        let undo = job.kind == Kind::Undo;
+        let tell = id.is_some() && (!undo || (failed > 0 && self.quiet()));
+        if let Some(e) = self.jobs.iter_mut().find(|e| Arc::ptr_eq(&e.job, job)) {
+            e.ended = true;
+            e.kept = (job.cancelled() && job.can_undo()) || (undo && failed > 0 && !tell);
+        }
+        tell
     }
 }
 
@@ -567,15 +588,18 @@ fn tell(t: &Told) {
     let _ = out.write_all((t.line() + "\n").as_bytes()).and_then(|()| out.flush());
 }
 
+/// `id`: for an undo that of the job it takes back, which stays the one asked for by that number.
 fn begin(id: Option<u64>, job: Job, share: bool, shelf: bool) {
     let job = Arc::new(job);
     let settings = Settings::load();
     crate::history::keep(settings.history);
+    // what goes wrong is also said without a window here
+    crate::i18n::set(crate::i18n::Lang::from_setting(&settings.language));
     let place = settings.transfer_window;
     work(|w| {
         w.away = false;
         w.place = place;
-        w.jobs.push(Entry { id, job: job.clone(), ended: false, kept: false });
+        w.jobs.push(Entry { id: id.filter(|_| job.kind != Kind::Undo), job: job.clone(), ended: false, kept: false });
     });
     // on a share, a note in each folder it touches tells other people's Daleris what's going on
     if share && job.sources.iter().chain(job.dest.iter()).any(|p| fsx::is_network_path(p) && !fsx::is_remote(p)) {
@@ -616,18 +640,15 @@ fn end(id: Option<u64>, job: &Arc<Job>, shelf: bool) {
         // the person did that
         (failed, first) = (0, String::new());
     }
-    let ctx = work(|w| {
-        if let Some(e) = w.jobs.iter_mut().find(|e| Arc::ptr_eq(&e.job, job)) {
-            e.ended = true;
-            e.kept = (p.cancelled && job.can_undo()) || (job.kind == Kind::Undo && failed > 0);
-        }
+    let (ctx, told) = work(|w| {
+        let told = w.over(job, id, failed);
         // what was done can be taken back for a while, but not forever: a big one takes some memory to remember
         let past = w.jobs.iter().filter(|e| e.ended && !e.kept).count();
         let mut drop = past.saturating_sub(20);
         w.jobs.retain(|e| !(e.ended && !e.kept && drop > 0 && { drop -= 1; true }));
-        w.ctx.clone()
+        (w.ctx.clone(), told)
     });
-    if let Some(id) = id {
+    if let Some(id) = id.filter(|_| told) {
         tell(&Told::Done { id, can_undo: job.can_undo(), failed, first });
     }
     if let Some(ctx) = ctx {
@@ -651,12 +672,12 @@ fn note(job: &Job, p: &Progress) {
         Kind::Undo => Deed::Undo,
         Kind::Pack => Deed::Pack,
     };
-    let to: Vec<PathBuf> = job.dest.iter().cloned().collect();
+    // where each went, as a name can be another there, and what was left alone isn't among them
+    let (from, there) = if matches!(job.kind, Kind::Copy | Kind::Move) { job.went() } else { (job.sources.clone(), Vec::new()) };
     if deed == Deed::Save {
-        let there: Vec<PathBuf> = job.sources.iter().filter_map(|s| Some(job.dest.as_ref()?.join(s.file_name()?))).collect();
         crate::history::note(deed, &there, &[], "");
     } else {
-        crate::history::note(deed, &job.sources, &to, "");
+        crate::history::note(deed, &from, &job.dest.iter().cloned().chain(there).collect::<Vec<_>>(), "");
     }
 }
 
@@ -703,7 +724,7 @@ pub fn serve() -> eframe::Result<()> {
                 }
                 Some(Ask::Undo { id }) => {
                     if let Some(j) = work(|w| w.jobs.iter().find(|e| e.id == Some(id) && e.ended && e.job.can_undo()).map(|e| e.job.clone())) {
-                        begin(None, j.undo(), false, false);
+                        begin(Some(id), j.undo(), false, false);
                         work(|w| w.jobs.iter_mut().filter(|e| e.id == Some(id)).for_each(|e| e.kept = false));
                     }
                 }
@@ -1122,7 +1143,7 @@ fn stopped_card(ui: &mut Ui, j: &Arc<Job>) {
     let mut away = false;
     ui.horizontal(|ui| {
         if button(ui, None, tr("Undo"), true).on_hover_text(if j.kind == Kind::Move { tr("Moves back what was moved already") } else { tr("Deletes what was copied already") }).clicked() {
-            begin(None, j.undo(), false, false);
+            begin(work(|w| w.jobs.iter().find(|e| Arc::ptr_eq(&e.job, j)).and_then(|e| e.id)), j.undo(), false, false);
             away = true;
         }
         if button(ui, None, tr("Keep what's done"), true).clicked() {
@@ -1270,6 +1291,21 @@ mod tests {
         assert_eq!(read_board_lines(7, &board_lines(&jobs)), jobs);
         // half a line, or something else altogether, is nobody's transfer
         assert!(read_board_lines(7, "0.5\t12\nrubbish\n").is_empty());
+    }
+
+    #[test]
+    fn what_an_undo_had_to_leave_is_said_in_one_place() {
+        let undo = |place: &str, failed: usize| {
+            let job = Arc::new(Job::new(Kind::Undo, vec!["/a".into()], None));
+            let mut w = Work { place: place.into(), jobs: vec![Entry { id: None, job: job.clone(), ended: false, kept: false }], ..Default::default() };
+            (w.over(&job, Some(7), failed), w.wants_window())
+        };
+        assert_eq!((undo("none", 1), undo("float", 1), undo("none", 0)), ((true, false), (false, true), (false, false)));
+        // the job it took back is over for the window that hears it
+        let told = |failed| TransferNews(Told::Done { id: 7, can_undo: false, failed, first: "a: in use".into() });
+        let f = Transfers::default().hear(told(2)).unwrap();
+        assert_eq!((f.kind, f.failed, f.first.as_str(), f.can_undo), (Kind::Undo, 2, "a: in use", false));
+        assert!(Transfers::default().hear(TransferNews(Told::Over { id: 7, items: vec![0] })).is_none());
     }
 
     #[test]

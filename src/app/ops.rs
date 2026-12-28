@@ -4,7 +4,7 @@
 use super::*;
 use super::settings_page::button;
 use super::transfers::TransferNews;
-use crate::fileops::{Answer, Hand, Job, Kind, Progress, Stage};
+use crate::fileops::{Answer, Back, Hand, Job, Kind, Progress, Stage};
 
 /// Renames, as `(from, to)`, into the history, and to the shelf, which follows them.
 pub(super) fn note_renames(steps: &[(PathBuf, PathBuf)]) {
@@ -12,6 +12,31 @@ pub(super) fn note_renames(steps: &[(PathBuf, PathBuf)]) {
     bg::spawn("shelf-renames", move || shelf::follow_renames(&done));
     let (from, to) = steps.iter().cloned().unzip();
     crate::history::note_aside(crate::history::Deed::Rename, from, to);
+}
+
+/// Takes renames back, and tells the shelf and the history of those that went.
+pub(super) fn take_back_renames(steps: &[(PathBuf, PathBuf)]) -> Back<(PathBuf, PathBuf)> {
+    let back = crate::fileops::rename_back(steps);
+    shelf::follow_renames(&back.done.iter().map(|(from, to)| (to.clone(), from.clone())).collect::<Vec<_>>());
+    crate::history::note(crate::history::Deed::Undo, &back.done.iter().map(|s| s.0.clone()).collect::<Vec<_>>(), &[], "");
+    back
+}
+
+/// Out of the Recycle Bin again, and into the history.
+pub(super) fn take_back_recycled(paths: &[PathBuf]) -> Back<PathBuf> {
+    let back = crate::recycled::restore(paths);
+    crate::history::note(crate::history::Deed::Restore, &back.done, &[], "");
+    back
+}
+
+/// Says how it went after Ctrl+Z. What's left is the next thing it takes back: `did` makes that of it.
+fn taken_back<T>(back: Back<T>, did: impl FnOnce(Vec<T>) -> Did, tx: &Sender<Msg>, ctx: &egui::Context) {
+    let _ = tx.send(Msg::OpDone(back.result()));
+    if !back.left.is_empty() {
+        let left = did(back.left);
+        let _ = tx.send(Msg::Then(Box::new(move |app| app.did(left))));
+    }
+    ctx.request_repaint();
 }
 
 /// Something the person did that Ctrl+Z takes back.
@@ -149,7 +174,7 @@ impl App {
             (Kind::Delete, _) => trn!(n, "{n} item couldn't be deleted: {first}", "{n} items couldn't be deleted. The first: {first}", first = first),
             (Kind::Pack, 1) => trf!("Couldn't compress {name}", name = first),
             (Kind::Pack, _) => trn!(n, "{n} item isn't in the archive: {first}", "{n} items aren't in the archive. The first: {first}", first = first),
-            (Kind::Undo, _) => return,
+            (Kind::Undo, _) => crate::fileops::not_undone(n, first),
         };
         self.toast(text, true);
     }
@@ -169,34 +194,15 @@ impl App {
             Some(Did::Rename(steps)) => {
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
                 let lane = steps[0].0.clone();
-                bg::submit(&lane, "undo", move || {
-                    // the last first, as a name can have been free only by then
-                    let done = steps.iter().rev().try_for_each(|(from, to)| crate::fileops::rename_no_replace(to, from)).map_err(|e| trf!("Rename failed: {error}", error = e));
-                    if done.is_ok() {
-                        shelf::follow_renames(&steps.iter().rev().map(|(from, to)| (to.clone(), from.clone())).collect::<Vec<_>>());
-                        crate::history::note(crate::history::Deed::Undo, &steps.iter().map(|s| s.0.clone()).collect::<Vec<_>>(), &[], "");
-                    }
-                    let _ = tx.send(Msg::OpDone(done));
-                    ctx.request_repaint();
-                });
+                bg::submit(&lane, "undo", move || taken_back(take_back_renames(&steps), Did::Rename, &tx, &ctx));
             }
             Some(Did::Recycle(paths)) => {
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-                bg::spawn("undo", move || {
-                    let done = crate::recycled::restore(&paths);
-                    if done.is_ok() {
-                        crate::history::note(crate::history::Deed::Restore, &paths, &[], "");
-                    }
-                    let _ = tx.send(Msg::OpDone(done));
-                    ctx.request_repaint();
-                });
+                bg::spawn("undo", move || taken_back(take_back_recycled(&paths), Did::Recycle, &tx, &ctx));
             }
             Some(Did::Kept(server, paths)) => {
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-                bg::spawn("undo", move || {
-                    let _ = tx.send(Msg::OpDone(server.restore(&paths)));
-                    ctx.request_repaint();
-                });
+                bg::spawn("undo", move || taken_back(server.restore(&paths), |left| Did::Kept(server, left), &tx, &ctx));
             }
         }
     }

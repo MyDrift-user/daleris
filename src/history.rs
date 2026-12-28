@@ -53,7 +53,8 @@ pub struct Entry {
     /// how many items it was, of which `from` holds the first `MOST`
     pub count: usize,
     pub from: Vec<PathBuf>,
-    /// the folder they went to, or for a rename what each is called now
+    /// for a rename, what each is called now; else the folder they went to, and after it, for a copy or move where
+    /// that's known, what each is called there
     pub to: Vec<PathBuf>,
     /// the program that saved it, or for a download the address it's from
     pub by: String,
@@ -81,8 +82,9 @@ pub fn now() -> u64 {
 
 impl Entry {
     fn new(deed: Deed, from: &[PathBuf], to: &[PathBuf], by: &str) -> Entry {
-        let first = |v: &[PathBuf]| v.iter().take(MOST).cloned().collect();
-        Entry { at: now(), deed, count: from.len(), from: first(from), to: first(to), by: by.to_string() }
+        let first = |v: &[PathBuf], n: usize| v.iter().take(n).cloned().collect();
+        // one more there, as the folder can come first
+        Entry { at: now(), deed, count: from.len(), from: first(from, MOST), to: first(to, MOST + 1), by: by.to_string() }
     }
 
     fn line(&self) -> String {
@@ -103,6 +105,7 @@ impl Entry {
         let first = self.from.first();
         match self.deed {
             Deed::Rename | Deed::Pack => self.to.first().cloned(),
+            Deed::Copy | Deed::Move if self.to.len() > 1 => self.to.get(1).cloned(),
             Deed::Copy | Deed::Move => Some(self.to.first()?.join(first?.file_name()?)),
             Deed::New | Deed::Save | Deed::Restore | Deed::Download | Deed::Undo => first.cloned(),
             Deed::Recycle | Deed::Erase => None,
@@ -291,6 +294,8 @@ mod tests {
     #[test]
     fn it_knows_what_an_action_left_behind() {
         assert_eq!(e(0, Deed::Copy, "/a/x.txt", "/b").result(), Some("/b/x.txt".into()));
+        let numbered = Entry { to: vec!["/b".into(), "/b/x (2).txt".into()], ..e(0, Deed::Move, "/a/x.txt", "") };
+        assert_eq!((numbered.result(), numbered.folder()), (Some("/b/x (2).txt".into()), Some("/b".into())));
         assert_eq!(e(0, Deed::Rename, "/a/x.txt", "/a/y.txt").result(), Some("/a/y.txt".into()));
         assert_eq!(e(0, Deed::Recycle, "/a/x.txt", "").result(), None);
         assert_eq!(e(0, Deed::Recycle, "/a/x.txt", "").folder(), Some("/a".into()));

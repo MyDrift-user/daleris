@@ -373,7 +373,7 @@ mod tests {
         let sent = super::super::send(&[folder.clone(), file.clone()]);
         if sent.gone.len() == 2 {
             assert!(!folder.exists() && !file.exists());
-            crate::recycled::restore(&[folder.clone(), file.clone()]).unwrap();
+            crate::recycled::restore(&[folder.clone(), file.clone()]).result().unwrap();
             assert_eq!(std::fs::read_to_string(folder.join("deep/x")).unwrap(), "12345");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), "one");
         } else {

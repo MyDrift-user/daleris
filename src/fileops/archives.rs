@@ -227,7 +227,7 @@ impl Job {
             self.bytes_total.fetch_add(f.size, Ordering::Relaxed);
             let chosen = &self.items[item];
             chosen.total.fetch_add(f.size, Ordering::Relaxed);
-            let _ = chosen.dst.set(path[cut..].split('/').next().map_or_else(|| dst.clone(), |top| dest.join(top)));
+            let _ = chosen.dst.set(path[cut..].split_once('/').map_or_else(|| dst.clone(), |(top, _)| dest.join(top)));
             targets.insert(i, Target { dst, item, replace });
         }
         Some((targets, links))
@@ -724,6 +724,10 @@ mod tests {
         assert_eq!(read(d.join("out/b/x.txt")), "new");
         assert!(take(Choice::KeepBoth).is_empty());
         assert_eq!(read(d.join("out/b/x (2).txt")), "new");
+        std::fs::write(d.join("out/x.txt"), "old").unwrap();
+        let one = Job::new(Kind::Copy, vec![z.join("a").join("b").join("x.txt")], Some(d.join("out")));
+        assert!(run(&one, &[Answer::Conflict(Choice::KeepBoth, true)]).is_empty());
+        assert_eq!(one.went().1, [d.join("out/x (2).txt")]);
         let all = Job::new(Kind::Copy, vec![z.join("a")], Some(d.join("out")));
         assert!(run(&all, &[]).is_empty() && d.join("out/a/other.txt").exists() && !d.join("evil.txt").exists() && !d.parent().unwrap().join("evil.txt").exists());
         let _ = std::fs::remove_dir_all(d);
