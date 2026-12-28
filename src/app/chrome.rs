@@ -274,6 +274,10 @@ impl App {
                     }
                     if active {
                         ui.painter().rect_filled(rect, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, TOP());
+                        // it goes on into the bar below
+                        if !pal().explorer {
+                            glass::rim(&ui.painter().with_clip_rect(rect.with_max_y(rect.bottom() - 1.0)), rect, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 });
+                        }
                     } else if resp.hovered() {
                         ui.painter().rect_filled(tab_hover_box(rect), CornerRadius::same(6), HOVER().gamma_multiply(0.6));
                     }
@@ -1997,6 +2001,7 @@ fn square_toggle(ui: &mut Ui, r: Rect, id: &str, on: bool, enabled: bool, tip: &
 /// The box behind the address bar and the search box.
 fn text_field(ui: &Ui, rect: Rect) {
     ui.painter().rect_filled(rect, CornerRadius::same(6), FIELD());
+    glass::rim(ui.painter(), rect, 6);
     if FIELD_LINE() != Color32::TRANSPARENT {
         ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, FIELD_LINE()), StrokeKind::Inside);
     }
