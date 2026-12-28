@@ -50,28 +50,105 @@ pub(super) fn set(transparency: u16, blur: u16) {
 /// A place under a menu that's drawn next on this painter's layer.
 pub(super) struct Under {
     painter: egui::Painter,
-    at: egui::layers::ShapeIdx,
+    /// for the copy, the shadow, and the blurred copy
+    at: [egui::layers::ShapeIdx; 3],
     look: Look,
 }
 
 pub(super) fn under(painter: egui::Painter) -> Option<Under> {
     let look = LOOK.get()?;
-    let at = painter.add(egui::Shape::Noop);
+    let at = [(); 3].map(|()| painter.add(egui::Shape::Noop));
     Some(Under { painter, at, look })
 }
 
 impl Under {
     /// Once it's known where the menu is.
-    pub(super) fn lay(self, menu: Rect, corner: f32) {
-        let ppp = self.painter.ctx().pixels_per_point();
-        let (corner, blur) = (corner * ppp, self.look.blur * ppp);
-        let call = |f: Box<dyn Fn(egui::PaintCallbackInfo, &egui_glow::Painter) + Send + Sync>| egui::Shape::Callback(egui::PaintCallback { rect: menu, callback: Arc::new(CallbackFn::new(f)) });
-        // copied before the menu's shadow is there, which would darken it
-        let copy = call(Box::new(|info, p| on_card(p.gl(), |c, gl| unsafe { c.copy(gl, &info) })));
-        let shadow = self.painter.ctx().global_style().visuals.popup_shadow.as_shape(menu, corner / ppp);
-        let draw = call(Box::new(move |info, p| on_card(p.gl(), |c, gl| unsafe { c.draw(gl, &info, corner, blur) })));
-        self.painter.set(self.at, egui::Shape::Vec(vec![copy, shadow.into(), draw]));
+    pub(super) fn lay(self, menu: Rect, corner: impl Into<CornerRadius>) {
+        let everywhere = self.painter.clip_rect();
+        self.lay_in(menu, corner.into(), everywhere);
     }
+
+    /// The same, with its shadow only in `lit`.
+    fn lay_in(self, menu: Rect, corner: CornerRadius, lit: Rect) {
+        let ppp = self.painter.ctx().pixels_per_point();
+        let (corners, blur) = ([corner.nw, corner.ne, corner.sw, corner.se].map(|c| f32::from(c) * ppp), self.look.blur * ppp);
+        let call = |f: Box<dyn Fn(egui::PaintCallbackInfo, &egui_glow::Painter) + Send + Sync>| egui::Shape::Callback(egui::PaintCallback { rect: menu, callback: Arc::new(CallbackFn::new(f)) });
+        let [copy, shadow, draw] = self.at;
+        // copied before the menu's shadow is there, which would darken it
+        self.painter.set(copy, call(Box::new(|info, p| on_card(p.gl(), |c, gl| unsafe { c.copy(gl, &info) }))));
+        self.painter.with_clip_rect(lit).set(shadow, self.painter.ctx().global_style().visuals.popup_shadow.as_shape(menu, corner));
+        self.painter.set(draw, call(Box::new(move |info, p| on_card(p.gl(), |c, gl| unsafe { c.draw(gl, &info, corners, blur) }))));
+    }
+}
+
+/// A menu that's one shape with the button it hangs on: of one colour, with one line around both. The button draws its
+/// part itself, see `shapes::neck`. Only in Daleris's own look.
+pub(super) struct Hung {
+    painter: egui::Painter,
+    shadow: egui::layers::ShapeIdx,
+    under: Option<Under>,
+    button: Rect,
+    corner: u8,
+}
+
+impl Hung {
+    /// Before anything is drawn on the menu's layer.
+    pub fn new(ctx: &egui::Context, layer: egui::Id, button: Rect, corner: u8) -> Hung {
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, layer));
+        let shadow = painter.add(egui::Shape::Noop);
+        Hung { under: under(painter.clone()), painter, shadow, button, corner }
+    }
+
+    /// `f` without what's drawn here. `at_right` is the end of the button it's at, as long as that isn't known.
+    pub fn frame(&self, f: egui::Frame, at_right: bool) -> egui::Frame {
+        let corners = shapes::Join::of(self.painter.ctx(), self.button, at_right).corners(self.corner);
+        thin(f.corner_radius(corners).stroke(Stroke::new(1.0_f32, Color32::TRANSPARENT)).shadow(egui::epaint::Shadow::NONE))
+    }
+
+    /// Once it's known where the menu is.
+    pub fn end(self, menu: Rect) {
+        let ctx = self.painter.ctx();
+        let join = shapes::Join::found(ctx, self.button, menu);
+        let corners = join.corners(self.corner);
+        // none on the button, which has the menu's colour
+        let below = self.painter.clip_rect().with_min_y(menu.top());
+        match self.under {
+            Some(u) => u.lay_in(menu, corners, below),
+            None => self.painter.with_clip_rect(below).set(self.shadow, ctx.global_style().visuals.popup_shadow.as_shape(menu, corners)),
+        }
+        self.painter.add(join.outline(self.corner));
+        crate::motion::grow_from(ctx, self.painter.layer_id(), menu, Some(join.root()));
+    }
+}
+
+/// Shows the menu of a button it hangs on.
+pub(super) fn show_hung<R>(popup: egui::Popup<'_>, ctx: &egui::Context, button: Rect, add: impl FnOnce(&mut Ui) -> R) {
+    // the click that opens it counts while it's shown, and in that frame it's only measured
+    let hung = popup.is_open().then(|| Hung::new(ctx, popup.get_id(), button, R_MENU()));
+    let f = menu_frame(&ctx.global_style());
+    let f = hung.as_ref().map_or(f, |h| h.frame(f, false));
+    let shown = popup.gap(shapes::HANG).frame(f).show(|ui| {
+        see_through_lines(ui);
+        add(ui)
+    });
+    if let (Some(h), Some(s)) = (hung, shown) {
+        h.end(s.response.rect);
+    }
+}
+
+/// Lines of the menu light up so that what's behind shows through there too.
+fn see_through_lines(ui: &mut Ui) {
+    if LOOK.get().is_some() {
+        let v = ui.visuals_mut();
+        for w in [&mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+            w.weak_bg_fill = hover();
+        }
+    }
+}
+
+/// What a menu is filled with.
+pub(super) fn fill() -> Color32 {
+    thin(egui::Frame::new().fill(RAISED())).fill
 }
 
 /// The frame of a menu: solid, or with `under` below it.
@@ -125,17 +202,12 @@ pub(super) fn show_below<R>(popup: egui::Popup<'_>, ctx: &egui::Context, add: im
 pub(super) fn show_in<R>(popup: egui::Popup<'_>, ctx: &egui::Context, f: egui::Frame, add: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
     let under = popup.is_open().then(|| under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, popup.get_id())))).flatten();
     let shown = popup.frame(thin(f)).show(|ui| {
-        if LOOK.get().is_some() {
-            let v = ui.visuals_mut();
-            for w in [&mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-                w.weak_bg_fill = hover();
-            }
-        }
+        see_through_lines(ui);
         add(ui)
     });
     if let Some(s) = &shown {
         if let Some(u) = under {
-            u.lay(s.response.rect, f32::from(R_MENU()));
+            u.lay(s.response.rect, CornerRadius::same(R_MENU()));
         }
         crate::motion::grow(ctx, s.response.layer_id, s.response.rect);
     }
@@ -156,7 +228,7 @@ pub(super) fn submenu(ui: &mut Ui, line: &Response, add: impl FnOnce(&mut Ui)) {
     let shown = SubMenu::new().config(egui::containers::menu::MenuConfig::new().style(style)).show(ui, line, add);
     if let Some(s) = shown {
         if let Some(u) = under {
-            u.lay(s.response.rect, f32::from(R_MENU()));
+            u.lay(s.response.rect, CornerRadius::same(R_MENU()));
         }
         crate::motion::grow(&ctx, s.response.layer_id, s.response.rect);
     }
@@ -217,14 +289,17 @@ const FRAGMENT: &str = r"// i18n-ignore: code for the graphics card
 precision highp float;
 uniform sampler2D u_behind;
 uniform vec2 u_size;
-uniform float u_corner;
+// at the top left, the top right, the bottom left and the bottom right
+uniform vec4 u_corner;
 uniform float u_blur;
 uniform bool u_clear;
 in vec2 v_uv;
 out vec4 o_colour;
 void main() {
-    vec2 out_by = abs(v_uv * u_size - u_size * 0.5) - (u_size * 0.5 - u_corner);
-    float inside = clamp(u_corner - length(max(out_by, 0.0)) + 0.5, 0.0, 1.0);
+    vec2 ends = v_uv.y > 0.5 ? u_corner.xy : u_corner.zw;
+    float corner = v_uv.x < 0.5 ? ends.x : ends.y;
+    vec2 out_by = abs(v_uv * u_size - u_size * 0.5) - (u_size * 0.5 - corner);
+    float inside = clamp(corner - length(max(out_by, 0.0)) - min(max(out_by.x, out_by.y), 0.0) + 0.5, 0.0, 1.0);
     if (u_clear) {
         o_colour = vec4(inside);
         return;
@@ -293,7 +368,7 @@ impl OnCard {
         gl.bind_texture(glow::TEXTURE_2D, None);
     }}
 
-    unsafe fn draw(&self, gl: &glow::Context, info: &egui::PaintCallbackInfo, corner: f32, blur: f32) { unsafe {
+    unsafe fn draw(&self, gl: &glow::Context, info: &egui::PaintCallbackInfo, corners: [f32; 4], blur: f32) { unsafe {
         let v = info.viewport_in_pixels();
         gl.use_program(Some(self.program));
         gl.active_texture(glow::TEXTURE0);
@@ -301,7 +376,7 @@ impl OnCard {
         let at = |name: &str| gl.get_uniform_location(self.program, name);
         gl.uniform_1_i32(at("u_behind").as_ref(), 0);
         gl.uniform_2_f32(at("u_size").as_ref(), v.width_px as f32, v.height_px as f32);
-        gl.uniform_1_f32(at("u_corner").as_ref(), corner);
+        gl.uniform_4_f32_slice(at("u_corner").as_ref(), &corners);
         gl.uniform_1_f32(at("u_blur").as_ref(), blur);
         gl.enable(glow::BLEND);
         gl.blend_equation(glow::FUNC_ADD);

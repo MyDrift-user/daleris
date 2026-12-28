@@ -288,9 +288,10 @@ impl App {
     }
 
     pub(super) fn sidebar(&mut self, root: &mut Ui, t: &Tab) {
-        let frame = if own() { shapes::side_sheet(egui::Margin { left: 8, right: 8, top: 4, bottom: 8 }) } else { egui::Frame::new().fill(SIDE()).inner_margin(egui::Margin { left: 8, right: 6, top: 2, bottom: 8 }) };
-        let (usual, least, most) = by_look((236.0, 140.0, 420.0), (228.0, 156.0, 436.0));
-        egui::Panel::left("sidebar").resizable(true).default_size(if self.picker.is_some() { 190.0 } else { usual }).size_range(least..=most).frame(frame).show_separator_line(false).show(root, |ui| {
+        let frame = if own() { shapes::side_sheet(egui::Margin { left: 8, right: 8, top: 4, bottom: 8 }).outer_margin(egui::Margin { left: 8, right: 4, top: 8, bottom: 0 }) } else { egui::Frame::new().fill(SIDE()).inner_margin(egui::Margin { left: 8, right: 6, top: 2, bottom: 8 }) };
+        let (usual, least, most) = by_look((236.0, 140.0, 420.0), (224.0, 152.0, 432.0));
+        let panel = egui::Panel::left("sidebar").default_size(if self.picker.is_some() { 190.0 } else { usual }).size_range(least..=most).frame(frame);
+        let body = |ui: &mut Ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = by_look(1.0, 0.0);
                 let marker = shapes::Marker::new(ui, "sidebar");
@@ -326,7 +327,12 @@ impl App {
                 folds.end(ui);
                 marker.end(ui);
             });
-        });
+        };
+        if own() {
+            shapes::divided(root, panel, "sidebar", true, body);
+        } else {
+            panel.resizable(true).show_separator_line(false).show(root, body);
+        }
     }
 
     /// What the sidebar and its page in Settings show before an entry's name.

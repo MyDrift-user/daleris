@@ -1,6 +1,7 @@
 //! Window chrome: tab strip, navigation + address bar, search box, command bar,
 //! status bar, sidebar and the "This PC" page.
 
+use super::fused::Toggles;
 use super::shapes::{part_button, word_button, Part};
 use super::*;
 use crate::motion;
@@ -142,12 +143,16 @@ fn bar_menu<'a>(ui: &mut Ui, label: impl egui::IntoAtoms<'a>, add: impl FnOnce(&
 
 /// The list a button in the ribbon bar opens.
 fn bar_list(ui: &Ui, b: &Response, add: impl FnOnce(&mut Ui)) {
-    glass::show_below(egui::Popup::menu(b).anchor(under_bar(b.rect)).align(egui::RectAlign::BOTTOM_START).align_alternatives(&[egui::RectAlign::BOTTOM_END]).gap(BAR_GAP), ui.ctx(), add);
+    let popup = egui::Popup::menu(b).anchor(under_bar(b.rect)).align(egui::RectAlign::BOTTOM_START).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
+    if own() {
+        return glass::show_hung(popup, ui.ctx(), b.rect, add);
+    }
+    glass::show(popup.gap(BAR_GAP), ui.ctx(), add);
 }
 
 /// Such a button of Daleris's own look: a word in a group of commands, `widest` as wide as it can be, with an arrow for a
 /// list below it.
-fn part_menu(ui: &mut Ui, part: Part, glyph: &'static str, word: &str, widest: f32, arrow: Option<&'static str>, add: impl FnOnce(&mut Ui)) -> Response {
+fn part_menu(ui: &mut Ui, part: Part<'_>, glyph: &'static str, word: &str, widest: f32, arrow: Option<&'static str>, add: impl FnOnce(&mut Ui)) -> Response {
     let b = word_button(ui, part, glyph, word, widest, arrow, false, false);
     bar_list(ui, &b, add);
     b
@@ -222,7 +227,10 @@ impl App {
             if custom {
                 self.title_drag(ui, &bg);
             }
+            // a row is as high as its first things, and the tabs are cut off at that
+            let usual = std::mem::replace(&mut ui.spacing_mut().interact_size.y, if custom { title_h() } else { tab_h() });
             ui.horizontal(|ui| {
+                ui.spacing_mut().interact_size.y = usual;
                 if custom && !buttons.0.is_empty() {
                     self.window_buttons(ui, &buttons.0, false);
                     ui.add_space(8.0);
@@ -648,7 +656,7 @@ impl App {
     fn ways(&mut self, ui: &mut Ui, t: &Tab) {
         let can_up = t.dir().is_some();
         for (n, (glyph, name, id, can, act)) in [(I_BACK, tr("Back"), "back", !t.back.is_empty(), Act::Back), (I_FWD, tr("Forward"), "forward", !t.fwd.is_empty(), Act::Forward), (I_UP, tr("Up one folder"), "up", can_up, Act::Up), (I_REFRESH, tr("Refresh"), "refresh", true, Act::Refresh)].into_iter().enumerate() {
-            let part = Part { bar: "ways", n, first: n == 0, last: n == 3 };
+            let part = Part { bar: "ways", n, first: n == 0, last: n == 3, toggles: None };
             if part_button(ui, part, 32.0, &self.keys.tip(name, id), can, false, |p, c, col| command(p, c, glyph, 15.0, col, can)).clicked() {
                 self.acts.push(act);
             }
@@ -897,7 +905,9 @@ impl App {
         let tip = if sub_fixed { format!("{tip}\n\n{}", tr(settings_page::MANAGED)) } else { tip.to_string() };
         // one setting for every tab, like the regex switch next to it; only "all drives" is a tab's own
         let all_drives = t.scope == Scope::AllDrives;
-        let sub_clicked = chip_r.is_some_and(|chip_r| square_toggle(ui, chip_r, "nested-search", nested || all_drives, !sub_fixed && !all_drives, &tip, |p, r, col| {
+        let switches = own().then(|| Toggles::new(ui, "search", 0));
+        let among = |n: usize| switches.as_ref().map(|s| (s, n));
+        let sub_clicked = chip_r.is_some_and(|chip_r| square_toggle(ui, chip_r, "nested-search", among(0), nested || all_drives, !sub_fixed && !all_drives, &tip, |p, r, col| {
             miniatures::subfolders_sign(p, r.center(), col);
         }));
         // square switch: the text of files too
@@ -911,7 +921,7 @@ impl App {
         };
         let in_fixed = policy::is_fixed("search_inside");
         let in_tip = if in_fixed { format!("{in_tip}\n\n{}", tr(settings_page::MANAGED)) } else { in_tip.to_string() };
-        if inside_r.is_some_and(|r| square_toggle(ui, r, "search-inside", on.inside, !in_fixed && !on_server, &in_tip, |p, r, col| miniatures::inside_sign(p, r.center(), col))) {
+        if inside_r.is_some_and(|r| square_toggle(ui, r, "search-inside", among(1), on.inside, !in_fixed && !on_server, &in_tip, |p, r, col| miniatures::inside_sign(p, r.center(), col))) {
             match &mut t.saved {
                 Some(o) => o.switches.inside = !on.inside,
                 None => {
@@ -930,7 +940,7 @@ impl App {
         };
         let rx_fixed = policy::is_fixed("regex_search");
         let rx_tip = if rx_fixed { format!("{rx_tip}\n\n{}", tr(settings_page::MANAGED)) } else { rx_tip };
-        if regex_r.is_some_and(|regex_r| square_toggle(ui, regex_r, "regex-search", on.regex, !rx_fixed, &rx_tip, |p, r, col| {
+        if regex_r.is_some_and(|regex_r| square_toggle(ui, regex_r, "regex-search", among(2), on.regex, !rx_fixed, &rx_tip, |p, r, col| {
             p.text(r.center() + vec2(0.0, -1.0), Align2::CENTER_CENTER, ".*", FontId::monospace(15.0), col);
         })) {
             match &mut t.saved {
@@ -941,6 +951,9 @@ impl App {
                 }
             }
             self.query_changed(t);
+        }
+        if let Some(s) = switches {
+            s.end(ui);
         }
         if let Some(e) = t.query_error.clone().filter(|_| !t.query.trim().is_empty()) {
             ui.painter().rect_stroke(rect, CornerRadius::same(R_FIELD()), Stroke::new(by_look(1.0_f32, 2.0), WARN()), StrokeKind::Inside);
@@ -1198,7 +1211,8 @@ impl App {
                 ui.spacing_mut().interact_size.y = BAR_BUTTON_H;
                 // a group of commands is what's between two dividers
                 let divides = |id: Option<&String>| id.is_none_or(|id| is_bar_divider(id));
-                let part = |bar: &'static str, side: &[String], n: usize| Part { bar, n, first: n == 0 || divides(side.get(n - 1)), last: divides(side.get(n + 1)) };
+                let toggles = own().then(|| [Toggles::new(ui, "left", left.len()), Toggles::new(ui, "right", right.len())]);
+                let part = |bar: &'static str, side: &[String], n: usize| Part { bar, n, first: n == 0 || divides(side.get(n - 1)), last: divides(side.get(n + 1)), toggles: toggles.as_ref().map(|t| &t[usize::from(bar == "right")]) };
                 for (n, id) in left.iter().enumerate() {
                     self.ribbon_item(ui, t, id, part("left", &left, n));
                 }
@@ -1215,12 +1229,15 @@ impl App {
                         self.ribbon_item(ui, t, id, p);
                     }
                 });
+                for t in toggles.into_iter().flatten() {
+                    t.end(ui);
+                }
             });
         });
     }
 
     /// One item of the ribbon bar (see `RIBBON_ITEMS`).
-    fn ribbon_item(&mut self, ui: &mut Ui, t: &mut Tab, id: &str, part: Part) {
+    fn ribbon_item(&mut self, ui: &mut Ui, t: &mut Tab, id: &str, part: Part<'_>) {
         // what's in an archive can be opened and copied out, not changed
         let sealed = archives::in_archive(t);
         let in_dir = t.dir().is_some() && !t.searching() && !sealed;
@@ -1457,7 +1474,7 @@ impl App {
     }
 
     /// The Sort menu: what by, which way round, whether folders stay on top, and whether this folder has its own.
-    fn sort_button(&mut self, ui: &mut Ui, t: &mut Tab, part: Part) {
+    fn sort_button(&mut self, ui: &mut Ui, t: &mut Tab, part: Part<'_>) {
         let caret = if t.asc { I_CHEV_U } else { I_CHEV_D };
         let (sort, asc) = (t.sort, t.asc);
         let list = |ui: &mut Ui| {
@@ -1513,7 +1530,7 @@ impl App {
     }
 
     /// The Filter button, and while something's filtered, how much of the folder is showing.
-    fn filter_button(&mut self, ui: &mut Ui, t: &mut Tab, part: Part) {
+    fn filter_button(&mut self, ui: &mut Ui, t: &mut Tab, part: Part<'_>) {
         let n = t.filter.count();
         let label = if n > 0 { trf!("Filter ({n})", n = n) } else { tr("Filter").to_string() };
         // a saved search of all drives brings a filter to a tab without a folder
@@ -1558,16 +1575,19 @@ impl App {
             t.filter_open = false;
             return;
         }
-        let at = t.filter_anchor.map_or(pos2(200.0, 100.0), |r| pos2(r.left(), under_bar(r).bottom() + by_look(BAR_GAP, 0.0)));
+        let at = t.filter_anchor.map_or(pos2(200.0, 100.0), |r| pos2(r.left(), under_bar(r).bottom() + by_look(BAR_GAP, shapes::HANG)));
         let screen = ctx.content_rect();
         let width = 400.0_f32.min(screen.width() - 24.0);
         let at = pos2(at.x.min(screen.right() - width - 12.0).max(screen.left() + 12.0), at.y);
         let before = t.filter.clone();
         let in_git = self.in_git(t) && !t.searching();
         let id = egui::Id::unique(("filter_panel", t.id));
-        let under = glass::under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id)));
+        let hung = t.filter_anchor.filter(|_| own()).map(|b| glass::Hung::new(ctx, id, b, R_SHEET()));
+        let under = if hung.is_none() { glass::under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id))) } else { None };
         let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
-            glass::thin(egui::Frame::new().fill(by_look(PANEL(), RAISED())).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(CornerRadius { nw: by_look(10, 0), ..CornerRadius::same(R_SHEET()) }).inner_margin(egui::Margin::same(14)).shadow(ui.visuals().popup_shadow)).show(ui, |ui| {
+            let frame = egui::Frame::new().fill(by_look(PANEL(), RAISED())).stroke(Stroke::new(1.0_f32, LINE())).corner_radius(R_SHEET()).inner_margin(egui::Margin::same(14)).shadow(ui.visuals().popup_shadow);
+            let frame = hung.as_ref().map_or_else(|| glass::thin(frame), |h| h.frame(frame, false));
+            frame.show(ui, |ui| {
                 ui.set_width(width - 28.0);
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 egui::ScrollArea::vertical().max_height((screen.height() - at.y - 80.0).max(160.0)).auto_shrink([false, true]).show(ui, |ui| {
@@ -1676,9 +1696,12 @@ impl App {
             });
         });
         if let Some(u) = under {
-            u.lay(area.response.rect, f32::from(R_SHEET()));
+            u.lay(area.response.rect, CornerRadius::same(R_SHEET()));
         }
-        motion::grow(ctx, area.response.layer_id, area.response.rect);
+        match hung {
+            Some(h) => h.end(area.response.rect),
+            None => motion::grow(ctx, area.response.layer_id, area.response.rect),
+        }
         if t.filter != before {
             t.dirty = true;
             if t.searching() {
@@ -1723,7 +1746,7 @@ impl App {
                 self.address_bar(ui, t, addr_w);
                 ui.add_space(6.0);
                 self.sort_button(ui, t, Part { last: !own(), ..Part::alone("picker") });
-                self.filter_button(ui, t, Part { bar: "picker", n: 1, first: !own(), last: true });
+                self.filter_button(ui, t, Part { bar: "picker", n: 1, first: !own(), last: true, toggles: None });
                 let glyph = if self.settings.view == View::Details { I_GRID } else { I_LIST };
                 if icon_button(ui, glyph, tr("Switch between details and large icons"), !policy::is_fixed("view")).clicked() {
                     let next = if self.settings.view == View::Details { View::Icons } else { View::Details };
@@ -2252,15 +2275,14 @@ pub(super) fn page_column(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn by_hover(resp: &Response, usual: Color32, lit: Color32) -> Color32 {
-    if resp.hovered() { lit } else { usual }
-}
-
 /// A small square on/off button with a custom-drawn icon.
-fn square_toggle(ui: &mut Ui, r: Rect, id: &str, on: bool, enabled: bool, tip: &str, draw: impl FnOnce(&egui::Painter, Rect, Color32)) -> bool {
+fn square_toggle(ui: &mut Ui, r: Rect, id: &str, among: Option<(&Toggles, usize)>, on: bool, enabled: bool, tip: &str, draw: impl FnOnce(&egui::Painter, Rect, Color32)) -> bool {
     let resp = ui.interact(r, ui.scope_id().with(id), if enabled { Sense::click() } else { Sense::hover() });
+    if let Some((all, n)) = among {
+        all.add(n, r, on, false, false);
+    }
     let fill = if on {
-        if own() { by_hover(&resp, SEL(), DOWN()) } else { ACCENT().gamma_multiply(if resp.hovered() { 0.42 } else { 0.28 }) }
+        if among.is_some() { Color32::TRANSPARENT } else { ACCENT().gamma_multiply(if resp.hovered() { 0.42 } else { 0.28 }) }
     } else if resp.hovered() && enabled {
         HOVER()
     } else {
@@ -2548,7 +2570,7 @@ pub(super) fn text_menu(ui: &Ui, r: &egui::Response, buf: &mut String) -> bool {
         });
     });
     if let Some(u) = under {
-        u.lay(area.response.rect, f32::from(R_MENU()));
+        u.lay(area.response.rect, CornerRadius::same(R_MENU()));
     }
     motion::grow(&ctx, area.response.layer_id, area.response.rect);
     let pressed_outside = any_press && !opening && pointer.is_some_and(|p| !area.response.rect.contains(p));

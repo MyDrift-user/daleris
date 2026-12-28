@@ -661,10 +661,13 @@ impl App {
         }
         let (parts, sign) = ring(&a.now, a.failed, a.done.is_some());
         let explorer = pal().explorer;
-        if !explorer {
+        if !explorer && a.open {
+            let round = (r.height() / 2.0) as u8;
+            ui.painter().add(shapes::Join::of(ui.ctx(), r, true).neck(ui.ctx().pixels_per_point(), round, round));
+        } else if !explorer {
             chrome::text_field(ui, r);
         }
-        if a.open || resp.hovered() {
+        if (a.open && explorer) || (!a.open && resp.hovered()) {
             // the panel hangs on it
             let c = CornerRadius::same(if explorer { 5 } else { 6 });
             ui.painter().rect_filled(r, if a.open { CornerRadius { sw: 0, se: 0, ..c } } else { c }, HOVER());
@@ -909,13 +912,15 @@ impl App {
         let id = egui::Id::unique("activity");
         let style = ctx.global_style();
         let corner = CornerRadius { ne: 0, ..style.visuals.menu_corner_radius };
-        let frame = glass::thin(egui::Frame::menu(&style).inner_margin(0).corner_radius(corner));
-        let under = glass::under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id)));
+        let frame = egui::Frame::menu(&style).inner_margin(0);
+        let hung = own().then(|| glass::Hung::new(ctx, id, button, R_MENU()));
+        let under = if hung.is_none() { glass::under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id))) } else { None };
+        let frame = hung.as_ref().map_or_else(|| glass::thin(frame.corner_radius(corner)), |h| h.frame(frame, true));
         let screen = ctx.content_rect();
         let width = WIDTH.min(screen.width() - 16.0) - 2.0;
         let most = HIGHEST.min(screen.bottom() - button.bottom() - 12.0) - FOOT;
         let mut asked = Vec::new();
-        let area = egui::Area::new(id).order(egui::Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(button.right_bottom()).show(ctx, |ui| {
+        let area = egui::Area::new(id).order(egui::Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(button.right_bottom() + vec2(0.0, by_look(0.0, shapes::HANG))).show(ctx, |ui| {
             frame.show(ui, |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
@@ -924,11 +929,11 @@ impl App {
             });
         });
         let rect = area.response.rect;
-        if own() {
-            crate::motion::grow(ctx, area.response.layer_id, rect);
+        if let Some(h) = hung {
+            h.end(rect);
         }
         if let Some(u) = under {
-            u.lay(rect, f32::from(corner.nw));
+            u.lay(rect, corner);
         }
         self.activity.panel = Some(rect);
         // the keyboard is in the panel for as long as it's open

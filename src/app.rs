@@ -28,6 +28,7 @@ mod chrome;
 mod compress;
 mod editors;
 mod file_icons;
+mod fused;
 mod git_page;
 mod git_sync;
 mod git_ui;
@@ -2760,7 +2761,7 @@ impl App {
             front_pane: None,
             list_area: Rect::NOTHING,
             list_settles: 0.0,
-            preview_w: 284.0,
+            preview_w: 280.0,
             cursor_pic: None,
             look_shown: None,
             look_leaves: None,
@@ -4684,6 +4685,8 @@ impl App {
         let sheet = own().then(|| shapes::place(root));
         let window = root.max_rect();
         let (strip_end, bars_end);
+        // how much of the preview is there
+        let mut preview = 0.0;
         // A picker is a dialog: what's for managing files or the window it doesn't need.
         if self.picker.is_some() {
             self.picker_top(root, &mut t);
@@ -4725,16 +4728,19 @@ impl App {
             let shown = self.settings.show_preview && !t.loc.is_page() && room;
             // by the tab, so that going to another one moves nothing
             let there = if own() { crate::motion::part(ctx, egui::Id::unique(("preview-there", t.id)), shown, crate::motion::SHEET) } else { f32::from(u8::from(shown)) };
-            self.list_settles = 0.0;
+            (self.list_settles, preview) = (0.0, there);
             if there > 0.0 {
                 self.preview_panel(root, &t, there, shown);
                 chrome::edge_line(root, chrome::Edge::Right);
             }
-            self.shelf_ui(root, &t);
+            self.shelf_ui(root, &t, preview);
         }
         let mut list = root.available_rect_before_wrap();
         let mut frame = egui::Frame::new().fill(BACK());
         if own() {
+            // the sheets beside it have their half of the room between them
+            list.min.x += if in_settings { 0.0 } else { shapes::GAP / 2.0 };
+            list.max.x -= shapes::GAP / 2.0 * preview;
             (list.min.x, list.max.x) = (list.left().max(window.left() + shapes::GAP), list.right().min(window.right() - shapes::GAP));
             let left = (list.left() - root.available_rect_before_wrap().left()) as i8;
             let right = (root.available_rect_before_wrap().right() - list.right()) as i8;

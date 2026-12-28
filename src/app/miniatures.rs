@@ -137,11 +137,9 @@ fn own_window(p: &egui::Painter, r: Rect, m: Mini) {
         }
         if i == 1 {
             p.rect_filled(at(8.0, y - 5.0, 36.0, 10.0), round(3.0), c.side_sel);
-            p.rect_filled(at(9.5, y - 3.0, 1.6, 6.0), round(1.0), c.accent);
         }
         if i == 2 {
             p.rect_filled(at(55.0, y - 5.5, w - 62.0, 11.0), round(3.0), c.row_sel);
-            p.rect_filled(at(56.5, y - 3.0, 1.6, 6.0), round(1.0), c.accent);
         }
         if i < 4 {
             word(p, 14.0, y, [26.0, 22.0, 28.0, 18.0][i], if i == 1 { c.dim } else { c.off });
@@ -263,7 +261,7 @@ impl App {
         let menu = Rect::from_center_size(r.center() - vec2(r.width() * 0.16, 0.0), vec2(212.0, 104.0));
         let look = glass::frame(&ui.ctx().global_style());
         if let Some(u) = glass::under(p.clone()) {
-            u.lay(menu, f32::from(look.corner_radius.nw));
+            u.lay(menu, look.corner_radius);
         }
         p.add(look.paint(menu.shrink2(look.total_margin().sum() / 2.0)));
         for (n, (glyph, name)) in [(I_OPENWITH, tr("Open with")), (I_COPY, tr("Copy")), (I_PROPS, tr("Properties"))].into_iter().enumerate() {

@@ -537,24 +537,21 @@ impl App {
             let start = range.start.min(n);
             let rows = self.rows(t, start..range.end.min(n));
             if own() {
-                // chosen rows below each other are one box
+                // chosen rows below each other are one box. Their places count from the list's start, as scrolling moves none
                 let is = |r: &Row| t.sel.contains(&r.key);
-                let top = ui.cursor().min;
-                let mut k = 0;
-                while k < rows.len() {
-                    let many = rows[k..].iter().take_while(|r| is(r)).count();
-                    if many > 0 {
-                        let mut block = Rect::from_min_size(top + vec2(0.0, k as f32 * row_h), vec2(content_w, many as f32 * row_h)).shrink2(vec2(8.0, 0.0));
-                        // it goes on out of sight
-                        if k == 0 && start > 0 && self.rows(t, start - 1..start).first().is_some_and(is) {
-                            block.min.y -= 20.0;
-                        }
-                        if k + many == rows.len() && start + rows.len() < n && self.rows(t, start + rows.len()..start + rows.len() + 1).first().is_some_and(is) {
-                            block.max.y += 20.0;
-                        }
-                        shapes::chosen(ui.painter(), block);
+                let line = |k: usize| egui::Rangef::new((start + k) as f32 * row_h, (start + k + 1) as f32 * row_h);
+                let pieces: Vec<fused::Piece> = rows.iter().enumerate().map(|(k, r)| fused::Piece { key: egui::Id::unique(&r.key).value(), at: line(k), on: is(r), joins: true }).collect();
+                let (top, end) = (ui.cursor().min, line(rows.len()).min);
+                for mut s in fused::fused(ui.ctx(), egui::Id::unique(("chosen-rows", t.id, row_h.to_bits())), &pieces) {
+                    // it goes on out of sight
+                    if s.at.min <= line(0).min && start > 0 && self.rows(t, start - 1..start).first().is_some_and(is) {
+                        s.at.min -= 20.0;
                     }
-                    k += many + 1;
+                    if s.at.max >= end && start + rows.len() < n && self.rows(t, start + rows.len()..start + rows.len() + 1).first().is_some_and(is) {
+                        s.at.max += 20.0;
+                    }
+                    let block = Rect::from_x_y_ranges(top.x + 8.0..=top.x + content_w - 8.0, s.at.min - line(0).min + top.y..=s.at.max - line(0).min + top.y);
+                    ui.painter().rect_filled(block, CornerRadius::same(R_ROW()), ROW_SEL().gamma_multiply(s.there));
                 }
             }
             for (k, row) in rows.into_iter().enumerate() {
@@ -1390,11 +1387,12 @@ impl App {
         }
         if own() {
             // it slides in from the right, as wide as it stays, and takes with it what's below it
-            let frame = shapes::side_sheet(egui::Margin::same(8));
+            let frame = shapes::side_sheet(egui::Margin::same(8)).outer_margin(egui::Margin { left: 4, right: 8, top: 8, bottom: 0 });
             let body = |app: &mut App, ui: &mut Ui| app.preview_body(ui, t);
             let id = egui::Id::unique("preview-body");
             if there >= 1.0 {
-                let r = egui::Panel::right("preview").resizable(true).default_size(self.preview_w).size_range(236.0..=656.0).frame(frame).show_separator_line(false).show(root, |ui| {
+                let panel = egui::Panel::right("preview").default_size(self.preview_w).size_range(232.0..=652.0).frame(frame);
+                let r = shapes::divided(root, panel, "preview", false, |ui| {
                     let room = ui.available_rect_before_wrap();
                     ui.scope_builder(egui::UiBuilder::new().scope_id(id).max_rect(room), |ui| body(self, ui));
                     ui.advance_cursor_after_rect(room);
@@ -1403,7 +1401,7 @@ impl App {
                 return;
             }
             let w = self.preview_w;
-            self.list_settles = if stays { (there - 1.0) * w } else { there * w };
+            self.list_settles = if stays { there - 1.0 } else { there } * (w + shapes::GAP / 2.0);
             // its room first, and then the whole of it, of which only that much is in the window
             let room = egui::Panel::right("preview-moves").resizable(false).exact_size((w * there).max(1.0)).frame(egui::Frame::NONE).show_separator_line(false).show(root, |ui| ui.max_rect()).inner;
             let whole = Rect::from_min_size(room.min, vec2(w, room.height()));

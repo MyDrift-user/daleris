@@ -995,7 +995,7 @@ impl App {
         });
         let r = shown.response.rect;
         if let Some(u) = under {
-            u.lay(r, f32::from(R_MENU()));
+            u.lay(r, CornerRadius::same(R_MENU()));
         }
         crate::motion::grow(ctx, shown.response.layer_id, r);
         pp.sizes.insert(key, r.size());

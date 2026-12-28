@@ -567,8 +567,8 @@ impl App {
         }
     }
 
-    /// The strip, over the width of the files.
-    pub(super) fn shelf_ui(&mut self, root: &mut Ui, t: &Tab) {
+    /// The strip, over the width of the files. `preview` is how much of the sheet beside it is there.
+    pub(super) fn shelf_ui(&mut self, root: &mut Ui, t: &Tab, preview: f32) {
         let shown = self.shelf.open && t.loc != Loc::Settings;
         self.shelf.shown.store(shown, Ordering::Relaxed);
         if !shown {
@@ -577,7 +577,7 @@ impl App {
             return;
         }
         let ctx = &root.ctx().clone();
-        let frame = if own() { shapes::side_sheet(egui::Margin::symmetric(8, 6)).outer_margin(egui::Margin { top: 8, ..Default::default() }) } else { egui::Frame::new().fill(STATUS()).inner_margin(egui::Margin::symmetric(8, 6)) };
+        let frame = if own() { shapes::side_sheet(egui::Margin::symmetric(8, 6)).outer_margin(egui::Margin { left: 4, right: (8.0 - 4.0 * preview).round() as i8, top: 8, bottom: 0 }) } else { egui::Frame::new().fill(STATUS()).inner_margin(egui::Margin::symmetric(8, 6)) };
         let strip = egui::Panel::bottom("shelf").exact_size(HEIGHT + by_look(0.0, 8.0)).show_separator_line(!own()).frame(frame).show(root, |ui| {
             let all = ui.max_rect();
             // before the tiles, which take the clicks on them

@@ -142,8 +142,12 @@ impl App {
         let grip = ui.interact(bar, ui.scope_id().with("pane-grip"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
         if !own() {
             ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0_f32, if grip.hovered() || grip.dragged() { ACCENT() } else { LINE() }));
-        } else if grip.hovered() || grip.dragged() {
-            ui.painter().rect_filled(Rect::from_center_size(bar.center(), vec2(3.0, 40.0)), CornerRadius::same(2), ACCENT());
+        } else {
+            let along = egui::Rangef::new(ui.max_rect().top(), self.list_area.bottom());
+            ui.scope(|ui| {
+                ui.set_clip_rect(ui.ctx().content_rect());
+                shapes::divider(ui, grip.id, bar.center().x, along, side == 1, (grip.hovered(), grip.dragged()));
+            });
         }
         if let (true, Some(p)) = (grip.dragged(), grip.interact_pointer_pos()) {
             self.panes.iter_mut().for_each(|s| s.share = ((p.x - all.left()) / all.width()).clamp(least, 1.0 - least));
