@@ -1,6 +1,6 @@
 #!/bin/sh
-# Makes the extension for each kind of browser in target/extension: a folder to load as it is, and a zip for the stores.
-# Needs zip.
+# Makes the extension for each kind of browser in target/extension: a folder to load as it is, a zip for the stores, and
+# with VERSION set one for the release on GitHub, in dist. Needs zip.
 set -eu
 cd "$(dirname "$0")"
 out=../target/extension
@@ -16,3 +16,12 @@ for kind in chromium firefox; do
   (cd "$out/$kind" && zip -qrX "../daleris-$kind.zip" .)
 done
 cp manifest.json "$out/chromium/manifest.json"
+# Without the key a browser makes up an id, and Daleris doesn't answer an extension it doesn't know
+if [ -n "${VERSION:-}" ]; then
+  mkdir -p ../dist
+  for kind in chromium firefox; do
+    zip="$PWD/../dist/daleris-v$VERSION-browser-extension-$kind.zip"
+    rm -f "$zip"
+    (cd "$out/$kind" && zip -qrX "$zip" .)
+  done
+fi

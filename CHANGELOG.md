@@ -87,7 +87,7 @@ The new [README](https://github.com/MyDrift-user/daleris#readme) shows most of i
 - Menus are as wide as what's in them. Some were far wider
 - Previews of pictures, films and documents have a shadow, as in File Explorer, and a thin edge, so a white one on a white window no longer looks like nothing's there
 - Windows: with another icon pack, personal folders, This PC and drives can keep Windows's icons, so the pack is only for your files and folders. And files can keep the icon they bring themselves, as programs and shortcuts do, or also the one an installed app has for them. In Settings > Icons, both off to begin with
-- A browser extension for Chrome, Edge, Brave, Chromium, Vivaldi and Firefox hands downloads over to Daleris, with your sign-in to the site. In the folder `extension`, and switched on in Settings > Downloads
+- A browser extension for Chrome, Edge, Brave, Chromium, Vivaldi and Firefox hands downloads over to Daleris, with your sign-in to the site. It's among the downloads of this release, one for Chromium browsers and one for Firefox, and switched on in Settings > Downloads
 - Windows: the right-click menu opens at once. It waited for every app that adds something to it, up to a second and a half; now it shows what they added the last time, and what they add now takes its place
 - The right-click menu is laid out as in File Explorer: cut, copy, rename, share and delete with their names at the top, "Open" with the icon of the app that opens the file, an icon for every item, and three groups instead of a line after every other item
 - Lists to choose from light up over their whole width
