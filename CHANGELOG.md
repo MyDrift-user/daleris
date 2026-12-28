@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- A torrent handed over by the browser shows what's in it first, like magnet links do, and only starts once you've chosen
 - In a narrow window the preview pane makes room for the list, and comes back when there's enough of it
 - "Reset sidebar" keeps the sections you made yourself, with everything pinned in them
 - Names with umlauts and accents sort beside the plain letter, so Ärzte comes after Arzt and no longer after Zebra

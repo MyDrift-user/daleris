@@ -108,7 +108,12 @@ fn open(w: &Want, n: &Now) -> bool {
 /// Whether nobody chooses from it any more: the window that asked what's in it is gone.
 fn left(w: &Want) -> bool {
     let since = w.id.split('-').next().and_then(|t| t.parse().ok()).unwrap_or(0u64);
-    w.go == Go::Look && crate::history::now().saturating_sub(since) > 3_600_000
+    w.go == Go::Look && !from_browser(w) && crate::history::now().saturating_sub(since) > 3_600_000
+}
+
+/// Whether the extension handed it over: only a browser says what it calls itself.
+pub fn from_browser(w: &Want) -> bool {
+    !w.agent.is_empty()
 }
 
 /// `daleris --downloads`: does what's in the list, and ends once there's nothing left to do.
@@ -459,7 +464,17 @@ fn one(w: &Want, mut now: Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<Limit>, 
     (now.speed, now.connections) = (0, 0);
     match end {
         End::Stopped => now.state = State::Paused,
-        End::Torrent => now.state = State::Queued,
+        End::Torrent => {
+            now.state = State::Queued;
+            if from_browser(w) && w.go == Go::Run {
+                // nobody has seen what's in it, so it waits until a window has shown that
+                let file = at.with_extension("want");
+                let still = std::fs::read_to_string(&file).ok().and_then(|s| Want::read(&w.id, &s)).is_none_or(|now| now.go == Go::Run);
+                if let Err(e) = if still { write(&file, Want { go: Go::Look, ..w.clone() }.lines()) } else { Ok(()) } {
+                    (now.state, now.error, now.tries, now.ended) = (State::Failed, e.to_string(), w.tries, crate::history::now());
+                }
+            }
+        }
         End::Failed(why) => (now.state, now.error, now.tries, now.ended) = (State::Failed, why, w.tries, crate::history::now()),
         End::Afresh(why) => (now.state, now.error, now.tries, now.ended) = (State::Failed, why.unwrap_or_else(|| tr("The file on the server keeps changing").into()), w.tries, crate::history::now()),
     }
@@ -1689,6 +1704,18 @@ mod tests {
         let n = t.run();
         assert_eq!((n.state, n.torrent, n.size, n.error.as_str()), (State::Queued, true, 10, ""));
         assert!(std::fs::read(t.at.with_extension("torrent")).unwrap() == file && !t.dir.join("to").join("a file.bin").exists());
+        // one from the browser waits until somebody has seen what's in it, unless it was taken off the list meanwhile
+        let asked = t.at.with_extension("want");
+        t.want.agent = "X/1".into();
+        for (go, then) in [(Go::Run, Go::Look), (Go::Remove, Go::Remove)] {
+            let _ = std::fs::remove_file(&t.at);
+            write(&asked, Want { go, ..t.want.clone() }.lines()).unwrap();
+            let n = t.run();
+            let w = Want::read("1", &std::fs::read_to_string(&asked).unwrap()).unwrap();
+            assert_eq!((w.go, n.state, n.size), (then, State::Queued, 10));
+            assert!(!left(&w), "nor is it forgotten after an hour");
+        }
+        t.want.agent.clear();
         // switched off it's a file like any other
         let _ = std::fs::remove_file(&t.at);
         t.rules.torrents = None;
