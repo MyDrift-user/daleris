@@ -1,11 +1,22 @@
-# <img src="assets/logo.png" width="40" align="top" alt=""> Daleris
+<div align="center">
 
-A file explorer for Windows that looks and works like the one you know, and does a good deal more. It's free, open source, and also runs on Linux and macOS.
+<img src="assets/logo.png" width="128" alt="Daleris logo">
+
+# Daleris
+
+**A file explorer for Windows that looks and works like the one you know,<br>and does a good deal more.**
+
+It's free, open source, and also runs on Linux and macOS.
 
 [![CI](https://github.com/MyDrift-user/daleris/actions/workflows/ci.yml/badge.svg)](https://github.com/MyDrift-user/daleris/actions/workflows/ci.yml)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-4CA3FF)](docs/install.md)
+![Rust](https://img.shields.io/badge/rust-2024-CE422B?logo=rust&logoColor=white)
+![UI](https://img.shields.io/badge/UI-egui-4C6EF5)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
 **[Download](../../releases)** | [Installing and updates](docs/install.md) | [Keyboard shortcuts](docs/shortcuts.md) | [What's new](CHANGELOG.md)
+
+</div>
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/loop-still.webp">
