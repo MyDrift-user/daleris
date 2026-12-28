@@ -108,7 +108,7 @@ impl App {
         let width = bar.width().max(320.0);
         let frame = egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(10));
         let popup = egui::Popup::new(egui::Id::unique("name-search"), ui.ctx().clone(), bar, ui.layer_id()).align(egui::RectAlign::BOTTOM_END).align_alternatives(&[]).width(width).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).open_bool(&mut open);
-        glass::show_in(popup, ui.ctx(), frame, |ui| {
+        let form = |ui: &mut Ui| {
             ui.set_width(width - 22.0);
             let v = ui.visuals_mut();
             v.extreme_bg_color = FIELD();
@@ -127,7 +127,12 @@ impl App {
                 }
                 save |= ready && field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             });
-        });
+        };
+        if own() {
+            glass::show_hung_in(popup, ui.ctx(), bar, frame, form);
+        } else {
+            glass::show_in(popup, ui.ctx(), frame, form);
+        }
         if save {
             self.save_search(t, n.name.trim());
         } else if open {
@@ -251,7 +256,9 @@ impl App {
     pub(super) fn search_name_field(&mut self, ui: &mut Ui, r: Rect, id: &str) -> bool {
         let Some((_, name)) = self.renaming_section.as_mut().filter(|(i, _)| i == id) else { return false };
         // over the row, which keeps its height, so nothing below moves
-        let field = ui.new_child(egui::UiBuilder::new().max_rect(r)).put(r.shrink2(vec2(4.0, 2.0)), egui::TextEdit::singleline(name).font(FontId::proportional(13.0)).align(Align2::LEFT_CENTER));
+        let mut place = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        place.spacing_mut().interact_size.y = 0.0;
+        let field = place.put(r.shrink2(vec2(4.0, 2.0)), egui::TextEdit::singleline(name).font(FontId::proportional(13.0)).align(Align2::LEFT_CENTER));
         field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Name")));
         if !field.has_focus() && !field.lost_focus() {
             field.request_focus();

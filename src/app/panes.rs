@@ -146,7 +146,7 @@ impl App {
             let along = egui::Rangef::new(ui.max_rect().top(), self.list_area.bottom());
             ui.scope(|ui| {
                 ui.set_clip_rect(ui.ctx().content_rect());
-                shapes::divider(ui, grip.id, bar.center().x, along, side == 1, (grip.hovered(), grip.dragged()));
+                shapes::divider(ui, grip.id, bar.center().x, along, side == 1, false, (grip.hovered(), grip.dragged()));
             });
         }
         if let (true, Some(p)) = (grip.dragged(), grip.interact_pointer_pos()) {

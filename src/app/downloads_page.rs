@@ -862,7 +862,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let label = tr("Folder");
-                let (r, _) = ui.allocate_exact_size(vec2(text_w(ui, label, 13.5) + 8.0, 30.0), Sense::hover());
+                let (r, _) = ui.allocate_exact_size(vec2(text_w(ui, label, 13.5) + 8.0, by_look(30.0, 32.0)), Sense::hover());
                 ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT());
                 let name = truncated(ui, &file_name(folder), FontId::proportional(13.5), TEXT(), ui.available_width() - 60.0);
                 let name = name.rows.first().map(|r| r.text()).unwrap_or_default();
@@ -992,7 +992,7 @@ impl App {
                 let all = egui::Layout::left_to_right(egui::Align::TOP);
                 ui.allocate_ui_with_layout(vec2(ui.available_width(), 30.0), all, |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let (r, resp) = ui.allocate_exact_size(vec2(label_w - 8.0, 30.0), Sense::hover());
+                    let (r, resp) = ui.allocate_exact_size(vec2(label_w - 8.0, by_look(30.0, 32.0)), Sense::hover());
                     ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT());
                     if !tip.is_empty() {
                         resp.on_hover_text(tip);
@@ -1119,10 +1119,11 @@ impl App {
             ui.add_space(6.0);
             ui.label(trf!("\"{name}\" isn't finished. The {size} that are already here are deleted.", name = title(&w, &n), size = fmt_size(n.got)));
             ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                let remove = egui::Button::new(egui::RichText::new(tr("Remove")).color(by_look(Color32::WHITE, on_accent(pal().dark)))).fill(DANGER()).corner_radius(by_look(R_BUTTON(), R_FIELD())).min_size(by_look(egui::Vec2::ZERO, vec2(96.0, 32.0)));
-                go = ui.add(chrome::Filled(remove)).clicked() || ops::enter_says_yes(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 cancel = chrome::plain_button(ui, tr("Cancel")).clicked();
+                let remove = egui::Button::new(egui::RichText::new(tr("Remove")).color(by_look(Color32::WHITE, on_accent(pal().dark)))).corner_radius(by_look(R_BUTTON(), R_FIELD())).min_size(by_look(egui::Vec2::ZERO, vec2(96.0, 32.0)));
+                go = ui.add(chrome::Filled(remove, DANGER())).clicked() || ops::enter_says_yes(ui);
             });
         });
         if go {

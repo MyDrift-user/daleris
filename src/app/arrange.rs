@@ -242,17 +242,22 @@ impl Dragging {
     }
 }
 
+/// The corner of something with a fill of its own that can be picked up.
+pub(super) fn r_tile() -> u8 {
+    by_look(R_BUTTON(), R_FIELD())
+}
+
 /// Lights up something that can be picked up when it's pointed at or focused, which a click does, so the keys work on it.
-pub(super) fn grabbable(ui: &Ui, resp: &Response, rect: Rect) {
+pub(super) fn grabbable(ui: &Ui, resp: &Response, rect: Rect, corner: u8) {
     if resp.clicked() {
         resp.request_focus();
     }
     if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(R_BUTTON()), HOVER());
+        ui.painter().rect_filled(rect, CornerRadius::same(corner), by_look(HOVER(), DOWN()));
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
     if resp.has_focus() {
-        ui.painter().rect_stroke(rect, CornerRadius::same(R_BUTTON()), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, CornerRadius::same(corner), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
     }
 }
 

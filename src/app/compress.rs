@@ -128,7 +128,7 @@ impl App {
             let line = |ui: &mut Ui, label: &str, tip: &str, control: &mut dyn FnMut(&mut Ui)| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let (r, resp) = ui.allocate_exact_size(vec2(label_w - 8.0, 30.0), Sense::hover());
+                    let (r, resp) = ui.allocate_exact_size(vec2(label_w - 8.0, by_look(30.0, 32.0)), Sense::hover());
                     ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT());
                     if !tip.is_empty() {
                         resp.on_hover_text(tip);
@@ -153,7 +153,7 @@ impl App {
                 if std::mem::take(&mut d.focus) {
                     r.request_focus();
                 }
-                let (e, _) = ui.allocate_exact_size(vec2(room, 30.0), Sense::hover());
+                let (e, _) = ui.allocate_exact_size(vec2(room, by_look(30.0, 32.0)), Sense::hover());
                 ui.painter().text(e.left_center(), Align2::LEFT_CENTER, ending, FontId::proportional(13.5), DIM());
             });
             line(ui, tr("Folder"), "", &mut |ui| {

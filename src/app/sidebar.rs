@@ -288,13 +288,15 @@ impl App {
     }
 
     pub(super) fn sidebar(&mut self, root: &mut Ui, t: &Tab) {
-        let frame = if own() { shapes::side_sheet(egui::Margin { left: 8, right: 8, top: 4, bottom: 8 }).outer_margin(egui::Margin { left: 8, right: 4, top: 8, bottom: 0 }) } else { egui::Frame::new().fill(SIDE()).inner_margin(egui::Margin { left: 8, right: 6, top: 2, bottom: 8 }) };
+        let frame = if own() { shapes::side_sheet(egui::Margin { left: 8, right: 0, top: 4, bottom: 8 }).outer_margin(egui::Margin { left: 8, right: 4, top: 8, bottom: if self.picker.is_some() { 8 } else { 0 } }) } else { egui::Frame::new().fill(SIDE()).inner_margin(egui::Margin { left: 8, right: 6, top: 2, bottom: 8 }) };
         let (usual, least, most) = by_look((236.0, 140.0, 420.0), (224.0, 152.0, 432.0));
         let panel = egui::Panel::left("sidebar").default_size(if self.picker.is_some() { 190.0 } else { usual }).size_range(least..=most).frame(frame);
+        let in_dialog = self.picker.is_some();
         let body = |ui: &mut Ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = by_look(1.0, 0.0);
-                let marker = shapes::Marker::new(ui, "sidebar");
+                // the bar has a place of its own beside the rows
+                ui.set_max_width(ui.available_width() - by_look(0.0, 8.0));
                 let mut folds = shapes::Folds::default();
                 // what's open: a saved search, or else the place
                 let cur = match &t.saved {
@@ -321,15 +323,14 @@ impl App {
                     }
                     let count = shown.len();
                     for (ii, item) in shown.into_iter().enumerate() {
-                        self.side_row(ui, sec, item, cur, now.as_ref(), ii, count, &marker);
+                        self.side_row(ui, sec, item, cur, now.as_ref(), ii, count);
                     }
                 }
                 folds.end(ui);
-                marker.end(ui);
             });
         };
         if own() {
-            shapes::divided(root, panel, "sidebar", true, body);
+            shapes::divided(root, panel, "sidebar", true, in_dialog, body);
         } else {
             panel.resizable(true).show_separator_line(false).show(root, body);
         }
@@ -459,7 +460,7 @@ impl App {
 
     /// `cur`: the place that's open, or the id of the saved search. `now`: what's looked for in the tab.
     #[allow(clippy::too_many_arguments)]
-    fn side_row(&mut self, ui: &mut Ui, sec: &SideSection, item: &SideItem, cur: Result<&Loc, &str>, now: Option<&crate::saved_search::SavedSearch>, index: usize, count: usize, marker: &shapes::Marker) {
+    fn side_row(&mut self, ui: &mut Ui, sec: &SideSection, item: &SideItem, cur: Result<&Loc, &str>, now: Option<&crate::saved_search::SavedSearch>, index: usize, count: usize) {
         // a drive that's just come and is still being looked at: a place for its bar, so nothing jumps when it's known
         let loading = matches!(&item.loc, Some(Loc::Dir(p)) if self.drives.iter().any(|d| !d.checked && d.kind != DriveKind::Network && fsx::same_path(&d.root, p)));
         let h = if item.usage.is_some() || loading { by_look(38.0, 40.0) } else { by_look(28.0, 32.0) };
@@ -473,8 +474,8 @@ impl App {
         };
         let files_hover = item.loc.as_ref().is_some_and(|l| matches!(l, Loc::Dir(_))) && resp.dnd_hover_payload::<DragFiles>().is_some();
         let reorder_hover = resp.dnd_hover_payload::<SideDrag>().is_some_and(|d| d.section == sec.id && d.key != item.key);
-        if active && own() {
-            marker.at(rect);
+        if own() {
+            shapes::place(ui, rect, egui::Id::unique(("side-row", &sec.id, &item.key)), resp.hovered() || files_hover, active);
         } else if active {
             ui.painter().rect_filled(rect, CornerRadius::same(R_BUTTON()), ROW_SEL());
             glass::rim(ui.painter(), rect, R_BUTTON());

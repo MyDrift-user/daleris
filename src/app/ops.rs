@@ -261,10 +261,11 @@ impl App {
                 ui.label(trf!("The server has a bin of its own, the folder {bin} at the top of the share, and may keep them there for a while.", bin = server.bin));
             }
             ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                let delete = egui::Button::new(egui::RichText::new(tr("Delete")).color(by_look(Color32::WHITE, on_accent(pal().dark)))).fill(DANGER()).corner_radius(by_look(R_BUTTON(), R_FIELD())).min_size(by_look(egui::Vec2::ZERO, vec2(96.0, 32.0)));
-                go = ui.add(chrome::Filled(delete)).clicked() || enter_says_yes(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 cancel = chrome::plain_button(ui, tr("Cancel")).clicked();
+                let delete = egui::Button::new(egui::RichText::new(tr("Delete")).color(by_look(Color32::WHITE, on_accent(pal().dark)))).corner_radius(by_look(R_BUTTON(), R_FIELD())).min_size(by_look(egui::Vec2::ZERO, vec2(96.0, 32.0)));
+                go = ui.add(chrome::Filled(delete, DANGER())).clicked() || enter_says_yes(ui);
             });
         });
         if go && erase.copies.is_some() {

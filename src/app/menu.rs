@@ -979,7 +979,7 @@ impl App {
             pos2(x, y)
         };
         let id = egui::Id::unique(("ctxpop", pp.serial, key.clone()));
-        let under = glass::under(ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, id)));
+        let under = glass::under_area(ctx, id);
         let shown = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).constrain(false).show(ctx, |ui| {
             glass::frame(ui.style()).show(ui, |ui| {
                 ui.set_width(width);
@@ -1289,7 +1289,7 @@ impl App {
                 };
                 let name = tr(SAMPLES[i]);
                 let (r, resp) = settings_page::choice_tile(ui, vec2(w, 72.0), name, self.customizer.sample == i);
-                let pic = Rect::from_center_size(pos2(r.center().x, r.top() + 27.0), vec2(28.0, 28.0));
+                let pic = Rect::from_center_size(pos2(r.center().x, r.top() + by_look(27.0, 21.0)), vec2(28.0, 28.0));
                 match i {
                     4 => {
                         // the empty part of a window
@@ -1447,7 +1447,7 @@ impl App {
         let row = ui.interact(rect, ui.scope_id().with(("entry", key)), Sense::click_and_drag());
         row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), tr("Divider")));
         self.focus_row(&row, key);
-        arrange::grabbable(ui, &row, rect);
+        arrange::grabbable(ui, &row, rect, R_BUTTON());
         let lit = row.contains_pointer();
         ui.painter().hline(rect.left()..=rect.right() - if lit { 30.0 } else { 0.0 }, rect.center().y, Stroke::new(1.0_f32, if lit || row.has_focus() { DIM() } else { LINE() }));
         drag.pick_up(&row, key, rect, false);
@@ -1491,7 +1491,7 @@ impl App {
         if folds && row.clicked() && !self.customizer.expanded.remove(&e.key) {
             self.customizer.expanded.insert(e.key.clone());
         }
-        arrange::grabbable(ui, &row, rect);
+        arrange::grabbable(ui, &row, rect, R_BUTTON());
         let label = line.parent.as_ref().map(|p| trf!("{item}   (in {submenu})", item = e.label, submenu = p));
         let open = group || self.customizer.expanded.contains(&e.key);
         let empty = group && self.group_rows(e).is_empty();
@@ -1715,9 +1715,9 @@ fn new_tiles(ui: &mut Ui, drag: &mut arrange::Dragging, todo: &mut Vec<Do>) {
         for ((key, glyph, name, tip, high), w) in tiles.into_iter().zip(names) {
             let (r, resp) = ui.allocate_exact_size(vec2((w + room).floor(), EDIT_ROW), Sense::click_and_drag());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
-            ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), CONTROL());
-            ui.painter().rect_stroke(r, CornerRadius::same(R_BUTTON()), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
-            arrange::grabbable(ui, &resp, r);
+            ui.painter().rect_filled(r, CornerRadius::same(arrange::r_tile()), CONTROL());
+            ui.painter().rect_stroke(r, CornerRadius::same(arrange::r_tile()), by_look(Stroke::new(1.0_f32, LINE()), Stroke::NONE), StrokeKind::Inside);
+            arrange::grabbable(ui, &resp, r, arrange::r_tile());
             ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, ic(glyph), icon_font(13.0), DIM());
             let gal = truncated(ui, name, FontId::proportional(13.5), TEXT(), r.width() - 42.0);
             ui.painter().galley(pos2(r.left() + 36.0, r.center().y - gal.size().y / 2.0), gal, TEXT());

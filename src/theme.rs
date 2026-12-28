@@ -242,7 +242,7 @@ impl Palette {
             row_hover: c(0xeff0f3, 0x2d2d32),
             row_sel: c(0xdde0e7, 0x3d3f47),
             field: c(0xeff0f3, 0x18181a),
-            control: c(0xe6e8ec, 0x303036),
+            control: c(0xe6e8ec, 0x3a3b41),
             well: c(0xe2e4e9, 0x121214),
             knob: c(0xffffff, 0x3d3f47),
             down: c(0xd3d6de, 0x484a53),
@@ -523,6 +523,15 @@ impl egui::theme::StyleProvider<egui::widget_style::TextEditStyle> for FieldStyl
         let mut s: egui::widget_style::TextEditStyle = egui::theme::DefaultStyle.style(a);
         if a.state == egui::widget_style::WidgetState::Active && s.atom_layout.frame.stroke == a.style.visuals.selection.stroke {
             s.atom_layout.frame.stroke.color = ACCENT();
+        }
+        if own() {
+            // as round and as high as the buttons and lists beside it, and marked by its colour alone until it has the focus
+            let f = &mut s.atom_layout.frame;
+            f.corner_radius = R_FIELD().into();
+            f.stroke = if a.state == egui::widget_style::WidgetState::Active && f.fill != Color32::TRANSPARENT { egui::Stroke::new(2.0_f32, ACCENT()) } else { egui::Stroke::new(2.0_f32, Color32::TRANSPARENT) };
+            f.inner_margin = egui::Margin::symmetric(12, 4);
+            // where that's said, it's as high as its place allows
+            s.atom_layout.min_size.y = if a.style.spacing.interact_size.y == 26.0 { 32.0 } else { a.style.spacing.interact_size.y };
         }
         s
     }

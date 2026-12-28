@@ -79,8 +79,9 @@ pub(super) fn fused(ctx: &egui::Context, id: egui::Id, pieces: &[Piece]) -> Vec<
         while joined(n + 1) && was[n + 1] != pieces[n + 1].on && pieces[n + 1].on == on {
             n += 1;
         }
-        // what they come out of was chosen before, what they go into is now
-        let beside = |i: usize| if on { was[i] } else { pieces[i].on };
+        // they come out of one that stays chosen, and go into one that was already. When the choice only moves on, each
+        // changes where it is
+        let beside = |i: usize| was[i] && pieces[i].on;
         let left = (joined(first) && beside(first - 1)).then(|| pieces[first - 1].at.max);
         let right = (joined(n + 1) && beside(n + 1)).then(|| pieces[n + 1].at.min);
         let middle = (first + n) as f32 / 2.0;
@@ -238,10 +239,10 @@ mod tests {
     }
 
     #[test]
-    fn going_on_to_the_next_one_is_one_move() {
+    fn the_choice_moves_on_without_anything_moving() {
         let f = film(&[([0, 1, 0, 0, 0], 3), ([0, 0, 1, 0, 0], 60)]);
         for s in &f[3..] {
-            assert!(s.len() == 1 && s[0].there == 1.0 && s[0].at.min >= 12.0 && s[0].at.max <= 34.0 && s[0].at.span() > 4.0, "{s:?}");
+            assert!(ends(s).iter().all(|e| [(12.0, 22.0), (24.0, 34.0)].contains(e)), "{s:?}");
         }
         assert_eq!(ends(f.last().unwrap()), [(24.0, 34.0)]);
     }

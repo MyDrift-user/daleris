@@ -184,8 +184,9 @@ pub fn grow(ctx: &Context, layer: LayerId, at: Rect) {
 /// The same, out of `root` where that's said.
 pub fn grow_from(ctx: &Context, layer: LayerId, at: Rect, root: Option<Pos2>) {
     let (id, start) = (layer.id.with("grows"), layer.id.with("grows-from"));
+    let new = !known(ctx, id);
     let p = spring_from(ctx, id, 0.0, 1.0, QUICK, 0.004);
-    if p == 0.0 || p == 1.0 {
+    if new {
         let pointer = root.or(ctx.pointer_latest_pos()).unwrap_or(at.min);
         ctx.data_mut(|d| d.insert_temp(start, pointer));
     }

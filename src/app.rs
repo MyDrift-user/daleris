@@ -2330,7 +2330,7 @@ impl Settings {
 pub struct App {
     /// Daleris's own look: where the tab in front is drawn, the list of the pane in front when there are two, the list's
     /// place in the last frame, and how much wider it's going to be
-    front_tab: Option<Rect>,
+    front_tab: Option<(Rect, f32)>,
     front_pane: Option<Rect>,
     list_area: Rect,
     list_settles: f32,
@@ -4682,17 +4682,19 @@ impl App {
         let in_settings = t.loc == Loc::Settings;
         let in_downloads = t.loc == Loc::Downloads;
         // Daleris's own look: what the front sheet looks like is only known once everything on it was drawn
-        let sheet = own().then(|| shapes::place(root));
+        let sheet = own().then(|| shapes::ground(root));
         let window = root.max_rect();
         let (strip_end, bars_end);
         // how much of the preview is there
         let mut preview = 0.0;
+        // what the front sheet has below the list
+        let mut foot = None;
         // A picker is a dialog: what's for managing files or the window it doesn't need.
         if self.picker.is_some() {
             self.picker_top(root, &mut t);
             (strip_end, bars_end) = (window.top() + shapes::GAP, root.available_rect_before_wrap().top());
             self.front_tab = None;
-            self.picker_bar(root, &mut t);
+            foot = Some(self.picker_bar(root, &mut t)).filter(|_| own());
             self.sidebar(root, &t);
             chrome::edge_line(root, chrome::Edge::Left);
         } else {
@@ -4745,7 +4747,7 @@ impl App {
             let left = (list.left() - root.available_rect_before_wrap().left()) as i8;
             let right = (root.available_rect_before_wrap().right() - list.right()) as i8;
             // what scrolls ends above the round corners
-            frame = egui::Frame::new().inner_margin(egui::Margin { left, right, top: 0, bottom: 3 });
+            frame = egui::Frame::new().inner_margin(egui::Margin { left, right, top: 0, bottom: if foot.is_some() { 0 } else { 3 } });
         }
         self.list_area = list;
         self.front_pane = None;
@@ -4766,7 +4768,7 @@ impl App {
         });
         if let Some(at) = sheet {
             let bars = Rect::from_min_max(pos2(window.left() + shapes::GAP, strip_end), pos2(window.right() - shapes::GAP, bars_end));
-            root.painter().set(at, shapes::front(ctx.pixels_per_point(), TOP(), self.front_tab, bars, self.front_pane.unwrap_or(list)));
+            root.painter().set(at, shapes::front(ctx.pixels_per_point(), TOP(), self.front_tab, bars, self.front_pane.unwrap_or(list), foot));
         }
         self.git_own_tend();
         self.filter_panel(ctx, &mut t);

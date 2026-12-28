@@ -447,7 +447,7 @@ impl App {
                 let line = |ui: &mut Ui, label: &str, tip: &str, control: &mut dyn FnMut(&mut Ui)| {
                     ui.allocate_ui_with_layout(vec2(ui.available_width(), 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        let (r, resp) = ui.allocate_exact_size(vec2(label_w - 8.0, 30.0), Sense::hover());
+                        let (r, resp) = ui.allocate_exact_size(vec2(label_w - 8.0, by_look(30.0, 32.0)), Sense::hover());
                         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT());
                         if !tip.is_empty() {
                             resp.on_hover_text(tip);
@@ -491,7 +491,7 @@ impl App {
                         d.take_address();
                     }
                     if !smb {
-                        let (r, _) = ui.allocate_exact_size(vec2(port_w - 76.0, 30.0), Sense::hover());
+                        let (r, _) = ui.allocate_exact_size(vec2(port_w - 76.0, by_look(30.0, 32.0)), Sense::hover());
                         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, tr("Port"), FontId::proportional(13.5), TEXT());
                         field(ui, &mut d.port, 68.0, "", tr("Port"));
                     }
@@ -681,7 +681,7 @@ impl App {
                     let line = |ui: &mut Ui, label: &str, control: &mut dyn FnMut(&mut Ui)| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            let (r, _) = ui.allocate_exact_size(vec2(label_w - 8.0, 30.0), Sense::hover());
+                            let (r, _) = ui.allocate_exact_size(vec2(label_w - 8.0, by_look(30.0, 32.0)), Sense::hover());
                             ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT());
                             control(ui);
                         });

@@ -37,7 +37,7 @@ pub(super) fn zone_frame(ui: &mut Ui, drag: &mut Dragging, zone: &str, raised: b
     let lit = drag.over(zone);
     let r = egui::Frame::new()
         .fill(if raised { CARD() } else { WELL() })
-        .stroke(Stroke::new(1.0_f32, if lit { ACCENT() } else { LINE() }))
+        .stroke(Stroke::new(1.0_f32, if lit { ACCENT() } else { by_look(LINE(), Color32::TRANSPARENT) }))
         .corner_radius(R_CARD())
         .inner_margin(egui::Margin::same(6))
         .show(ui, |ui| {
@@ -176,7 +176,7 @@ impl App {
                     }
                     let resp = ui.interact(r, ui.scope_id().with(key), Sense::click_and_drag());
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), &item.label));
-                    arrange::grabbable(ui, &resp, r);
+                    arrange::grabbable(ui, &resp, r, R_BUTTON());
                     self.place_look(ui, r, item, None, if item.search { 84.0 } else if item.pinned { 58.0 } else { 32.0 });
                     let lit = resp.contains_pointer();
                     drag.pick_up(&resp, key, r, false);
@@ -218,7 +218,7 @@ impl App {
         let key = sec_key(&sec.id);
         let resp = ui.interact(r, ui.scope_id().with(&key), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), tr_dyn(&sec.title)));
-        arrange::grabbable(ui, &resp, r);
+        arrange::grabbable(ui, &resp, r, R_BUTTON());
         section_look(ui, r, sec);
         drag.pick_up(&resp, &key, r, false);
         let lit = resp.contains_pointer();
@@ -273,7 +273,7 @@ impl App {
                 }
                 let r = Rect::from_min_size(area.min + vec2(0.0, top), vec2(area.width(), ROW));
                 let resp = ui.interact(r, ui.scope_id().with(key), Sense::click_and_drag());
-                arrange::grabbable(ui, &resp, r);
+                arrange::grabbable(ui, &resp, r, R_BUTTON());
                 match item {
                     Some(i) => self.place_look(ui, r, i, Some(&tr_dyn(&sec.title)), 32.0),
                     None => section_look(ui, r, sec),
@@ -434,7 +434,8 @@ impl App {
     fn command_look(&self, ui: &Ui, id: &str, words: bool, at: Option<Rect>) -> f32 {
         let word = match id {
             "new" => tr("New"),
-            "sort" => tr("Sort: Name"),
+            "sort" => by_look(tr("Sort: Name"), tr("Name")),
+            "filter" if own() => tr("Filter"),
             "view" => tr("View"),
             _ if id.starts_with("sep") => {
                 if let Some(r) = at {
@@ -483,7 +484,7 @@ impl App {
         let lit = drag.over("left") || drag.over("right");
         let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
         ui.painter().rect_filled(bar, CornerRadius::same(R_CARD()), CARD());
-        ui.painter().rect_stroke(bar, CornerRadius::same(R_CARD()), Stroke::new(1.0_f32, if lit { ACCENT() } else { LINE() }), StrokeKind::Inside);
+        ui.painter().rect_stroke(bar, CornerRadius::same(R_CARD()), Stroke::new(1.0_f32, if lit { ACCENT() } else { by_look(LINE(), Color32::TRANSPARENT) }), StrokeKind::Inside);
         let slots = sides.each_ref().map(|s| s.iter().map(|id| Slot { key: id, lead: 0.0, size: self.command_look(ui, id, words, None), takes_in: false }).collect::<Vec<_>>());
         let ends = [pos2(bar.left() + 6.0, bar.top() + 5.0), pos2(bar.right() - 6.0, bar.top() + 5.0)];
         // the free room between the two ends is shared by them
@@ -494,16 +495,23 @@ impl App {
         drag.drawn("right", reach.with_min_x(free));
         for (n, (zone, run)) in [("left", Run::Right), ("right", Run::Left)].into_iter().enumerate() {
             let at = drag.lay_out(ui, zone, ends[n], run, &slots[n], true);
-            for (s, x) in slots[n].iter().zip(at) {
+            let divides = |i: Option<usize>| i.and_then(|i| slots[n].get(i)).is_none_or(|s| s.key.starts_with("sep"));
+            for (i, (s, x)) in slots[n].iter().zip(at).enumerate() {
                 if drag.holds(s.key) {
                     continue;
                 }
                 let r = Rect::from_min_size(ends[n] + vec2(x, 0.0), vec2(s.size, 34.0));
+                if own() && !divides(Some(i)) {
+                    // the groups of the bar itself. Its right side counts from the end
+                    let (before, after) = if n == 0 { (i.checked_sub(1), Some(i + 1)) } else { (Some(i + 1), i.checked_sub(1)) };
+                    let (w, e) = (if divides(before) { 15 } else { 4 }, if divides(after) { 15 } else { 4 });
+                    ui.painter().rect_filled(r.shrink2(vec2(1.0, 2.0)), CornerRadius { nw: w, sw: w, ne: e, se: e }, by_look(FIELD(), WELL()));
+                }
                 let resp = ui.interact(r, ui.scope_id().with(("command", s.key)), Sense::click_and_drag());
                 let name = self.ribbon_name(s.key);
                 let name = name.as_str();
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), name));
-                arrange::grabbable(ui, &resp, r.shrink2(vec2(1.0, 2.0)));
+                arrange::grabbable(ui, &resp, r.shrink2(vec2(1.0, 2.0)), R_BUTTON());
                 self.command_look(ui, s.key, words, Some(r));
                 drag.pick_up(&resp, s.key, r, false);
                 let (by, gone) = Dragging::keys(&resp, true);
@@ -543,8 +551,8 @@ impl App {
                         let gal = ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), FontId::proportional(13.0), TEXT()));
                         let (r, resp) = ui.allocate_exact_size(vec2(gal.size().x + 68.0, ROW), Sense::click_and_drag());
                         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, ui.is_enabled(), &label));
-                        ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), CONTROL());
-                        arrange::grabbable(ui, &resp, r);
+                        ui.painter().rect_filled(r, CornerRadius::same(arrange::r_tile()), if own() && !pal().dark { KNOB() } else { CONTROL() });
+                        arrange::grabbable(ui, &resp, r, arrange::r_tile());
                         let at = pos2(r.left() + 18.0, r.center().y);
                         match (self.bar_commands.iter().find(|e| e.key == *id), RIBBON_ITEMS.iter().find(|(k, ..)| k == id)) {
                             (Some(e), _) => super::menu::entry_icon(ui.painter(), at, e, 14.0, DIM(), true),
@@ -572,9 +580,9 @@ impl App {
                 let gal = ui.fonts_mut(|f| f.layout_no_wrap(tr("Divider").to_string(), FontId::proportional(13.5), TEXT()));
                 let (r, resp) = ui.allocate_exact_size(vec2(gal.size().x + 50.0, 30.0), Sense::click_and_drag());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tr("Divider")));
-                ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), CONTROL());
-                ui.painter().rect_stroke(r, CornerRadius::same(R_BUTTON()), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
-                arrange::grabbable(ui, &resp, r);
+                ui.painter().rect_filled(r, CornerRadius::same(arrange::r_tile()), CONTROL());
+                ui.painter().rect_stroke(r, CornerRadius::same(arrange::r_tile()), by_look(Stroke::new(1.0_f32, LINE()), Stroke::NONE), StrokeKind::Inside);
+                arrange::grabbable(ui, &resp, r, arrange::r_tile());
                 ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, ic(I_ADD), icon_font(13.0), DIM());
                 ui.painter().galley(pos2(r.left() + 34.0, r.center().y - gal.size().y / 2.0), gal, TEXT());
                 let look = Rect::from_center_size(ui.input(|i| i.pointer.press_origin()).unwrap_or(r.center()), vec2(20.0, 34.0));
@@ -678,7 +686,9 @@ fn on_this_system(id: &str) -> bool {
 /// The field for a new name at `r`, while the section, saved search or group `id` is being given one. False when it isn't.
 pub(super) fn name_field(ui: &mut Ui, drag: &mut Dragging, id: &str, r: Rect, named: impl FnOnce(String, String)) -> bool {
     let Some((_, text)) = drag.renaming.as_mut().filter(|(i, _)| i == id) else { return false };
-    let field = ui.put(r.shrink2(vec2(4.0, 2.0)), egui::TextEdit::singleline(text).font(FontId::proportional(13.0)).align(Align2::LEFT_CENTER));
+    let mut place = ui.new_child(egui::UiBuilder::new().max_rect(r));
+    place.spacing_mut().interact_size.y = 0.0;
+    let field = place.put(r.shrink2(vec2(4.0, 2.0)), egui::TextEdit::singleline(text).font(FontId::proportional(13.0)).align(Align2::LEFT_CENTER));
     field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, tr("Name")));
     if !field.has_focus() && !field.lost_focus() {
         field.request_focus();
