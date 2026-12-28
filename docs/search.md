@@ -7,7 +7,7 @@ Typing in the search box (`Ctrl+F`) looks for names in the folder you're in and 
 | `report` | names containing "report" |
 | `"final report"` | that exact text |
 | `*.log` or `img_??` | wildcard matches |
-| `-draft` | leaves out names containing "draft" |
+| `-draft` | leaves out names containing "draft". A minus works before everything else here too, as in `-ext:pdf` |
 | `ext:pdf` | files of one type |
 | `kind:image` | pictures, and likewise `video`, `audio`, `doc`, `code`, `archive`, `app`, `folder` |
 | `size:>100mb` or `size:1g..5g` | files by size |

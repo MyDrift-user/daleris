@@ -200,7 +200,7 @@ impl App {
         // what was read a while ago isn't what's there now
         let old = t.search.as_ref().map(|s| s.index.clone()).filter(|i| i.is_done() && i.started.elapsed() > Duration::from_secs(5));
         if let Some(old) = old {
-            self.indexes.retain(|i| !Arc::ptr_eq(i, &old));
+            self.forget_indexes(|i| Arc::ptr_eq(i, &old));
             self.query_changed(t);
         }
     }
@@ -233,7 +233,7 @@ impl App {
             // what was crawled while the folder couldn't be opened has nothing in it
             if let Loc::Dir(p) = &t.loc {
                 let p = std::slice::from_ref(p);
-                self.indexes.retain(|i| !crate::search::roots_equal(&i.roots, p));
+                self.forget_indexes(|i| crate::search::roots_equal(&i.roots, p));
             }
             self.query_changed(t);
         }

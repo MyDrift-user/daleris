@@ -279,12 +279,7 @@ pub fn for_windows(part: &str) -> String {
 
 /// A date and time in this PC's zone, as ZIP and old RAR keep them.
 fn from_local(year: i64, month: i64, day: i64, secs: i64) -> u64 {
-    let Some(as_utc) = crate::util::filetime_from_ymd(year, month, day).and_then(|d| d.checked_add_signed(secs * 10_000_000)) else { return 0 };
-    let l = crate::util::filetime_local(as_utc);
-    let shown = crate::util::filetime_from_ymd(l.year as i64, l.month as i64, l.day as i64).unwrap_or(as_utc) as i64 + (l.hour as i64 * 60 + l.minute as i64) * 600_000_000;
-    // how far the zone is off, in whole minutes
-    let off = shown - (as_utc as i64 / 600_000_000 * 600_000_000);
-    as_utc.saturating_add_signed(-off)
+    crate::util::filetime_from_ymd(year, month, day).and_then(|d| d.checked_add_signed(secs * 10_000_000)).map_or(0, crate::util::from_local)
 }
 
 fn from_system(t: std::time::SystemTime) -> u64 {

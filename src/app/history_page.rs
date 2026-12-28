@@ -392,7 +392,7 @@ impl App {
                 let lane = e.from[0].clone();
                 bg::submit(&lane, "undo", move || {
                     let steps: Vec<(PathBuf, PathBuf)> = e.from.into_iter().zip(e.to).collect();
-                    let _ = tx.send(Msg::OpDone(ops::take_back_renames(&steps).result()));
+                    let _ = tx.send(Msg::OpDone(ops::take_back_renames(&steps, &tx).result()));
                     ctx.request_repaint();
                 });
             }

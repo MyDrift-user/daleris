@@ -14,10 +14,12 @@ pub(super) fn note_renames(steps: &[(PathBuf, PathBuf)]) {
     crate::history::note_aside(crate::history::Deed::Rename, from, to);
 }
 
-/// Takes renames back, and tells the shelf and the history of those that went.
-pub(super) fn take_back_renames(steps: &[(PathBuf, PathBuf)]) -> Back<(PathBuf, PathBuf)> {
+/// Takes renames back, and tells the shelf, the open searches and the history of those that went.
+pub(super) fn take_back_renames(steps: &[(PathBuf, PathBuf)], tx: &Sender<Msg>) -> Back<(PathBuf, PathBuf)> {
     let back = crate::fileops::rename_back(steps);
-    shelf::follow_renames(&back.done.iter().map(|(from, to)| (to.clone(), from.clone())).collect::<Vec<_>>());
+    let went: Vec<_> = back.done.iter().map(|(from, to)| (to.clone(), from.clone())).collect();
+    shelf::follow_renames(&went);
+    let _ = tx.send(Msg::Then(Box::new(move |app| app.search_follows(Vec::new(), went))));
     crate::history::note(crate::history::Deed::Undo, &back.done.iter().map(|s| s.0.clone()).collect::<Vec<_>>(), &[], "");
     back
 }
@@ -37,6 +39,13 @@ fn taken_back<T>(back: Back<T>, did: impl FnOnce(Vec<T>) -> Did, tx: &Sender<Msg
         let _ = tx.send(Msg::Then(Box::new(move |app| app.did(left))));
     }
     ctx.request_repaint();
+}
+
+/// Without what's in a folder that's among them: that goes along with it when it's moved or deleted.
+pub(super) fn without_inner(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
+    let all: HashSet<String> = files.iter().map(|p| folder_key(p)).collect();
+    files.retain(|p| !p.ancestors().skip(1).any(|a| all.contains(&folder_key(a))));
+    files
 }
 
 /// Something the person did that Ctrl+Z takes back.
@@ -85,6 +94,7 @@ impl App {
 
     /// `packing`: for `Kind::Pack`.
     pub(super) fn start_job_as(&mut self, kind: Kind, files: Vec<PathBuf>, dest: Option<PathBuf>, shelf: bool, packing: crate::archive::Packing) -> Option<u64> {
+        let files = if matches!(kind, Kind::Move | Kind::Delete) { without_inner(files) } else { files };
         let sites: HashSet<crate::remote::Site> = files.iter().chain(dest.iter()).filter(|p| fsx::is_remote(p)).filter_map(|p| Some(crate::remote::of(p)?.0)).collect();
         // Daleris's own copy can't reach a phone or camera: Windows does it, with its own progress
         #[cfg(windows)]
@@ -143,7 +153,14 @@ impl App {
             self.duplicates_erased(None);
             return;
         };
+        if news.took_back() {
+            // what that was only the other process knows
+            self.indexes.iter().for_each(|i| i.stale.store(true, Ordering::Relaxed));
+            return self.search_follows(Vec::new(), Vec::new());
+        }
         let Some(f) = self.transfers.hear(news) else { return };
+        let left = if matches!(f.kind, Kind::Move | Kind::Delete) { f.sources.clone() } else { Vec::new() };
+        self.search_follows(left.into_iter().chain(f.dest.clone()).collect(), Vec::new());
         self.duplicates_erased(Some(f.id));
         // copies, moves and deletes change folder sizes
         self.sizer.clear();
@@ -194,7 +211,7 @@ impl App {
             Some(Did::Rename(steps)) => {
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
                 let lane = steps[0].0.clone();
-                bg::submit(&lane, "undo", move || taken_back(take_back_renames(&steps), Did::Rename, &tx, &ctx));
+                bg::submit(&lane, "undo", move || taken_back(take_back_renames(&steps, &tx), Did::Rename, &tx, &ctx));
             }
             Some(Did::Recycle(paths)) => {
                 let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
@@ -750,6 +767,13 @@ pub(super) fn ago(d: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whats_in_a_chosen_folder_goes_along_with_it() {
+        let d = if cfg!(windows) { Path::new(r"C:\w") } else { Path::new("/w") };
+        let all = ["x/node_modules", "x/node_modules/a/node_modules", "x/node_modules2", "b.txt", "x/node_modules/c.txt"].map(|p| d.join(p)).to_vec();
+        assert_eq!(without_inner(all), ["x/node_modules", "x/node_modules2", "b.txt"].map(|p| d.join(p)));
+    }
 
     #[test]
     fn says_how_long_is_left_in_plain_words() {

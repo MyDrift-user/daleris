@@ -4,6 +4,11 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Search leaves out what was just deleted or moved, shows new names, and finds new files right away instead of after ten minutes
+- Leaving something out of a search with a minus works for types, sizes and dates too
+- "Today" and the other dates in filters and searches begin at midnight where you are
+- Deleting or moving everything a search found no longer gives errors for what was in a folder that was found too
+- A closed search stops reading the disk and gives its memory back, and sorting many results no longer holds up the window
 - Unpacking a damaged tar.gz, tar.xz, tar.bz2 or tar.zst says so, instead of leaving wrong files without a word
 - Compressing says when a linked folder, a pipe or something unreadable was left out
 - Unpacking that's stopped or fails halfway leaves no broken file behind, and Ctrl+Z also takes back links that came out
