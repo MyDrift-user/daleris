@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 
+use super::fused::Toggles;
 use super::*;
 use crate::motion;
 
@@ -85,14 +86,146 @@ pub(super) fn fade(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
     motion::spring(ctx, id, 0.0, 0.09, 0.02)
 }
 
-/// Neighbouring chosen rows are one box with one bar in the accent colour at its left.
-pub(super) fn chosen(p: &egui::Painter, block: Rect) {
-    p.rect_filled(block, CornerRadius::same(R_ROW()), ROW_SEL());
-    accent_bar(p, block);
+/// How far below its button a menu begins.
+pub(super) const HANG: f32 = 3.0;
+
+/// How a button and the menu that hangs on it meet.
+#[derive(Clone, Copy)]
+pub(super) struct Join {
+    button: Rect,
+    menu: Rect,
 }
 
-pub(super) fn accent_bar(p: &egui::Painter, block: Rect) {
-    p.rect_filled(Rect::from_min_max(block.min + vec2(3.0, 8.0), pos2(block.left() + 6.0, block.bottom() - 8.0)), CornerRadius::same(2), ACCENT());
+impl Join {
+    /// The hollow curve between the side of the button and the top of the menu.
+    const BEND: f32 = 8.0;
+
+    fn id() -> egui::Id {
+        egui::Id::unique("menu-on-its-button")
+    }
+
+    /// The menu there was in the frame before, or one that begins at the button's left or right end.
+    pub fn of(ctx: &egui::Context, button: Rect, at_right: bool) -> Join {
+        ctx.data(|d| d.get_temp::<Join>(Join::id())).filter(|j| j.button == button).unwrap_or_else(|| {
+            let (l, r) = if at_right { (200.0, 0.0) } else { (0.0, 200.0) };
+            Join { button, menu: Rect::from_min_max(pos2(button.left() - l, button.bottom() + HANG), pos2(button.right() + r, button.bottom() + 200.0)) }
+        })
+    }
+
+    pub fn found(ctx: &egui::Context, button: Rect, menu: Rect) -> Join {
+        let j = Join { button, menu };
+        ctx.data_mut(|d| d.insert_temp(Join::id(), j));
+        j
+    }
+
+    /// How far the menu reaches past the button on its left and on its right.
+    fn past(&self) -> [f32; 2] {
+        [self.button.left() - self.menu.left(), self.menu.right() - self.button.right()]
+    }
+
+    /// The menu's corners: none where it goes on up into the button.
+    pub fn corners(&self, usual: u8) -> CornerRadius {
+        let [nw, ne] = self.past().map(|p| p.clamp(0.0, f32::from(usual)) as u8);
+        CornerRadius { nw, ne, sw: usual, se: usual }
+    }
+
+    fn bends(&self) -> [f32; 2] {
+        // the menu's round corner needs its room first
+        self.past().map(|p| (p - f32::from(R_MENU())).clamp(0.0, Join::BEND))
+    }
+
+    /// The place of the menu that never moves.
+    pub fn root(&self) -> egui::Pos2 {
+        let [l, r] = self.past();
+        pos2(if l <= r { self.button.left() } else { self.button.right() }, self.menu.top())
+    }
+
+    /// A quarter of a circle, `from` and `to` in quarters.
+    fn quarter(out: &mut Vec<egui::Pos2>, c: egui::Pos2, r: f32, from: f32, to: f32) {
+        out.extend((0..=8).map(|i| c + egui::Vec2::angled(std::f32::consts::FRAC_PI_2 * egui::lerp(from..=to, i as f32 / 8.0)) * r));
+    }
+
+    /// The line around the menu, from the one side of the button to the other.
+    pub fn outline(&self, corner: u8) -> egui::Shape {
+        let (m, c, [bl, br]) = (self.menu.shrink(0.5), self.corners(corner), self.bends());
+        // the menu lies over the very end of the button's line, so it begins with that
+        let (l, r) = (self.button.left() + 0.5, self.button.right() - 0.5);
+        let mut line = Vec::new();
+        if br > 0.0 {
+            Join::quarter(&mut line, pos2(r + br, m.top() - br), br, 1.4, 1.0);
+        } else {
+            line.push(pos2(r.min(m.right()), m.top() - 1.0));
+        }
+        for (at, c, turn) in [(m.right_top(), c.ne, 3.0), (m.right_bottom(), c.se, 4.0), (m.left_bottom(), c.sw, 5.0), (m.left_top(), c.nw, 6.0)] {
+            let c = f32::from(c);
+            let to = m.center() - at;
+            Join::quarter(&mut line, at + vec2(to.x.signum(), to.y.signum()) * c, c, turn, turn + 1.0);
+        }
+        if bl > 0.0 {
+            Join::quarter(&mut line, pos2(l - bl, m.top() - bl), bl, 1.0, 0.6);
+        } else {
+            line.push(pos2(l.max(m.left()), m.top() - 1.0));
+        }
+        egui::Shape::line(line, Stroke::new(1.0_f32, LINE()))
+    }
+
+    /// The button as the upper part of the menu, with these corners.
+    pub fn neck(&self, ppp: f32, nw: u8, ne: u8) -> egui::Shape {
+        let (b, y, fill, [bl, br]) = (self.button, self.menu.top(), glass::fill(), self.bends());
+        let mut line = Vec::new();
+        let (l, r, t, e) = (b.left() + 0.5, b.right() - 0.5, b.top() + 0.5, y + 0.5);
+        Join::quarter(&mut line, pos2(l - bl, e - bl), bl, 1.0, 0.0);
+        Join::quarter(&mut line, pos2(l + f32::from(nw), t + f32::from(nw)), f32::from(nw), 2.0, 3.0);
+        Join::quarter(&mut line, pos2(r - f32::from(ne), t + f32::from(ne)), f32::from(ne), 3.0, 4.0);
+        Join::quarter(&mut line, pos2(r + br, e - br), br, 2.0, 1.0);
+        egui::Shape::Vec(vec![
+            egui::Shape::rect_filled(b.with_max_y(y), CornerRadius { nw, ne, sw: 0, se: 0 }, fill),
+            hollow(pos2(b.left(), y), vec2(-bl, -bl), fill, ppp),
+            hollow(pos2(b.right(), y), vec2(br, -br), fill, ppp),
+            egui::Shape::line(line, Stroke::new(1.0_f32, LINE())),
+        ])
+    }
+}
+
+/// The line one drags to make a sheet beside the front one wider: in the middle between the two, and at the top around the
+/// corner with them. `panel` is that of the sheet, at the window's left or right.
+pub(super) fn divided<R>(root: &mut Ui, panel: egui::Panel, name: &str, at_left: bool, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    // egui's own line is a straight one
+    let style = root.style().clone();
+    let w = &mut root.visuals_mut().widgets;
+    (w.hovered.fg_stroke, w.active.fg_stroke) = (Stroke::NONE, Stroke::NONE);
+    let grip = root.scope_id().with(name).with("__resize"); // i18n-ignore: egui's name for it
+    let inner = style.clone();
+    let shown = panel.resizable(true).show_separator_line(false).show(root, |ui| {
+        ui.set_style(inner);
+        add(ui)
+    });
+    root.set_style(style);
+    let held = root.ctx().read_response(grip).map_or((false, false), |r| (r.hovered(), r.dragged()));
+    let r = shown.response.rect;
+    divider(root, grip, if at_left { r.right() } else { r.left() }, r.y_range(), at_left, held);
+    shown
+}
+
+/// That line at `x`, while it's pointed at or `held`. `along` begins at the lower edge of the bars, and the sheet beside the
+/// front one is at its left or right.
+pub(super) fn divider(ui: &Ui, id: egui::Id, x: f32, along: egui::Rangef, at_left: bool, held: (bool, bool)) {
+    let lit = motion::part(ui.ctx(), id.with("lit"), held.0 || held.1, motion::QUICK);
+    if lit > 0.0 {
+        let side = if at_left { -1.0 } else { 1.0 };
+        // as far from the round corner of the one as from the hollow one of the other
+        let (wide, top) = ((SHEET + HOLLOW) / 2.0, along.min + GAP / 2.0);
+        let mut line = vec![pos2(x, along.max - SHEET)];
+        let (from, to) = if at_left { (4.0, 3.0) } else { (2.0, 3.0) };
+        Join::quarter(&mut line, pos2(x + side * wide, top + wide), wide, from, to);
+        let col = if held.1 { ACCENT() } else { DIM() }.gamma_multiply(lit);
+        let ends = [line[0], line[line.len() - 1]];
+        ui.painter().add(egui::Shape::line(line, Stroke::new(3.0_f32, col)));
+        // round ends, only the half that isn't on the line yet
+        for (at, clip) in [(ends[0], Rect::everything_below(ends[0].y)), (ends[1], if at_left { Rect::everything_left_of(ends[1].x) } else { Rect::everything_right_of(ends[1].x) })] {
+            ui.painter().with_clip_rect(clip.intersect(ui.clip_rect())).circle_filled(at, 1.5, col);
+        }
+    }
 }
 
 /// The frame of a sheet beside the front one, with the ground around it.
@@ -131,8 +264,7 @@ impl Marker {
         let run = |what: &str, to: f32| motion::spring(ui.ctx(), egui::Id::unique(("marker", self.name, what)), to, motion::MOVE, 0.1);
         let (y, h) = (run("y", row.top() - self.top), run("h", row.height()));
         let r = Rect::from_min_size(pos2(row.left(), self.top + y), vec2(row.width(), h));
-        let bar = Rect::from_min_max(r.min + vec2(3.0, 8.0), pos2(r.left() + 6.0, r.bottom() - 8.0));
-        ui.painter().set(self.idx, egui::Shape::Vec(vec![egui::Shape::rect_filled(r, CornerRadius::same(8), SIDE_SEL()), egui::Shape::rect_filled(bar, CornerRadius::same(2), ACCENT())]));
+        ui.painter().set(self.idx, egui::Shape::rect_filled(r, CornerRadius::same(8), SIDE_SEL()));
     }
 }
 
@@ -188,17 +320,19 @@ impl Folds {
 /// Which place a command has in its group. The groups' outlines never change: what's pressed takes room from the one
 /// beside it.
 #[derive(Clone, Copy)]
-pub(super) struct Part {
+pub(super) struct Part<'a> {
     pub bar: &'static str,
     pub n: usize,
     pub first: bool,
     pub last: bool,
+    /// those of its bar that stay down
+    pub toggles: Option<&'a Toggles>,
 }
 
-impl Part {
+impl Part<'_> {
     /// One that's a group of its own.
-    pub fn alone(bar: &'static str) -> Part {
-        Part { bar, n: 0, first: true, last: true }
+    pub fn alone(bar: &'static str) -> Self {
+        Part { bar, n: 0, first: true, last: true, toggles: None }
     }
 
     fn id(&self, n: usize) -> egui::Id {
@@ -226,14 +360,26 @@ impl Part {
         let beside = |there: bool, n: usize| if there { motion::seen(ctx, self.id(n)) } else { own };
         let (before, after) = (beside(!self.first, self.n.wrapping_sub(1)), beside(!self.last, self.n + 1));
         let at = Rect::from_min_max(pos2(r.left() + TAKES * (before - own), r.top()), pos2(r.right() + TAKES * (own - after), r.bottom()));
-        let usual = if on { SEL() } else { FIELD() };
+        // one that stays down is drawn with the others that do
+        let usual = if on && self.toggles.is_none() { SEL() } else { FIELD() };
         let lit = fade(ctx, id.with("lit"), resp.hovered() && resp.sense.senses_click());
-        let fill = if pressed || list { DOWN() } else if on { usual } else { usual.lerp_to_gamma(HOVER(), lit) };
+        let fill = if pressed { DOWN() } else if on { usual } else { usual.lerp_to_gamma(HOVER(), lit) };
         let seam = 4 + (4.0 * own.max(f32::from(u8::from(on || list)))).round() as u8;
-        let (end, hangs) = ((r.height() / 2.0) as u8, |c: u8| if list { 0 } else { c });
+        let end = (r.height() / 2.0) as u8;
         let (w, e) = (if self.first { end } else { seam }, if self.last { end } else { seam });
-        let corners = CornerRadius { nw: w, ne: e, sw: hangs(w), se: hangs(e) };
-        ui.painter().add(egui::epaint::RectShape::filled(at, corners, fill).with_round_to_pixels(own == 0.0 && before == 0.0 && after == 0.0));
+        let corners = CornerRadius { nw: w, ne: e, sw: w, se: e };
+        let shape = if list {
+            Join::of(ctx, r, false).neck(ctx.pixels_per_point(), w, e)
+        } else {
+            egui::epaint::RectShape::filled(at, corners, fill).with_round_to_pixels(own == 0.0 && before == 0.0 && after == 0.0).into()
+        };
+        match self.toggles {
+            Some(t) => {
+                t.below(ui.painter(), self.n, shape);
+                t.add(self.n, r, on && !list, self.first, self.last);
+            }
+            None => _ = ui.painter().add(shape),
+        }
         if resp.has_focus() {
             ui.painter().rect_stroke(r, corners, Stroke::new(2.0_f32, ACCENT()), StrokeKind::Inside);
         }
@@ -241,7 +387,7 @@ impl Part {
 }
 
 /// A command with only its icon.
-pub(super) fn part_button(ui: &mut Ui, part: Part, w: f32, tip: &str, enabled: bool, on: bool, draw: impl FnOnce(&egui::Painter, egui::Pos2, Color32)) -> Response {
+pub(super) fn part_button(ui: &mut Ui, part: Part<'_>, w: f32, tip: &str, enabled: bool, on: bool, draw: impl FnOnce(&egui::Painter, egui::Pos2, Color32)) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(w, 32.0), if enabled { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
     part.paint(ui, r, &resp, on, false);
@@ -250,7 +396,7 @@ pub(super) fn part_button(ui: &mut Ui, part: Part, w: f32, tip: &str, enabled: b
 }
 
 /// A command with a word, and the arrow of the list it opens.
-pub(super) fn word_button(ui: &mut Ui, part: Part, glyph: &'static str, word: &str, widest: f32, arrow: Option<&'static str>, on: bool, list: bool) -> Response {
+pub(super) fn word_button(ui: &mut Ui, part: Part<'_>, glyph: &'static str, word: &str, widest: f32, arrow: Option<&'static str>, on: bool, list: bool) -> Response {
     let enabled = ui.is_enabled();
     let word_w = text_w(ui, word, 13.5).max(widest);
     let w = (34.0 + word_w + if arrow.is_some() { 26.0 } else { 12.0 }).round();

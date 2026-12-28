@@ -86,15 +86,42 @@ fn asks_for_still() -> bool {
 
 /// Something on its way: where it is, how fast it moves, where to, when that was worked out and in which pass.
 #[derive(Clone, Copy, Debug)]
-struct Spring {
-    at: f32,
+pub struct Spring {
+    pub at: f32,
     speed: f32,
-    to: f32,
+    pub to: f32,
     when: f64,
     pass: u64,
 }
 
 impl Spring {
+    /// One that rests there.
+    pub fn new(at: f32) -> Spring {
+        Spring { at, speed: 0.0, to: at, when: 0.0, pass: 0 }
+    }
+
+    /// The place it counts from is another one.
+    pub fn shift(&mut self, by: f32) {
+        (self.at, self.to) = (self.at + by, self.to + by);
+    }
+
+    /// Where it is in this frame. Asks for the next one while it's on its way.
+    pub fn run(&mut self, ctx: &Context, takes: f32, near: f32) -> f32 {
+        let (now, frame) = ctx.input(|i| (i.time, f64::from(i.predicted_dt)));
+        if !moves() {
+            (self.at, self.speed) = (self.to, 0.0);
+        } else if !self.rests() {
+            // the time it lay still doesn't count, and a frame that took long doesn't throw it
+            let t = if self.speed == 0.0 { frame } else { now - self.when }.clamp(0.0, 0.05) as f32;
+            self.go(t, takes, near);
+            if !self.rests() {
+                ctx.request_repaint();
+            }
+        }
+        (self.when, self.pass) = (now, ctx.cumulative_pass_nr());
+        self.at
+    }
+
     /// `t` seconds further. `near` is how close is there.
     fn go(&mut self, t: f32, takes: f32, near: f32) {
         let (w, x, v) = (std::f32::consts::TAU / takes, self.at - self.to, self.speed);
@@ -119,19 +146,10 @@ pub fn spring_from(ctx: &Context, id: Id, start: f32, to: f32, takes: f32, near:
     if !moves() {
         return to;
     }
-    let (now, frame) = ctx.input(|i| (i.time, f64::from(i.predicted_dt)));
     let pass = ctx.cumulative_pass_nr();
-    let mut s = ctx.data(|d| d.get_temp::<Spring>(id)).filter(|s| pass - s.pass <= 1).unwrap_or(Spring { at: start, speed: 0.0, to: start, when: now, pass });
-    if !s.rests() || s.to != to {
-        // the time it lay still doesn't count, and a frame that took long doesn't throw it
-        let t = if s.rests() { frame } else { now - s.when }.clamp(0.0, 0.05) as f32;
-        s.to = to;
-        s.go(t, takes, near);
-        if !s.rests() {
-            ctx.request_repaint();
-        }
-    }
-    (s.when, s.pass) = (now, pass);
+    let mut s = ctx.data(|d| d.get_temp::<Spring>(id)).filter(|s| pass - s.pass <= 1).unwrap_or(Spring::new(start));
+    s.to = to;
+    s.run(ctx, takes, near);
     ctx.data_mut(|d| d.insert_temp(id, s));
     s.at
 }
@@ -160,10 +178,15 @@ pub fn seen(ctx: &Context, id: Id) -> f32 {
 /// A layer that was just drawn at its place, such as a menu, grows while it's new, out of the point of it nearest to
 /// where the pointer was then.
 pub fn grow(ctx: &Context, layer: LayerId, at: Rect) {
+    grow_from(ctx, layer, at, None);
+}
+
+/// The same, out of `root` where that's said.
+pub fn grow_from(ctx: &Context, layer: LayerId, at: Rect, root: Option<Pos2>) {
     let (id, start) = (layer.id.with("grows"), layer.id.with("grows-from"));
     let p = spring_from(ctx, id, 0.0, 1.0, QUICK, 0.004);
     if p == 0.0 || p == 1.0 {
-        let pointer = ctx.pointer_latest_pos().unwrap_or(at.min);
+        let pointer = root.or(ctx.pointer_latest_pos()).unwrap_or(at.min);
         ctx.data_mut(|d| d.insert_temp(start, pointer));
     }
     if p < 1.0 {
@@ -196,7 +219,7 @@ mod tests {
     use super::*;
 
     fn at_rest(at: f32) -> Spring {
-        Spring { at, speed: 0.0, to: at, when: 0.0, pass: 0 }
+        Spring::new(at)
     }
 
     #[test]
