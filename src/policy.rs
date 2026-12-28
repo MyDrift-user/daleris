@@ -40,7 +40,7 @@ pub const SHARES: &[&str] = &["off", "ratio", "always"];
 pub const BADGES: &[&str] = &["large", "always", "rest", "never"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 122] = [
+const VALUES: [(&str, &str, Kind); 123] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("ExplorerColours", "explorer_colours", Kind::Bool),
@@ -100,6 +100,7 @@ const VALUES: [(&str, &str, Kind); 122] = [
     ("WindowTransparency", "window_clear", Kind::Max(100)),
     ("WindowFrost", "window_frost", Kind::Bool),
     ("MenuTransparency", "menu_clear", Kind::Max(100)),
+    ("MenusLikeWindow", "menu_match", Kind::Bool),
     ("MenuBlur", "menu_blur", Kind::Max(100)),
     ("ZoomDetails", "zoom_details", Kind::Max(300)),
     ("ZoomLargeIcons", "zoom_icons", Kind::Max(300)),

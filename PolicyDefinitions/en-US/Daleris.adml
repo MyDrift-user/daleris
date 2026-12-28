@@ -174,6 +174,7 @@
       <string id="WindowTransparency">Transparency of the window</string>
       <string id="WindowFrost">Blur what's behind a transparent window</string>
       <string id="MenuTransparency">Transparency of menus</string>
+      <string id="MenusLikeWindow">Menus as see-through as the window</string>
       <string id="MenuBlur">Blur behind transparent menus</string>
       <string id="ZoomDetails">Zoom of the Details view</string>
       <string id="ZoomLargeIcons">Zoom of the large icons</string>

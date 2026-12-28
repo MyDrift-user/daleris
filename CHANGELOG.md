@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Menus over a see-through window match it, and what's behind them is blurred for real: Settings > Appearance > Menus > Same as the window
 - The lists under the address bar and the search box, the filter and every other small window are as see-through as the menus
 - The bottom bar shows every copy, move and delete from the start, also those that are over at once
 - The badges for what a file is about show with large icons only, unless you choose otherwise under Settings > Icons

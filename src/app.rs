@@ -954,6 +954,8 @@ pub struct Settings {
     /// how far one can see through menus, and how blurred that is, in percent
     menu_clear: u16,
     menu_blur: u16,
+    /// over a window one can see through, menus are as clear as that and fully blurred
+    menu_match: bool,
     /// the ribbon bar: the items on each side, left to right, and the ones switched off
     ribbon_left: Vec<String>,
     ribbon_right: Vec<String>,
@@ -1223,6 +1225,7 @@ impl Settings {
             window_frost: true,
             menu_clear: 0,
             menu_blur: 60,
+            menu_match: true,
             ribbon_left: RIBBON_LEFT.iter().map(|s| s.to_string()).collect(),
             ribbon_right: RIBBON_RIGHT.iter().map(|s| s.to_string()).collect(),
             ribbon_hidden: HashSet::new(),
@@ -1335,6 +1338,11 @@ impl Settings {
     /// no Windows to follow, and they're Explorer's colours for the theme and accent chosen.
     fn follows_windows(&self) -> bool {
         cfg!(windows) && self.explorer_colours
+    }
+
+    /// Whether menus take their look from the window: it's wanted, and there's something to take.
+    fn menus_match(&self) -> bool {
+        self.menu_match && self.window_clear > 0 && crate::theme::can_see_through()
     }
 
     /// Mica wanted behind the tab strip. Windows only, and not with a window one can see through: there's one or the
@@ -1600,6 +1608,7 @@ impl Settings {
             "window_clear" => self.window_clear = v.trim().parse().unwrap_or(0).min(100),
             "window_frost" => self.window_frost = on,
             "menu_clear" => self.menu_clear = v.trim().parse().unwrap_or(0).min(100),
+            "menu_match" => self.menu_match = on,
             "menu_blur" => self.menu_blur = v.trim().parse().unwrap_or(60).min(100),
             "zoom_details" => self.zoom_details = zoom_from(v),
             "zoom_icons" => self.zoom_icons = zoom_from(v),
@@ -1697,6 +1706,7 @@ impl Settings {
             ("window_clear", self.window_clear.to_string()),
             ("window_frost", b(self.window_frost)),
             ("menu_clear", self.menu_clear.to_string()),
+            ("menu_match", b(self.menu_match)),
             ("menu_blur", self.menu_blur.to_string()),
             ("zoom_details", self.zoom_details.to_string()),
             ("zoom_icons", self.zoom_icons.to_string()),
@@ -4446,7 +4456,8 @@ impl App {
         }
         self.tend_duplicates();
         self.follow_logo(ctx);
-        glass::set(self.settings.menu_clear, self.settings.menu_blur);
+        let s = &self.settings;
+        if s.menus_match() { glass::set(s.window_clear, 100) } else { glass::set(s.menu_clear, s.menu_blur) }
         set_two_colours(self.settings.ribbon_colours);
         self.look_for_openers();
         // the file dialog writes down what other programs save, too
