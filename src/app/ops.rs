@@ -467,7 +467,8 @@ impl App {
                 };
                 return Some(Transit { way, kind, frac: m.frac, who: Some(m.who.clone()), there: None, info });
             }
-            if let Some(g) = t.growing.get(&key).filter(|g| g.last.elapsed() < GROWING_FOR) {
+            // once isn't being written: it was moved here, or saved in one go
+            if let Some(g) = t.growing.get(&key).filter(|g| g.last > g.first && g.last.elapsed() < GROWING_FOR) {
                 let span = g.last.duration_since(g.first).as_secs_f64();
                 let info = Info {
                     done: Some(g.size),
