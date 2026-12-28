@@ -2,7 +2,7 @@
 //! far things are, what's asked meanwhile, and what the browser's extension wants. Stashes are in `stash`. The work itself
 //! is in `crate::git`.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError, Weak};
 
 use super::git_ui::Do;
 use super::ops::{dialog_frame, file_name};
@@ -42,10 +42,30 @@ struct Job {
     of: Of,
     /// nobody asked for it, so it isn't shown
     quiet: bool,
+    /// a fetch nobody asked for, which ends for anything else in its repository
+    gives_way: bool,
     stop: Arc<AtomicBool>,
     told: Arc<Mutex<Option<Told>>>,
     /// held by the thread that does it too, for as long as it isn't done
     busy: Arc<()>,
+}
+
+/// Says that something is under way until it's dropped.
+struct Turn {
+    busy: Arc<()>,
+    /// what gave way to it, and may not have ended yet
+    before: Vec<Weak<()>>,
+}
+
+impl Turn {
+    /// To be called by the thread that does the work.
+    fn wait(self) -> Arc<()> {
+        let until = Instant::now() + Duration::from_secs(8);
+        while self.before.iter().any(|b| b.strong_count() > 0) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.busy
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -110,8 +130,8 @@ struct Note {
 #[derive(Default)]
 struct BranchMenu {
     page: stash::Page,
-    /// of which repository, and as of which look at it
-    of: Option<(PathBuf, usize)>,
+    /// of which repository, and as of which look at it. Kept, so that no later one can be at its address
+    of: Option<(PathBuf, Arc<git::Status>)>,
     all: Option<Vec<Branch>>,
     text: String,
     /// the line the keyboard is on
@@ -125,13 +145,37 @@ impl Sync {
         self.cloning.is_some() || self.ask.is_some()
     }
 
+    /// Whether something is under way there that has to be waited for.
     fn busy(&self, of: &Of) -> bool {
-        self.jobs.iter().any(|j| j.of == *of)
+        self.jobs.iter().any(|j| j.of == *of && !j.gives_way)
+    }
+
+    /// Ends what gives way there.
+    fn make_way(&mut self, of: &Of) -> Vec<Weak<()>> {
+        let ends = self.jobs.extract_if(.., |j| j.of == *of && j.gives_way);
+        ends.map(|j| {
+            j.stop.store(true, Ordering::Relaxed);
+            Arc::downgrade(&j.busy)
+        })
+        .collect()
     }
 
     fn end(&mut self, id: u64) {
         self.jobs.retain(|j| j.id != id);
     }
+}
+
+impl BranchMenu {
+    /// Whether its list is the one for this look at the repository.
+    fn is_of(&self, top: &Path, look: &Arc<git::Status>) -> bool {
+        self.of.as_ref().is_some_and(|(t, l)| t == top && Arc::ptr_eq(l, look))
+    }
+}
+
+/// How far a branch's name is from what's typed: that very name comes first, then those that begin with it.
+fn how_far(name: &str, typed: &str) -> (bool, bool, bool) {
+    let (low, part) = (name.to_lowercase(), typed.to_lowercase());
+    (name != typed, low != part, !low.starts_with(&part))
 }
 
 /// Which servers are known: those in Settings, and the ones everybody knows.
@@ -242,17 +286,18 @@ impl App {
 
     // ------------------------------------------------------------------ what's under way
 
-    fn begin(&mut self, label: String, of: Of, quiet: bool) -> (u64, Arc<AtomicBool>, impl FnMut(Told) + Send + Clone + 'static + use<>, Arc<()>) {
+    fn begin(&mut self, label: String, of: Of, quiet: bool) -> (u64, Arc<AtomicBool>, impl FnMut(Told) + Send + Clone + 'static + use<>, Turn) {
         let s = &mut self.git.sync;
         s.last_id += 1;
+        let before = s.make_way(&of);
         let (stop, told, busy) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(None)), Arc::new(()));
-        s.jobs.push(Job { id: s.last_id, label, of, quiet, stop: stop.clone(), told: told.clone(), busy: busy.clone() });
+        s.jobs.push(Job { id: s.last_id, label, of, quiet, gives_way: false, stop: stop.clone(), told: told.clone(), busy: busy.clone() });
         let ctx = self.ctx.clone();
         let tell = move |t: Told| {
             *told.lock().unwrap_or_else(PoisonError::into_inner) = Some(t);
             ctx.request_repaint();
         };
-        (s.last_id, stop, tell, busy)
+        (s.last_id, stop, tell, Turn { busy, before })
     }
 
     /// In the bottom bar: how far it is, and a click to end it.
@@ -409,7 +454,7 @@ impl App {
         let (id, stop, tell, busy) = self.begin(trf!("Cloning {name}", name = name), of, false);
         let (from, at) = (a.clone(), to.clone());
         let job = move || {
-            let _busy = busy;
+            let _busy = busy.wait();
             // another window may be at it
             let Some(_mine) = git::claim(&from.key) else { return None };
             let done = program.clone_to(&from.url, &at, &stop, tell);
@@ -697,9 +742,12 @@ impl App {
         };
         let (own, net) = self.trusted(&top);
         let (id, stop, tell, busy) = self.begin(label, of, quiet);
+        if let Some(j) = self.git.sync.jobs.last_mut() {
+            j.gives_way = quiet;
+        }
         let at = top.clone();
         let job = move || {
-            let _busy = busy;
+            let _busy = busy.wait();
             if around {
                 return program.pull_around(&at, own.as_deref(), net.as_deref(), &stop, tell);
             }
@@ -708,7 +756,7 @@ impl App {
         self.aside("git-step", job, move |app, done| {
             app.git.sync.end(id);
             app.git_changed(&top);
-            app.git.sync.next_fetch.insert(top.clone(), Instant::now() + if done.is_ok() { EACH } else { AFTER_FAIL });
+            app.git.sync.next_fetch.insert(top.clone(), Instant::now() + if done.is_ok() || (quiet && done == Err(Stop::Ended)) { EACH } else { AFTER_FAIL });
             match done {
                 Ok(None) => {}
                 Ok(Some(s)) => app.git_say(s),
@@ -720,7 +768,7 @@ impl App {
 
     /// Fetches by itself now and then, where that's switched on. Called for the repositories on screen.
     pub(super) fn git_fetch_by_itself(&mut self, ctx: &egui::Context, top: &Path) {
-        if !self.settings.git_fetch || !self.was_focused || self.git.sync.busy(&Of::Repo(top.to_path_buf())) {
+        if !self.settings.git_fetch || !self.was_focused || self.git.sync.jobs.iter().any(|j| matches!(&j.of, Of::Repo(t) if t == top)) {
             return;
         }
         let left = self.git.sync.next_fetch.get(top).map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
@@ -741,7 +789,7 @@ impl App {
         let (id, _, _, busy) = self.begin(trf!("Switching to {branch}", branch = name), of, true);
         let (at, goal) = (top.clone(), to.clone());
         let job = move || {
-            let _busy = busy;
+            let _busy = busy.wait();
             program.switch_with(&at, &goal, changes, own.as_deref(), net.as_deref())
         };
         self.aside("git-switch", job, move |app, done| {
@@ -756,22 +804,22 @@ impl App {
     }
 
     /// Asks for the branches of a repository, once for each look at it.
-    pub(super) fn git_branches(&mut self, top: &Path, known: &Arc<git::Known>, look: usize) {
+    pub(super) fn git_branches(&mut self, top: &Path, known: &Arc<git::Known>, look: &Arc<git::Status>) {
         let m = &mut self.git.sync.menu;
-        let of = (top.to_path_buf(), look);
-        if m.of.as_ref() == Some(&of) {
+        if m.is_of(top, look) {
             return;
         }
         // those of the same one stay until the new ones are here
-        if m.of.as_ref().is_none_or(|o| o.0 != of.0) {
+        if m.of.as_ref().is_none_or(|o| o.0 != top) {
             m.all = None;
         }
-        m.of = Some(of.clone());
+        let (top, look) = (top.to_path_buf(), look.clone());
+        m.of = Some((top.clone(), look.clone()));
         let Some(program) = self.git_program() else { return };
         let known = known.clone();
         self.aside("git-branches", move || program.branches(&known).unwrap_or_default(), move |app, all| {
             let m = &mut app.git.sync.menu;
-            if m.of.as_ref() == Some(&of) {
+            if m.is_of(&top, &look) {
                 m.all = Some(all);
             }
         });
@@ -815,7 +863,9 @@ impl App {
         // the one that's checked out comes first, or it's hard to find among many
         let is_current = |b: &&Branch| b.remote.is_none() && head.branch.as_ref() == Some(&b.name);
         let sorted = all.iter().filter(is_current).chain(all.iter().filter(|b| !is_current(b)));
-        let mut lines: Vec<To> = sorted.filter(|b| b.name.to_lowercase().contains(&part)).cloned().map(To::Branch).collect();
+        let mut found: Vec<&Branch> = sorted.filter(|b| b.name.to_lowercase().contains(&part)).collect();
+        found.sort_by_cached_key(|b| how_far(&b.name, &typed));
+        let mut lines: Vec<To> = found.into_iter().cloned().map(To::Branch).collect();
         if !typed.is_empty() && !all.iter().any(|b| b.name == typed) {
             lines.push(To::New(typed.clone()));
         }
@@ -890,10 +940,11 @@ impl App {
                 I_UP,
                 tr("Push"),
                 count(head.ahead),
-                remote.is_some() && head.branch.is_some() && (up.is_none() || head.ahead > 0),
+                remote.is_some() && head.branch.is_some() && head.commit.is_some() && (up.is_none() || head.ahead > 0),
                 match (&up, &remote) {
                     (_, None) => no_server(),
                     _ if head.branch.is_none() => tr("No branch is checked out").into(),
+                    _ if head.commit.is_none() => tr("There's no commit here yet").into(),
                     (None, Some(r)) => trf!("The server has no such branch yet. This makes {branch} on {remote}, with all that's in it.", branch = head.name(), remote = r),
                     (Some(u), _) if head.ahead > 0 => trn!(head.ahead as usize, "{n} commit that {branch} doesn't have", "{n} commits that {branch} doesn't have", branch = u),
                     (Some(u), _) => trf!("{branch} has all there is here", branch = u),
@@ -980,6 +1031,56 @@ mod tests {
         for (name, fine) in [("name", true), (".github", true), ("a.b-c_d", true), ("", false), (".", false), ("..", false), (".git", false), ("a/b", false), ("a\\b", false), ("a:b", false), ("nul", false), ("end.", false)] {
             assert_eq!(is_a_name(name), fine, "{name:?}");
         }
+    }
+
+    #[test]
+    fn the_name_that_was_typed_comes_first() {
+        let sorted = |typed: &str| {
+            let mut all = ["fix-main-menu", "main-old", "Main", "main"];
+            all.sort_by_cached_key(|b| how_far(b, typed));
+            all
+        };
+        assert_eq!(sorted("main"), ["main", "Main", "main-old", "fix-main-menu"]);
+        assert_eq!(sorted("MAIN"), ["Main", "main", "main-old", "fix-main-menu"]);
+        assert_eq!(sorted("mai"), ["main-old", "Main", "main", "fix-main-menu"], "the rest stays by date");
+    }
+
+    #[test]
+    fn a_later_look_is_never_taken_for_the_one_the_list_is_of() {
+        let top = Path::new("/srv/a");
+        let mut look = Arc::new(git::Status::default());
+        for _ in 0..50 {
+            let m = BranchMenu { of: Some((top.to_path_buf(), look.clone())), ..Default::default() };
+            assert!(m.is_of(top, &look) && !m.is_of(Path::new("/srv/b"), &look));
+            // as each look at the repository does
+            for _ in 0..3 {
+                look = Arc::new(git::Status::default());
+                assert!(!m.is_of(top, &look));
+            }
+        }
+    }
+
+    #[test]
+    fn a_fetch_nobody_asked_for_gives_way() {
+        let of = |p: &str| Of::Repo(p.into());
+        let job = |id: u64, p: &str, gives_way: bool| Job { id, label: String::new(), of: of(p), quiet: true, gives_way, stop: Default::default(), told: Default::default(), busy: Default::default() };
+        let mut s = Sync { jobs: vec![job(1, "/a", true), job(2, "/b", true), job(3, "/c", false)], ..Default::default() };
+        assert_eq!(["/a", "/b", "/c"].map(|p| s.busy(&of(p))), [false, false, true]);
+        let (stop, theirs) = (s.jobs[0].stop.clone(), s.jobs[0].busy.clone());
+        let before = s.make_way(&of("/a"));
+        assert!(stop.load(Ordering::Relaxed) && s.make_way(&of("/c")).is_empty());
+        assert_eq!(s.jobs.iter().map(|j| (j.id, j.stop.load(Ordering::Relaxed))).collect::<Vec<_>>(), [(2, false), (3, false)]);
+        // nothing begins before it has ended
+        let ended = Arc::new(AtomicBool::new(false));
+        let e = ended.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            e.store(true, Ordering::Relaxed);
+            drop(theirs);
+        });
+        Turn { busy: Arc::new(()), before }.wait();
+        assert!(ended.load(Ordering::Relaxed));
+        t.join().unwrap();
     }
 
     #[test]

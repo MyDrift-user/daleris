@@ -87,7 +87,7 @@ impl App {
         let (id, _, _, busy) = self.begin(String::new(), of, true);
         let (at, job) = (top.clone(), what.clone());
         let job = move || {
-            let _busy = busy;
+            let _busy = busy.wait();
             program.stash(&at, &job, own.as_deref(), net.as_deref())
         };
         self.aside("git-stash", job, move |app, done| {

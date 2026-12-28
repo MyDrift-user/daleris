@@ -12,6 +12,8 @@
 use super::*;
 use crate::i18n::tr;
 
+/// A fetch nobody asked for: a server that takes the connection and says nothing would hold it for good.
+const UNSEEN: Duration = Duration::from_secs(300);
 /// Nothing that changes the files is ended halfway but by this.
 pub(super) const LONG: Duration = Duration::from_secs(3600);
 
@@ -350,6 +352,10 @@ pub(super) fn some_of(all: &[String]) -> String {
     all.iter().take(5).cloned().chain((all.len() > 5).then(|| trn!(all.len() - 5, "and {n} more", "and {n} more"))).collect::<Vec<_>>().join("\n")
 }
 
+pub(super) fn there_already(files: &[String]) -> String {
+    format!("{}\n\n{}", tr("These are in the folder already, and would be overwritten. Move or rename them first:"), some_of(files))
+}
+
 /// What git said, in words for a person. `host` is the server it was about.
 fn in_words(said: &str, host: &str) -> Stop {
     // the server can say anything, and it's not to be taken for git's own words
@@ -365,7 +371,7 @@ fn in_words(said: &str, host: &str) -> Stop {
     let host = if host.is_empty() { tr("The server") } else { host };
     let s = if has("REMOTE HOST IDENTIFICATION HAS CHANGED") { // i18n-ignore: ssh's words
         trf!("{host} doesn't identify itself as it did before. Somebody may be in between, or it was set up anew. Ask whoever runs it. If it's right, take its old line out of the file known_hosts in the folder .ssh.", host = host)
-    } else if any(&["would be overwritten by checkout", "would be overwritten by merge", "would be removed by checkout"]) { // i18n-ignore: git's words
+    } else if any(&["would be overwritten by checkout", "would be overwritten by merge", "would be removed by checkout", "would lose untracked files in them", "them before you "]) { // i18n-ignore: git's words
         return Stop::InTheWay { text: format!("{}\n\n{}", tr("Changes in these files would be lost:"), files()), along: false };
     } else if any(&["you need to resolve your current index first", "cannot switch branch while", "You have not concluded your merge", "unmerged"]) { // i18n-ignore: git's words
         tr("Something begun here isn't finished, such as a merge. Finish it or give it up first, in a Git client or a terminal.").into()
@@ -535,14 +541,14 @@ impl Git {
     }
 
     /// Runs one, telling how far it is.
-    fn go(&self, c: Command, stop: &AtomicBool, url: &str, mut tell: impl FnMut(Told) + Send + 'static) -> Result<(), Stop> {
+    fn go(&self, c: Command, most: Duration, stop: &AtomicBool, url: &str, mut tell: impl FnMut(Told) + Send + 'static) -> Result<(), Stop> {
         let mut meter = Meter::default();
         let heard = move |part: &[u8]| {
             if let Some(t) = meter.take(part) {
                 tell(t);
             }
         };
-        run_heard(c, None, Duration::MAX, stop, |_| true, heard).map_err(|f| match f {
+        run_heard(c, None, most, stop, |_| true, heard).map_err(|f| match f {
             Fail::Said(s) if s.contains("Host key verification failed") && !s.contains("HAS CHANGED") && !url.is_empty() => Stop::Host(url.to_string()), // i18n-ignore: ssh's words
             Fail::Said(s) => in_words(&s, address(url).as_ref().map_or("", |w| no_port(&w.host))),
             f => f.into(),
@@ -668,6 +674,20 @@ fn take_away(to: &Path, made: &[PathBuf]) {
     }
 }
 
+/// On Windows a virus scanner may still be reading a file in it.
+fn give_name(own: &Path, to: &Path) -> std::io::Result<()> {
+    let mut left = if cfg!(windows) { 30 } else { 0 };
+    loop {
+        match crate::fileops::rename_no_replace(own, to) {
+            Err(e) if left > 0 && e.kind() == std::io::ErrorKind::PermissionDenied => {
+                left -= 1;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
+}
+
 #[cfg(windows)]
 fn may_be_written(dir: &Path) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -691,17 +711,29 @@ impl Git {
             _ => Stop::Said(trf!("Couldn't create {folder}: {error}", folder = to.display(), error = e)),
         };
         let parent = to.parent().filter(|_| to.is_absolute()).ok_or_else(|| failed(std::io::ErrorKind::InvalidInput.into()))?;
+        if to.symlink_metadata().is_ok() {
+            return Err(failed(std::io::ErrorKind::AlreadyExists.into()));
+        }
         let made: Vec<PathBuf> = parent.ancestors().take_while(|p| !p.exists()).map(Path::to_path_buf).collect();
         std::fs::create_dir_all(parent).map_err(failed)?;
-        // made here, so nothing that was there before is ever written into or taken away
-        let done = std::fs::create_dir(to).map_err(failed);
+        // It gets its name once it's whole: when Daleris is killed in between, what's left isn't taken for a copy. Made
+        // here, so nothing that was there before is ever written into or taken away. No shorter than its own name, so that
+        // git says now when a path is too long
+        let wide = to.file_name().unwrap_or_default().to_string_lossy().chars().count().saturating_sub(16);
+        let own = (0..100).map(|n| parent.join(format!(".daleris-{}-{n:0wide$}", std::process::id()))).find_map(|p| match std::fs::create_dir(&p) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+            made => Some(made.map(|()| p)),
+        });
+        let own = match own.unwrap_or_else(|| Err(std::io::ErrorKind::Other.into())) {
+            Ok(p) => p,
+            Err(e) => {
+                made.iter().for_each(|d| drop(std::fs::remove_dir(d)));
+                return Err(failed(e));
+            }
+        };
+        let done = self.clone_into(url, &own, stop, tell).and_then(|()| give_name(&own, to).map_err(failed));
         if done.is_err() {
-            made.iter().for_each(|d| drop(std::fs::remove_dir(d)));
-            return done;
-        }
-        let done = self.clone_into(url, to, stop, tell);
-        if done.is_err() {
-            take_away(to, &made);
+            take_away(&own, &made);
         }
         done
     }
@@ -711,7 +743,7 @@ impl Git {
         let mut c = self.out(self.exe.parent().unwrap_or(&self.exe), None, false);
         // the files come afterwards, once it's known which filters they would go through
         c.args(["clone", "--progress", "--no-checkout", "--no-recurse-submodules", "--"]).arg(url).arg(to);
-        self.go(c, stop, url, tell.clone())?;
+        self.go(c, Duration::MAX, stop, url, tell.clone())?;
         let place = Place { top: to.to_path_buf(), dir: to.join(".git"), common: to.join(".git") };
         let ask = |args: &[&str]| {
             let mut c = self.command(to, Some(&place));
@@ -732,7 +764,7 @@ impl Git {
         let mut c = self.out(to, Some(&place), false);
         no_filters(&mut c, &settings(&ask(&["config", "--includes", "--list", "-z"])?));
         c.args(["checkout", "--progress", "--force", "HEAD", "--"]);
-        self.go(c, stop, url, tell)
+        self.go(c, Duration::MAX, stop, url, tell)
     }
 }
 
@@ -779,6 +811,23 @@ fn is_held(_: &Path) -> bool {
 }
 
 impl Git {
+    /// Why git wouldn't write its files. What it ignores no stash would take out of the way, so that's said by itself. `c`
+    /// is git in the same repository.
+    fn refused(&self, mut c: Command, why: Fail) -> Stop {
+        let files: Vec<PathBuf> = match &why {
+            Fail::Said(s) => s.lines().filter_map(|l| l.strip_prefix('\t')).map(|l| os(l.as_bytes())).collect(),
+            _ => Vec::new(),
+        };
+        let stop = Stop::from(why);
+        if files.is_empty() || !matches!(stop, Stop::InTheWay { .. }) {
+            return stop;
+        }
+        c.env("GIT_LITERAL_PATHSPECS", "1").args(["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--"]).args(files);
+        let ignored = output(c, None, LOOK, &AtomicBool::new(false)).unwrap_or_default();
+        let ignored: Vec<String> = ignored.split(|b| *b == 0).filter(|p| !p.is_empty()).map(shown).collect();
+        if ignored.is_empty() { stop } else { Stop::Said(there_already(&ignored)) }
+    }
+
     /// The same for what differs between what's checked out and `goal`.
     fn free_for(&self, top: &Path, git: impl Fn() -> Command, goal: &str) -> Result<(), Stop> {
         if cfg!(not(windows)) {
@@ -868,7 +917,7 @@ impl Git {
         Ok(k)
     }
 
-    /// Switches to a branch. Git refuses when that would lose something.
+    /// Switches to a branch. Git refuses when that would lose something, also a file it ignores.
     pub fn switch(&self, top: &Path, to: &To, trusted: Option<&str>, trusted_net: Option<&str>) -> Result<(), Stop> {
         let never = AtomicBool::new(false);
         let k = self.ready(top, trusted, &never)?;
@@ -881,7 +930,7 @@ impl Git {
         let go = |args: &[&str]| {
             let mut c = git();
             c.args(["-c", "submodule.recurse=false"]).args(args);
-            output(c, None, LONG, &never).map(drop).map_err(Stop::from)
+            output(c, None, LONG, &never).map(drop).map_err(|f| self.refused(git(), f))
         };
         match to {
             To::New(name) | To::Branch(Branch { name, .. }) if name.is_empty() || name.starts_with('-') => Err(Stop::Said(tr("A branch can't have this name.").into())),
@@ -892,7 +941,7 @@ impl Git {
                 if let Some(r) = remote {
                     go(&["branch", "--quiet", "--track", name, &format!("refs/remotes/{r}/{name}")])?;
                 }
-                let done = self.look_over(git, &format!("refs/heads/{name}"), &never).and_then(|id| self.free_for(top, git, &id)).and_then(|()| go(&["switch", "--quiet", "--no-guess", name]));
+                let done = self.look_over(git, &format!("refs/heads/{name}"), &never).and_then(|id| self.free_for(top, git, &id)).and_then(|()| go(&["switch", "--quiet", "--no-guess", "--no-overwrite-ignore", name]));
                 if done.is_err() && remote.is_some() {
                     let _ = go(&["branch", "--quiet", "-D", name]);
                 }
@@ -933,10 +982,10 @@ impl Git {
             }
             c.args(["--", to]).arg(format!("refs/heads/{b}:refs/heads/{b}"));
             let url = ask(&["ls-remote", "--get-url", "--", to]).unwrap_or(url);
-            return self.go(c, stop, &url, tell);
+            return self.go(c, Duration::MAX, stop, &url, tell);
         }
         c.args(["fetch", "--progress", "--no-recurse-submodules", "--", remote]);
-        self.go(c, stop, &url, tell)?;
+        self.go(c, if quiet { UNSEEN } else { Duration::MAX }, stop, &url, tell)?;
         if what == Step::Fetch {
             return Ok(());
         }
@@ -947,12 +996,17 @@ impl Git {
 
     /// To what was fetched of the branch it follows, when nothing here is in the way of that.
     pub(super) fn forward(&self, top: &Path, git: impl Fn() -> Command, stop: &AtomicBool) -> Result<(), Stop> {
+        let mut c = git();
+        c.args(["rev-parse", "--quiet", "--verify", "@{upstream}"]);
+        if let Err(Fail::Said(_)) = output(c, None, QUICK, stop) {
+            return Err(Stop::Said(tr("The server has no such branch yet").into()));
+        }
         let goal = self.look_over(&git, "@{upstream}", stop)?;
         self.free_for(top, &git, &goal)?;
         // from here on it isn't ended halfway
         let mut c = git();
-        c.args(["-c", "submodule.recurse=false", "merge", "--ff-only", "--quiet", "--no-stat", "--no-autostash", "--no-verify-signatures", &goal]);
-        output(c, None, LONG, &AtomicBool::new(false)).map(drop).map_err(Stop::from)
+        c.args(["-c", "submodule.recurse=false", "merge", "--ff-only", "--quiet", "--no-stat", "--no-autostash", "--no-verify-signatures", "--no-overwrite-ignore", &goal]);
+        output(c, None, LONG, &AtomicBool::new(false)).map(drop).map_err(|f| self.refused(git(), f))
     }
 }
 
@@ -1222,6 +1276,83 @@ mod tests {
         r.git(&["init", "-q", "--bare", "../empty"]);
         r.clone_here(&r.base.join("empty").display().to_string(), "nothing").unwrap();
         assert!(r.base.join("nothing/.git").is_dir());
+    }
+
+    /// Killed in the middle, a clone leaves nothing that could be taken for one.
+    #[cfg(unix)]
+    #[test]
+    fn a_clone_has_its_name_once_it_is_whole() {
+        let Some(mut r) = Repo::new("clone-name") else { return };
+        r.write("f", "x");
+        r.commit("one");
+        let url = r.server();
+        let [copy, taken, seen] = ["copy", "taken", "seen"].map(|n| r.base.join(n));
+        r.git_that(&format!("case \"$*\" in *' checkout '*) ls -a '{}' > '{}'; mkdir '{}';; esac", r.base.display(), seen.display(), taken.display()));
+        r.clone_here(&url, "copy").unwrap();
+        let there = std::fs::read_to_string(&seen).unwrap();
+        assert!(copy.join("f").is_file() && !there.lines().any(|l| l == "copy") && there.contains("\n.daleris-"), "{there}");
+        // somebody else took the name meanwhile
+        std::fs::remove_dir(&taken).unwrap();
+        assert!(said(r.clone_here(&url, "taken")).contains("called taken"));
+        assert_eq!(std::fs::read_dir(&taken).unwrap().count(), 0);
+        assert!(!std::fs::read_dir(&r.base).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".daleris-")), "nothing is left behind");
+    }
+
+    #[test]
+    fn a_branch_the_server_has_not_got() {
+        let Some(r) = Repo::new("not-there") else { return };
+        r.git(&["init", "-q", "--bare", "../empty"]);
+        let (server, copy) = (r.base.join("empty"), r.base.join("copy"));
+        r.clone_here(&server.display().to_string(), "copy").unwrap();
+        let head = || r.status_of(&copy).head;
+        let step = |s| r.git.step(&copy, s, None, None, false, &NEVER, |_| {});
+        // nothing is compared before the first commit, and by now there may be something to pull
+        assert_eq!((head().upstream.as_deref(), head().commit), (Some("origin/main"), None));
+        assert_eq!(said(step(Step::Pull)), "The server has no such branch yet");
+        std::fs::write(copy.join("f"), "x").unwrap();
+        assert!(r.try_git(&copy, &["add", "-A"]) && r.try_git(&copy, &["commit", "-qm", "one"]));
+        assert_eq!(head().upstream, None);
+        step(Step::Push).unwrap();
+        assert_eq!((head().upstream.as_deref(), head().ahead), (Some("origin/main"), 0));
+        // merged and deleted there
+        assert!(r.try_git(&server, &["update-ref", "-d", "refs/heads/main"]) && r.try_git(&copy, &["fetch", "-q", "--prune"]));
+        assert_eq!(head().upstream, None);
+    }
+
+    /// Git takes what it's told to ignore for worth nothing, but it may be the only one there is.
+    #[test]
+    fn what_is_ignored_is_not_overwritten() {
+        Repo::both_ways("ignored", |r| {
+            r.write("f", "one\n");
+            r.commit("one");
+            r.server();
+            r.git(&["checkout", "-q", "-b", "side"]);
+            r.write("own.env", "theirs");
+            r.write("out", "a file");
+            r.commit("side");
+            r.git(&["push", "-q", "origin", "side:main"]);
+            r.git(&["checkout", "-q", "main"]);
+            r.write(".git/info/exclude", "*.env\n");
+            for (path, item) in [("own.env", "own.env"), ("out/deep.env", "out")] {
+                r.write(path, "mine");
+                for done in [r.go_to("side", None), r.do_step(Step::Pull)] {
+                    // no way out is offered, as a stash leaves these where they are
+                    assert!(matches!(&done, Err(Stop::Said(s)) if s.ends_with(&format!("\n{path}"))), "{path}: {done:?}");
+                }
+                assert_eq!((r.on().as_str(), std::fs::read_to_string(r.top.join(path)).unwrap().as_str()), ("main", "mine"));
+                let item = r.top.join(item);
+                if item.is_dir() { std::fs::remove_dir_all(item) } else { std::fs::remove_file(item) }.unwrap();
+            }
+            // new ones that aren't ignored can go into a stash
+            r.write("out/new", "mine");
+            assert!(matches!(r.go_to("side", None), Err(Stop::InTheWay { text, .. }) if text.ends_with("\nout")));
+            std::fs::remove_dir_all(r.top.join("out")).unwrap();
+            r.do_step(Step::Pull).unwrap();
+            assert_eq!(std::fs::read_to_string(r.top.join("own.env")).unwrap(), "theirs");
+        });
+        // of very many files only the end of what git says is kept
+        assert!(matches!(in_words("a\n\tb\nPlease move or remove them before you switch branches.\nAborting", ""), Stop::InTheWay { text, .. } if text.ends_with("\nb")));
+        assert!(matches!(in_words("error: You have not concluded your merge (MERGE_HEAD exists).\nhint: Please, commit your changes before you merge.", ""), Stop::Said(s) if s.contains("isn't finished")));
     }
 
     #[test]

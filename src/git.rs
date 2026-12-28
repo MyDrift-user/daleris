@@ -569,6 +569,7 @@ pub struct Head {
     pub branch: Option<String>,
     /// None before the first one
     pub commit: Option<String>,
+    /// None too when the server hasn't got it
     pub upstream: Option<String>,
     pub ahead: u32,
     pub behind: u32,
@@ -649,6 +650,7 @@ impl Status {
     /// Reads `status --porcelain=v2 --branch -z`. What it doesn't know it leaves out.
     fn read(out: &[u8]) -> Status {
         let mut s = Status::default();
+        let mut compared = false;
         let mut parts = out.split(|b| *b == 0);
         while let Some(p) = parts.next() {
             let nth = |n: usize| p.splitn(n + 1, |b| *b == b' ').nth(n);
@@ -659,7 +661,10 @@ impl Status {
                 s.changes += usize::from(xy.0 != b'.' || !nth(2).is_some_and(|sub| sub.starts_with(b"S")));
             }
             match p.first() {
-                Some(b'#') => s.head.read(&String::from_utf8_lossy(p)),
+                Some(b'#') => {
+                    compared |= p.starts_with(b"# branch.ab ");
+                    s.head.read(&String::from_utf8_lossy(p));
+                }
                 Some(b'1') => {
                     if let Some(path) = nth(8) {
                         s.add(path, bits(xy));
@@ -685,6 +690,11 @@ impl Status {
                 Some(b'!') => s.add(p.get(2..).unwrap_or_default(), IGNORED),
                 _ => {}
             }
+        }
+        // git names the branch that's followed also when the server hasn't got it, and only doesn't compare the two.
+        // Before the first commit it never does
+        if !compared && s.head.commit.is_some() {
+            s.head.upstream = None;
         }
         s
     }
