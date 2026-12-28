@@ -1,9 +1,9 @@
 {
   "name": {
-    "message": "Daleris downloads"
+    "message": "Daleris | Download Manager"
   },
   "description": {
-    "message": "Downloads you start in the browser are done by Daleris, the file explorer, and repositories are cloned with one click."
+    "message": "Downloads go to Daleris, your file explorer, with pause, resume and your sign-in. Clones repositories with one click."
   },
   "menu": {
     "message": "Download with Daleris"

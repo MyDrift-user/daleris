@@ -15,8 +15,8 @@ use crate::links::{self, Offer};
 
 /// What browsers know this program by. Not ours to change: the extension asks for it.
 const HOST: &str = "io.github.mydrift_user.daleris";
-/// The extension's ids: the first follows from the `key` in its manifest. A store that gives it another gets a line here.
-const CHROMIUM_IDS: [&str; 1] = ["nbehidcijmidagedahghmpliohfdcloe"];
+/// The extension's ids: the first follows from the `key` in its manifest, the second is the Chrome Web Store's.
+const CHROMIUM_IDS: [&str; 2] = ["nbehidcijmidagedahghmpliohfdcloe", "dngbiojehmgjloocdnkgkanajmhcjhgp"];
 const FIREFOX_ID: &str = "daleris@mydrift.dev";
 
 /// All cookies, the address and the rest fit in this many times over.
@@ -739,7 +739,7 @@ mod tests {
     fn the_file_for_browsers_allows_our_extension_only() {
         let c = manifest(false, "C:\\Users\\J\u{f6}rg \"x\"\\daleris.exe");
         assert!(c.contains(r#""path": "C:\\Users\\Jörg \"x\"\\daleris.exe""#), "{c}");
-        assert!(c.contains(r#""allowed_origins": ["chrome-extension://nbehidcijmidagedahghmpliohfdcloe/"]"#) && !c.contains("allowed_extensions"));
+        assert!(c.contains(r#""allowed_origins": ["chrome-extension://nbehidcijmidagedahghmpliohfdcloe/", "chrome-extension://dngbiojehmgjloocdnkgkanajmhcjhgp/"]"#) && !c.contains("allowed_extensions"));
         let f = manifest(true, "/usr/bin/daleris");
         assert!(f.contains(r#""allowed_extensions": ["daleris@mydrift.dev"]"#) && !f.contains("allowed_origins"));
     }

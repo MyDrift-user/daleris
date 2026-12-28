@@ -9,13 +9,15 @@ for kind in chromium firefox; do
   mkdir -p "$out/$kind"
   cp -R _locales icons common.js git.js page.js background.js popup.html popup.css popup.js "$out/$kind/"
 done
-cp manifest.firefox.json "$out/firefox/manifest.json"
+# a release's have its number, so it's plain which belong together
+stamp() { sed "s/^  \"version\": \".*\"/  \"version\": \"${VERSION:-$(sed -n 's/^  "version": "\(.*\)",/\1/p' "$1")}\"/" "$1"; }
+stamp manifest.firefox.json > "$out/firefox/manifest.json"
 # Chrome's store gives an extension its own key and refuses one that has one
-grep -v '"key":' manifest.json > "$out/chromium/manifest.json"
+stamp manifest.json | grep -v '"key":' > "$out/chromium/manifest.json"
 for kind in chromium firefox; do
   (cd "$out/$kind" && zip -qrX "../daleris-$kind.zip" .)
 done
-cp manifest.json "$out/chromium/manifest.json"
+stamp manifest.json > "$out/chromium/manifest.json"
 # Without the key a browser makes up an id, and Daleris doesn't answer an extension it doesn't know
 if [ -n "${VERSION:-}" ]; then
   mkdir -p ../dist
