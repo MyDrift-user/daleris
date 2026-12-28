@@ -658,7 +658,7 @@ pub fn watch(path: &Path, on_change: impl Fn() + Send + 'static) -> Watcher {
             if fd < 0 {
                 return;
             }
-            let mask = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO | libc::IN_MODIFY | libc::IN_ATTRIB | libc::IN_CLOSE_WRITE;
+            let mask = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO | libc::IN_MODIFY | libc::IN_ATTRIB | libc::IN_CLOSE_WRITE | libc::IN_MOVE_SELF;
             if libc::inotify_add_watch(fd, cpath.as_ptr(), mask) < 0 {
                 libc::close(fd);
                 return;
@@ -670,6 +670,8 @@ pub fn watch(path: &Path, on_change: impl Fn() + Send + 'static) -> Watcher {
                     while libc::read(fd, buf.as_mut_ptr() as *mut _, buf.len()) > 0 {}
                     if !s2.load(Ordering::Relaxed) {
                         on_change();
+                        // told once for what comes one after the other, as while a file is written
+                        std::thread::sleep(WATCH_REST);
                     }
                 }
             }
@@ -677,6 +679,38 @@ pub fn watch(path: &Path, on_change: impl Fn() + Send + 'static) -> Watcher {
         })
         .ok();
     Watcher { stop }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod watch_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Duration;
+
+    #[test]
+    fn a_watcher_tells_now_and_then_and_of_the_folder_moving_away() {
+        let base = std::env::temp_dir().join(format!("daleris-watch-{}", std::process::id()));
+        let (here, there) = (base.join("here"), base.join("there"));
+        std::fs::create_dir_all(&here).unwrap();
+        let told = Arc::new(AtomicUsize::new(0));
+        let n = told.clone();
+        let w = watch(&here, move || {
+            n.fetch_add(1, Ordering::Relaxed);
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        for i in 0..100 {
+            std::fs::write(here.join("busy.log"), vec![b'x'; i]).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let busy = told.load(Ordering::Relaxed);
+        assert!((2..=30).contains(&busy), "while a file is written: {busy}");
+        std::fs::rename(&here, &there).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(told.load(Ordering::Relaxed) > busy, "the folder itself went elsewhere");
+        drop(w);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 /// macOS: compare the folder's modification time (changes when entries are added, removed or renamed).

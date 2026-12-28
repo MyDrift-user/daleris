@@ -80,7 +80,7 @@ impl App {
             }
             Act::OpenLocation(p) => {
                 if let Some(parent) = p.parent() {
-                    let name = p.file_name().map(|n| n.to_string_lossy().to_string());
+                    let name = p.file_name().map(|n| key_of(n).into_owned());
                     self.navigate(&mut t, Loc::Dir(parent.to_path_buf()));
                     t.select_after_load = name;
                 }
@@ -141,6 +141,8 @@ impl App {
                         self.closed.remove(0);
                     }
                     self.closed.push(ClosedTab { at: i, loc: gone.loc, back: gone.back, fwd: gone.fwd });
+                    let_go(gone.entries);
+                    self.drop_thumbs();
                     if self.active > i || self.active >= self.tabs.len() {
                         self.active = self.active.saturating_sub(1);
                     }
@@ -203,6 +205,7 @@ impl App {
                 if i < self.tabs.len() {
                     self.active = i;
                     self.tabs[i].dirty = true;
+                    self.drop_thumbs();
                 }
                 return;
             }
@@ -225,7 +228,7 @@ impl App {
                 let paths = self.selected_paths(&t);
                 if let [p] = paths.as_slice() {
                     let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    let key = if t.searching() { p.to_string_lossy().to_string() } else { name.clone() };
+                    let key = key_of(if t.searching() { p.as_os_str() } else { p.file_name().unwrap_or_default() }).into_owned();
                     t.rename = Some(Rename { key, path: p.clone(), buf: name, focus: true });
                 } else if !paths.is_empty() && !paths.iter().any(|p| fsx::is_shell(p) || fsx::is_remote(p)) {
                     self.ask_rename_many(&t, paths);

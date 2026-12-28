@@ -177,6 +177,9 @@ struct Tab {
     generation: u64,
     cancel: Arc<AtomicBool>,
     load_start: Instant,
+    /// since when it shows this folder
+    opened: Instant,
+    /// how long this folder took the last time it was read
     load_time: Option<Duration>,
     error: Option<FolderError>,
     /// trying again without being asked: what's on screen stays until there's an answer
@@ -195,7 +198,14 @@ struct Tab {
     sel_info: (usize, u64),
     cursor: Option<usize>,
     anchor: Option<usize>,
+    /// the keys of the items the two were on, from when `entries` was replaced until `view` is for the new ones
+    held: Option<[Option<String>; 2]>,
     scroll_to: Option<usize>,
+    /// how many items are beside each other, and how many lines of the list fit on the screen
+    cols: usize,
+    lines: usize,
+    /// the large icons on the screen last, whose previews were asked for
+    drawn: std::ops::Range<usize>,
     sort: SortKey,
     asc: bool,
     dirs_first: bool,
@@ -276,6 +286,7 @@ impl Tab {
             generation: 0,
             cancel: Arc::new(AtomicBool::new(false)),
             load_start: Instant::now(),
+            opened: Instant::now(),
             load_time: None,
             error: None,
             quiet: false,
@@ -289,7 +300,11 @@ impl Tab {
             sel_info: (0, 0),
             cursor: None,
             anchor: None,
+            held: None,
             scroll_to: None,
+            cols: 1,
+            lines: 18,
+            drawn: 0..0,
             sort: SortKey::Name,
             asc: true,
             dirs_first: true,
@@ -339,18 +354,51 @@ impl Tab {
     /// Items here have other names now. In the list right away, and so not taken for new files somebody is writing.
     fn renamed(&mut self, steps: &[(PathBuf, PathBuf)]) {
         let Some(dir) = self.dir().map(Path::to_path_buf) else { return };
-        let mut at: HashMap<String, usize> = self.entries.iter().enumerate().map(|(i, e)| (e.name.to_string(), i)).collect();
+        let mut at: HashMap<String, usize> = self.entries.iter().enumerate().map(|(i, e)| (e.key().into_owned(), i)).collect();
         for (from, to) in steps.iter().filter(|(from, _)| from.parent().is_some_and(|p| fsx::same_path(p, &dir))) {
             let (Some(old), Some(new)) = (from.file_name(), to.file_name()) else { continue };
-            let Some(i) = at.remove(old.to_string_lossy().as_ref()) else { continue };
+            let Some(i) = at.remove(key_of(old).as_ref()) else { continue };
             let e = &mut self.entries[i];
             e.name = new.to_string_lossy().into();
             e.lower = fsx::lower_of(&e.name);
             e.raw = new.to_str().is_none().then(|| new.into());
-            at.insert(e.name.to_string(), i);
+            at.insert(e.key().into_owned(), i);
         }
         self.order_for = None;
         self.dirty = true;
+    }
+
+    /// The folder was changed at `now`: it's read again soon. What changes until then is one with it, and a folder that
+    /// takes long to read isn't read without a pause.
+    fn changed(&mut self, now: Instant) {
+        let pace = self.load_time.map_or(Duration::ZERO, |t| (t * 6).clamp(Duration::from_millis(300), Duration::from_secs(5)));
+        self.refresh_at.get_or_insert((now + Duration::from_millis(120)).max(self.load_start + pace));
+    }
+
+    /// Is it being read for the first time, or again for longer than a moment? A folder something is written in is read
+    /// several times a second, and nothing should blink for that.
+    fn waits(&self) -> bool {
+        self.loading && (!self.refreshing || self.load_start.elapsed() > Duration::from_millis(500))
+    }
+
+    /// What's selected, of what the list shows.
+    fn selected(&self) -> impl Iterator<Item = &Entry> {
+        self.view.iter().map(|&i| &self.entries[i as usize]).filter(|e| self.sel.contains(&*e.key()))
+    }
+
+    /// The keys of the items the cursor and the anchor are on.
+    fn on(&self) -> [Option<String>; 2] {
+        [self.cursor, self.anchor].map(|at| Some(self.entries.get(*self.view.get(at?)? as usize)?.key().into_owned()))
+    }
+
+    /// Puts the cursor and the anchor back on the items they were on, in a list that was made anew. Where one has gone,
+    /// they stay at its place.
+    fn stay_on(&mut self, on: [Option<String>; 2]) {
+        let last = self.view.len().checked_sub(1);
+        let find = |key: &String| self.view.iter().position(|&i| self.entries[i as usize].key() == *key);
+        let [cursor, anchor] = on.map(|key| key.as_ref().and_then(find));
+        self.cursor = cursor.or(self.cursor.min(last));
+        self.anchor = anchor.or(self.anchor.min(last));
     }
 
     fn spec(&self) -> SortSpec {
@@ -400,6 +448,47 @@ fn watch_colours(ctx: egui::Context) {
 
 /// Folders with more entries than this are sorted away from the window.
 const BIG_FOLDER: usize = 30_000;
+
+/// A hundred thousand names take a moment to let go of, so that's done away from the window. The C library on Linux
+/// keeps the memory for later unless it's told to give it back.
+fn let_go(old: Vec<Entry>) {
+    if old.len() > 5_000 {
+        bg::spawn("let-go", move || {
+            drop(old);
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            unsafe {
+                libc::malloc_trim(0);
+            }
+        });
+    }
+}
+
+/// How many entries there are of each type, the commonest first. The rest of a folder where nearly every file has an
+/// ending of its own, as mail has, doesn't change how wide the Type column is by much.
+fn commonest(counts: HashMap<(&str, bool), usize>) -> Vec<(String, bool, usize)> {
+    let mut all: Vec<_> = counts.into_iter().collect();
+    all.sort_unstable_by_key(|&(kind, n)| (std::cmp::Reverse(n), kind));
+    all.into_iter().take(200).map(|((ext, d), n)| (ext.to_string(), d, n)).collect()
+}
+
+/// The item `lines` below the item `c`, or above it, of `n` with `cols` beside each other: the last one where the last line
+/// ends before that, and in its own column of the first or last line where there aren't that many.
+fn lines_away(c: usize, lines: isize, n: usize, cols: usize) -> usize {
+    let (last, column) = (n.saturating_sub(1), c % cols);
+    let to = c.saturating_add_signed(lines * cols as isize).max(column);
+    to.min(last / cols * cols + column).min(last)
+}
+
+/// How many of the previews, by their size and the oldest first, are let go of: more than 800, or than fit in 150 MB.
+/// `shown` stay whatever their size, as what's on the screen would only be made again.
+fn too_many_thumbs(sizes: &[usize], shown: usize) -> usize {
+    let (mut gone, mut bytes) = (0, sizes.iter().sum::<usize>());
+    while sizes.len() - gone > shown && (sizes.len() - gone > 800 || bytes > 150 << 20) {
+        bytes -= sizes[gone];
+        gone += 1;
+    }
+    gone
+}
 
 enum Msg {
     /// a big folder's sort is done
@@ -452,6 +541,10 @@ enum PvContent {
 struct Preview {
     path: Option<PathBuf>,
     entry: Option<Entry>,
+    /// the tab's `stamp` when the entry was last looked at
+    stamp: u64,
+    /// the content is on its way
+    reading: bool,
     generation: u64,
     content: PvContent,
     /// a file in an archive, as a copy that can be read
@@ -2554,7 +2647,7 @@ impl App {
             indexes: Vec::new(),
             net_deep_asked: false,
             drag_left_window: false,
-            preview: Preview { path: None, entry: None, generation: 0, content: PvContent::Nothing, copy: None },
+            preview: Preview { path: None, entry: None, stamp: 0, reading: false, generation: 0, content: PvContent::Nothing, copy: None },
             toast: None,
             drop_hint: None,
             pin_hint: None,
@@ -2859,13 +2952,11 @@ impl App {
         t.incoming.clear();
         t.refresh_at = None;
         t.load_start = Instant::now();
-        t.load_time = None;
         if !refresh {
-            // a hundred thousand names take a moment to let go of
-            let old = std::mem::take(&mut t.entries);
-            if old.len() > 5_000 {
-                bg::spawn("let-go", move || drop(old));
-            }
+            t.opened = t.load_start;
+            t.load_time = None;
+            self.drop_thumbs();
+            let_go(std::mem::take(&mut t.entries));
             t.view.clear();
             t.order.clear();
             t.order_for = None;
@@ -2878,6 +2969,7 @@ impl App {
             t.sel_info = (0, 0);
             t.cursor = None;
             t.anchor = None;
+            t.held = None;
             t.rename = None;
             t.search = None;
             t.query.clear();
@@ -3058,17 +3150,23 @@ impl App {
         // going up: highlight the folder we came from
         if let (Loc::Dir(o), Loc::Dir(n)) = (&old, &t.loc) {
             if o.parent() == Some(n.as_path()) {
-                t.select_after_load = o.file_name().map(|s| s.to_string_lossy().to_string());
+                t.select_after_load = o.file_name().map(|s| key_of(s).into_owned());
             }
         }
         t.back.push(old);
         t.fwd.clear();
         self.editing_address = None;
+        self.start_load(t, false);
+    }
+
+    /// Forgets the previews that were asked for and nobody has begun with. What's still on the screen asks again.
+    fn drop_thumbs(&mut self) {
         for k in self.loader.clear_thumbs() {
             self.icon_asked.remove(&k);
             self.icons.remove(&k);
+            // not only the list asks, and what did before it in this frame has to be drawn once more
+            self.ctx.request_repaint();
         }
-        self.start_load(t, false);
     }
 
     /// Notices a drive coming or going, such as a USB stick, as it happens. The window only draws when something
@@ -3300,7 +3398,7 @@ impl App {
                     if err.is_none() && self.tabs.iter().find(|t| t.id == tab).and_then(Tab::dir).is_some_and(|p| self.drives.iter().any(|d| d.checked && !d.ready && d.kind != DriveKind::Network && fsx::is_under(p, &d.root))) {
                         self.look_at_drives(true);
                     }
-                    let mut to_ask = None;
+                    let (mut to_ask, mut same_items) = (None, false);
                     if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab && t.generation == generation) {
                         if t.refreshing {
                             if err.is_none() {
@@ -3315,6 +3413,7 @@ impl App {
                                     .filter(|e| !far && !e.is_dir && !crate::marks::is_mark(&e.name) && before.get(&*e.lower) != Some(&e.size))
                                     .map(|e| (e.lower.to_string(), before.get(&*e.lower).copied().unwrap_or(0), e.size))
                                     .collect();
+                                same_items = t.entries.len() == t.incoming.len() && t.incoming.iter().all(|e| before.contains_key(&*e.lower));
                                 drop(before);
                                 for (k, was, size) in changed {
                                     let g = t.growing.entry(k).or_insert(Growth { first: now, first_size: was, last: now, size });
@@ -3324,6 +3423,9 @@ impl App {
                                     }
                                     g.last = now;
                                     g.size = size;
+                                }
+                                if t.held.is_none() && !t.searching() {
+                                    t.held = Some(t.on());
                                 }
                                 t.entries = std::mem::take(&mut t.incoming);
                                 t.order.clear();
@@ -3345,8 +3447,8 @@ impl App {
                             None => {
                                 t.retry_wait = FIRST_RETRY;
                                 t.retry_at = None;
-                                // who has what open: look again now the listing is here
-                                t.presence_known = false;
+                                // who has what open: look again now the listing is here. For the same items a look is going on
+                                t.presence_known &= same_items;
                                 // other people's notes, read off the window's thread as the folder may be on a slow server
                                 let far = t.dir().is_some_and(fsx::is_remote);
                                 let notes: Vec<String> = t.entries.iter().filter(|e| !far && crate::marks::is_mark(&e.name)).map(|e| e.name.to_string()).collect();
@@ -3391,8 +3493,7 @@ impl App {
                 }
                 Msg::Changed { tab } => {
                     if let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) {
-                        // coalesce bursts of change notifications
-                        t.refresh_at = Some(Instant::now() + Duration::from_millis(120));
+                        t.changed(Instant::now());
                     }
                 }
                 Msg::Drives(d) => {
@@ -3458,6 +3559,7 @@ impl App {
                 }
                 Msg::Preview { generation, content, copy } => {
                     if generation == self.preview.generation {
+                        self.preview.reading = false;
                         self.preview.copy = copy;
                         self.preview.content = content;
                     }
@@ -3509,16 +3611,17 @@ impl App {
                 self.icon_retry.insert(r.key.clone(), (now, n));
                 self.ctx.request_repaint_after(Duration::from_secs_f64(icon_retry_after(n)));
             }
+            self.icons.insert(r.key.clone(), slot);
             if r.key.starts_with("t:") && !self.thumb_order.contains(&r.key) {
-                self.thumb_order.push_back(r.key.clone());
-                while self.thumb_order.len() > 800 {
-                    if let Some(k) = self.thumb_order.pop_front() {
-                        self.icons.remove(&k);
-                        self.solid_thumbs.remove(&k);
-                    }
+                self.thumb_order.push_back(r.key);
+                let sizes: Vec<usize> = self.thumb_order.iter().map(|k| if let Some(Slot::Ready(t)) = self.icons.get(k) { t.byte_size() } else { 0 }).collect();
+                // two lists can be on the screen
+                let shown = 2 * self.tabs.iter().map(|t| t.cols * t.lines).max().unwrap_or(0);
+                for k in self.thumb_order.drain(..too_many_thumbs(&sizes, shown)) {
+                    self.icons.remove(&k);
+                    self.solid_thumbs.remove(&k);
                 }
             }
-            self.icons.insert(r.key, slot);
         }
         let now = Instant::now();
         let due: Vec<usize> = self.tabs.iter().enumerate().filter(|(_, t)| t.refresh_at.is_some_and(|at| at <= now) && !t.loading).map(|(i, _)| i).collect();
@@ -3527,7 +3630,8 @@ impl App {
             self.start_load(&mut t, true);
             self.tabs[i] = t;
         }
-        if let Some(at) = self.tabs.iter().filter_map(|t| t.refresh_at).min() {
+        // one that's being read has a frame drawn when it's done
+        if let Some(at) = self.tabs.iter().filter(|t| !t.loading).filter_map(|t| t.refresh_at).min() {
             self.ctx.request_repaint_after(at.saturating_duration_since(now));
         }
         self.look_after_network(now);
@@ -3636,14 +3740,19 @@ impl App {
                 v.push(i);
             }
         }
+        let on = t.held.take().unwrap_or_else(|| t.on());
         t.view = v;
+        // in what a search found, both are numbers of something else
+        if !t.searching() {
+            t.stay_on(on);
+        }
         t.shown_of = shown_of;
         let mut counts: HashMap<(&str, bool), usize> = HashMap::new();
         for &i in &t.view {
             let e = &t.entries[i as usize];
             *counts.entry((e.ext(), e.is_dir)).or_default() += 1;
         }
-        t.type_stats = counts.into_iter().map(|((ext, d), n)| (ext.to_string(), d, n)).collect();
+        t.type_stats = commonest(counts);
         if t.filter_open {
             let mut all: HashMap<&str, usize> = HashMap::new();
             // what the list could show, so a hidden lock file's ".ods#" isn't offered
@@ -3669,10 +3778,11 @@ impl App {
             }
         }
         if let Some(name) = t.select_after_load.take() {
-            if let Some(pos) = t.view.iter().position(|&i| t.entries[i as usize].name.eq_ignore_ascii_case(&name)) {
+            let find = |is: &dyn Fn(&Entry) -> bool| t.view.iter().position(|&i| is(&t.entries[i as usize]));
+            if let Some(pos) = find(&|e| e.key() == name).or_else(|| find(&|e| e.name.eq_ignore_ascii_case(&name))) {
                 log::debug!("selected {name} after loading");
                 t.sel.clear();
-                t.sel.insert(t.entries[t.view[pos] as usize].name.to_string());
+                t.sel.insert(t.entries[t.view[pos] as usize].key().into_owned());
                 t.cursor = Some(pos);
                 t.anchor = Some(pos);
                 t.scroll_to = Some(pos);
@@ -3680,16 +3790,9 @@ impl App {
                 t.select_after_load = Some(name);
             }
         }
-        if !t.loading {
-            if !t.sel.is_empty() {
-                let names: HashSet<&str> = t.entries.iter().map(|e| &*e.name).collect();
-                t.sel.retain(|k| names.contains(k.as_str()));
-            }
-            if let Some(c) = t.cursor {
-                if c >= t.view.len() {
-                    t.cursor = t.view.len().checked_sub(1);
-                }
-            }
+        if !t.loading && !t.searching() && !t.sel.is_empty() {
+            let keys: HashSet<_> = t.entries.iter().map(Entry::key).collect();
+            t.sel.retain(|k| keys.contains(k.as_str()));
         }
         self.update_sel_info(t);
     }
@@ -3751,7 +3854,7 @@ impl App {
         let mut size = 0;
         if !t.sel.is_empty() {
             let base = t.dir().map(|d| d.to_path_buf()).unwrap_or_default();
-            for e in t.entries.iter().filter(|e| t.sel.contains(&*e.name)) {
+            for e in t.entries.iter().filter(|e| t.sel.contains(&*e.key())) {
                 if !e.is_dir {
                     size += e.size;
                 } else if self.settings.folder_sizes {
@@ -3782,7 +3885,7 @@ impl App {
                         let path = data.full_path(ix);
                         let is_dir = it.attrs & fsx::A_DIR != 0;
                         Row {
-                            key: path.to_string_lossy().to_string(),
+                            key: key_of(path.as_os_str()).into_owned(),
                             ext: ext_of(&name, is_dir),
                             name,
                             is_dir,
@@ -3803,7 +3906,7 @@ impl App {
                     .map(|&ix| {
                         let e = &t.entries[ix as usize];
                         Row {
-                            key: e.name.to_string(),
+                            key: e.key().into_owned(),
                             name: e.name.to_string(),
                             ext: ext_of(&e.name, e.is_dir),
                             is_dir: e.is_dir,
@@ -3822,13 +3925,11 @@ impl App {
 
     fn selected_paths(&self, t: &Tab) -> Vec<PathBuf> {
         if t.searching() {
-            // a name that isn't Unicode is only right in its row
-            let odd = t.sel.iter().any(|k| k.contains(char::REPLACEMENT_CHARACTER));
-            let mut v: Vec<PathBuf> = if odd { self.selected_kinds(t).into_iter().map(|(p, _)| p).collect() } else { t.sel.iter().map(PathBuf::from).collect() };
+            let mut v: Vec<PathBuf> = t.sel.iter().map(|k| path_of_key(k)).collect();
             v.sort();
             v
         } else if let Some(d) = t.dir() {
-            t.view.iter().map(|&i| &t.entries[i as usize]).filter(|e| t.sel.contains(&*e.name)).map(|e| d.join(e.os_name())).collect()
+            t.selected().map(|e| d.join(e.os_name())).collect()
         } else {
             Vec::new()
         }
@@ -3840,7 +3941,7 @@ impl App {
             return self.rows(t, 0..self.row_count(t)).into_iter().filter(|r| t.sel.contains(&r.key)).map(|r| (r.path, r.is_dir)).collect();
         }
         let Some(d) = t.dir() else { return Vec::new() };
-        t.view.iter().map(|&i| &t.entries[i as usize]).filter(|e| t.sel.contains(&*e.name)).map(|e| (d.join(e.os_name()), e.is_dir)).collect()
+        t.selected().map(|e| (d.join(e.os_name()), e.is_dir)).collect()
     }
 
     fn cloud_of(&self, path: &Path, attrs: u32, t: &Tab) -> Cloud {
@@ -4404,7 +4505,7 @@ impl App {
     /// Brings a tab that's drawn up to date: its order, and what its search found.
     fn tend(&mut self, ctx: &egui::Context, t: &mut Tab) {
         // a big folder still coming in isn't sorted again for every batch
-        if t.dirty && t.loading && t.entries.len() >= BIG_FOLDER && t.last_rebuild.elapsed() < Duration::from_millis(400) {
+        if t.dirty && t.loading && !t.refreshing && t.entries.len() >= BIG_FOLDER && t.last_rebuild.elapsed() < Duration::from_millis(400) {
             ctx.request_repaint_after(Duration::from_millis(100));
         } else if t.dirty {
             t.dirty = false;
@@ -5134,16 +5235,16 @@ impl App {
                     }
                 }
                 egui::Event::Key { key: k, pressed: true, modifiers: m, .. } if !typing => {
-                    let page = 18;
                     let cur = t.cursor;
                     let icons = self.settings.view == View::Icons;
+                    let by_lines = |lines: isize| Some(cur.map_or(0, |c| lines_away(c, lines, n, t.cols)));
                     match k {
-                        Key::ArrowDown if n > 0 => moved = Some(cur.map(|c| (c + 1).min(n - 1)).unwrap_or(0)),
-                        Key::ArrowUp if n > 0 && !m.alt => moved = Some(cur.map(|c| c.saturating_sub(1)).unwrap_or(0)),
+                        Key::ArrowDown if n > 0 => moved = by_lines(1),
+                        Key::ArrowUp if n > 0 && !m.alt => moved = by_lines(-1),
                         Key::ArrowRight if n > 0 && icons && !m.alt => moved = Some(cur.map(|c| (c + 1).min(n - 1)).unwrap_or(0)),
                         Key::ArrowLeft if n > 0 && icons && !m.alt => moved = Some(cur.map(|c| c.saturating_sub(1)).unwrap_or(0)),
-                        Key::PageDown if n > 0 => moved = Some(cur.map(|c| (c + page).min(n - 1)).unwrap_or(0)),
-                        Key::PageUp if n > 0 => moved = Some(cur.map(|c| c.saturating_sub(page)).unwrap_or(0)),
+                        Key::PageDown if n > 0 => moved = by_lines(t.lines as isize),
+                        Key::PageUp if n > 0 => moved = by_lines(-(t.lines as isize)),
                         Key::Home if n > 0 => moved = Some(0),
                         Key::End if n > 0 => moved = Some(n - 1),
                         Key::Escape if self.quick_look.is_some() => self.quick_look = None,
@@ -5228,6 +5329,101 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tab that shows items of these names, in this order.
+    fn tab_of<S: AsRef<std::ffi::OsStr>>(names: &[S]) -> Tab {
+        let mut t = Tab::new(1, Loc::Dir(PathBuf::from("/x")));
+        show(&mut t, names);
+        t
+    }
+
+    fn show<S: AsRef<std::ffi::OsStr>>(t: &mut Tab, names: &[S]) {
+        let entry = |n: &S| {
+            let (os, name) = (n.as_ref(), Arc::from(n.as_ref().to_string_lossy()));
+            Entry { lower: fsx::lower_of(&name), name, is_dir: false, size: 1, mtime: 0, ctime: 0, atime: 0, attrs: 0, raw: os.to_str().is_none().then(|| os.into()) }
+        };
+        t.entries = names.iter().map(entry).collect();
+        t.view = (0..names.len() as u32).collect();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn items_whose_names_look_the_same_are_selected_one_by_one() {
+        use std::os::unix::ffi::OsStrExt;
+        let names = [&b"K\xe4se.txt"[..], b"K\xf6se.txt", b"K%E4se.txt"].map(std::ffi::OsStr::from_bytes);
+        let mut t = tab_of(&names);
+        assert_eq!(t.entries[0].name, t.entries[1].name, "they do look the same");
+        for (i, name) in names.iter().enumerate() {
+            t.sel = HashSet::from([t.entries[i].key().into_owned()]);
+            assert_eq!(t.selected().map(|e| e.os_name()).collect::<Vec<_>>(), [*name]);
+            let path = Path::new("/x").join(name);
+            assert_eq!(path_of_key(&key_of(path.as_os_str())), path, "as in what a search found");
+        }
+        t.renamed(&[(PathBuf::from("/x").join(names[1]), "/x/b.txt".into())]);
+        assert_eq!((t.entries[0].os_name(), &*t.entries[1].name), (names[0], "b.txt"));
+    }
+
+    #[test]
+    fn a_folder_that_changes_all_the_time_is_read_all_the_same() {
+        let mut t = tab_of(&["a"]);
+        let ms = Duration::from_millis;
+        let start = t.load_start + Duration::from_secs(60);
+        t.load_time = Some(ms(1));
+        t.changed(start);
+        t.changed(start + ms(100));
+        assert_eq!(t.refresh_at, Some(start + ms(120)), "what changes later doesn't put it off");
+        // right after it was read, one that takes long gets a rest
+        (t.refresh_at, t.load_start, t.load_time) = (None, start, Some(ms(500)));
+        t.changed(start + ms(510));
+        assert_eq!(t.refresh_at, Some(start + ms(3000)));
+        // and nothing says so each time
+        (t.loading, t.refreshing, t.load_start) = (true, true, Instant::now());
+        assert!(!t.waits());
+        t.refreshing = false;
+        assert!(t.waits(), "but the first time it does");
+    }
+
+    #[test]
+    fn the_cursor_stays_on_its_item_when_others_come_and_go() {
+        let mut t = tab_of(&["m1", "m2", "m3"]);
+        (t.cursor, t.anchor) = (Some(1), Some(2));
+        let on = t.on();
+        show(&mut t, &["a1", "a2", "m1", "m2", "m3"]);
+        t.stay_on(on);
+        assert_eq!((t.cursor, t.anchor), (Some(3), Some(4)));
+        let on = t.on();
+        show(&mut t, &["a1", "m2"]);
+        t.stay_on(on);
+        assert_eq!((t.cursor, t.anchor), (Some(1), Some(1)), "at the end where its item has gone");
+    }
+
+    #[test]
+    fn up_and_down_go_a_line_among_large_icons() {
+        // 0 1 2 3 / 4 5 6 7 / 8 9
+        let go = |c, lines| lines_away(c, lines, 10, 4);
+        assert_eq!((go(1, 1), go(5, 1), go(5, -1)), (5, 9, 1));
+        assert_eq!((go(6, 1), go(8, 1), go(2, -1)), (9, 8, 2), "to the last item, and no further than the lines go");
+        assert_eq!((go(1, 5), go(9, -5)), (9, 1));
+        let list = |c, lines| lines_away(c, lines, 10, 1);
+        assert_eq!((list(0, 1), list(9, 1), list(0, -1), list(3, 18), list(3, -18)), (1, 9, 0, 9, 0));
+    }
+
+    #[test]
+    fn previews_are_kept_by_what_they_take_up() {
+        assert_eq!(too_many_thumbs(&[1000; 800], 0), 0);
+        assert_eq!(too_many_thumbs(&[1000; 803], 0), 3);
+        assert_eq!(too_many_thumbs(&[1 << 20; 200], 40), 50);
+        assert_eq!(too_many_thumbs(&[1 << 20; 200], 180), 20, "what's on the screen stays");
+    }
+
+    #[test]
+    fn only_the_commonest_types_are_measured() {
+        let endings: Vec<String> = (0..5000).map(|i| i.to_string()).collect();
+        let mut counts: HashMap<(&str, bool), usize> = endings.iter().map(|e| ((e.as_str(), false), 1)).collect();
+        counts.insert(("txt", false), 9);
+        let got = commonest(counts);
+        assert_eq!((got.len(), &got[0]), (200, &("txt".to_string(), false, 9)));
+    }
 
     #[test]
     fn only_a_picture_reaching_its_corners_gets_an_edge() {

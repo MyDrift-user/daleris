@@ -263,7 +263,7 @@ impl App {
     pub(super) fn remember_stay(&mut self) {
         let Some(t) = self.tabs.get(self.active) else { return };
         let Loc::Dir(p) = &t.loc else { return };
-        if t.loading || t.error.is_some() || t.load_start.elapsed() < STAYED || self.recents.here.as_ref() == Some(p) {
+        if t.loading || t.error.is_some() || t.opened.elapsed() < STAYED || self.recents.here.as_ref() == Some(p) {
             return;
         }
         let p = p.clone();

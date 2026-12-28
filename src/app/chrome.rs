@@ -267,7 +267,7 @@ impl App {
                         slots.push(Rect::from_min_max(pos2(at.x, at.y + tab_y), pos2(at.x, at.y + tab_y + TAB_H)));
                         continue;
                     }
-                    let (loc, loading) = if i == self.active { (t.loc.clone(), t.loading) } else { (self.tabs[i].loc.clone(), self.tabs[i].loading) };
+                    let (loc, loading) = if i == self.active { (t.loc.clone(), t.waits()) } else { (self.tabs[i].loc.clone(), self.tabs[i].waits()) };
                     let active = i == self.active;
                     // the tab is only what's drawn of it: the strip above it is title bar
                     let (slot, _) = ui.allocate_exact_size(vec2(w, TAB_H + tab_y), Sense::hover());
@@ -1042,8 +1042,8 @@ impl App {
                 if went.is_empty() || t.sel.is_empty() {
                     continue;
                 }
-                let sel = std::mem::take(&mut t.sel).into_iter().filter(|k| !Path::new(k).ancestors().any(|a| gone.contains(&folder_key(a))));
-                t.sel = sel.map(|k| shelf::now_at(Path::new(&k), &now).map_or(k, |p| p.to_string_lossy().into_owned())).collect();
+                let sel = std::mem::take(&mut t.sel).into_iter().filter(|k| !path_of_key(k).ancestors().any(|a| gone.contains(&folder_key(a))));
+                t.sel = sel.map(|k| shelf::now_at(&path_of_key(&k), &now).map_or(k, |p| key_of(p.as_os_str()).into_owned())).collect();
                 t.sel_info = (t.sel.len(), 0);
             }
         });
@@ -1574,6 +1574,8 @@ impl App {
         if let Some(s) = &mut t.search {
             let data = s.index.data.read().unwrap();
             let ext = |i: u32| data.lower_name(i).rsplit_once('.').filter(|(name, _)| !name.is_empty()).map_or("", |(_, e)| e);
+            // the arrow keys go on from the same items
+            let on = [t.cursor, t.anchor].map(|at| at.and_then(|i| s.results.get(i).copied()));
             s.results.sort_by(|&a, &b| {
                 let (x, y) = (&data.items[a as usize], &data.items[b as usize]);
                 let (dx, dy) = (x.attrs & fsx::A_DIR != 0, y.attrs & fsx::A_DIR != 0);
@@ -1593,6 +1595,7 @@ impl App {
                     o.reverse()
                 }
             });
+            [t.cursor, t.anchor] = on.map(|ix| ix.and_then(|ix| s.results.iter().position(|&r| r == ix)));
             s.sorted = true;
         }
     }
@@ -1774,8 +1777,10 @@ impl App {
                         let line = if t.sel_info.1 > 0 { format!("{selected}  {}", fmt_size(t.sel_info.1)) } else { selected };
                         ui.label(small(line));
                     }
-                    if t.loading {
+                    if t.waits() {
                         ui.add(egui::Spinner::new().size(12.0).color(ACCENT()));
+                    } else if t.loading {
+                        ui.ctx().request_repaint_after(Duration::from_millis(500));
                     }
                     if t.in_cloud {
                         ui.add_space(14.0);

@@ -203,6 +203,17 @@ pub fn unesc(s: &str) -> PathBuf {
     PathBuf::from(unsafe { std::ffi::OsString::from_encoded_bytes_unchecked(out) })
 }
 
+/// A name or path to know an item by: itself, or what `esc` makes of one that isn't valid Unicode, as two of those can
+/// look the same. That starts with a zero, which no name can hold.
+pub fn key_of(name: &std::ffi::OsStr) -> std::borrow::Cow<'_, str> {
+    name.to_str().map_or_else(|| format!("\0{}", esc(Path::new(name))).into(), Into::into)
+}
+
+/// The name or path `key_of` made it from.
+pub fn path_of_key(key: &str) -> PathBuf {
+    key.strip_prefix('\0').map_or_else(|| PathBuf::from(key), unesc)
+}
+
 /// Null-terminated UTF-16 for Win32 calls.
 #[cfg(windows)]
 pub fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {

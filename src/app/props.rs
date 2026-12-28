@@ -72,7 +72,7 @@ impl App {
                         if d.attrs & fsx::A_DIR != 0 {
                             dirs += 1;
                             if d.attrs & fsx::A_REPARSE == 0 {
-                                stack.push(dir.join(d.name.as_ref()));
+                                stack.push(dir.join(d.os_name()));
                             }
                         } else {
                             files += 1;

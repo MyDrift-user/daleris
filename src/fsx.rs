@@ -709,6 +709,8 @@ pub fn watch(path: &Path, on_change: impl Fn() + Send + 'static) -> Watcher {
                         break;
                     }
                     on_change();
+                    // told once for what comes one after the other, as while a file is written; Windows remembers it
+                    std::thread::sleep(WATCH_REST);
                     if FindNextChangeNotification(h).is_err() {
                         break;
                     }
