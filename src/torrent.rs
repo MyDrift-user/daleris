@@ -620,14 +620,15 @@ pub fn keep(bytes: &[u8], now: &mut Now, at: &Path) -> Result<Details, End> {
     Ok(d)
 }
 
-/// Does what's asked for, until it's done or `hold` says to stop.
-pub fn one(w: &Want, mut now: Now, at: &Path, hold: &Hold, limit: &Arc<Limit>, rules: &Rules, swarm: &Result<Swarm, String>) {
+/// Does what's asked for, until it's done or `hold` says to stop. What it gives back: see `last_word`.
+pub fn one(w: &Want, mut now: Now, at: &Path, hold: &Hold, limit: &Arc<Limit>, rules: &Rules, swarm: &Result<Swarm, String>) -> Option<Now> {
+    let gone = crate::fetch::gone(&mut now);
     let (sharing, clean) = (now.state == State::Sharing, now.tag == CLEAN);
     (now.speed, now.connections, now.torrent) = (0, 0, true);
     if !sharing {
         now.state = State::Running;
     }
-    now.error.clear();
+    now.error = gone;
     // until it's said again, what's noted about it counts for nothing
     now.tag.clear();
     let _ = write(at, now.lines());
@@ -640,10 +641,10 @@ pub fn one(w: &Want, mut now: Now, at: &Path, hold: &Hold, limit: &Arc<Limit>, r
         Ok(()) => {}
         Err(End::Stopped) if now.state == State::Sharing => {}
         Err(End::Stopped | End::Torrent) => now.state = State::Paused,
-        Err(End::Afresh) => (now.state, now.error, now.tries, now.ended) = (State::Failed, unreadable(), w.tries, crate::history::now()),
+        Err(End::Afresh(_)) => (now.state, now.error, now.tries, now.ended) = (State::Failed, unreadable(), w.tries, crate::history::now()),
         Err(End::Failed(why)) => (now.state, now.error, now.tries, now.ended) = (State::Failed, why, w.tries, crate::history::now()),
     }
-    let _ = write(at, now.lines());
+    crate::fetch::last_word(at, now)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -669,7 +670,8 @@ fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Hold, limit: &Arc<Limit>
 
     let fresh = !sharing && now.part.as_os_str().is_empty();
     if fresh {
-        let name = clean_name(if w.name.trim().is_empty() { &d.name } else { &w.name });
+        // a browser gives the name of the .torrent file
+        let name = clean_name(if w.name.trim().is_empty() || crate::util::ext_of(&w.name, false) == "torrent" { &d.name } else { &w.name });
         let kind = wanted().max_by_key(|f| f.size).map(|f| crate::util::ext_of(&f.path.to_string_lossy(), false)).unwrap_or_default();
         let folder = if !w.folder.as_os_str().is_empty() { w.folder.clone() } else if rules.by_type { rules.folder.join(folder_for(&kind)) } else { rules.folder.clone() };
         (now.file, now.part) = std::fs::create_dir_all(&folder).and_then(|()| claim(&folder, &name, d.one)).map_err(failed)?;
@@ -703,7 +705,8 @@ fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Hold, limit: &Arc<Limit>
         // the process was killed: which pieces are there is found out by looking at each
         let _ = std::fs::remove_file(swarm.dir.join(format!("{}.bitv", d.hash)));
     }
-    let r = exchange(w, now, at, hold, swarm, sharing, bytes, &d, &pick, &disk, fresh);
+    // what was fetched so far is gone: see `gone`
+    let r = if now.error.is_empty() { exchange(w, now, at, hold, swarm, sharing, bytes, &d, &pick, &disk, fresh) } else { Err(End::Failed(std::mem::take(&mut now.error))) };
     if !matches!(r, Err(End::Stopped)) {
         swarm.forget(&d.hash);
     }
@@ -1003,6 +1006,8 @@ mod tests {
         assert!(!dir.join("to").exists());
 
         t.want.go = Go::Run;
+        // what a browser calls it, which is the .torrent file's name
+        t.want.name = "ubuntu.iso.Torrent".into();
         std::fs::create_dir_all(dir.join("to/Album")).unwrap();
         let (n, _s) = t.run(s);
         assert_eq!((n.state, n.error.as_str(), n.got, n.size), (State::Done, "", 3_700_006, 3_700_006));
@@ -1044,6 +1049,16 @@ mod tests {
                 s = alone(&dir.join("torrents"), &[them.address()]);
             }
         }
+        // its drive isn't there for a while: nothing is begun again in its place
+        let (to, away) = (dir.join("to"), dir.join("away"));
+        std::fs::rename(&to, &away).unwrap();
+        std::fs::create_dir(&to).unwrap();
+        t.hold = Default::default();
+        let (n, s) = t.run(s);
+        assert!(n.state == State::Failed && !n.error.is_empty() && n.got > 6 << 20, "{n:?}");
+        assert_eq!(std::fs::read_dir(&to).unwrap().count(), 0);
+        std::fs::remove_dir(&to).unwrap();
+        std::fs::rename(&away, &to).unwrap();
         them.limit(0, 0);
         t.hold = Default::default();
         let (n, _s) = t.run(s);

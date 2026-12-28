@@ -91,6 +91,8 @@ pub struct Now {
     pub rest: Vec<(u64, u64)>,
     /// what the server calls this version of the file, so a changed one is never glued to an old piece
     pub tag: String,
+    /// where the address led to, empty when it's there itself: the other pieces are asked for there
+    pub from: String,
     /// it's a torrent, also where a web address led to one
     pub torrent: bool,
     /// bytes given to others
@@ -146,8 +148,8 @@ impl Now {
         let state = STATES.iter().find(|s| s.0 == self.state).map_or("queued", |s| s.1);
         let rest: Vec<String> = self.rest.iter().map(|(a, b)| format!("{a}-{b}")).collect();
         format!(
-            "state={state}\nfile={}\npart={}\nsize={}\ngot={}\nspeed={}\nconnections={}\nresumes={}\nerror={}\ntries={}\nended={}\nrest={}\ntag={}\ntorrent={}\nup={}\nfolder={}\n",
-            esc(&self.file), esc(&self.part), self.size, self.got, self.speed, self.connections, u8::from(self.resumes), text(&self.error), self.tries, self.ended, rest.join(","), text(&self.tag), u8::from(self.torrent), self.up, u8::from(self.folder)
+            "state={state}\nfile={}\npart={}\nsize={}\ngot={}\nspeed={}\nconnections={}\nresumes={}\nerror={}\ntries={}\nended={}\nrest={}\ntag={}\nfrom={}\ntorrent={}\nup={}\nfolder={}\n",
+            esc(&self.file), esc(&self.part), self.size, self.got, self.speed, self.connections, u8::from(self.resumes), text(&self.error), self.tries, self.ended, rest.join(","), text(&self.tag), text(&self.from), u8::from(self.torrent), self.up, u8::from(self.folder)
         )
     }
 
@@ -168,6 +170,7 @@ impl Now {
                 "ended" => n.ended = v.parse().ok()?,
                 "rest" => n.rest = v.split(',').filter(|r| !r.is_empty()).map(|r| r.split_once('-').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).collect::<Option<_>>()?,
                 "tag" => n.tag = plain(v),
+                "from" => n.from = plain(v),
                 "torrent" => n.torrent = v == "1",
                 "up" => n.up = v.parse().ok()?,
                 "folder" => n.folder = v == "1",
@@ -216,8 +219,11 @@ pub(crate) fn write(file: &Path, lines: impl AsRef<[u8]>) -> std::io::Result<()>
     o.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    o.open(&part)?.write_all(lines.as_ref())?;
-    std::fs::rename(&part, file)
+    let done = o.open(&part).and_then(|mut f| f.write_all(lines.as_ref())).and_then(|()| std::fs::rename(&part, file));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
 }
 
 /// Adds a download, or changes what's wanted of one that's there, and sees to it that somebody does it. Touches the
@@ -267,7 +273,7 @@ mod tests {
     fn what_is_wanted_and_how_it_stands_are_read_back() {
         let w = Want { id: "1-2".into(), url: "https://example.org/a%20b?x=1&y=2".into(), cookies: "a=b; c=\"d\"\\".into(), folder: "/tmp/ä b".into(), name: "x\ty.zip".into(), private: true, go: Go::Pause, tries: 3, pick: "0,2-4".into(), ..Default::default() };
         assert_eq!(Want::read("1-2", &w.lines()), Some(w));
-        let n = Now { state: State::Failed, file: "/tmp/a=b.zip".into(), size: 10, got: 4, resumes: true, error: "no\nanswer".into(), rest: vec![(4, 7), (9, 10)], tag: "\"abc\"".into(), ..Default::default() };
+        let n = Now { state: State::Failed, file: "/tmp/a=b.zip".into(), size: 10, got: 4, resumes: true, error: "no\nanswer".into(), rest: vec![(4, 7), (9, 10)], tag: "\"abc\"".into(), from: "https://b.example/a.zip?key=1".into(), ..Default::default() };
         assert_eq!(Now::read(&n.lines()), Some(n));
         let n = Now { state: State::Sharing, torrent: true, up: 7, ..Default::default() };
         assert_eq!(Now::read(&n.lines()), Some(n));
@@ -283,6 +289,16 @@ mod tests {
         assert_eq!(Now::read(&format!("{old}colour=blue\n")), Some(n));
         let magnet = "url=magnet:?xt=urn:btih:a621779b5e3d486e127c3efbca9b6f8d135f52e5\ngo=look\n";
         assert!(Want::read("1", magnet).is_some_and(|w| w.go == Go::Look && is_torrent(&w, &Now::default())));
+    }
+
+    #[test]
+    fn what_cant_be_written_leaves_nothing_behind() {
+        let d = std::env::temp_dir().join(format!("daleris-unwritten-{}", std::process::id()));
+        // a folder in the file's place
+        std::fs::create_dir_all(d.join("1.now/x")).unwrap();
+        assert!(write(&d.join("1.now"), "state=done\n").is_err());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

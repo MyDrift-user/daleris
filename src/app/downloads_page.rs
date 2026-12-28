@@ -345,7 +345,9 @@ impl App {
         if !self.settings.downloads_folder.is_empty() {
             return PathBuf::from(&self.settings.downloads_folder);
         }
-        self.places.iter().find(|p| p.name == "Downloads").map(|p| p.path.clone()).unwrap_or_default() // i18n-ignore: a place name the code compares
+        // asked for in every frame, so found out once
+        static THEIRS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        self.places.iter().find(|p| p.name == "Downloads").map_or_else(|| THEIRS.get_or_init(fsx::downloads_folder).clone(), |p| p.path.clone()) // i18n-ignore: a place name the code compares
     }
 
     /// Asks for downloads, or for a change to ones that are there. On screen at once, on the disk in a moment.

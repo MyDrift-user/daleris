@@ -421,14 +421,20 @@ pub fn drives_quick() -> Vec<Drive> {
 /// Capacity for one mount. Looked at either way, so one whose size can't be read says so instead of waiting forever.
 pub fn drive_details(d: &mut Drive) {
     d.checked = true;
-    let Ok(c) = CString::new(d.root.as_os_str().as_bytes()) else { return };
-    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0 {
-        let unit = if s.f_frsize > 0 { s.f_frsize as u64 } else { s.f_bsize as u64 };
-        d.total = s.f_blocks as u64 * unit;
-        d.free = s.f_bavail as u64 * unit;
-        d.ready = d.total > 0;
+    if let Some((free, total)) = room(&d.root) {
+        (d.free, d.total, d.ready) = (free, total, true);
     }
+}
+
+/// The bytes free for this person where a folder is, and all there are. None where that isn't said.
+pub fn room(folder: &Path) -> Option<(u64, u64)> {
+    let c = CString::new(folder.as_os_str().as_bytes()).ok()?;
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    let unit = if s.f_frsize > 0 { s.f_frsize as u64 } else { s.f_bsize as u64 };
+    (s.f_blocks > 0).then(|| (s.f_bavail as u64 * unit, s.f_blocks as u64 * unit))
 }
 
 // ---------------------------------------------------------------- well-known folders
@@ -451,6 +457,17 @@ fn xdg_user_dir(key: &str, default: &str) -> PathBuf {
         }
     }
     h.join(default)
+}
+
+/// Where downloads go, also before there's such a folder: `known_folders` only has it from then on.
+pub fn downloads_folder() -> PathBuf {
+    let h = home();
+    #[cfg(target_os = "linux")]
+    let d = xdg_user_dir("DOWNLOAD", "Downloads"); // i18n-ignore: a folder name on disk
+    #[cfg(not(target_os = "linux"))]
+    let d = h.join("Downloads"); // i18n-ignore: a folder name on disk
+    // the desktop says the home folder once somebody has deleted the real one
+    if d == h { h.join("Downloads") } else { d } // i18n-ignore: a folder name on disk
 }
 
 pub fn known_folders() -> Vec<Place> {

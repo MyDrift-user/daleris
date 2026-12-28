@@ -119,7 +119,8 @@ pub fn serve(rules: impl Fn() -> Rules) {
         return;
     }
     let Some(dir) = list_dir() else { return };
-    let mut doing: HashMap<String, (Arc<Hold>, std::thread::JoinHandle<()>)> = HashMap::new();
+    let mut doing: HashMap<String, (Arc<Hold>, std::thread::JoinHandle<Option<Now>>)> = HashMap::new();
+    let mut unsaid: HashMap<String, Now> = HashMap::new();
     let limit = Arc::new(Limit::default());
     let mut idle = Instant::now();
     let mut now_rules = rules();
@@ -133,10 +134,15 @@ pub fn serve(rules: impl Fn() -> Rules) {
             leave = crate::update::in_the_way();
         }
         limit.rate.store(now_rules.limit, Relaxed);
-        doing.retain(|_, (_, t)| !t.is_finished());
+        for (id, (_, t)) in doing.extract_if(|_, (_, t)| t.is_finished()) {
+            if let Ok(Some(n)) = t.join() {
+                unsaid.insert(id, n);
+            }
+        }
         // the oldest first
         let mut all = crate::download::list();
         all.reverse();
+        say(&dir, &mut all, &mut unsaid);
         if swarm.is_none() && doing.is_empty() {
             crate::torrent::tidy(&dir, &all.iter().map(|d| d.0.id.as_str()).collect());
         }
@@ -185,6 +191,7 @@ pub fn serve(rules: impl Fn() -> Rules) {
                             job.spawn(move || one(&w, n, &at, &h, &l, &r))
                         };
                         if let Ok(job) = job {
+                            unsaid.remove(&id);
                             doing.insert(id, (hold, job));
                         }
                     } else if n.state != State::Queued {
@@ -221,7 +228,7 @@ pub fn serve(rules: impl Fn() -> Rules) {
         } else if !used {
             swarm = None;
         }
-        if leave && !fetching(&all) {
+        if leave && unsaid.is_empty() && !fetching(&all) {
             // what's shared goes on with the next window, see `downloads_page::follow`
             doing.values().for_each(|(h, _)| h.halt());
             doing.drain().for_each(|(_, (_, t))| _ = t.join());
@@ -233,7 +240,7 @@ pub fn serve(rules: impl Fn() -> Rules) {
             }
             return;
         }
-        if !doing.is_empty() || waiting(&all) {
+        if !doing.is_empty() || !unsaid.is_empty() || waiting(&all) {
             idle = Instant::now();
         } else if idle.elapsed() > Duration::from_secs(5) {
             // whoever adds one now finds the lock taken, so the list is looked at once more without it
@@ -245,6 +252,21 @@ pub fn serve(rules: impl Fn() -> Rules) {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
+}
+
+/// How those ended whose last word couldn't be written down, as on a full disk: it counts all the same, or they'd be
+/// started again and again, and it's written as soon as that works.
+fn say(dir: &Path, all: &mut [(Want, Now)], unsaid: &mut HashMap<String, Now>) {
+    unsaid.retain(|id, last| {
+        let Some((_, n)) = all.iter_mut().find(|(w, _)| w.id == *id) else { return false };
+        *n = last.clone();
+        write(&dir.join(format!("{id}.now")), n.lines()).is_err()
+    });
+}
+
+/// Writes down how one ended, and gives it back if that didn't work.
+pub(crate) fn last_word(at: &Path, now: Now) -> Option<Now> {
+    write(at, now.lines()).is_err().then_some(now)
 }
 
 // ---------------------------------------------------------------- one download
@@ -354,7 +376,8 @@ enum Fault {
 pub(crate) enum End {
     Stopped,
     Failed(String),
-    Afresh,
+    /// from the start, with what went wrong if it isn't that the file changed
+    Afresh(Option<String>),
     /// what came is a torrent, which is a download of its own kind
     Torrent,
 }
@@ -367,9 +390,11 @@ struct Head {
     size: u64,
     /// it can begin in the middle
     ranges: bool,
+    /// the first byte of the piece, where it says so
+    from: Option<u64>,
     tag: String,
     name: String,
-    /// where it led to
+    /// where it led to, empty when it answered by itself
     url: String,
     page: bool,
     torrent: bool,
@@ -384,25 +409,46 @@ fn peek(p: &Piece) -> (u64, u64) {
     *p.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn one(w: &Want, mut now: Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<Limit>, rules: &Rules) {
+/// What to say when what was fetched so far is gone, as while its drive isn't connected; empty when it isn't. The folder
+/// can be there all the same, empty, so it's only begun again once the person was told and still asks for it.
+pub(crate) fn gone(now: &mut Now) -> String {
+    if now.got == 0 || now.part.as_os_str().is_empty() || now.part.exists() {
+        return String::new();
+    }
+    let why = tr("What was fetched so far isn't there. Is the drive connected?");
+    if now.error != why || !now.part.parent().is_some_and(Path::is_dir) {
+        return why.into();
+    }
+    (now.part, now.rest, now.got) = (PathBuf::new(), Vec::new(), 0);
+    now.tag.clear();
+    String::new()
+}
+
+/// Whether a file with this ending is a web page.
+fn page_ending(ext: &str) -> bool {
+    matches!(ext, "html" | "htm" | "xhtml" | "mhtml" | "php" | "asp" | "aspx")
+}
+
+fn a_page() -> String {
+    tr("The site sent a page instead of the file. It may want a login first").into()
+}
+
+fn one(w: &Want, mut now: Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<Limit>, rules: &Rules) -> Option<Now> {
     (now.state, now.speed, now.connections) = (State::Running, 0, 0);
-    now.error.clear();
+    now.error = gone(&mut now);
     let _ = write(at, &now.lines());
     let mut alone = false;
-    let mut end = End::Afresh;
+    let mut end = End::Afresh(None);
     for _ in 0..3 {
         end = match all_of_it(w, &mut now, at, hold, limit, rules, alone) {
-            Ok(()) => {
-                let _ = write(at, &now.lines());
-                return;
-            }
-            Err(End::Afresh) => {
+            Ok(()) => return last_word(at, now),
+            Err(End::Afresh(why)) => {
                 let _ = std::fs::remove_file(&now.part);
                 (now.rest, now.got, now.resumes) = (Vec::new(), 0, false);
                 now.part = PathBuf::new();
                 // the simplest way, if it didn't go in pieces
                 alone = true;
-                End::Afresh
+                End::Afresh(why)
             }
             Err(e) => {
                 end = e;
@@ -415,12 +461,15 @@ fn one(w: &Want, mut now: Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<Limit>, 
         End::Stopped => now.state = State::Paused,
         End::Torrent => now.state = State::Queued,
         End::Failed(why) => (now.state, now.error, now.tries, now.ended) = (State::Failed, why, w.tries, crate::history::now()),
-        End::Afresh => (now.state, now.error, now.tries, now.ended) = (State::Failed, tr("The file on the server keeps changing").into(), w.tries, crate::history::now()),
+        End::Afresh(why) => (now.state, now.error, now.tries, now.ended) = (State::Failed, why.unwrap_or_else(|| tr("The file on the server keeps changing").into()), w.tries, crate::history::now()),
     }
-    let _ = write(at, &now.lines());
+    last_word(at, now)
 }
 
 fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<Limit>, rules: &Rules, alone: bool) -> Result<(), End> {
+    if !now.error.is_empty() {
+        return Err(End::Failed(std::mem::take(&mut now.error)));
+    }
     let disk = |e: std::io::Error| End::Failed(e.to_string());
     let (tx, rx) = channel::<(usize, u64, Result<(), Fault>)>();
     let mut pieces: Vec<Piece> = Vec::new();
@@ -430,23 +479,21 @@ fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<L
     // a server that refuses one more connection isn't asked for as many again
     let mut most = if alone { 1 } else { usize::MAX };
 
-    let goes_on = now.resumes && now.size > 0 && !now.rest.is_empty() && now.rest.iter().all(|(a, b)| a < b && *b <= now.size) && std::fs::metadata(&now.part).is_ok_and(|m| m.len() == now.size);
+    // with nothing missing only the end of it was interrupted
+    let goes_on = now.resumes && now.size > 0 && (!now.rest.is_empty() || now.got == now.size) && now.rest.iter().all(|(a, b)| a < b && *b <= now.size) && std::fs::metadata(&now.part).is_ok_and(|m| m.len() == now.size);
     if goes_on {
         for &(a, b) in &now.rest {
             pieces.push(Arc::new(Mutex::new((a, b))));
         }
     } else {
-        if !now.part.as_os_str().is_empty() {
-            let _ = std::fs::remove_file(&now.part);
-        }
         // the first connection says what the file is, and then fetches it from the start
         let mut n = 0;
         let (kid, body, head) = loop {
-            match connect(w, (!alone).then_some((0, None)), hold) {
+            match connect(w, &w.url, (!alone).then_some((0, None)), hold) {
                 Ok(c) => break c,
                 Err(Fault::Stopped) => return Err(End::Stopped),
                 Err(Fault::Never(m)) => return Err(End::Failed(m)),
-                Err(Fault::Afresh) => return Err(End::Afresh),
+                Err(Fault::Afresh) => return Err(End::Afresh(None)),
                 Err(f @ (Fault::Again(_) | Fault::Busy(..))) => {
                     n += 1;
                     let (m, tries, wait) = match f {
@@ -467,16 +514,30 @@ fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<L
             let mut bytes = Vec::new();
             let most = crate::torrent::MOST_DETAILS as u64;
             let _ = body.take(most + 1).read_to_end(&mut bytes);
+            // what a server says after the file isn't part of it, see `pull`
+            if let Some(n) = (bytes.len() as u64 <= most).then(|| parting(&kid).2).flatten() {
+                bytes.truncate(n as usize);
+            }
             kill(&kid);
             crate::torrent::keep(&bytes, now, at)?;
             return Err(End::Torrent);
         }
-        if head.page && !ext.is_empty() && !matches!(ext.as_str(), "html" | "htm" | "xhtml" | "mhtml" | "php" | "asp" | "aspx") && !w.name.is_empty() {
+        // whatever it's called now, one that was something else when it began is no page
+        let before = crate::util::ext_of(&now.file.file_name().unwrap_or_default().to_string_lossy(), false);
+        let other = |ext: &str| !ext.is_empty() && !page_ending(ext);
+        if head.page && (!w.name.is_empty() && other(&ext) || other(&before)) {
             kill(&kid);
-            return Err(End::Failed(tr("The site sent a page instead of the file. It may want a login first").into()));
+            return Err(End::Failed(a_page()));
+        }
+        if !now.part.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&now.part);
+            (now.part, now.got) = (PathBuf::new(), 0);
         }
         let folder = if w.folder.as_os_str().is_empty() { if rules.by_type { rules.folder.join(folder_for(&ext)) } else { rules.folder.clone() } } else { w.folder.clone() };
-        let made = std::fs::create_dir_all(&folder).and_then(|()| claim(&folder, &name)).and_then(|(file, part, f)| {
+        let made = std::fs::create_dir_all(&folder).and_then(|()| match crate::fsx::room(&folder) {
+            Some((free, _)) if head.size > free => Err(std::io::Error::other(trf!("There isn't enough room: it needs {size}, and {free} are free", size = crate::util::fmt_size(head.size), free = crate::util::fmt_size(free)))),
+            _ => claim(&folder, &name),
+        }).and_then(|(file, part, f)| {
             if head.size > 0 {
                 sparse(&f);
                 f.set_len(head.size)?;
@@ -490,7 +551,7 @@ fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<L
                 return Err(disk(e));
             }
         };
-        (now.size, now.resumes, now.tag) = (head.size, head.ranges && head.size > 0, head.tag.clone());
+        (now.size, now.resumes, now.tag, now.from) = (head.size, head.ranges && head.size > 0, head.tag.clone(), head.url.clone());
         now.rest = if now.resumes { vec![(0, now.size)] } else { Vec::new() };
         let p: Piece = Arc::new(Mutex::new((0, if head.size > 0 { head.size } else { u64::MAX })));
         pieces.push(p.clone());
@@ -528,10 +589,10 @@ fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<L
             busy[i] = true;
             active += 1;
             let (from, _) = peek(&pieces[i]);
-            let (w, p, tag, size, part) = (w.clone(), pieces[i].clone(), now.tag.clone(), now.size, now.part.clone());
+            let (w, p, now) = (w.clone(), pieces[i].clone(), now.clone());
             let (tx, hold, limit) = (tx.clone(), hold.clone(), limit.clone());
             spawn(move || {
-                let r = go_on(&w, &p, &tag, size, &part, &hold, &limit);
+                let r = go_on(&w, &p, &now, &hold, &limit);
                 let _ = tx.send((i, from, r));
             });
         }
@@ -548,12 +609,8 @@ fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<L
                     Err(_) if hold.stop.load(Relaxed) => {}
                     // without pieces there's no going on in the middle
                     Err(Fault::Again(m) | Fault::Busy(m, _)) if !now.resumes => {
-                        fails[i].0 += 1;
-                        if fails[i].0 >= 2 {
-                            return Err(End::Failed(m));
-                        }
                         rest_a_while(pause(2), hold)?;
-                        return Err(End::Afresh);
+                        return Err(End::Afresh(Some(m)));
                     }
                     Err(Fault::Again(m) | Fault::Never(m)) if active > 0 => {
                         log::info!("a download goes on with {active} connections: {m}");
@@ -588,7 +645,7 @@ fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<L
                         while active > 0 && rx.recv_timeout(Duration::from_secs(10)).is_ok() {
                             active -= 1;
                         }
-                        return Err(End::Afresh);
+                        return Err(End::Afresh(None));
                     }
                 }
             }
@@ -671,11 +728,34 @@ fn spawn(job: impl FnOnce() + Send + 'static) {
 type Body = BufReader<std::process::ChildStdout>;
 
 /// Fetches a piece from where it is to its end.
-fn go_on(w: &Want, p: &Piece, tag: &str, size: u64, part: &Path, hold: &Hold, limit: &Limit) -> Result<(), Fault> {
+fn go_on(w: &Want, p: &Piece, now: &Now, hold: &Hold, limit: &Limit) -> Result<(), Fault> {
     let (a, b) = peek(p);
-    let (kid, body, head) = connect(w, Some((a, Some(b))), hold)?;
-    // a server without pieces sends all of it from the start, and a file that changed isn't glued to the old one
-    let r = if head.status != 206 || head.size != size || head.tag != tag { Err(Fault::Afresh) } else { pull(&kid, body, part, p, hold, limit) };
+    let ask = |url: &str| {
+        let (kid, body, head) = connect(w, url, Some((a, Some(b))), hold)?;
+        if head.status == 206 && head.size == now.size && head.tag == now.tag {
+            return Ok((kid, body));
+        }
+        kill(&kid);
+        // A page in its place says nothing about the file, as when a login ran out: what's there stays. Otherwise it's a
+        // server without pieces, which sends all of it from the start, or a file that changed and isn't glued to the old.
+        let page = head.page && !page_ending(&crate::util::ext_of(&now.part.file_stem().unwrap_or_default().to_string_lossy(), false));
+        Err(if page { Fault::Never(a_page()) } else { Fault::Afresh })
+    };
+    let (kid, body) = if now.from.is_empty() {
+        ask(&w.url)?
+    } else {
+        // Asked where the first answer came from, as the address can lead to another mirror each time, whose file is
+        // another one by its tag. Where that's no use any more, as such addresses run out, it's the first address again.
+        match ask(&now.from) {
+            Err(f @ (Fault::Never(_) | Fault::Again(_))) => match (ask(&w.url), f) {
+                // that mirror can be back in a moment
+                (Err(Fault::Afresh), f @ Fault::Again(_)) => return Err(f),
+                (r, _) => r?,
+            },
+            r => r?,
+        }
+    };
+    let r = pull(&kid, body, &now.part, p, hold, limit);
     kill(&kid);
     r
 }
@@ -711,37 +791,57 @@ fn pull(kid: &Mutex<Child>, mut body: Body, part: &Path, p: &Piece, hold: &Hold,
         return Err(Fault::Stopped);
     }
     // nothing more came: that's the end only where nobody said how much there is, and curl has nothing to say about it
-    let (ok, why) = parting(kid);
+    let (ok, why, sent) = parting(kid);
     let mut p = p.lock().unwrap_or_else(PoisonError::into_inner);
     if ok && p.1 == u64::MAX {
+        // a server can say more after the file, and curl passes that on as well
+        if let Some(n) = sent.filter(|n| *n < p.0) {
+            f.set_len(n).map_err(disk)?;
+            p.0 = n;
+        }
         p.1 = p.0;
         return Ok(());
     }
     Err(Fault::Again(if why.is_empty() { tr("The connection broke off").into() } else { why }))
 }
 
-/// How a curl that said all it had to say ended, and its words for what went wrong.
-fn parting(kid: &Mutex<Child>) -> (bool, String) {
+/// How a curl that said all it had to say ended, its words for what went wrong, and how long the file it got was.
+fn parting(kid: &Mutex<Child>) -> (bool, String, Option<u64>) {
     let mut k = kid.lock().unwrap_or_else(PoisonError::into_inner);
     let mut why = String::new();
     if let Some(e) = k.stderr.take() {
         let _ = e.take(2000).read_to_string(&mut why);
     }
     let ok = k.wait().is_ok_and(|s| s.success());
+    // the length is on the last line, see `counts`
+    let (why, sent) = why.rsplit_once('\n').and_then(|(w, n)| Some((w, Some(n.parse().ok()?)))).unwrap_or((why.as_str(), None));
     let why = why.lines().last().unwrap_or_default().trim();
     // "curl: (6) Could not resolve host: example.org"
-    (ok, why.split_once(") ").map_or(why, |w| w.1).to_string())
+    (ok, why.split_once(") ").map_or(why, |w| w.1).to_string(), sent)
+}
+
+/// Whether curl can say how much it got beside the file: before 7.63 that would go into it.
+fn counts() -> bool {
+    static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CAN.get_or_init(|| {
+        // "curl 8.5.0 (x86_64-pc-linux-gnu) ..."
+        let said = crate::update::hidden(crate::update::system_tool("curl")).args(["-q", "--version"]).stdin(Stdio::null()).output().map(|o| o.stdout).unwrap_or_default();
+        let said = String::from_utf8_lossy(&said).into_owned();
+        let mut n = said.split_whitespace().nth(1).unwrap_or_default().split('.').map(|n| n.parse::<u32>().unwrap_or(0));
+        (n.next(), n.next()) >= (Some(7), Some(63))
+    })
 }
 
 /// Asks for the file, or a piece of it from one byte to the one before another, and reads what the server says about it.
-fn connect(w: &Want, piece: Option<(u64, Option<u64>)>, hold: &Hold) -> Result<(Arc<Mutex<Child>>, Body, Head), Fault> {
+fn connect(w: &Want, url: &str, piece: Option<(u64, Option<u64>)>, hold: &Hold) -> Result<(Arc<Mutex<Child>>, Body, Head), Fault> {
     let said = |e: std::io::Error| Fault::Never(trf!("Couldn't run curl: {error}", error = e));
     let mut c = crate::update::hidden(crate::update::system_tool("curl"));
     // -q: not the person's own .curlrc. The rest goes by stdin, as anybody on the PC can read a command line
     c.args(["-q", "-K", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut kid = c.spawn().map_err(said)?;
     if let Some(mut i) = kid.stdin.take() {
-        let _ = i.write_all(config(w, piece).as_bytes());
+        let count = if counts() { "write-out = \"%{stderr}\\n%{size_download}\"\n" } else { "" };
+        let _ = i.write_all((config(w, url, piece) + count).as_bytes());
     }
     let mut body = BufReader::with_capacity(128 << 10, kid.stdout.take().expect("piped"));
     let kid = Arc::new(Mutex::new(kid));
@@ -754,8 +854,8 @@ fn connect(w: &Want, piece: Option<(u64, Option<u64>)>, hold: &Hold) -> Result<(
         kill(&kid);
         return Err(Fault::Stopped);
     }
-    let Some(head) = read_head(&mut body) else {
-        let (_, why) = parting(&kid);
+    let Some(head) = read_head(&mut body, url) else {
+        let (_, why, _) = parting(&kid);
         if hold.stop.load(Relaxed) {
             return Err(Fault::Stopped);
         }
@@ -765,6 +865,8 @@ fn connect(w: &Want, piece: Option<(u64, Option<u64>)>, hold: &Hold) -> Result<(
         return Err(if matches!(code, Some(1 | 3 | 47 | 51 | 58 | 60 | 77 | 83 | 90)) { Fault::Never(why) } else { Fault::Again(why) });
     };
     let bad = match head.status {
+        // written where it was asked for, another piece would be in the wrong place
+        206 if head.from.is_some_and(|f| f != piece.map_or(0, |p| p.0)) => Fault::Never(tr("The server sent another part of the file than the one asked for").into()),
         200 | 206 => return Ok((kid, body, head)),
         416 => Fault::Afresh,
         401 | 403 | 407 => Fault::Never(trf!("The site refused it ({status}). It may want a login first", status = head.status)),
@@ -778,9 +880,9 @@ fn connect(w: &Want, piece: Option<(u64, Option<u64>)>, hold: &Hold) -> Result<(
 }
 
 /// What curl is told. Every text is quoted, and none can hold a line of its own.
-fn config(w: &Want, piece: Option<(u64, Option<u64>)>) -> String {
+fn config(w: &Want, url: &str, piece: Option<(u64, Option<u64>)>) -> String {
     let q = |s: &str| format!("\"{}\"", s.chars().filter(|c| !c.is_control()).flat_map(|c| if matches!(c, '"' | '\\') { vec!['\\', c] } else { vec![c] }).collect::<String>());
-    let mut c = format!("url = {}\n", q(&w.url));
+    let mut c = format!("url = {}\n", q(url));
     if let Some((from, to)) = piece {
         c += &format!("range = \"{from}-{}\"\n", to.map_or(String::new(), |t| (t - 1).to_string()));
     }
@@ -790,15 +892,50 @@ fn config(w: &Want, piece: Option<(u64, Option<u64>)>) -> String {
     if crate::download::is_web(&w.referrer) {
         c += &format!("referer = {}\n", q(&w.referrer));
     }
-    if !w.cookies.is_empty() {
+    if !w.cookies.is_empty() && site(url) == site(&w.url) {
         // as a header curl keeps it from any other site it's sent on to
         c += &format!("header = {}\n", q(&format!("Cookie: {}", w.cookies))); // i18n-ignore: a header
     }
     c
 }
 
-/// The headers of the last answer: the ones before it only led there.
-fn read_head(body: &mut impl BufRead) -> Option<Head> {
+/// Where the part of an address that names the server ends.
+fn host_end(url: &str) -> usize {
+    let host = url.find("://").map_or(0, |i| i + 3);
+    url[host..].find(['/', '?', '#']).map_or(url.len(), |i| host + i)
+}
+
+/// How it's asked and which server, which is what a login is for.
+fn site(url: &str) -> String {
+    let url = without_login(url);
+    url[..host_end(&url)].to_ascii_lowercase()
+}
+
+/// Where an address leads that a server gave at another one, which can leave out what's the same.
+fn led_to(from: &str, to: &str) -> String {
+    let to = to.split('#').next().unwrap_or_default().replace(' ', "%20");
+    if to.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://")) || to.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("http://")) {
+        return to;
+    }
+    let host = host_end(from);
+    let path = from[host..].find(['?', '#']).map_or(from.len(), |i| host + i);
+    let keep = if to.starts_with("//") {
+        from.find("//").unwrap_or(0)
+    } else if to.starts_with('/') {
+        host
+    } else if to.starts_with('?') {
+        path
+    } else {
+        match from[host..path].rfind('/') {
+            Some(i) => host + i + 1,
+            None => return format!("{}/{to}", &from[..host]),
+        }
+    };
+    from[..keep].to_string() + &to
+}
+
+/// The headers of the last answer: the ones before it only led there, from the address `asked`.
+fn read_head(body: &mut impl BufRead, asked: &str) -> Option<Head> {
     let mut url = String::new();
     let mut read = 0usize;
     loop {
@@ -823,7 +960,11 @@ fn read_head(body: &mut impl BufRead) -> Option<Head> {
             let v = v.trim();
             match k.to_ascii_lowercase().as_str() {
                 "content-length" => length = v.parse().unwrap_or(0),
-                "content-range" => total = Some(v.rsplit('/').next().and_then(|t| t.parse().ok()).unwrap_or(0)),
+                // "bytes 100-199/5000"
+                "content-range" => {
+                    total = Some(v.rsplit('/').next().and_then(|t| t.parse().ok()).unwrap_or(0));
+                    h.from = v.split_once('-').and_then(|(f, _)| f.rsplit(' ').next()?.parse().ok());
+                }
                 "accept-ranges" => h.ranges |= v.eq_ignore_ascii_case("bytes"),
                 "etag" => h.tag = v.into(),
                 "last-modified" if h.tag.is_empty() => h.tag = v.into(),
@@ -837,7 +978,7 @@ fn read_head(body: &mut impl BufRead) -> Option<Head> {
         match h.status {
             100..=199 => continue,
             301 | 302 | 303 | 307 | 308 if !moved.is_empty() => {
-                url = moved;
+                url = led_to(if url.is_empty() { asked } else { &url }, &moved);
                 continue;
             }
             _ => {}
@@ -998,7 +1139,8 @@ pub(crate) fn sparse(_f: &std::fs::File) {
 fn finish(w: &Want, now: &mut Now, at: &Path) -> Result<(), End> {
     let disk = |e: std::io::Error| End::Failed(e.to_string());
     let len = std::fs::OpenOptions::new().write(true).open(&now.part).and_then(|f| f.sync_all().and_then(|()| f.metadata())).map_err(disk)?.len();
-    (now.size, now.got, now.speed, now.connections) = (len, len, 0, 0);
+    // from here on nothing is to be fetched again, also from a server that can't go on in the middle
+    (now.size, now.got, now.speed, now.connections, now.resumes) = (len, len, 0, 0, true);
     now.rest.clear();
     let sum: String = w.sum.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
     if !sum.is_empty() {
@@ -1116,6 +1258,16 @@ mod tests {
         changes: bool,
         /// the questions, counted from one, it says 429 to
         busy: std::ops::Range<usize>,
+        /// a page instead of anything else, as when a login ran out
+        page: Arc<AtomicBool>,
+        /// says the file is this large
+        says: Option<u64>,
+        /// sends every piece from the start of the file
+        wrong: bool,
+        /// more headers after the file
+        trailers: bool,
+        /// leads each question to another mirror, whose file has a tag of its own
+        mirrors: bool,
     }
 
     struct Server {
@@ -1165,10 +1317,26 @@ mod tests {
         if site.most.is_some_and(|m| here > m) {
             return write!(c, "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n");
         }
+        if site.page.load(Relaxed) {
+            return write!(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\n\r\n<p>Log in</p>");
+        }
+        if site.trailers {
+            write!(c, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n{}\r\n{:x}\r\n", site.extra, data.len())?;
+            c.write_all(data)?;
+            return write!(c, "\r\n0\r\nX-Checksum: abcdef\r\nServer-Timing: db;dur=53\r\n\r\n");
+        }
+        if q.starts_with("GET /gone") {
+            return write!(c, "HTTP/1.1 404 Gone\r\nContent-Length: 0\r\n\r\n");
+        }
+        if site.mirrors && q.starts_with("GET /a") {
+            return write!(c, "HTTP/1.1 302 Found\r\nLocation: m{count}/film.bin?key=1\r\nContent-Length: 0\r\n\r\n");
+        }
         let range = q.lines().find_map(|l| l.strip_prefix("Range: bytes=")).filter(|_| !site.no_pieces).and_then(|r| r.split_once('-'));
-        let tag = if site.changes && count > 1 { count } else { 1 };
+        let mirror = q.strip_prefix("GET /m").filter(|_| site.mirrors).and_then(|m| m.split('/').next()?.parse().ok());
+        let tag = mirror.unwrap_or(if site.changes && count > 1 { count } else { 1 });
         let (a, b) = range.map_or((0, data.len()), |(a, b)| (a.parse().unwrap(), b.trim().parse::<usize>().map_or(data.len(), |b| b + 1)));
-        let head = if range.is_some() { format!("206 Partial Content\r\nContent-Range: bytes {a}-{}/{}", b - 1, data.len()) } else { "200 OK".into() };
+        let (a, b) = if site.wrong { (0, b - a) } else { (a, b) };
+        let head = if range.is_some() { format!("206 Partial Content\r\nContent-Range: bytes {a}-{}/{}", b - 1, site.says.unwrap_or(data.len() as u64)) } else { "200 OK".into() };
         let size = if site.no_size { "Connection: close".into() } else { format!("Content-Length: {}", b - a) };
         write!(c, "HTTP/1.1 {head}\r\n{size}\r\nETag: \"{tag}\"\r\n{}\r\n", site.extra)?;
         let mut sent = 0;
@@ -1212,6 +1380,25 @@ mod tests {
         fn run(&self) -> Now {
             one(&self.want, self.now(), &self.at, &self.hold, &self.limit, &self.rules);
             self.now()
+        }
+
+        /// Pauses it once something is here, and makes it ready to go on.
+        fn begun(&mut self) -> Now {
+            let (hold, at) = (self.hold.clone(), self.at.clone());
+            std::thread::spawn(move || {
+                let got = || std::fs::read_to_string(&at).ok().and_then(|s| Now::read(&s)).map_or(0, |n| n.got);
+                let until = Instant::now() + Duration::from_secs(30);
+                while got() <= 500_000 && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                hold.halt();
+            });
+            let n = self.run();
+            assert_eq!(n.state, State::Paused);
+            assert!(n.got > 500_000 && n.got < n.size, "{n:?}");
+            self.hold = Arc::new(Hold::default());
+            self.hold.keep.store(6, Relaxed);
+            n
         }
 
         /// It worked, the file is right, and nothing else is left in the folder.
@@ -1303,6 +1490,166 @@ mod tests {
     }
 
     #[test]
+    fn a_page_in_its_place_takes_nothing_away_and_is_never_the_file() {
+        let data = bytes(8 << 20);
+        for no_pieces in [false, true] {
+            let site = Site { slow: Some(2 << 20), no_pieces, ..Default::default() };
+            let s = serve_it(data.clone(), site.clone());
+            let mut t = new(&format!("page{no_pieces}"), &s.url);
+            let had = t.begun();
+            site.page.store(true, Relaxed);
+            let n = t.run();
+            assert_eq!((n.state, n.error), (State::Failed, a_page()));
+            assert!(n.part.exists() && !n.file.exists());
+            assert!(no_pieces || n.got >= had.got && n.rest.iter().map(|(a, b)| b - a).sum::<u64>() <= data.len() as u64 - had.got);
+            site.page.store(false, Relaxed);
+            let before = s.asked.lock().unwrap().len();
+            t.all_there(&data, "a file.bin");
+            assert!(no_pieces || !s.asked.lock().unwrap()[before..].iter().any(|q| q.contains("bytes=0-")), "it began from the start");
+        }
+    }
+
+    #[test]
+    fn one_that_is_complete_isnt_fetched_again() {
+        for no_pieces in [false, true] {
+            let data = bytes(3 << 20);
+            let s = serve_it(data.clone(), Site { no_pieces, ..Default::default() });
+            let t = new(&format!("complete{no_pieces}"), &s.url);
+            let mut n = t.run();
+            assert_eq!(n.state, State::Done);
+            // as it is while its checksum is checked, or after giving it its name failed
+            n.part = n.file.with_extension("bin.part");
+            std::fs::rename(&n.file, &n.part).unwrap();
+            n.state = State::Checking;
+            write(&t.at, n.lines()).unwrap();
+            let before = s.asked.lock().unwrap().len();
+            t.all_there(&data, "a file.bin");
+            assert_eq!(s.asked.lock().unwrap().len(), before);
+        }
+    }
+
+    #[test]
+    fn a_drive_that_isnt_there_is_said_and_waited_for() {
+        let data = bytes(8 << 20);
+        let s = serve_it(data.clone(), Site { slow: Some(2 << 20), ..Default::default() });
+        let mut t = new("away", &s.url);
+        let had = t.begun();
+        let (to, away) = (t.dir.join("to"), t.dir.join("away"));
+        // the folder it's connected at stays, and is empty
+        std::fs::rename(&to, &away).unwrap();
+        std::fs::create_dir(&to).unwrap();
+        let before = s.asked.lock().unwrap().len();
+        let n = t.run();
+        assert!(n.state == State::Failed && !n.error.is_empty() && (n.got, &n.rest, &n.part) == (had.got, &had.rest, &had.part), "{n:?}");
+        assert_eq!((std::fs::read_dir(&to).unwrap().count(), s.asked.lock().unwrap().len()), (0, before));
+        std::fs::remove_dir(&to).unwrap();
+        assert_eq!(t.run().state, State::Failed, "no folder either");
+        assert!(!to.exists());
+        std::fs::rename(&away, &to).unwrap();
+        t.all_there(&data, "a file.bin");
+        assert!(!s.asked.lock().unwrap()[before..].iter().any(|q| q.contains("bytes=0-")), "it began from the start");
+        // whoever was told and asks for it all the same gets it from the start
+        let mut t = new("lost", &s.url);
+        std::fs::remove_file(t.begun().part).unwrap();
+        assert_eq!(t.run().state, State::Failed);
+        t.all_there(&data, "a file.bin");
+    }
+
+    #[test]
+    fn how_it_ended_is_known_also_when_it_cant_be_written_down() {
+        let t = new("unsaid", "http://127.0.0.1:1/x");
+        // a folder in the file's place
+        std::fs::create_dir_all(t.at.join("x")).unwrap();
+        let n = one(&t.want, Now::default(), &t.at, &t.hold, &t.limit, &t.rules).unwrap();
+        assert!(n.state == State::Failed && !n.error.is_empty());
+        let mut unsaid = HashMap::from([("1".to_string(), n.clone()), ("2".to_string(), n.clone())]);
+        let mut all = [(t.want.clone(), Now { state: State::Running, ..Default::default() })];
+        say(&t.dir, &mut all, &mut unsaid);
+        assert_eq!((&all[0].1, open(&all[0].0, &all[0].1), unsaid.len()), (&n, false, 1), "only of those in the list");
+        std::fs::remove_dir_all(&t.at).unwrap();
+        say(&t.dir, &mut all, &mut unsaid);
+        assert_eq!((t.now(), unsaid.len()), (n, 0));
+        std::fs::remove_dir_all(&t.dir).unwrap();
+    }
+
+    #[test]
+    fn one_there_is_no_room_for_isnt_begun() {
+        let s = serve_it(bytes(100_000), Site { says: Some(1 << 60), ..Default::default() });
+        let t = new("room", &s.url);
+        let n = t.run();
+        assert!(n.state == State::Failed && n.error.contains("room"), "{}", n.error);
+        assert_eq!(std::fs::read_dir(t.dir.join("to")).unwrap().count(), 0);
+        std::fs::remove_dir_all(&t.dir).unwrap();
+    }
+
+    #[test]
+    fn what_a_server_says_after_the_file_isnt_part_of_it() {
+        let data = bytes(200_000);
+        let s = serve_it(data.clone(), Site { trailers: true, ..Default::default() });
+        new("trailers", &s.url).all_there(&data, "a file.bin");
+        let file = b"d4:infod6:lengthi10e4:name5:a.txt12:piece lengthi64e6:pieces20:xxxxxxxxxxxxxxxxxxxxee".to_vec();
+        let s = serve_it(file, Site { trailers: true, extra: "Content-Type: application/x-bittorrent\r\n", ..Default::default() });
+        let t = new("trailers-torrent", &s.url);
+        assert_eq!((t.run().torrent, t.now().error), (true, String::new()));
+        std::fs::remove_dir_all(&t.dir).unwrap();
+    }
+
+    #[test]
+    fn a_piece_from_elsewhere_isnt_taken() {
+        let data = bytes(12 << 20);
+        let s = serve_it(data, Site { wrong: true, slow: Some(8 << 20), ..Default::default() });
+        let t = new("elsewhere", &s.url);
+        let n = t.run();
+        assert!(n.state == State::Failed && !n.file.exists() && n.part.exists(), "{n:?}");
+        std::fs::remove_dir_all(&t.dir).unwrap();
+    }
+
+    #[test]
+    fn all_of_it_comes_from_the_mirror_it_began_with() {
+        let data = bytes(12 << 20);
+        let s = serve_it(data.clone(), Site { mirrors: true, slow: Some(2 << 20), ..Default::default() });
+        let mut t = new("mirrors", &s.url);
+        let n = t.begun();
+        assert!(n.from.ends_with("/m1/film.bin?key=1") && n.resumes, "{n:?}");
+        t.all_there(&data, "film.bin");
+        assert!(s.peak.load(Relaxed) > 1);
+        assert_eq!(s.asked.lock().unwrap().iter().filter(|q| !q.starts_with("GET /m1/")).count(), 1);
+        // that one is gone: from another then
+        let mut t = new("mirrors-gone", &s.url);
+        let mut n = t.begun();
+        n.from = n.from.replace("/m", "/gone");
+        write(&t.at, n.lines()).unwrap();
+        t.all_there(&data, "film.bin");
+    }
+
+    #[test]
+    fn where_an_address_leads() {
+        for (from, to, at) in [
+            ("https://a.example/x/y?z=1", "https://b.example/c d#e", "https://b.example/c%20d"),
+            ("https://a.example/x/y?z=/1", "w", "https://a.example/x/w"),
+            ("https://me:pw@a.example/x/y", "/w?v", "https://me:pw@a.example/w?v"),
+            ("https://a.example/x/y?z", "?w", "https://a.example/x/y?w"),
+            ("http://a.example", "w", "http://a.example/w"),
+            ("https://a.example/x", "//b.example/w", "https://b.example/w"),
+        ] {
+            assert_eq!(led_to(from, to), at);
+        }
+        let w = Want { url: "https://me:pw@A.example/x".into(), cookies: "a=1".into(), ..Default::default() };
+        for (url, along) in [("https://a.example/y", true), ("http://a.example/x", false), ("https://b.example/x", false), ("https://a.example.org/", false)] {
+            assert_eq!(config(&w, url, None).contains("Cookie"), along, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_connection_that_breaks_off_is_what_is_said() {
+        let s = serve_it(bytes(3 << 20), Site { no_pieces: true, breaks: Some(1 << 20), ..Default::default() });
+        let t = new("reason", &s.url);
+        let n = t.run();
+        assert!(n.state == State::Failed && !n.error.is_empty() && n.error != tr("The file on the server keeps changing"), "{}", n.error);
+        std::fs::remove_dir_all(&t.dir).unwrap();
+    }
+
+    #[test]
     fn a_file_that_changed_isnt_glued_together() {
         let data = bytes(6 << 20);
         let s = serve_it(data.clone(), Site { changes: true, slow: Some(20 << 20), ..Default::default() });
@@ -1385,7 +1732,7 @@ mod tests {
     #[test]
     fn nothing_gets_a_line_of_its_own_in_what_curl_reads() {
         let w = Want { url: "https://a/\"\\".into(), agent: "x\noutput = \"/tmp/y\"".into(), cookies: "a=1\r\nurl = \"file:///etc/passwd\"".into(), ..Default::default() };
-        let c = config(&w, Some((5, Some(10))));
+        let c = config(&w, &w.url, Some((5, Some(10))));
         assert!(c.starts_with("url = \"https://a/\\\"\\\\\"\nrange = \"5-9\"\n"), "{c}");
         assert!(!c.lines().any(|l| l.starts_with("output") || l.contains("url = \"file")) || c.lines().filter(|l| l.starts_with("url")).count() == 1);
         assert!(!c.lines().any(|l| l.starts_with("output")));

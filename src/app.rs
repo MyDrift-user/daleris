@@ -2467,13 +2467,13 @@ const PER_FILE_ICON: [&str; 11] = ["exe", "lnk", "ico", "url", "cur", "ani", "sc
 
 /// `daleris --downloads`: the person's settings for it, looked at again as it goes.
 pub fn serve_downloads() {
-    let theirs = fsx::known_folders().into_iter().find(|p| p.name == "Downloads").map(|p| p.path); // i18n-ignore: a place name the code compares
+    let theirs = fsx::downloads_folder();
     crate::fetch::serve(move || {
         crate::policy::look_again();
         let s = Settings::load();
         crate::i18n::set(crate::i18n::Lang::from_setting(&s.language));
         crate::history::keep(s.history);
-        let folder = if s.downloads_folder.is_empty() { theirs.clone().unwrap_or_else(std::env::temp_dir) } else { PathBuf::from(s.downloads_folder) };
+        let folder = if s.downloads_folder.is_empty() { theirs.clone() } else { PathBuf::from(s.downloads_folder) };
         let share = crate::torrent::SHARES.iter().find(|w| w.1 == s.torrents_share).map_or(Default::default(), |w| w.0);
         let torrents = (!policy::current().no_torrents).then_some(crate::torrent::Set { share, up: u64::from(s.torrents_limit) * 1024, upnp: s.torrents_upnp });
         crate::fetch::Rules { folder, by_type: s.downloads_by_type, at_once: s.downloads_at_once as usize, connections: s.downloads_connections as usize, limit: u64::from(s.downloads_limit) * 1024, torrents }
