@@ -66,7 +66,7 @@ pub fn see_to_it() -> std::io::Result<()> {
 
 /// Starts this program again, to go on after this one is gone.
 pub fn start_apart(args: &[&str]) -> std::io::Result<()> {
-    let me = std::env::current_exe()?;
+    let me = crate::update::program().ok_or(std::io::ErrorKind::NotFound)?;
     let start = |_apart: bool| {
         let mut c = std::process::Command::new(&me);
         c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -88,6 +88,11 @@ pub fn waiting(all: &[(Want, Now)]) -> bool {
         Go::Run | Go::Look => open(w, n),
         Go::Pause => matches!(n.state, State::Queued | State::Running | State::Sharing),
     })
+}
+
+/// Whether something is still on its way here, which an update of Daleris waits for. Sharing can go on forever.
+fn fetching(all: &[(Want, Now)]) -> bool {
+    all.iter().any(|(w, n)| w.go == Go::Run && n.state != State::Sharing && open(w, n))
 }
 
 /// Whether there's still something to do.
@@ -119,11 +124,13 @@ pub fn serve(rules: impl Fn() -> Rules) {
     let mut idle = Instant::now();
     let mut now_rules = rules();
     let mut looked = Instant::now();
+    let mut leave = false;
     let torrents = dir.join("torrents");
     let mut swarm: Option<Arc<Result<crate::torrent::Swarm, String>>> = None;
     loop {
         if looked.elapsed() > Duration::from_secs(2) {
             (now_rules, looked) = (rules(), Instant::now());
+            leave = crate::update::in_the_way();
         }
         limit.rate.store(now_rules.limit, Relaxed);
         doing.retain(|_, (_, t)| !t.is_finished());
@@ -213,6 +220,18 @@ pub fn serve(rules: impl Fn() -> Rules) {
             }
         } else if !used {
             swarm = None;
+        }
+        if leave && !fetching(&all) {
+            // what's shared goes on with the next window, see `downloads_page::follow`
+            doing.values().for_each(|(h, _)| h.halt());
+            doing.drain().for_each(|(_, (_, t))| _ = t.join());
+            // it writes down where it was as it ends, before a window opened meanwhile starts the next one
+            drop(swarm);
+            drop(lock);
+            if fetching(&crate::download::list()) {
+                let _ = see_to_it();
+            }
+            return;
         }
         if !doing.is_empty() || waiting(&all) {
             idle = Instant::now();
@@ -1205,6 +1224,19 @@ mod tests {
             assert_eq!((n.got, n.size), (data.len() as u64, data.len() as u64));
             std::fs::remove_dir_all(&self.dir).unwrap();
         }
+    }
+
+    #[test]
+    fn an_update_waits_for_what_is_fetched_and_not_for_what_is_shared() {
+        let one = |go, state| [(Want { go, ..Default::default() }, Now { state, ..Default::default() })];
+        for s in [State::Queued, State::Running, State::Checking] {
+            assert!(fetching(&one(Go::Run, s)), "{s:?}");
+        }
+        for s in [State::Sharing, State::Done] {
+            assert!(!fetching(&one(Go::Run, s)), "{s:?}");
+        }
+        assert!(!fetching(&one(Go::Pause, State::Paused)));
+        assert!(waiting(&one(Go::Run, State::Sharing)), "the next window goes on with it");
     }
 
     #[test]

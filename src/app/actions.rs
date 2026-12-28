@@ -1053,7 +1053,7 @@ impl App {
 
     /// Starts another Daleris window showing `loc`, its top left near `at`, in points, when given.
     pub(super) fn new_window_with(&self, loc: &Loc, at: Option<egui::Pos2>, search: Option<&str>) -> bool {
-        let Ok(exe) = std::env::current_exe() else { return false };
+        let Some(exe) = crate::update::program() else { return false };
         let mut c = std::process::Command::new(exe);
         c.arg("--new-window");
         match loc {

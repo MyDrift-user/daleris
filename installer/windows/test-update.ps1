@@ -125,6 +125,33 @@ function Assert-Stays($exe, $expectedCode, $logText) {
   Assert-Version $exe $env:VERSION
 }
 
+# The process that does the downloads, sharing a torrent for good: it never ends by itself, and has no window.
+$shared = "$ownLog\downloads"
+$settings = "$env:APPDATA\Daleris\settings.txt"
+function Share-ForGood($exe) {
+  New-Item $shared, (Split-Path $settings) -ItemType Directory -Force | Out-Null
+  Set-Content $settings 'torrents_share=always'
+  $file = "$env:TEMP\shared.bin"
+  $data = New-Object byte[] 1000
+  [IO.File]::WriteAllBytes($file, $data)
+  $sum = [Security.Cryptography.SHA1]::Create().ComputeHash($data)
+  $ascii = [Text.Encoding]::ASCII
+  [IO.File]::WriteAllBytes("$shared\1.torrent", [byte[]]($ascii.GetBytes('d4:infod6:lengthi1000e4:name10:shared.bin12:piece lengthi65536e6:pieces20:') + $sum + $ascii.GetBytes('ee')))
+  [IO.File]::WriteAllText("$shared\1.want", "url=https://example.org/a.torrent`ngo=run`ntries=0`n")
+  [IO.File]::WriteAllText("$shared\1.now", "state=sharing`nfile=$file`nsize=1000`ngot=1000`ntorrent=1`n")
+  $p = Start-Process $exe -ArgumentList '--downloads' -PassThru
+  Start-Sleep 10
+  if ($p.HasExited) { Show-Logs; throw "Nothing is shared: $(Get-Content -Raw "$shared\1.now")" }
+  $p
+}
+
+function Stop-Sharing($p) {
+  if (-not $p.HasExited) { throw "The process that shares is still the old one" }
+  if ((Get-Content -Raw "$shared\1.now") -notmatch 'state=sharing') { throw "It doesn't go on sharing: $(Get-Content -Raw "$shared\1.now")" }
+  Remove-Item $shared -Recurse -Force
+  Remove-Item $settings -Force
+}
+
 function Clear-Policy {
   Remove-Item $policy -Recurse -Force -ErrorAction SilentlyContinue
   Remove-Item $switch -Force -ErrorAction SilentlyContinue
@@ -137,7 +164,9 @@ try {
   Say 'PC-wide MSI, default folder'
   Install-Msi "$oldBase.msi" 'ALLUSERS=1'
   $exe = "$defaultFolder\daleris.exe"
+  $sharing = Share-ForGood $exe
   Test-Machine $defaultFolder
+  Stop-Sharing $sharing
   $target = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Daleris.lnk").TargetPath
   if ($target -ne $exe) { throw "After updating, the shortcut points to '$target'" }
   Remove-Msi "$newBase.msi" 'ALLUSERS=1'
@@ -228,7 +257,7 @@ try {
   $fake = "$env:TEMP\open\daleris.exe"
   New-Item (Split-Path $fake) -ItemType Directory -Force | Out-Null
   Copy-Item "$env:windir\System32\ping.exe" $fake
-  $open = Start-Process $fake -ArgumentList '-n', '60', '127.0.0.1' -PassThru -WindowStyle Hidden
+  $open = Start-Process $fake -ArgumentList '-n', '300', '127.0.0.1' -PassThru -WindowStyle Hidden
   Assert-Stays $exe 0 'is waiting for Daleris to close'
   $open.Kill()
 
@@ -272,9 +301,11 @@ try {
     $exe = "$($test.Folder)\daleris.exe"
     Assert-Version $exe $env:VERSION
     $script:installerLog = "$ownLog\updates\installer.log"
+    $sharing = Share-ForGood $exe
     $r = Run $exe '--update-now'
     if ($r.Code -or $r.Text -notmatch 'InstallsOnClose') { Show-Logs; throw "--update-now said '$($r.Text)', exit $($r.Code)" }
     Wait-Updated $exe
+    Stop-Sharing $sharing
     if ($test.Folder -ne $own -and (Test-Path "$own\daleris.exe")) { throw "The update also installed to the default folder" }
     if (Test-Path "$($test.Folder)\machine-install.txt") { throw "It became a PC-wide install" }
     schtasks /Query /TN $task 2>$null | Out-Null
