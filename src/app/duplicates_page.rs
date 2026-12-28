@@ -162,6 +162,28 @@ impl DuplicatesView {
     fn running(&self) -> bool {
         self.scan.as_ref().is_some_and(|s| s.progress().stage != Stage::Over)
     }
+
+    fn places(&self) -> String {
+        self.folders.iter().map(|f| Loc::Dir(f.clone()).title()).collect::<Vec<_>>().join(", ")
+    }
+
+    /// For the activity center: what's looked through, and how far that is.
+    pub fn under_way(&self) -> Option<(String, duplicates::Progress)> {
+        let p = self.scan.as_ref()?.progress();
+        (p.stage != Stage::Over).then(|| (trf!("Looking for duplicates in {folder}", folder = self.places()), p))
+    }
+
+    pub fn stop(&self) {
+        self.scan.iter().for_each(Scan::cancel);
+    }
+
+    /// What a search that went to its end found, in a few words.
+    pub fn found(&mut self) -> Option<String> {
+        self.scan.as_ref().filter(|s| !s.stopped())?;
+        self.take();
+        let n = self.groups.iter().filter(|g| there(g) > 1).count();
+        Some(if n == 0 { trf!("No duplicates in {folder}", folder = self.places()) } else { trn!(n, "{n} file with duplicates in {folder}", "{n} files with duplicates in {folder}", folder = self.places()) })
+    }
 }
 
 /// Whether there's something to look through in there: a folder on a disk or a share. On a server Daleris speaks to

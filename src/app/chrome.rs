@@ -632,10 +632,14 @@ impl App {
                 }
                 ui.add_space(6.0);
                 let search_w = (ui.available_width() * 0.32).clamp(246.0, 420.0);
-                let addr_w = ui.available_width() - search_w - 8.0;
+                let addr_w = ui.available_width() - search_w - if self.settings.activity { 48.0 } else { 8.0 };
                 self.address_bar(ui, t, addr_w);
                 ui.add_space(8.0);
                 self.search_box(ui, t, search_w);
+                if self.settings.activity {
+                    ui.add_space(6.0);
+                    self.activity_button(ui);
+                }
             });
         });
     }
@@ -661,14 +665,16 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.add_space(6.0);
                 // at the right end, the place of the activity button
-                let activity = 32.0;
-                let room = ui.available_width() - activity - 16.0;
+                let activity = if self.settings.activity { 40.0 } else { 0.0 };
+                let room = ui.available_width() - activity - 8.0;
                 let search_w = (room * 0.284).clamp(214.0, 420.0).round();
                 self.address_bar(ui, t, room - search_w);
                 ui.add_space(8.0);
                 self.search_box(ui, t, search_w);
-                ui.add_space(8.0);
-                let (_activity, _) = ui.allocate_exact_size(vec2(activity, 32.0), Sense::hover());
+                if self.settings.activity {
+                    ui.add_space(8.0);
+                    self.activity_button(ui);
+                }
             });
         });
     }
@@ -1895,9 +1901,11 @@ impl App {
         let frame = if own() { egui::Frame::new().inner_margin(egui::Margin::symmetric(24, 0)) } else { egui::Frame::new().fill(STATUS()).inner_margin(egui::Margin::symmetric(12, 4)) };
         egui::Panel::bottom("status").exact_size(by_look(26.0, 32.0)).frame(frame).show_separator_line(false).show(root, |ui| {
             ui.horizontal_centered(|ui| {
-                self.transfer_status(ui);
-                self.download_status(ui);
-                self.git_status(ui);
+                if !self.settings.activity {
+                    self.transfer_status(ui);
+                    self.download_status(ui);
+                    self.git_status(ui);
+                }
                 let small = |s: String| egui::RichText::new(s).size(12.0).color(DIM());
                 if let Some(s) = &t.search {
                     let idx = &s.index;
@@ -2266,7 +2274,7 @@ fn square_toggle(ui: &mut Ui, r: Rect, id: &str, on: bool, enabled: bool, tip: &
 }
 
 /// The box behind the address bar and the search box.
-fn text_field(ui: &Ui, rect: Rect) {
+pub(super) fn text_field(ui: &Ui, rect: Rect) {
     ui.painter().rect_filled(rect, CornerRadius::same(R_FIELD()), FIELD());
     glass::rim(ui.painter(), rect, R_FIELD());
     if FIELD_LINE() != Color32::TRANSPARENT {

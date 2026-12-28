@@ -4,6 +4,8 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- **Activity beside the search box**: a ring shows what's running, in pieces for several things, and a click shows that and what happened, with pause, stop, undo and try again, for copies of other windows too. Ctrl+Shift+J opens it, and Settings > General > File transfers switches it off. Policy: ActivityButton
+- With it on, progress is no longer in the bottom bar
 - **Daleris's own look is new**: a tab, its bars and its files are one rounded sheet, with the sidebar and the preview beside it, calm colours, and buttons that belong together
 - Tabs, menus, the preview, switches and quick look move to their places. Settings > Appearance > Animations turns that off, and follows the system by default
 - Text has the same size and spacing in the light theme as in the dark one, and grey text is easier to read

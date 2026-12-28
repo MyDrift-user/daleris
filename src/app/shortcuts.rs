@@ -253,6 +253,7 @@ static GROUPS: [(&str, &[Shortcut]); 4] = [
         }),
         cmd("shelf", tx("Shelf"), "F7", TYPING | WINDOW, |a, _| a.acts.push(Act::Shelf(shelf::Do::Go))),
         cmd("downloads", tx("Downloads"), "Ctrl+J", TYPING | WINDOW, |a, _| a.acts.push(Act::Downloads)),
+        cmd("activity", tx("Activity"), "Ctrl+Shift+J", TYPING | WINDOW, |a, _| a.toggle_activity()),
         cmd("settings", tx("Settings"), "Ctrl+Comma", 0, |a, _| a.acts.push(Act::OpenSettings(None))),
     ]),
     (tx("View"), &[

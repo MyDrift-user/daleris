@@ -7,10 +7,11 @@ mod list;
 mod base;
 mod servers;
 mod system;
+mod activity;
 mod duplicates;
 mod searches;
 mod shortcuts;
 mod git;
 mod icons;
 
-pub const ALL: &[&[(&str, &str)]] = &[icons::T,settings::T, chrome::T, menu::T, list::T, base::T, servers::T, system::T, duplicates::T, searches::T, shortcuts::T, git::T];
+pub const ALL: &[&[(&str, &str)]] = &[icons::T,settings::T, chrome::T, menu::T, list::T, base::T, servers::T, system::T, duplicates::T, activity::T,searches::T, shortcuts::T, git::T];

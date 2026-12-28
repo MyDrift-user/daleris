@@ -33,13 +33,19 @@ enum Ask {
     Access { at: PathBuf, word: Option<String>, key: Option<PathBuf>, pin: Option<String>, good: bool },
     /// bring the window with the progress to the front
     Show,
+    /// pause a job, or go on with it
+    Pause { id: u64, on: bool },
+    Stop { id: u64 },
 }
 
-/// What it hears back.
+/// What it hears back. A window from before an update passes over lines it doesn't know, but reads those it does by
+/// their exact form: what's new gets a line of its own.
 #[derive(Clone, PartialEq, Debug)]
 enum Told {
     /// how fast it goes, and how far the items being worked on are
     Going { id: u64, frac: Option<f32>, speed: u64, hands: Vec<(usize, u64, u64, Option<PathBuf>)> },
+    /// the rest of how it stands, once more right before it's done
+    Stands { id: u64, how: How },
     /// items that are over with
     Over { id: u64, items: Vec<usize> },
     Done { id: u64, can_undo: bool, failed: usize, first: String },
@@ -52,6 +58,65 @@ fn letter(k: Kind) -> &'static str {
         Kind::Delete => "d",
         Kind::Undo => "u",
         Kind::Pack => "p",
+    }
+}
+
+fn kind_of(letter: &str) -> Option<Kind> {
+    [Kind::Copy, Kind::Move, Kind::Delete, Kind::Undo, Kind::Pack].into_iter().find(|k| self::letter(*k) == letter)
+}
+
+/// How a job stands, beside how far it is and how fast it goes.
+#[derive(Clone, PartialEq, Debug)]
+pub(super) struct How {
+    pub kind: Kind,
+    pub paused: bool,
+    /// it was told to stop
+    pub stopped: bool,
+    /// bytes, or `files`; `total` is 0 until that's known
+    pub done: u64,
+    pub total: u64,
+    pub files: bool,
+    /// in seconds
+    pub left: Option<u64>,
+    /// what it needs an answer to, in a few words
+    pub asks: Option<String>,
+}
+
+impl How {
+    fn of(j: &Job) -> How {
+        let p = j.progress();
+        let counting = p.stage == crate::fileops::Stage::Counting;
+        let files = matches!(j.kind, Kind::Delete | Kind::Undo) || (p.bytes_total == 0 && !counting);
+        let (done, total) = if files { (p.files_done, p.files_total) } else { (p.bytes_done, p.bytes_total) };
+        let asks = j.question().map(|q| match q {
+            Question::Conflict { dst, .. } => trf!("{name} is there already", name = file_name(&dst)),
+            Question::Password { file, .. } => trf!("Password for {name}", name = file_name(&file)),
+            Question::Errors { shown, .. } => shown.first().map(|(p, why)| format!("{}: {why}", file_name(p))).unwrap_or_default(),
+        });
+        let left = p.speed.filter(|_| !files && !counting).and_then(|s| super::ops::secs_left(&p, s)).map(|s| s as u64);
+        How { kind: j.kind, paused: j.paused(), stopped: j.cancelled(), done, total: if counting { 0 } else { total }, files, left, asks }
+    }
+
+    /// Its part of a line. More can be added at the end: what reads it takes the fields it knows.
+    fn fields(&self) -> String {
+        let marks: String = [(self.paused, 'p'), (self.stopped, 's'), (self.files, 'f'), (self.asks.is_some(), 'a')].iter().filter(|m| m.0).map(|m| m.1).collect();
+        let left = self.left.map(|l| l.to_string()).unwrap_or_default();
+        format!("{}\t{marks}\t{}\t{}\t{left}\t{}", letter(self.kind), self.done, self.total, esc(Path::new(self.asks.as_deref().unwrap_or_default())))
+    }
+
+    fn read(f: &[&str]) -> Option<How> {
+        let [kind, marks, done, total, left, asks, ..] = f else { return None };
+        let has = |m: char| marks.contains(m);
+        Some(How {
+            kind: kind_of(kind)?,
+            paused: has('p'),
+            stopped: has('s'),
+            files: has('f'),
+            done: done.parse().ok()?,
+            total: total.parse().ok()?,
+            left: left.parse().ok(),
+            asks: has('a').then(|| unesc(asks).to_string_lossy().into_owned()),
+        })
     }
 }
 
@@ -77,6 +142,8 @@ impl Ask {
                 format!("access\t{}\t{}\t{}\t{}\t{}", esc(at), text(word), key.as_deref().map(esc).unwrap_or_default(), text(pin), *good as u8)
             }
             Ask::Show => "show".into(),
+            Ask::Pause { id, on } => format!("pause\t{id}\t{}", *on as u8),
+            Ask::Stop { id } => format!("stop\t{id}"),
         }
     }
 
@@ -111,6 +178,8 @@ impl Ask {
                 Some(Ask::Access { at: unesc(at), word: text(word), key: (!key.is_empty()).then(|| unesc(key)), pin: text(pin), good: good == "1" })
             }
             ["show"] => Some(Ask::Show),
+            ["pause", id, on] => Some(Ask::Pause { id: id.parse().ok()?, on: on == "1" }),
+            ["stop", id] => Some(Ask::Stop { id: id.parse().ok()? }),
             _ => None,
         }
     }
@@ -126,6 +195,7 @@ impl Told {
                 }
                 s
             }
+            Told::Stands { id, how } => format!("stands\t{id}\t{}", how.fields()),
             Told::Over { id, items } => items.iter().fold(format!("over\t{id}"), |s, i| format!("{s}\t{i}")),
             // the text goes the way of a path, which also may hold anything
             Told::Done { id, can_undo, failed, first } => format!("done\t{id}\t{}\t{failed}\t{}", *can_undo as u8, esc(Path::new(first))),
@@ -141,6 +211,7 @@ impl Told {
                 speed: speed.parse().ok()?,
                 hands: hands.chunks_exact(4).filter_map(|h| Some((h[0].parse().ok()?, h[1].parse().ok()?, h[2].parse().ok()?, (!h[3].is_empty()).then(|| unesc(h[3]))))).collect(),
             }),
+            ["stands", id, ref how @ ..] => Some(Told::Stands { id: id.parse().ok()?, how: How::read(how)? }),
             ["over", id, ref items @ ..] => Some(Told::Over { id: id.parse().ok()?, items: items.iter().filter_map(|i| i.parse().ok()).collect() }),
             ["done", id, undo, failed, first] => Some(Told::Done { id: id.parse().ok()?, can_undo: undo == "1", failed: failed.parse().ok()?, first: unesc(first).to_string_lossy().into_owned() }),
             _ => None,
@@ -158,7 +229,12 @@ pub(super) struct Running {
     /// bytes a second
     pub speed: u64,
     pub title: String,
+    /// its number in that process, and how it stands. None from a process of before 0.0.10.
+    pub more: Option<(u64, How)>,
 }
+
+/// What a window can ask of a job of another one's process, by a file beside that one's entry: `<pid>.<number>.<word>`.
+const ORDERS: [&str; 3] = ["pause", "go", "stop"];
 
 /// How often what's running is written down at the least, and when nobody can be writing it any more.
 const FRESH: Duration = Duration::from_secs(2);
@@ -169,15 +245,18 @@ fn board() -> Option<PathBuf> {
     Some(crate::util::log_dir()?.join("transfers"))
 }
 
+/// Windows from before 0.0.10 read the first three fields of a line and leave the rest.
 fn board_lines(jobs: &[Running]) -> String {
-    jobs.iter().map(|r| format!("{}\t{}\t{}\n", r.frac.map(|f| f.to_string()).unwrap_or_default(), r.speed, esc(Path::new(&r.title)))).collect()
+    let more = |r: &Running| r.more.as_ref().map(|(n, how)| format!("\t{n}\t{}", how.fields())).unwrap_or_default();
+    jobs.iter().map(|r| format!("{}\t{}\t{}{}\n", r.frac.map(|f| f.to_string()).unwrap_or_default(), r.speed, esc(Path::new(&r.title)), more(r))).collect()
 }
 
 fn read_board_lines(pid: u32, text: &str) -> Vec<Running> {
     let line = |l: &str| {
-        let mut f = l.split('\t');
-        let (frac, speed, title) = (f.next()?, f.next()?, f.next()?);
-        Some(Running { pid, frac: frac.parse().ok(), speed: speed.parse().ok()?, title: unesc(title).to_string_lossy().into_owned() })
+        let f: Vec<&str> = l.split('\t').collect();
+        let [frac, speed, title, ref more @ ..] = f[..] else { return None };
+        let more = more.split_first().and_then(|(n, how)| Some((n.parse().ok()?, How::read(how)?)));
+        Some(Running { pid, frac: frac.parse().ok(), speed: speed.parse().ok()?, title: unesc(title).to_string_lossy().into_owned(), more })
     };
     text.lines().filter_map(line).collect()
 }
@@ -232,6 +311,13 @@ fn ask_to_show(pid: u32) {
     }
 }
 
+/// Asks the process `pid` to pause its job `n`, to go on with it, or to stop it.
+fn order(pid: u32, n: u64, what: &str) {
+    if let Some(d) = board() {
+        let _ = std::fs::write(d.join(format!("{pid}.{n}.{what}")), "");
+    }
+}
+
 /// This process's own entry on the board.
 struct Note {
     file: PathBuf,
@@ -244,13 +330,14 @@ impl Note {
     fn new() -> Option<Note> {
         let dir = board()?;
         std::fs::create_dir_all(&dir).ok()?;
-        // what was left behind long ago
+        let pid = std::process::id();
+        // what was left behind long ago, or asked of another process that had this one's number
         for e in std::fs::read_dir(&dir).ok()?.flatten() {
-            if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() > STALE * 10) {
+            let to_me = e.file_name().to_str().is_some_and(|n| n.starts_with(&format!("{pid}.")));
+            if to_me || e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() > STALE * 10) {
                 let _ = std::fs::remove_file(e.path());
             }
         }
-        let pid = std::process::id();
         Some(Note { file: dir.join(pid.to_string()), show: dir.join(format!("{pid}.show")), said: String::new(), at: Instant::now() })
     }
 
@@ -273,19 +360,27 @@ impl Note {
     fn asked(&self) -> bool {
         !self.said.is_empty() && std::fs::remove_file(&self.show).is_ok()
     }
+
+    /// What another window asked of job `n`, each once.
+    fn orders(&self, n: u64) -> impl Iterator<Item = &'static str> + use<> {
+        let (dir, pid) = (self.file.with_file_name(""), self.file.file_name().unwrap_or_default().to_string_lossy().into_owned());
+        ORDERS.into_iter().filter(move |w| std::fs::remove_file(dir.join(format!("{pid}.{n}.{w}"))).is_ok())
+    }
 }
 
 // ---------------------------------------------------------------- the window that asks
 
 /// A job as the window that started it knows it.
 pub(super) struct Moving {
-    id: u64,
+    pub id: u64,
     pub kind: Kind,
     pub dest: Option<PathBuf>,
     pub started: Instant,
     pub frac: Option<f32>,
     /// bytes a second
     pub speed: Option<u64>,
+    /// None until the other process says it
+    pub how: Option<How>,
     sources: Vec<PathBuf>,
     /// `sources` as paths are compared, and which item each is
     by_src: HashMap<String, usize>,
@@ -304,12 +399,17 @@ impl Moving {
             started: Instant::now(),
             frac: None,
             speed: None,
+            how: None,
             by_src: sources.iter().enumerate().map(|(i, s)| (folder_key(s), i)).collect(),
             by_dst: HashMap::new(),
             hands: HashMap::new(),
             over: HashSet::new(),
             sources,
         }
+    }
+
+    pub fn title(&self) -> String {
+        title_of(self.kind, &self.sources, self.dest.as_deref())
     }
 
     fn hand(&self, index: usize) -> Hand {
@@ -338,6 +438,7 @@ impl Moving {
                 self.by_dst = self.hands.iter().filter_map(|(i, h)| Some((folder_key(h.2.as_deref()?), *i))).collect();
             }
             Told::Over { items, .. } => self.over.extend(items),
+            Told::Stands { how, .. } => self.how = Some(how),
             Told::Done { .. } => {}
         }
     }
@@ -362,6 +463,9 @@ pub(super) struct Finished {
     pub first: String,
     pub dest: Option<PathBuf>,
     pub sources: Vec<PathBuf>,
+    /// as it stood at the end
+    pub how: Option<How>,
+    pub started: Instant,
 }
 
 /// Whether there's an X server where `display` says. A session can name one that never started or is gone. One on
@@ -404,6 +508,32 @@ impl Transfers {
         self.tell(&Ask::Undo { id });
     }
 
+    pub fn pause(&mut self, id: u64, on: bool) {
+        self.tell(&Ask::Pause { id, on });
+        if let Some(how) = self.jobs.iter_mut().find(|j| j.id == id).and_then(|j| j.how.as_mut()) {
+            how.paused = on;
+        }
+    }
+
+    pub fn stop(&mut self, id: u64) {
+        self.tell(&Ask::Stop { id });
+    }
+
+    /// Asks the same of a job by its number on the board.
+    pub fn pause_there(pid: u32, n: u64, on: bool) {
+        order(pid, n, if on { ORDERS[0] } else { ORDERS[1] });
+    }
+
+    pub fn stop_there(pid: u32, n: u64) {
+        order(pid, n, ORDERS[2]);
+    }
+
+    /// What's on the board that isn't among `jobs`: other windows' transfers, and what this one takes back.
+    pub fn others<'a>(&self, board: &'a [Running]) -> impl Iterator<Item = &'a Running> + use<'a> {
+        let me = self.pid();
+        board.iter().filter(move |r| me != Some(r.pid) || r.more.as_ref().is_some_and(|m| m.1.kind == Kind::Undo))
+    }
+
     /// The number of the process that works for this window.
     fn pid(&self) -> Option<u32> {
         self.to.as_ref().map(|(c, _)| c.id())
@@ -414,7 +544,7 @@ impl Transfers {
         let me = self.pid().unwrap_or(0);
         // also one that's over at once, or it would look as if nothing had happened
         let last = self.last.iter().filter(|(_, at)| self.jobs.is_empty() && at.elapsed() < LINGERS).map(|(r, _)| r.clone());
-        let own = self.jobs.iter().map(|j| Running { pid: me, frac: j.frac, speed: j.speed.unwrap_or(0), title: title_of(j.kind, &j.sources, j.dest.as_deref()) });
+        let own = self.jobs.iter().map(|j| Running { pid: me, frac: j.frac, speed: j.speed.unwrap_or(0), title: j.title(), more: None });
         own.chain(last).chain(board.iter().filter(|r| r.pid != me).cloned()).collect()
     }
 
@@ -461,8 +591,10 @@ impl Transfers {
         bg::spawn("transfers", move || {
             for line in std::io::BufReader::new(from).lines().map_while(Result::ok) {
                 if let Some(t) = Told::read(&line) {
+                    // how far it is comes several times a second, more often than anybody can read it
+                    let soon = matches!(t, Told::Going { .. } | Told::Stands { .. });
                     let _ = tx.send(Msg::Transfer(Some(TransferNews(t))));
-                    ctx.request_repaint();
+                    ctx.request_repaint_after(Duration::from_millis(if soon { 250 } else { 0 }));
                 }
             }
             let _ = tx.send(Msg::Transfer(None));
@@ -475,29 +607,29 @@ impl Transfers {
     /// Takes in what the other process said. A job that's done is given back.
     pub fn hear(&mut self, news: TransferNews) -> Option<Finished> {
         let id = match news.0 {
-            Told::Going { id, .. } | Told::Over { id, .. } | Told::Done { id, .. } => id,
+            Told::Going { id, .. } | Told::Stands { id, .. } | Told::Over { id, .. } | Told::Done { id, .. } => id,
         };
         let Some(at) = self.jobs.iter().position(|j| j.id == id) else {
             // one that's over already: what came of taking it back
             let Told::Done { failed, first, .. } = news.0 else { return None };
-            return Some(Finished { id, kind: Kind::Undo, can_undo: false, failed, first, dest: None, sources: Vec::new() });
+            return Some(Finished { id, kind: Kind::Undo, can_undo: false, failed, first, dest: None, sources: Vec::new(), how: None, started: Instant::now() });
         };
         if let Told::Done { can_undo, failed, first, .. } = news.0 {
             let j = self.jobs.remove(at);
             // a longer one was seen, and may have been stopped
-            self.last = (failed == 0 && j.started.elapsed() < LINGERS).then(|| (Running { pid: self.pid().unwrap_or(0), frac: Some(1.0), speed: 0, title: title_of(j.kind, &j.sources, j.dest.as_deref()) }, Instant::now()));
-            return Some(Finished { id, kind: j.kind, can_undo, failed, first, dest: j.dest, sources: j.sources });
+            self.last = (failed == 0 && j.started.elapsed() < LINGERS).then(|| (Running { pid: self.pid().unwrap_or(0), frac: Some(1.0), speed: 0, title: j.title(), more: None }, Instant::now()));
+            return Some(Finished { id, kind: j.kind, can_undo, failed, first, dest: j.dest, sources: j.sources, how: j.how, started: j.started });
         }
         self.jobs[at].hear(news.0);
         None
     }
 
-    /// The other process is gone. True if that was in the middle of something.
-    pub fn gone(&mut self) -> bool {
+    /// The other process is gone. Gives back what that was in the middle of.
+    pub fn gone(&mut self) -> Vec<Moving> {
         if let Some((mut child, _)) = self.to.take() {
             let _ = child.wait();
         }
-        !std::mem::take(&mut self.jobs).is_empty()
+        std::mem::take(&mut self.jobs)
     }
 }
 
@@ -514,14 +646,18 @@ impl TransferNews {
 
 /// How long a job goes on before there's a window for it: most are over by then, and one that comes and goes is worse
 /// than none.
-const QUIET: Duration = Duration::from_millis(700);
-/// How long the bottom bar still shows one that was over as quickly as that.
+pub(super) const QUIET: Duration = Duration::from_millis(700);
+/// How long a window still shows one that was over as quickly as that.
 pub(super) const LINGERS: Duration = Duration::from_millis(1500);
 
 /// A job, from the inside.
 struct Entry {
     /// the asking window's number for it; none for one this window started itself
     id: Option<u64>,
+    /// its number on the board
+    n: u64,
+    /// the asking window stopped it, and offers to take it back there
+    stopped_there: bool,
     job: Arc<Job>,
     /// over with, and everything that comes after it too
     ended: bool,
@@ -532,6 +668,8 @@ struct Entry {
 #[derive(Default)]
 struct Work {
     jobs: Vec<Entry>,
+    /// how many there were so far
+    count: u64,
     /// the window that asked is gone
     alone: bool,
     /// asked for, or closed although something is going on
@@ -577,7 +715,7 @@ impl Work {
         let tell = id.is_some() && (!undo || (failed > 0 && self.quiet()));
         if let Some(e) = self.jobs.iter_mut().find(|e| Arc::ptr_eq(&e.job, job)) {
             e.ended = true;
-            e.kept = (job.cancelled() && job.can_undo()) || (undo && failed > 0 && !tell);
+            e.kept = (job.cancelled() && job.can_undo() && !e.stopped_there) || (undo && failed > 0 && !tell);
         }
         tell
     }
@@ -626,7 +764,8 @@ fn begin(id: Option<u64>, job: Job, share: bool, shelf: bool) {
     work(|w| {
         w.away = false;
         w.place = place;
-        w.jobs.push(Entry { id: id.filter(|_| job.kind != Kind::Undo), job: job.clone(), ended: false, kept: false });
+        w.count += 1;
+        w.jobs.push(Entry { id: id.filter(|_| job.kind != Kind::Undo), n: w.count, stopped_there: false, job: job.clone(), ended: false, kept: false });
     });
     // on a share, a note in each folder it touches tells other people's Daleris what's going on
     if share && job.sources.iter().chain(job.dest.iter()).any(|p| fsx::is_network_path(p) && !fsx::is_remote(p)) {
@@ -676,6 +815,7 @@ fn end(id: Option<u64>, job: &Arc<Job>, shelf: bool) {
         (w.ctx.clone(), told)
     });
     if let Some(id) = id.filter(|_| told) {
+        tell(&Told::Stands { id, how: How::of(job) });
         tell(&Told::Done { id, can_undo: job.can_undo(), failed, first });
     }
     if job.kind == Kind::Undo {
@@ -767,6 +907,13 @@ pub fn serve() -> eframe::Result<()> {
                     }
                 }
                 Some(Ask::Show) => come_up(),
+                Some(Ask::Pause { id, on }) => work(|w| w.jobs.iter().filter(|e| e.id == Some(id) && !e.ended).for_each(|e| e.job.pause(on))),
+                Some(Ask::Stop { id }) => work(|w| {
+                    for e in w.jobs.iter_mut().filter(|e| e.id == Some(id) && !e.ended) {
+                        e.stopped_there = true;
+                        e.job.cancel();
+                    }
+                }),
                 None => log::warn!("transfers: something was asked that makes no sense"),
             }
         }
@@ -816,6 +963,7 @@ fn report() {
             let hands = j.hands().into_iter().map(|h| (h.index, h.done, h.total, h.dst)).collect();
             let frac = readout(j.kind, &j.progress()).frac;
             tell(&Told::Going { id: *id, frac, speed: j.speed().map_or(0, |s| s.0 as u64), hands });
+            tell(&Told::Stands { id: *id, how: How::of(j) });
             let items = j.over();
             let before = over.entry(*id).or_default();
             if items.len() != *before {
@@ -824,9 +972,14 @@ fn report() {
             }
         }
         if let Some(b) = &mut board {
-            let seen: Vec<Arc<Job>> = work(|w| w.jobs.iter().filter(|e| !e.ended && Work::seen(e)).map(|e| e.job.clone()).collect());
+            let seen: Vec<(u64, Arc<Job>)> = work(|w| w.jobs.iter().filter(|e| !e.ended && Work::seen(e)).map(|e| (e.n, e.job.clone())).collect());
             let pid = std::process::id();
-            b.say(&seen.iter().map(|j| Running { pid, frac: readout(j.kind, &j.progress()).frac, speed: j.speed().map_or(0, |s| s.0 as u64), title: job_title(j) }).collect::<Vec<_>>());
+            for (n, j) in &seen {
+                for what in b.orders(*n) {
+                    if what == "stop" { j.cancel() } else { j.pause(what == "pause") }
+                }
+            }
+            b.say(&seen.iter().map(|(n, j)| Running { pid, frac: readout(j.kind, &j.progress()).frac, speed: j.speed().map_or(0, |s| s.0 as u64), title: job_title(j), more: Some((*n, How::of(j))) }).collect::<Vec<_>>());
             if b.asked() {
                 come_up();
             }
@@ -1062,7 +1215,7 @@ fn job_title(j: &Job) -> String {
     title_of(j.kind, &j.sources, j.dest.as_deref())
 }
 
-fn title_of(kind: Kind, sources: &[PathBuf], dest: Option<&Path>) -> String {
+pub(super) fn title_of(kind: Kind, sources: &[PathBuf], dest: Option<&Path>) -> String {
     let to = dest.map(file_name).unwrap_or_default();
     match (kind, sources) {
         (Kind::Copy, [one]) => trf!("Copying \"{name}\" to {folder}", name = file_name(one), folder = to),
@@ -1332,13 +1485,52 @@ mod tests {
         work(|w| w.alone = false);
     }
 
+    fn asking() -> How {
+        How { kind: Kind::Copy, paused: false, stopped: true, done: 5, total: 20, files: false, left: Some(7), asks: Some("a\tb.txt is there already".into()) }
+    }
+
+    #[test]
+    fn a_job_of_another_window_is_asked_by_a_file_and_each_order_counts_once() {
+        let dir = std::env::temp_dir().join(format!("daleris-orders-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let note = Note { file: dir.join("12"), show: dir.join("12.show"), said: String::new(), at: Instant::now() };
+        for f in ["12.3.stop", "12.4.pause", "13.3.pause"] {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        assert!(read_board(&dir).is_empty(), "an order is nobody's transfer");
+        assert_eq!((note.orders(3).collect::<Vec<_>>(), note.orders(3).count(), note.orders(4).collect::<Vec<_>>()), (vec!["stop"], 0, vec!["pause"]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn one_stopped_from_its_window_is_offered_there_and_not_here() {
+        for there in [true, false] {
+            let from = std::env::temp_dir().join(format!("daleris-stopped-{}-{there}", std::process::id()));
+            std::fs::create_dir_all(from.join("to")).unwrap();
+            std::fs::write(from.join("a"), "a").unwrap();
+            let job = Arc::new(Job::new(Kind::Copy, vec![from.join("a")], Some(from.join("to"))));
+            job.run(&|_| Answer::Skip);
+            job.cancel();
+            let mut w = Work { place: "float".into(), jobs: vec![Entry { id: Some(1), n: 1, stopped_there: there, job: job.clone(), ended: false, kept: false }], ..Default::default() };
+            assert!(job.can_undo() && w.over(&job, Some(1), 0));
+            assert_eq!(w.wants_window(), !there);
+            std::fs::remove_dir_all(&from).unwrap();
+        }
+    }
+
     #[test]
     fn what_is_running_is_read_back_as_written() {
         let jobs = vec![
-            Running { pid: 7, frac: Some(0.25), speed: 3_000_000, title: "Copying \"a\tb\nc ü\" to X".into() },
-            Running { pid: 7, frac: None, speed: 0, title: "Deleting 3 items".into() },
+            Running { pid: 7, frac: Some(0.25), speed: 3_000_000, title: "Copying \"a\tb\nc ü\" to X".into(), more: Some((3, asking())) },
+            Running { pid: 7, frac: None, speed: 0, title: "Deleting 3 items".into(), more: None },
         ];
-        assert_eq!(read_board_lines(7, &board_lines(&jobs)), jobs);
+        let lines = board_lines(&jobs);
+        assert_eq!(read_board_lines(7, &lines), jobs);
+        // a window from before 0.0.10 takes the first three fields, which are what they were
+        assert!(lines.starts_with("0.25\t3000000\t") && lines.lines().nth(1) == Some("\t0\tDeleting 3 items"), "{lines}");
+        // a newer program may say more, or have a kind this one doesn't know: then it's shown without buttons
+        assert_eq!(read_board_lines(7, "0.5\t1\tx\t4\tm\tpz\t1\t2\t\t\tmore\n")[0].more, Some((4, How { kind: Kind::Move, paused: true, stopped: false, done: 1, total: 2, files: false, left: None, asks: None })));
+        assert_eq!(read_board_lines(7, "0.5\t1\tx\t4\tq\t\t1\t2\t\t\n"), [Running { pid: 7, frac: Some(0.5), speed: 1, title: "x".into(), more: None }]);
         // half a line, or something else altogether, is nobody's transfer
         assert!(read_board_lines(7, "0.5\t12\nrubbish\n").is_empty());
     }
@@ -1347,7 +1539,7 @@ mod tests {
     fn what_an_undo_had_to_leave_is_said_in_one_place() {
         let undo = |place: &str, failed: usize| {
             let job = Arc::new(Job::new(Kind::Undo, vec!["/a".into()], None));
-            let mut w = Work { place: place.into(), jobs: vec![Entry { id: None, job: job.clone(), ended: false, kept: false }], ..Default::default() };
+            let mut w = Work { place: place.into(), jobs: vec![Entry { id: None, n: 1, stopped_there: false, job: job.clone(), ended: false, kept: false }], ..Default::default() };
             (w.over(&job, Some(7), failed), w.wants_window())
         };
         assert_eq!((undo("none", 1), undo("float", 1), undo("none", 0)), ((true, false), (false, true), (false, false)));
@@ -1363,7 +1555,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("daleris-board-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let one = |pid| Running { pid, frac: Some(0.5), speed: 1, title: "x".into() };
+        let one = |pid| Running { pid, frac: Some(0.5), speed: 1, title: "x".into(), more: None };
         for pid in [12, 5, 9] {
             std::fs::write(dir.join(pid.to_string()), board_lines(&[one(pid)])).unwrap();
         }
@@ -1384,6 +1576,8 @@ mod tests {
             Ask::Start { id: 9, kind: Kind::Pack, share: false, shelf: false, dest: Some("/a.7z".into()), sources: vec!["/b".into()], packing: Packing { strength: 0, password: None } },
             Ask::Undo { id: 7 },
             Ask::Show,
+            Ask::Pause { id: 7, on: true },
+            Ask::Stop { id: 7 },
             Ask::Access { at: "sftp://me@nas/".into(), word: Some("a\tb %09 \\ \u{fc}".into()), key: Some(odd.clone()), pin: Some("ab12".into()), good: true },
             Ask::Access { at: "ftpes://me@nas/".into(), word: None, key: None, pin: None, good: false },
         ] {
@@ -1393,6 +1587,7 @@ mod tests {
         for t in [
             Told::Going { id: 1, frac: Some(0.25), speed: 9, hands: vec![(0, 1, 2, Some(odd.clone())), (3, 0, 0, None)] },
             Told::Going { id: 1, frac: None, speed: 0, hands: vec![] },
+            Told::Stands { id: 1, how: asking() },
             Told::Over { id: 1, items: vec![0, 5] },
             Told::Done { id: 1, can_undo: true, failed: 2, first: "a\tb: gone".into() },
         ] {
@@ -1413,7 +1608,9 @@ mod tests {
         let there = std::os::unix::net::UnixListener::bind(&at).unwrap();
         assert!(x_answers(&format!(":{n}")) && x_answers(&format!("unix:{n}.0")));
         drop(there);
-        assert!(!x_answers(&format!(":{n}")), "its socket is still there, and nobody listens");
+        // a program another test starts at this moment has it open too, until it begins
+        let gone = (0..50).any(|_| !x_answers(&format!(":{n}")) || { std::thread::sleep(Duration::from_millis(20)); false });
+        assert!(gone, "its socket is still there, and nobody listens");
         std::fs::remove_file(at).unwrap();
         assert!(!x_answers(&format!(":{n}")) && !x_answers("") && !x_answers("pc:0") && !x_answers(":x"));
     }

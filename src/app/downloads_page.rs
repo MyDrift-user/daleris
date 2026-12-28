@@ -27,7 +27,7 @@ const WORTH_ASKING: u64 = 1 << 20;
 
 #[derive(Default)]
 pub(super) struct DownloadsView {
-    all: Vec<(Want, Now)>,
+    pub all: Vec<(Want, Now)>,
     asked: Vec<(Want, Instant)>,
     /// to the thread that writes down what's asked for, one after the other, so a pause never overtakes what came before
     writer: Option<Sender<Vec<Want>>>,
@@ -72,7 +72,7 @@ struct Adding {
 
 /// What can be done with one.
 #[derive(Clone, Copy)]
-enum Do {
+pub(super) enum Do {
     Open,
     ShowInFolder,
     /// pause it, go on with it, or try it again, whichever it can
@@ -84,7 +84,7 @@ enum Do {
 }
 
 /// How a download stands, with what was just asked for: the process that does it takes a moment to say so.
-fn state(w: &Want, n: &Now) -> State {
+pub(super) fn state(w: &Want, n: &Now) -> State {
     match (w.go, n.state) {
         (Go::Pause, State::Queued | State::Running) => State::Paused,
         (Go::Pause, State::Sharing) => State::Done,
@@ -95,7 +95,7 @@ fn state(w: &Want, n: &Now) -> State {
 }
 
 /// What it's called: the file, or until the server said, what the address looks like.
-fn title(w: &Want, n: &Now) -> String {
+pub(super) fn title(w: &Want, n: &Now) -> String {
     if !n.file.as_os_str().is_empty() {
         return file_name(&n.file);
     }
@@ -170,12 +170,12 @@ fn addresses(text: &str) -> Vec<String> {
 }
 
 /// How much of it is there, from 0 to 1, when the server says how large it is.
-fn part(n: &Now) -> Option<f32> {
+pub(super) fn part(n: &Now) -> Option<f32> {
     (n.size > 0).then(|| (n.got as f64 / n.size as f64).clamp(0.0, 1.0) as f32)
 }
 
 /// The line under the name.
-fn detail(w: &Want, n: &Now) -> String {
+pub(super) fn detail(w: &Want, n: &Now) -> String {
     let torrent = is_torrent(w, n);
     // with how many others it's exchanged, in place of the one site others come from
     let others = || trn!(n.connections as usize, "connected to {n} other", "connected to {n} others");
@@ -219,7 +219,7 @@ fn detail(w: &Want, n: &Now) -> String {
 }
 
 /// Whether it's in the list: not once it's to go, nor while it's only looked into.
-fn listed(w: &Want) -> bool {
+pub(super) fn listed(w: &Want) -> bool {
     !matches!(w.go, Go::Remove | Go::Look)
 }
 
@@ -330,8 +330,13 @@ impl DownloadsView {
         self.all.iter().any(|(w, n)| listed(w) && of.contains(&state(w, n)))
     }
 
-    fn get(&self, id: &str) -> Option<&(Want, Now)> {
+    pub fn get(&self, id: &str) -> Option<&(Want, Now)> {
         self.all.iter().find(|d| d.0.id == id)
+    }
+
+    /// Chosen and in view once the page is shown, whatever was shown before.
+    pub fn choose_row(&mut self, id: String) {
+        (self.kind, self.at, self.scroll) = (0, Some(id), true);
     }
 
     pub fn dialog_open(&self) -> bool {
@@ -381,7 +386,7 @@ impl App {
         self.want(changes);
     }
 
-    fn download_do(&mut self, what: Do, id: &str) {
+    pub(super) fn download_do(&mut self, what: Do, id: &str) {
         let Some((mut w, n)) = self.downloads.get(id).cloned() else { return };
         let s = state(&w, &n);
         let whole = matches!(s, State::Done | State::Sharing);

@@ -146,7 +146,9 @@ impl App {
 
     pub(super) fn transfer_news(&mut self, news: Option<TransferNews>) {
         let Some(news) = news else {
-            if self.transfers.gone() {
+            let lost = self.transfers.gone();
+            if !lost.is_empty() {
+                self.transfers_lost(&lost);
                 self.toast(tr("The file transfer ended unexpectedly. What was done already stays done."), true);
             }
             self.did.retain(|d| !matches!(d, Did::Transfer(_)));
@@ -169,6 +171,7 @@ impl App {
         if f.can_undo && !to_open {
             self.did(Did::Transfer(f.id));
         }
+        self.transfer_over(&f, to_open);
         if let (Kind::Pack, true, Some(to)) = (f.kind, f.can_undo, &f.dest) {
             self.show_packed(to, &f.sources);
         }
@@ -205,7 +208,9 @@ impl App {
 
     /// Ctrl+Z: takes back the last thing done to files in this window.
     pub(super) fn undo(&mut self) {
-        match self.did.pop() {
+        let last = self.did.pop();
+        last.iter().for_each(|d| self.activity.took_back(d));
+        match last {
             None => {}
             Some(Did::Transfer(id)) => self.transfers.undo(id),
             Some(Did::Rename(steps)) => {
@@ -382,7 +387,7 @@ pub(super) fn readout(kind: Kind, p: &Progress) -> Readout {
 
 /// What's left takes as long as its bytes, or, when it's small files, as their number if that's more: those are slow
 /// however few bytes they have.
-fn secs_left(p: &Progress, (bytes, files): (f64, f64)) -> Option<f64> {
+pub(super) fn secs_left(p: &Progress, (bytes, files): (f64, f64)) -> Option<f64> {
     let part = |left: u64, speed: f64| if left == 0 { Some(0.0) } else { (speed > 0.0).then(|| left as f64 / speed) };
     let (bytes_left, files_left) = (p.bytes_total.saturating_sub(p.bytes_done), p.files_total.saturating_sub(p.files_done));
     let a = part(bytes_left, bytes)?;
