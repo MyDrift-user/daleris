@@ -117,7 +117,7 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let ready = !d.text.is_empty();
                 cancel = ui.add(secondary_button(tr("Cancel"))).clicked();
-                go = ui.add_enabled(ready, primary_button(tr("Open"), ready)).clicked() || (ready && ui.input(|i| i.key_pressed(Key::Enter)));
+                go = ui.add_enabled(ready, primary_button(tr("Open"), ready)).clicked() || (ready && ops::enter_says_yes(ui));
             });
         });
         if go {

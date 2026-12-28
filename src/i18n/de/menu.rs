@@ -33,7 +33,7 @@ pub const T: &[(&str, &str)] = &[
     ("Classic Windows menu", "Klassisches Windows-Menü"),
     ("Properties", "Eigenschaften"),
     ("Details", "Details"),
-    ("Large icons", "Große Symbole"),
+    ("Large icons", "Grosse Symbole"),
     ("Preview pane", "Vorschaufenster"),
     ("Windows couldn't share this", "Windows konnte das nicht teilen"),
     ("Hidden items", "Ausgeblendete Elemente"),
@@ -129,5 +129,5 @@ pub const T: &[(&str, &str)] = &[
     ("File type", "Dateityp"),
     ("Cancel", "Abbrechen"),
     ("Use Windows dialog", "Windows-Dialog verwenden"),
-    ("Close this and show the normal Windows dialog instead", "Dieses Fenster schließen und stattdessen den normalen Windows-Dialog anzeigen"),
+    ("Close this and show the normal Windows dialog instead", "Dieses Fenster schliessen und stattdessen den normalen Windows-Dialog anzeigen"),
 ];

@@ -151,6 +151,60 @@ pub(super) struct Popup {
     settles: f64,
     /// (depth, key, since) of the row under the pointer, for the open/close delay
     hover: (usize, String, f64),
+    /// what the keys go to, as drawn last
+    stops: Vec<Stop>,
+    /// the menu whose first row gets the keyboard
+    enter: Option<usize>,
+    /// the keys were used last: a pointer that only rests on a row opens and closes nothing
+    by_key: bool,
+}
+
+/// A row of the open menu that can be chosen, or one of the commands in the row at its top.
+struct Stop {
+    depth: usize,
+    id: egui::Id,
+    key: String,
+    quick: bool,
+    /// has a menu beside it
+    sub: bool,
+}
+
+/// What an arrow key does in the open menu.
+#[derive(PartialEq, Debug)]
+enum Go {
+    /// to this row
+    To(usize),
+    /// into the menu beside it
+    In(usize),
+    /// out of this one, to the row it belongs to
+    Out(usize),
+}
+
+/// `open`: the rows whose menus are open. `at`: the row with the keyboard. Up and down take the row of commands at the top
+/// as one, left and right go along it.
+fn go_by_key(stops: &[Stop], open: &[String], at: Option<usize>, key: Key) -> Option<Go> {
+    let Some(at) = at else {
+        let mut main = stops.iter().enumerate().filter(|s| s.1.depth == 0).map(|s| s.0);
+        return if matches!(key, Key::ArrowUp | Key::End) { main.next_back() } else { main.next() }.map(Go::To);
+    };
+    let me = &stops[at];
+    let across = matches!(key, Key::ArrowLeft | Key::ArrowRight);
+    match key {
+        Key::ArrowRight if me.sub => return Some(Go::In(at)),
+        Key::ArrowLeft if me.depth > 0 => return stops.iter().position(|s| s.depth == me.depth - 1 && open.get(s.depth) == Some(&s.key)).map(Go::Out),
+        _ if across && !me.quick => return None,
+        _ => {}
+    }
+    let level = || stops.iter().enumerate().filter(|s| s.1.depth == me.depth);
+    let one = if me.quick { Some(at) } else { level().find(|s| s.1.quick).map(|s| s.0) };
+    let row: Vec<usize> = level().filter(|(i, s)| if across { s.quick } else { !s.quick || one == Some(*i) }).map(|s| s.0).collect();
+    let (now, n) = (row.iter().position(|i| *i == at)?, row.len());
+    Some(Go::To(row[match key {
+        Key::Home => 0,
+        Key::End => n - 1,
+        Key::ArrowDown | Key::ArrowRight => (now + 1) % n,
+        _ => (now + n - 1) % n,
+    }]))
 }
 
 /// What's to be done, collected while the editor is drawn.
@@ -214,6 +268,8 @@ pub(super) struct MenuCtx {
     asc: bool,
     dirs_first: bool,
     own_sort: bool,
+    /// asked for with a key
+    pub by_key: bool,
 }
 
 /// The longest a menu waits for the part Windows adds, in seconds, where nothing is remembered from an earlier one. What
@@ -463,6 +519,7 @@ impl App {
             asc: t.asc,
             dirs_first: t.dirs_first,
             own_sort: self.folder_has_own_sort(t),
+            by_key: false,
         }
     }
 
@@ -734,6 +791,65 @@ impl App {
     }
 }
 
+impl Popup {
+    /// The arrow keys, Tab, Home and End go through the rows drawn last. egui's own way with them would leave the menu for
+    /// what's under it.
+    fn hear_keys(&mut self, ctx: &egui::Context) {
+        let stops = std::mem::take(&mut self.stops);
+        let at = ctx.memory(|m| m.focused()).and_then(|f| stops.iter().position(|s| s.id == f));
+        const KEYS: [Key; 7] = [Key::ArrowDown, Key::ArrowUp, Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End, Key::Tab];
+        let (key, back, moves, over) = ctx.input(|i| (KEYS.into_iter().find(|k| i.key_pressed(*k)), i.modifiers.shift, i.pointer.delta() != egui::Vec2::ZERO, i.pointer.interact_pos()));
+        let Some(key) = key else {
+            // the pointer has it again: only what's under it is lit
+            if moves && over.is_some_and(|p| self.rects.iter().any(|r| r.contains(p))) {
+                self.by_key = false;
+                if let Some(at) = at {
+                    ctx.memory_mut(|m| m.surrender_focus(stops[at].id));
+                }
+            }
+            return;
+        };
+        let key = match key {
+            Key::Tab if back => Key::ArrowUp,
+            Key::Tab => Key::ArrowDown,
+            k => k,
+        };
+        self.by_key = true;
+        ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        let to = match go_by_key(&stops, &self.open, at, key) {
+            Some(Go::To(i)) => i,
+            Some(Go::Out(i)) => {
+                self.open.truncate(stops[i].depth);
+                i
+            }
+            Some(Go::In(i)) => {
+                self.open.truncate(stops[i].depth);
+                self.open.push(stops[i].key.clone());
+                self.enter = Some(stops[i].depth + 1);
+                i
+            }
+            None => return,
+        };
+        ctx.memory_mut(|m| m.request_focus(stops[to].id));
+    }
+
+    /// A row that was just drawn, for `hear_keys`.
+    fn stop(&mut self, resp: &Response, depth: usize, key: &str, quick: bool, sub: bool) {
+        if !resp.sense.senses_click() {
+            return;
+        }
+        self.stops.push(Stop { depth, id: resp.id, key: key.to_string(), quick, sub });
+        if self.enter == Some(depth) {
+            self.enter = None;
+            resp.request_focus();
+        }
+        settings_page::keep_arrows(resp, egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: false });
+        if resp.gained_focus() {
+            resp.scroll_to_me(None);
+        }
+    }
+}
+
 /// Where Daleris itself puts a menu item.
 pub(super) fn builtin_mode<'a>(keys: impl Iterator<Item = &'a str>) -> MenuMode {
     for k in keys {
@@ -757,6 +873,9 @@ impl App {
         self.customizer.target = Some((target.0, target.1, background));
         self.popup = Some(Popup {
             serial: self.popup_serial,
+            stops: Vec::new(),
+            enter: m.by_key.then_some(0),
+            by_key: m.by_key,
             ctx: m,
             background,
             pos,
@@ -797,6 +916,7 @@ impl App {
                 }
             }
         }
+        pp.hear_keys(ctx);
         pp.ctx.opener = self.opener_icon(&pp.ctx);
         let sm = self.shell_menu.take();
         let tex = std::mem::take(&mut self.shell_tex);
@@ -903,7 +1023,8 @@ impl App {
                     let r = Rect::from_min_size(row.min + vec2(w * n as f32, 0.0), vec2(w, row.height()));
                     let resp = ui.interact(r, ui.scope_id().with(("quick", id)), if act.is_some() { Sense::click() } else { Sense::hover() });
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, act.is_some(), name));
-                    if act.is_some() && resp.hovered() {
+                    pp.stop(&resp, depth, id, true, false);
+                    if act.is_some() && (resp.hovered() || resp.has_focus()) {
                         ui.painter().rect_filled(r.shrink2(vec2(1.0, 0.0)), CornerRadius::same(5), glass::hover());
                     }
                     if n > 0 {
@@ -925,9 +1046,13 @@ impl App {
             MKind::Sub(_) => {
                 let is_open = pp.open.get(depth) == Some(&e.key);
                 let resp = pop_row(ui, e, true, is_open);
-                if !is_open && (resp.clicked() || (resp.hovered() && self.dwell(ctx, pp, depth, &e.key))) {
+                pp.stop(&resp, depth, &e.key, false, true);
+                if !is_open && (resp.clicked() || (resp.hovered() && !pp.by_key && self.dwell(ctx, pp, depth, &e.key))) {
                     pp.open.truncate(depth);
                     pp.open.push(e.key.clone());
+                }
+                if resp.clicked() && pp.by_key {
+                    pp.enter = Some(depth + 1);
                 }
                 if pp.open.get(depth) == Some(&e.key) {
                     let kids = self.settings.menu_kids(e, &policy::current());
@@ -936,7 +1061,8 @@ impl App {
             }
             MKind::Act(_) | MKind::Shell(_) => {
                 let resp = pop_row(ui, e, false, false);
-                if resp.hovered() && pp.open.len() > depth && self.dwell(ctx, pp, depth, &e.key) {
+                pp.stop(&resp, depth, &e.key, false, false);
+                if resp.hovered() && !pp.by_key && pp.open.len() > depth && self.dwell(ctx, pp, depth, &e.key) {
                     pp.open.truncate(depth);
                 }
                 if resp.clicked() && e.enabled && ctx.input(|i| i.time) >= pp.settles {
@@ -1004,6 +1130,7 @@ impl App {
             asc: true,
             dirs_first: true,
             own_sort: false,
+            by_key: false,
             row,
         }
     }
@@ -1712,7 +1839,8 @@ fn quick_cells(q: &QuickRow, keys: &shortcuts::Keys) -> Vec<(&'static str, &'sta
 fn pop_row(ui: &mut Ui, e: &MEntry, chevron: bool, open: bool) -> Response {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), if e.enabled { Sense::click() } else { Sense::hover() });
-    if e.enabled && (resp.hovered() || open) {
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, e.enabled, &e.label));
+    if e.enabled && (resp.hovered() || resp.has_focus() || open) {
         ui.painter().rect_filled(rect, CornerRadius::same(4), glass::hover());
     }
     if chevron {
@@ -1963,5 +2091,18 @@ mod command_tests {
         }
         assert_eq!(run(r#"eval "printf '%s|' {path} {paths}""#, &two), format!("{path}|{path}|{folder}/b c|"));
         let _ = std::fs::remove_dir_all(top);
+    }
+
+    #[test]
+    fn the_arrow_keys_go_through_the_open_menu() {
+        let s = |depth: usize, key: &str, quick: bool, sub: bool| Stop { depth, id: egui::Id::unique((depth, key.to_string())), key: key.into(), quick, sub };
+        // cut and copy at the top, then two rows, the second with a menu of its own, which is open
+        let stops = [s(0, "cut", true, false), s(0, "copy", true, false), s(0, "open", false, false), s(0, "new", false, true), s(1, "text", false, false), s(1, "folder", false, false), s(0, "about", false, false)];
+        let go = |at: usize, key| go_by_key(&stops, &["new".into()], Some(at), key);
+        assert_eq!((go(0, Key::ArrowRight), go(1, Key::ArrowRight), go(1, Key::ArrowDown)), (Some(Go::To(1)), Some(Go::To(0)), Some(Go::To(2))));
+        assert_eq!((go(2, Key::ArrowUp), go(3, Key::ArrowDown), go(6, Key::ArrowDown)), (Some(Go::To(0)), Some(Go::To(6)), Some(Go::To(0))));
+        assert_eq!((go(3, Key::ArrowRight), go(2, Key::ArrowRight), go(2, Key::ArrowLeft)), (Some(Go::In(3)), None, None));
+        assert_eq!((go(4, Key::ArrowUp), go(5, Key::ArrowLeft), go(2, Key::End)), (Some(Go::To(5)), Some(Go::Out(3)), Some(Go::To(6))));
+        assert_eq!((go_by_key(&stops, &[], None, Key::ArrowDown), go_by_key(&stops, &[], None, Key::ArrowUp), go_by_key(&[], &[], None, Key::ArrowDown)), (Some(Go::To(0)), Some(Go::To(6)), None));
     }
 }

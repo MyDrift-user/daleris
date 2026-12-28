@@ -107,7 +107,7 @@ impl App {
                 self.sidebar_tray(ui, &mut drag, &model, &mut todo);
                 ui.add_space(12.0);
                 ui.horizontal_wrapped(|ui| {
-                    settings_page::whole_words(ui);
+                    ui.spacing_mut().item_spacing.y = 8.0;
                     if button(ui, Some(I_ADD), tr("New section"), true).clicked() {
                         let id = self.new_section(None);
                         // named here rather than in the sidebar
@@ -136,7 +136,7 @@ impl App {
             self.sidebar_dropped(&model, d);
         }
         for d in todo {
-            self.sidebar_do(&model, d);
+            self.sidebar_do(d);
         }
     }
 
@@ -307,7 +307,7 @@ impl App {
         ui.painter().galley(pos2(r.left() + 38.0, r.center().y - gal.size().y / 2.0), gal, TEXT());
     }
 
-    fn sidebar_do(&mut self, model: &[SideSection], what: Do) {
+    fn sidebar_do(&mut self, what: Do) {
         match what {
             Do::HideSection(id) => self.set_section(&id, |s| s.visible = false),
             Do::ShowSection(id) => self.set_section(&id, |s| s.visible = true),
@@ -325,14 +325,7 @@ impl App {
             Do::Toggle(sec, key) => self.toggle_side_item(&sec, &key),
             Do::Unpin(sec, pin) => self.set_section(&sec, |s| s.pins.retain(|p| !fsx::same_path(p, &pin))),
             Do::MoveSection(id, by) => self.move_section(&id, by),
-            Do::MoveItem(sec, key, by) => {
-                // past the next one shown, whatever is hidden between them
-                let Some(s) = model.iter().find(|s| s.id == sec) else { return };
-                let shown: Vec<&str> = s.items.iter().filter(|i| i.visible && i.key != key).map(|i| i.key.as_str()).collect();
-                let Some(at) = s.items.iter().filter(|i| i.visible).position(|i| i.key == key) else { return };
-                let to = (at as i32 + by).clamp(0, shown.len() as i32) as usize;
-                self.place_side_item(&sec, &key, shown.get(to).copied());
-            }
+            Do::MoveItem(sec, key, by) => self.move_side_item(&sec, &key, None, by),
         }
     }
 

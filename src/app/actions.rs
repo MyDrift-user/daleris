@@ -7,6 +7,13 @@ use crate::newitems::{How, Template};
 /// How many closed tabs a window remembers.
 const CLOSED_KEPT: usize = 25;
 
+/// What a field for a name says an item is to be called now, without spaces around it. None when nobody changed it: a name
+/// that has such spaces already keeps them.
+pub(super) fn new_name(typed: &str, old: &str) -> Option<String> {
+    let new = typed.trim();
+    (typed != old && !new.is_empty() && new != old).then(|| new.to_string())
+}
+
 impl App {
     pub(super) fn apply(&mut self, a: Act) {
         let ai = self.active;
@@ -684,11 +691,8 @@ impl App {
     }
 
     fn commit_rename(&mut self, t: &mut Tab, r: Rename) {
-        let new = r.buf.trim().to_string();
         let old = r.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if new.is_empty() || new == old {
-            return;
-        }
+        let Some(new) = new_name(&r.buf, &old) else { return };
         if new.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
             self.toast(tr("A file name can't contain any of these characters: \\ / : * ? \" < > |"), true);
             return;
@@ -1085,5 +1089,17 @@ impl App {
             c.arg("--search").arg(id);
         }
         c.spawn().map(bg::let_go).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_nobody_changed_stays_with_its_spaces() {
+        assert_eq!((new_name(" leading.txt", " leading.txt"), new_name("trailing ", "trailing ")), (None, None));
+        assert_eq!((new_name("  ", "a"), new_name("a ", "a")), (None, None));
+        assert_eq!((new_name(" b ", "a"), new_name("leading.txt", " leading.txt")), (Some("b".into()), Some("leading.txt".into())));
     }
 }

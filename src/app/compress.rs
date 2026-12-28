@@ -207,7 +207,7 @@ impl App {
                 if odd {
                     button = button.on_disabled_hover_text(tr(crate::fileops::ODD_PASSWORD));
                 }
-                go = button.clicked() || (ready && ui.input(|i| i.key_pressed(Key::Enter)));
+                go = button.clicked() || (ready && ops::enter_says_yes(ui));
             });
         });
         // what was chosen in this very frame counts from the next one on

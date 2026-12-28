@@ -258,7 +258,7 @@ impl App {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 let delete = egui::Button::new(egui::RichText::new(tr("Delete")).color(Color32::WHITE)).fill(Color32::from_rgb(0xc4, 0x2b, 0x1c));
-                go = ui.add(delete).clicked() || ui.input(|i| i.key_pressed(Key::Enter));
+                go = ui.add(chrome::Filled(delete)).clicked() || enter_says_yes(ui);
                 cancel = ui.button(tr("Cancel")).clicked();
             });
         });
@@ -315,6 +315,7 @@ pub(super) fn errors(ui: &mut Ui, kind: Kind, count: usize, shown: &[(PathBuf, S
     }
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
         if button(ui, None, tr("Try again"), true).clicked() {
             answer = Some(Answer::Retry);
         }
@@ -326,6 +327,12 @@ pub(super) fn errors(ui: &mut Ui, kind: Kind, count: usize, shown: &[(PathBuf, S
         }
     });
     answer
+}
+
+/// Enter does what a dialog is for, from anywhere in it but from another button, a switch and the like: with the keyboard
+/// on Cancel, Enter is for Cancel alone, which hears it by itself.
+pub(super) fn enter_says_yes(ui: &Ui) -> bool {
+    ui.input(|i| i.key_pressed(Key::Enter)) && (ui.memory(|m| m.focused().is_none()) || ui.ctx().text_edit_focused())
 }
 
 pub(super) fn dialog_frame(ctx: &egui::Context) -> egui::Frame {

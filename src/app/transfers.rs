@@ -9,7 +9,7 @@ use std::io::{BufRead, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Condvar, Mutex};
 
-use super::ops::{errors, file_name, readout};
+use super::ops::{enter_says_yes, errors, file_name, readout};
 use super::settings_page::{button, small_btn};
 use super::*;
 use crate::archive::Packing;
@@ -617,6 +617,8 @@ fn tell(t: &Told) {
 fn begin(id: Option<u64>, job: Job, share: bool, shelf: bool) {
     let job = Arc::new(job);
     let settings = Settings::load();
+    // before it starts: what goes wrong is put into words then, whether a window comes up or not
+    crate::i18n::set(crate::i18n::Lang::from_setting(&settings.language));
     crate::history::keep(settings.history);
     // what goes wrong is also said without a window here
     crate::i18n::set(crate::i18n::Lang::from_setting(&settings.language));
@@ -880,7 +882,6 @@ const WIDTH: f32 = 460.0;
 /// Shows the window until nothing is left to show in it, or the person closes it.
 fn window() -> eframe::Result<()> {
     let settings = Settings::load();
-    crate::i18n::set(crate::i18n::Lang::from_setting(&settings.language));
     set_logo(&settings.app_icon);
     let icon = logo_icon();
     #[cfg_attr(not(windows), allow(unused_mut))]
@@ -1239,6 +1240,7 @@ fn conflict(ui: &mut Ui, j: &Job, many: bool, dst: &Path, from: &Side, there: &S
     }
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
         if can_replace {
             if button(ui, None, tr("Replace"), true).clicked() {
                 answer = Some(Choice::Replace);
@@ -1265,7 +1267,7 @@ fn password(ui: &mut Ui, j: &Job, file: &Path, wrong: bool) -> Option<Answer> {
     ui.add_space(6.0);
     archives::password_field(ui, &mut text, wrong, ui.available_width());
     ui.add_space(8.0);
-    let enter = !text.is_empty() && ui.input(|i| i.key_pressed(Key::Enter));
+    let enter = !text.is_empty() && enter_says_yes(ui);
     let mut answer = None;
     ui.horizontal(|ui| {
         if button(ui, None, tr("Continue"), !text.is_empty()).clicked() || enter {

@@ -809,6 +809,8 @@ pub(super) fn field_dropdown(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt:
     ui.painter().text(rect.right_center() - vec2(14.0, 0.0), Align2::CENTER_CENTER, ic(I_CHEV_D), icon_font(10.0), if enabled { DIM() } else { FAINT() });
     let mut picked = None;
     if enabled {
+        // open, they go through its list
+        settings_page::keep_arrows(&resp, egui::EventFilter { vertical_arrows: !open, ..Default::default() });
         // up and down change it without opening it, as in the real dialog
         if resp.has_focus() && !open {
             let (up, down) = ui.input(|i| (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown)));

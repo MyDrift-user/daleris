@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::core::PCWSTR;
 
 use crate::fsx;
-use crate::i18n::tr;
+use crate::i18n::{tr, tx};
 use crate::remote;
 
 mod archives;
@@ -1394,8 +1394,12 @@ fn reason(path: &Path, e: &std::io::Error) -> String {
         return trf!("Open in {apps}", apps = apps);
     }
     let said = e.to_string();
-    said.split(" (os error").next().unwrap_or_default().to_string() // i18n-ignore: how Rust ends the system's own text
+    let said = said.split(" (os error").next().unwrap_or_default(); // i18n-ignore: how Rust ends the system's own text
+    SYSTEM_SAYS.iter().find(|s| **s == said).map_or(said, |s| tr(s)).to_string()
 }
+
+/// What Linux and macOS say about the usual failures, always in English. Windows says it in its own language.
+const SYSTEM_SAYS: [&str; 7] = [tx("No such file or directory"), tx("Permission denied"), tx("Operation not permitted"), tx("No space left on device"), tx("File name too long"), tx("File exists"), tx("Read-only file system")];
 
 /// Does `f`, which deletes or replaces the file at `path`. Windows and some servers refuse that for a read-only one, so
 /// then it's tried once more with the file writable for its owner. When that fails too, it's as read-only as before.
@@ -1940,6 +1944,19 @@ mod tests {
             answers.get(a.len() - 1).cloned().unwrap_or(Answer::Cancel)
         });
         (job.progress(), asked.into_inner())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_usual_failures_are_said_in_the_language_shown() {
+        use crate::i18n::{tr_in, Lang};
+        // no such file, not permitted, denied, exists, disk full, read-only
+        for code in [2, 1, 13, 17, 28, 30] {
+            let said = reason(Path::new("x"), &std::io::Error::from_raw_os_error(code));
+            let known = SYSTEM_SAYS.into_iter().find(|s| *s == said).unwrap_or_else(|| panic!("{said}"));
+            assert!(tr_in(Lang::De, known) != known && tr_in(Lang::It, known) != known);
+        }
+        assert_eq!(reason(Path::new("x"), &std::io::Error::other("something of its own")), "something of its own");
     }
 
     #[test]

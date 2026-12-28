@@ -393,11 +393,8 @@ pub(super) fn button(ui: &mut Ui, glyph: Option<&'static str>, label: &str, enab
         None => egui::RichText::new(label).size(13.5),
     };
     let b = egui::Button::new(text.color(TEXT())).fill(CONTROL()).stroke(Stroke::new(1.0_f32, FAINT())).corner_radius(6).min_size(vec2(0.0, 30.0));
-    ui.scope(|ui| {
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        ui.add_enabled(enabled, b)
-    })
-    .inner
+    // on one line. Not by a style in a scope of its own, which takes the rest of the row, so the row would never wrap
+    ui.add_enabled(enabled, chrome::Filled(b.wrap_mode(egui::TextWrapMode::Extend)))
 }
 
 /// Tooltip and note on anything a policy fixes.
@@ -479,6 +476,11 @@ pub(super) fn choice_row(ui: &mut Ui, key: &str, label: &str, tip: &str, options
     picked
 }
 
+/// Keys that change what has the keyboard, which egui would otherwise take to go on to the next thing.
+pub(super) fn keep_arrows(resp: &Response, keys: egui::EventFilter) {
+    resp.ctx.memory_mut(|m| m.set_focus_lock_filter(resp.id, keys));
+}
+
 /// A row with a slider from 0 to 100 %, in steps of five. Whether it was moved.
 fn percent_row(ui: &mut Ui, indent: f32, value: &mut u16, key: &str, label: &str, tip: &str, warn: Option<&str>) -> bool {
     let fixed = policy::is_fixed(key);
@@ -490,6 +492,7 @@ fn percent_row(ui: &mut Ui, indent: f32, value: &mut u16, key: &str, label: &str
         let line = r.shrink2(vec2(8.0, 0.0));
         if resp.has_focus() {
             ui.painter().rect_stroke(r, CornerRadius::same(4), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+            keep_arrows(&resp, egui::EventFilter { horizontal_arrows: true, ..Default::default() });
             let by = ui.input(|i| i.num_presses(Key::ArrowRight) as i32 - i.num_presses(Key::ArrowLeft) as i32);
             *value = (i32::from(*value) + 5 * by).clamp(0, 100) as u16;
         }
@@ -1418,7 +1421,7 @@ impl App {
             row(ui, 0.0, tr("Updates"), Some(egui::RichText::new(said).color(DIM())), &tip, |ui| {
                 let check = button(ui, None, tr("Check for updates"), !busy && self.updater.is_some());
                 if matches!(status, Status::Available(_)) && !machine && !matches!(install, Install::Unmanaged) {
-                    clicked_install = ui.add(primary_button(tr("Install update"), true).min_size(vec2(0.0, 30.0))).clicked();
+                    clicked_install = ui.add(chrome::Filled(primary_button(tr("Install update"), true).0.min_size(vec2(0.0, 30.0)))).clicked();
                 }
                 if busy {
                     ui.add(egui::Spinner::new().size(14.0).color(ACCENT()));
@@ -1774,7 +1777,7 @@ impl App {
                     rule_chip(ui, item, true, why(item));
                 }
                 for (i, item) in own.iter().enumerate() {
-                    if rule_chip(ui, item, false, why(item)) {
+                    if rule_chip(ui, item, false, why(item)).inner {
                         remove = Some(i);
                     }
                 }
@@ -1865,16 +1868,22 @@ fn own_list<'a>(s: &'a mut Settings, key: &str) -> &'a mut Vec<String> {
 }
 
 /// One item of a "Never found in search" list: removable, or with a lock when the administrator added it. An item
-/// that can't be used has a warning outline, and why in its tooltip.
-pub(super) fn rule_chip(ui: &mut Ui, text: &str, locked: bool, invalid: Option<String>) -> bool {
+/// that can't be used has a warning outline, and why in its tooltip. Gives back whether it's to be removed.
+pub(super) fn rule_chip(ui: &mut Ui, text: &str, locked: bool, invalid: Option<String>) -> egui::InnerResponse<bool> {
     let mut removed = false;
+    // no wider than the row, with what's around the words, and whole on the next one when it doesn't fit beside the others
+    const AROUND: f32 = 42.0;
+    let words = truncated(ui, text, FontId::proportional(12.5), if locked { DIM() } else { TEXT() }, ui.max_rect().width() - AROUND);
+    if ui.available_size_before_wrap().x < words.size().x + AROUND {
+        ui.end_row();
+    }
     let stroke = Stroke::new(1.0_f32, if invalid.is_some() { WARN() } else { LINE() });
     let chip = egui::Frame::new().fill(CONTROL()).stroke(stroke).corner_radius(13).inner_margin(egui::Margin { left: 10, right: 2, top: 0, bottom: 0 }).show(ui, |ui| {
         // as high as the button, for the words to be on its middle
         ui.spacing_mut().interact_size.y = 26.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            ui.label(egui::RichText::new(text).size(12.5).color(if locked { DIM() } else { TEXT() }));
+            ui.add(egui::Label::new(words).show_tooltip_when_elided(invalid.is_none()));
             if locked {
                 let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_LOCK), icon_font(11.0), DIM());
@@ -1884,10 +1893,11 @@ pub(super) fn rule_chip(ui: &mut Ui, text: &str, locked: bool, invalid: Option<S
             }
         });
     });
-    if let Some(why) = invalid {
-        chip.response.on_hover_text(why);
-    }
-    removed
+    let response = match invalid {
+        Some(why) => chip.response.on_hover_text(why),
+        None => chip.response,
+    };
+    egui::InnerResponse::new(removed, response)
 }
 
 /// Buttons and choices in this row keep their words on one line, moving whole to the next line when out of room.

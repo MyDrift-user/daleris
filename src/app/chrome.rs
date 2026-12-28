@@ -44,6 +44,7 @@ fn title_button(ui: &mut Ui, sign: TitleSign, tip: &str, edge: bool) -> Response
     } else {
         window_sign(ui, r, &sign, col);
     }
+    focus_ring(ui, lit, 0, &resp);
     resp.on_hover_text(tip)
 }
 
@@ -256,11 +257,19 @@ impl App {
                 let shown = (count - usize::from(hidden.is_some())).max(1);
                 let avail = ui.available_width() - 40.0 - right_w - 24.0;
                 let _ = left_w;
-                let w = (avail / shown as f32).clamp(80.0, 230.0);
+                let w = tab_width(avail, shown);
+                // room for its icon alone: the cross takes that place on the tab in front, the others close with the middle button
+                let small = w < 56.0;
                 let mut tab_under_drag = None;
                 // where each tab sits, so a tab dragged along the strip knows where it would land
                 let mut slots: Vec<Rect> = Vec::with_capacity(count);
-                for i in 0..if strip { count } else { 0 } {
+                // the tab in front comes into view when it's another one, or has another place
+                let place = (t.id, count, avail as i32);
+                let moved = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(egui::Id::unique("tab-in-front")), place)) != place;
+                ui.style_mut().always_scroll_the_only_direction = true;
+                // more tabs than fit scroll with the wheel, so that what's right of them stays in the window
+                let area = egui::ScrollArea::horizontal().id_salt("tabs").max_width(avail.max(TAB_LEAST)).animated(false).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL);
+                let seen = strip.then(|| area.show(ui, |ui| for i in 0..count {
                     // Settings's tab is the logo: here it takes no room, but keeps its place in the order for dragging
                     if hidden == Some(i) {
                         let at = ui.cursor().min;
@@ -274,6 +283,9 @@ impl App {
                     let rect = Rect::from_min_max(slot.min + vec2(0.0, tab_y), slot.max);
                     let resp = ui.interact(rect, ui.scope_id().with(("tab", i)), Sense::click_and_drag());
                     slots.push(rect);
+                    if active && moved {
+                        ui.scroll_to_rect(rect, None);
+                    }
                     if resp.drag_started() {
                         self.tab_drag = Some(i);
                     }
@@ -281,30 +293,38 @@ impl App {
                         ui.painter().rect_filled(rect, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, TOP());
                         // it goes on into the bar below
                         if !pal().explorer {
-                            glass::rim(&ui.painter().with_clip_rect(rect), rect.with_max_y(rect.bottom() + 8.0), CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 });
+                            glass::rim(&ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())), rect.with_max_y(rect.bottom() + 8.0), CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 });
                         }
                     } else if resp.hovered() {
                         ui.painter().rect_filled(tab_hover_box(rect), CornerRadius::same(6), HOVER().gamma_multiply(0.6));
                     }
                     let icon_r = Rect::from_center_size(rect.left_center() + vec2(18.0, 0.0), vec2(16.0, 16.0));
-                    self.place_icon(ui, icon_r, &loc);
+                    if !(small && active) {
+                        self.place_icon(ui, icon_r, &loc);
+                    }
                     let title = if active && t.searching() { trf!("Search: {query}", query = t.query) } else { loc_title(&loc) };
-                    let gal = truncated(ui, &title, FontId::proportional(13.0), if active { TEXT() } else { DIM() }, w - 64.0);
-                    ui.painter().galley(pos2(rect.left() + 32.0, rect.center().y - gal.size().y / 2.0), gal, TEXT());
-                    if loading {
+                    // with less room only the dots would be left of the name
+                    if w >= 92.0 {
+                        let gal = truncated(ui, &title, FontId::proportional(13.0), if active { TEXT() } else { DIM() }, w - 64.0);
+                        ui.painter().galley(pos2(rect.left() + 32.0, rect.center().y - gal.size().y / 2.0), gal, TEXT());
+                    }
+                    if loading && w >= 72.0 {
                         let c = rect.right_center() - vec2(36.0, 0.0);
                         let a = ui.input(|i| i.time) as f32 * 6.0;
                         ui.painter().circle_filled(c + vec2(a.cos(), a.sin()) * 3.0, 1.6, ACCENT());
                         ctx.request_repaint_after(Duration::from_millis(30));
                     }
-                    let close_r = Rect::from_center_size(rect.right_center() - vec2(16.0, 0.0), vec2(20.0, 20.0));
-                    let close = ui.interact(close_r, ui.scope_id().with(("close", i)), Sense::click());
-                    if resp.hovered() || active || close.hovered() {
+                    let close_r = Rect::from_center_size(if small { rect.center() } else { rect.right_center() - vec2(16.0, 0.0) }, vec2(20.0, 20.0));
+                    let has_cross = !small || active;
+                    let close = ui.interact(close_r, ui.scope_id().with(("close", i)), if has_cross { Sense::click() } else { Sense::hover() });
+                    if has_cross && (resp.hovered() || active || close.hovered() || close.has_focus()) {
                         if close.hovered() {
                             ui.painter().rect_filled(close_r, CornerRadius::same(4), HOVER());
                         }
                         ui.painter().text(close_r.center(), Align2::CENTER_CENTER, ic(I_CLOSE), icon_font(10.0), DIM());
                     }
+                    focus_ring(ui, tab_hover_box(rect), 6, &resp);
+                    focus_ring(ui, close_r, 4, &close);
                     if close.clicked() || resp.middle_clicked() {
                         self.acts.push(Act::CloseTab(i));
                     } else if resp.clicked() {
@@ -333,22 +353,22 @@ impl App {
                         Loc::Dir(p) => p.to_string_lossy().to_string(),
                         other => loc_title(other),
                     });
-                }
+                }).inner_rect).unwrap_or(Rect::NOTHING);
                 if tab_under_drag.is_none() {
                     self.drag_tab_hover = None;
                 }
                 // Explorer's look: a line under the strip that rises around the tab in front
                 if pal().explorer {
-                    let front = if hidden == Some(self.active) { brand_rect } else { slots.get(self.active).copied() };
+                    // as much of it as is in view, when they're scrolled
+                    let front = if hidden == Some(self.active) { brand_rect } else { slots.get(self.active).map(|r| r.intersect(seen)).filter(|r| r.width() > 16.0) };
                     if let Some(r) = front {
                         tab_outline(ui, r, ctx.content_rect().x_range());
-                    }
-                    if !strip {
+                    } else {
                         let y = ui.max_rect().top() + tab_y + TAB_H - 0.5;
                         ui.ctx().layer_painter(ui.layer_id()).hline(ctx.content_rect().x_range(), y, Stroke::new(1.0_f32, LINE()));
                     }
                 }
-                self.tab_dragging(ui, &slots);
+                self.tab_dragging(ui, &slots, seen);
                 ui.add_space(2.0);
                 if !self.settings.no_tabs {
                     ui.vertical(|ui| {
@@ -465,6 +485,7 @@ impl App {
         let stroke = Stroke::new(1.2_f32, col);
         ui.painter().add(egui::Shape::closed_line(vec![c + vec2(0.0, -4.5), c + vec2(5.0, 1.0), c + vec2(-5.0, 1.0)], stroke));
         ui.painter().line_segment([c + vec2(-5.0, 4.5), c + vec2(5.0, 4.5)], stroke);
+        focus_ring(ui, r, 4, &resp);
         if resp.clicked() {
             self.acts.push(Act::Eject(letter));
         }
@@ -814,10 +835,7 @@ impl App {
         if let Some(e) = t.query_error.clone().filter(|_| !t.query.trim().is_empty()) {
             ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, WARN()), StrokeKind::Inside);
             let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("search-err")));
-            let g = painter.layout_no_wrap(trf!("Invalid regex: {e}", e = e), FontId::proportional(12.0), Color32::WHITE);
-            let r = Rect::from_min_size(rect.left_bottom() + vec2(0.0, 4.0), g.size() + vec2(16.0, 8.0));
-            painter.rect_filled(r, CornerRadius::same(5), WARN());
-            painter.galley(r.min + vec2(8.0, 4.0), g, Color32::WHITE);
+            tip_box(&painter, trf!("Invalid regex: {e}", e = e), FontId::proportional(12.0), Color32::WHITE, rect.left_bottom() + vec2(0.0, 4.0), WARN());
         }
         if sub_clicked {
             match &mut t.saved {
@@ -1644,6 +1662,7 @@ impl App {
         p.circle_filled(pos2(x, y), if resp.hovered() || resp.dragged() { 6.0 } else { 5.0 }, if free { ACCENT() } else { FAINT() });
         if resp.has_focus() {
             p.rect_stroke(r, CornerRadius::same(4), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
+            settings_page::keep_arrows(&resp, egui::EventFilter { horizontal_arrows: true, ..Default::default() });
             let by = ui.input(|i| i.num_presses(Key::ArrowRight) as i32 - i.num_presses(Key::ArrowLeft) as i32);
             if by != 0 {
                 to = Some((i32::from(now) + 10 * by).clamp(i32::from(ZOOM.0), i32::from(ZOOM.1)) as u16);
@@ -1900,6 +1919,7 @@ impl App {
         self.draw_icon(ui, Rect::from_center_size(rect.left_center() + vec2(28.0, 0.0), vec2(32.0, 32.0)), &path, "", true, fsx::A_READONLY);
         let g = truncated(ui, &tr_dyn(name), FontId::proportional(14.0), TEXT(), rect.width() - 64.0);
         ui.painter().galley(pos2(rect.left() + 54.0, rect.center().y - g.size().y / 2.0), g, TEXT());
+        focus_ring(ui, rect, 8, &resp);
         if resp.clicked() {
             self.acts.push(Act::Navigate(Loc::Dir(path.clone())));
         }
@@ -1921,6 +1941,7 @@ impl App {
         let g = truncated(ui, &d.name, FontId::proportional(14.0), TEXT(), rect.width() - 72.0);
         ui.painter().galley(pos2(x, rect.top() + 14.0), g, TEXT());
         ui.painter().text(pos2(x, rect.top() + 40.0), Align2::LEFT_TOP, tr("Portable device"), FontId::proportional(12.0), DIM());
+        focus_ring(ui, rect, 8, &resp);
         if resp.clicked() {
             self.acts.push(Act::Navigate(Loc::Dir(d.root.clone())));
         }
@@ -1977,6 +1998,7 @@ impl App {
         if eject_w > 0.0 {
             self.eject_button(ui, Rect::from_center_size(rect.right_top() + vec2(-22.0, 19.0), vec2(24.0, 24.0)), d.letter);
         }
+        focus_ring(ui, rect, 8, &resp);
         if resp.clicked() {
             self.acts.push(Act::Navigate(Loc::Dir(d.root.clone())));
         }
@@ -2029,13 +2051,24 @@ pub(super) fn action_button(ui: &mut Ui, label: &str, primary: bool) -> Response
     }
 }
 
-pub(super) fn primary_button(label: &str, enabled: bool) -> egui::Button<'static> {
-    let fill = if enabled { ACCENT() } else { ACCENT().gamma_multiply(0.45) };
-    egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(Color32::WHITE)).fill(fill).stroke(Stroke::NONE).corner_radius(6).min_size(vec2(96.0, 32.0))
+/// A button with a fill of its own, which hides how egui marks the one with the keyboard: that's a line around it here.
+pub(super) struct Filled(pub egui::Button<'static>);
+
+impl egui::Widget for Filled {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let r = ui.add(self.0);
+        focus_ring(ui, r.rect.expand(4.0), 9, &r);
+        r
+    }
 }
 
-pub(super) fn secondary_button(label: &str) -> egui::Button<'static> {
-    egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(TEXT())).fill(CONTROL()).stroke(Stroke::new(1.0_f32, FAINT())).corner_radius(6).min_size(vec2(96.0, 32.0))
+pub(super) fn primary_button(label: &str, enabled: bool) -> Filled {
+    let fill = if enabled { ACCENT() } else { ACCENT().gamma_multiply(0.45) };
+    Filled(egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(Color32::WHITE)).fill(fill).stroke(Stroke::NONE).corner_radius(6).min_size(vec2(96.0, 32.0)))
+}
+
+pub(super) fn secondary_button(label: &str) -> Filled {
+    Filled(egui::Button::new(egui::RichText::new(label.to_string()).size(13.5).color(TEXT())).fill(CONTROL()).stroke(Stroke::new(1.0_f32, FAINT())).corner_radius(6).min_size(vec2(96.0, 32.0)))
 }
 
 /// A centred column for a page that says something instead of a list.
@@ -2062,6 +2095,7 @@ fn square_toggle(ui: &mut Ui, r: Rect, id: &str, on: bool, enabled: bool, tip: &
     ui.painter().rect_filled(r, CornerRadius::same(5), fill);
     let col = if on { ACCENT() } else { DIM() };
     draw(ui.painter(), r, col);
+    focus_ring(ui, r, 5, &resp);
     resp.on_hover_text(tip).clicked() && enabled
 }
 
@@ -2090,14 +2124,15 @@ pub(super) fn shimmer(ui: &Ui, bar: Rect) {
 
 impl App {
     /// A tab being dragged: along the strip it moves to where it's let go; let go off the strip, it leaves this window,
-    /// for another Daleris window under the pointer or for a new one.
-    fn tab_dragging(&mut self, ui: &mut Ui, slots: &[Rect]) {
+    /// for another Daleris window under the pointer or for a new one. `seen`: where tabs show, when they're scrolled.
+    fn tab_dragging(&mut self, ui: &mut Ui, slots: &[Rect], seen: Rect) {
         let Some(from) = self.tab_drag else { return };
         let (pointer, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
-        let strip = slots.iter().fold(Rect::NOTHING, |a, r| a.union(*r)).expand2(vec2(40.0, 12.0));
+        let strip = slots.iter().fold(Rect::NOTHING, |a, r| a.union(*r)).intersect(seen).expand2(vec2(40.0, 12.0));
         // the place it would take: before the first tab whose middle is right of the pointer
         let to = pointer.filter(|p| strip.contains(*p)).map(|p| {
-            let at = slots.iter().position(|r| p.x < r.center().x).unwrap_or(slots.len());
+            let x = p.x.clamp(seen.left(), seen.right());
+            let at = slots.iter().position(|r| x < r.center().x).unwrap_or(slots.len());
             if at > from { at - 1 } else { at }
         });
         if down {
@@ -2105,15 +2140,13 @@ impl App {
                 (Some(to), _) => {
                     let r = slots[to];
                     let x = if to > from { r.right() } else { r.left() };
-                    ui.painter().vline(x, r.y_range(), Stroke::new(2.0_f32, ACCENT()));
+                    ui.painter().vline(x.clamp(seen.left(), seen.right()), r.y_range(), Stroke::new(2.0_f32, ACCENT()));
                 }
                 (None, Some(p)) => {
                     // off the strip: say what letting go does
                     let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("tabtip")));
-                    let g = painter.layout_no_wrap(tr("Let go to open in its own window, or over another Daleris window to move it there").into(), FontId::proportional(13.0), TEXT());
-                    let r = Rect::from_min_size(p + vec2(14.0, 14.0), g.size() + vec2(16.0, 10.0));
-                    painter.rect_filled(r, CornerRadius::same(5), SEL_STRONG());
-                    painter.galley(r.min + vec2(8.0, 5.0), g, TEXT());
+                    let text = tr("Let go to open in its own window, or over another Daleris window to move it there");
+                    tip_box(&painter, text.into(), FontId::proportional(13.0), TEXT(), p + vec2(14.0, 14.0), SEL_STRONG());
                 }
                 _ => {}
             }
@@ -2127,6 +2160,14 @@ impl App {
             None => self.acts.push(Act::TabOut(from)),
         }
     }
+}
+
+/// How wide a tab gets at least: its icon with the room around it.
+const TAB_LEAST: f32 = 36.0;
+
+/// How wide each of `shown` tabs is with `room` for all of them and the gaps between.
+fn tab_width(room: f32, shown: usize) -> f32 {
+    (room / shown as f32 - 2.0).clamp(TAB_LEAST, 230.0)
 }
 
 /// A tab's height, from its top to the bottom of the strip
@@ -2266,6 +2307,14 @@ pub(super) fn text_menu(ui: &Ui, r: &egui::Response, buf: &mut String) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tabs_leave_the_buttons_their_room_until_only_icons_are_left() {
+        assert_eq!((tab_width(900.0, 1), tab_width(900.0, 12)), (230.0, 73.0));
+        // with the gap after each
+        assert!((3..=23).all(|n| (tab_width(900.0, n) + 2.0) * n as f32 <= 900.0));
+        assert_eq!(tab_width(900.0, 60), TAB_LEAST, "from here on they scroll");
+    }
 
     #[test]
     fn the_zoom_slider_finds_back_to_where_it_is() {
