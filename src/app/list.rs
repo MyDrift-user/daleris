@@ -256,6 +256,10 @@ impl App {
                         tr("Files on a server aren't looked into, only their names are searched. Copy them to this PC to search inside them.")
                     } else if t.searching() || !t.query.is_empty() {
                         tr("No items match your search.")
+                    } else if let Some(p) = self.picker.as_ref().filter(|_| !t.entries.is_empty()) {
+                        // a dialog, which has no View menu, and leaves out what the app can't use
+                        let (hidden, dotfiles) = (self.settings.show_hidden, self.settings.hides_dotfiles());
+                        p.why_empty(t.entries.iter().any(|e| listing::is_visible(e.hidden(), e.is_dotfile(), hidden, dotfiles) && !p.shows(&e.name, e.is_dir)))
                     } else if !t.entries.is_empty() {
                         tr("Everything in this folder is hidden. The View menu can show hidden items and dotfiles.")
                     } else {

@@ -50,6 +50,19 @@ impl Settings {
             Feature::ReadyWindow => &mut self.exp_ready,
         }
     }
+
+    /// What was just turned on, but couldn't be set up, doesn't stay on, so that the switch says what's true. `before` is
+    /// what this window last set up: with nothing yet, no switch was just turned on, and the person's choices stay.
+    fn turn_back(&mut self, wanted: &mut [(Feature, bool)], before: Option<&[(Feature, bool)]>) {
+        let Some(before) = before else { return };
+        for (f, on) in wanted.iter_mut() {
+            let was_on = before.iter().any(|(g, o)| g == f && *o);
+            if *on && !was_on && !policy::is_fixed(switch_key(*f)) {
+                *self.switch_mut(*f) = false;
+                *on = false;
+            }
+        }
+    }
 }
 
 /// The settings file key of a switch.
@@ -96,16 +109,8 @@ impl App {
         self.explorer_syncing = false;
         if let Err(e) = done {
             self.toast(e, true);
-            // what just got turned on doesn't stay on, so that the switch says what's true
-            let before = self.explorer_applied.as_ref().map(|(w, _)| w.clone()).unwrap_or_default();
-            let mut applied = wanted.clone();
-            for (f, on) in applied.0.iter_mut() {
-                let was_on = before.iter().any(|(g, o)| g == f && *o);
-                if *on && !was_on && !policy::is_fixed(switch_key(*f)) {
-                    *self.settings.switch_mut(*f) = false;
-                    *on = false;
-                }
-            }
+            let mut applied = wanted;
+            self.settings.turn_back(&mut applied.0, self.explorer_applied.as_ref().map(|(w, _)| w.as_slice()));
             self.save_settings();
             self.explorer_applied = Some(applied);
         } else {
@@ -393,6 +398,21 @@ mod tests {
         assert!(policy::covers("exp_exclude"));
         assert!(s.set_value("exp_exclude", "a.exe"));
         assert_eq!(s.exp_exclude, "a.exe");
+    }
+
+    #[test]
+    fn a_failed_start_leaves_the_switches_alone() {
+        let mut s = Settings::defaults();
+        (s.exp_folders, s.exp_win_e) = (true, true);
+        let mut wanted = s.explorer_switches();
+        s.turn_back(&mut wanted, None);
+        assert!(s.exp_folders && s.exp_win_e);
+        assert_eq!(wanted, s.explorer_switches(), "or it would be tried again in every frame");
+        // turned on in this window, which didn't work
+        let mut before = wanted.clone();
+        before[1].1 = false;
+        s.turn_back(&mut wanted, Some(&before));
+        assert!(s.exp_folders && !s.exp_win_e);
     }
 
     #[test]

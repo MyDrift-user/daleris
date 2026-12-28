@@ -4,6 +4,12 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Saving over a file on a slow server asks first, also when the server takes its time
+- The Save dialog adds the ending to names such as "Invoice 28.12.2026", and changes it with the file type
+- The folder dialog says when a typed folder isn't there, instead of giving the app another one
+- Linux and macOS: the names of files are never run as code by own commands, whatever they contain
+- Linux and macOS: `daleris /etc`, `daleris .` and other plain paths open that folder
+- Windows: a File Explorer switch that couldn't be set up once no longer turns the others off
 - The list follows a folder while something is being written in it, instead of standing still until that's over
 - The preview pane shows a file's new content and size after it was saved
 - Quick look and the arrow keys stay on their file when something else arrives in the folder

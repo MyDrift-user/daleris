@@ -9,16 +9,17 @@ use std::io::{BufRead, Write};
 use std::sync::Mutex;
 
 use daleris_integration::target::{kind_within, PathKind};
-use daleris_integration::pick::{first_extension, matches_filter, Control, ControlKind, HostDecoder, HostMessage, Kind, PickReply, PickRequest, STATE_ENABLED, STATE_VISIBLE};
+use daleris_integration::pick::{add_extension, first_extension, has_extension, matches_filter, name_for_type, Control, ControlKind, HostDecoder, HostMessage, Kind, PickReply, PickRequest, STATE_ENABLED, STATE_VISIBLE};
 
 use super::*;
 
 pub struct Picker {
     pub request: PickRequest,
     name: String,
+    name_from: NameFrom,
     filter: usize,
-    /// a name to replace, waiting for a yes or no
-    confirm_overwrite: Option<PathBuf>,
+    /// a file to replace, waiting for a yes or no, and whether it's sure to be there
+    confirm_overwrite: Option<(PathBuf, bool)>,
     error: Option<String>,
     told_ready: bool,
     answered: bool,
@@ -39,6 +40,18 @@ pub struct Picker {
     /// what Tab goes through, as drawn this frame
     tab_ids: Vec<egui::Id>,
     name_tab_index: usize,
+    /// what the app would have been told, as answering ends the process
+    #[cfg(test)]
+    answered_with: Option<PickReply>,
+}
+
+/// Who put into the name box what's in it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NameFrom {
+    App,
+    /// the selection
+    List,
+    Typed,
 }
 
 /// What the app said since the last frame. The thread reading it can't reach the window any other way.
@@ -95,6 +108,7 @@ impl Picker {
     pub fn new(request: PickRequest) -> Picker {
         Picker {
             name: request.file_name.clone(),
+            name_from: NameFrom::App,
             filter: request.filter_index.min(request.filters.len().saturating_sub(1)),
             confirm_overwrite: None,
             error: None,
@@ -110,6 +124,8 @@ impl Picker {
             controls_open: None,
             tab_ids: Vec::new(),
             name_tab_index: 0,
+            #[cfg(test)]
+            answered_with: None,
             request,
         }
     }
@@ -151,8 +167,22 @@ impl Picker {
         self.request.filters.get(self.filter).is_none_or(|(_, spec)| matches_filter(name, spec))
     }
 
+    /// Why the list shows nothing of a folder that has something: what's there is hidden, or `left_out` by `shows`.
+    pub fn why_empty(&self, left_out: bool) -> &'static str {
+        match self.request.kind {
+            _ if !left_out => tr("Everything in this folder is hidden."),
+            Kind::Folder => tr("No folders in here."),
+            _ => tr("No files of this type here."),
+        }
+    }
+
     fn answer(&mut self, reply: PickReply) {
         self.answered = true;
+        #[cfg(test)]
+        if true {
+            self.answered_with = Some(reply);
+            return;
+        }
         tell(&reply);
         if let (Kind::Save, PickReply::Picked { paths, .. }) = (self.request.kind, &reply) {
             let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
@@ -175,13 +205,25 @@ impl Picker {
 
     /// A file was opened in the list, which here means it was chosen.
     pub fn choose(&mut self, paths: Vec<PathBuf>, dir: &Path) -> Option<PathBuf> {
-        if self.request.kind == Kind::Save {
-            if let Some(name) = paths.first().and_then(|p| p.file_name()) {
-                self.name = name.to_string_lossy().into_owned();
-            }
-            return self.accept(dir, &[]);
+        if self.request.kind == Kind::Folder {
+            return None;
         }
+        // these are meant, whatever is still in the name box
+        self.name_is(&paths[..if self.request.kind == Kind::Save { paths.len().min(1) } else { paths.len() }]);
         self.accept(dir, &paths)
+    }
+
+    /// Puts what was chosen in the list into the name box.
+    fn name_is(&mut self, chosen: &[PathBuf]) {
+        let names: Vec<String> = chosen.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
+        self.name = if let [one] = names.as_slice() { one.clone() } else { quoted_names(&names) };
+        self.name_from = NameFrom::List;
+    }
+
+    /// The selected item whose name is in the name box, as long as nobody typed there. Its path says more than the name
+    /// does: which folder a search found it in, or that it begins with a space.
+    fn clicked(&self, selected: &[PathBuf]) -> Option<PathBuf> {
+        selected.iter().find(|p| self.name_from == NameFrom::List && p.file_name().is_some_and(|n| n.to_string_lossy() == self.name)).cloned()
     }
 
     /// What OK means now. Gives back a folder to go to when that's what was typed.
@@ -190,18 +232,26 @@ impl Picker {
         let typed = self.name.trim().trim_matches('"').to_string();
         match self.request.kind {
             Kind::Folder => {
-                let chosen = if !typed.is_empty() && kind_within(&dir.join(&typed), LOOK) == PathKind::Dir {
-                    dir.join(&typed)
-                } else {
-                    selected.iter().find(|p| kind_within(p, LOOK) == PathKind::Dir).cloned().unwrap_or_else(|| dir.to_path_buf())
+                let named = self.clicked(selected).unwrap_or_else(|| dir.join(&typed));
+                let there = if typed.is_empty() { PathKind::Missing } else { kind_within(&named, LOOK) };
+                let chosen = match there {
+                    PathKind::Dir => named,
+                    // a server that takes its time: the app can wait for it, but isn't given another folder
+                    PathKind::Unknown if self.name_from != NameFrom::App => named,
+                    _ if self.name_from == NameFrom::Typed && !typed.is_empty() => {
+                        self.error = Some(trf!("{path} isn't there.", path = named.display()));
+                        return None;
+                    }
+                    _ => selected.iter().find(|p| kind_within(p, LOOK) == PathKind::Dir).cloned().unwrap_or_else(|| dir.to_path_buf()),
                 };
                 self.answer(PickReply::Picked { filter_index: self.filter, paths: vec![chosen.into_os_string()] });
                 None
             }
             Kind::Open => {
                 let from_selection: Vec<PathBuf> = selected.iter().filter(|p| kind_within(p, LOOK) != PathKind::Dir).cloned().collect();
-                let matches_selection = from_selection.first().and_then(|p| p.file_name()).is_some_and(|n| n.to_string_lossy() == typed);
-                let paths = if !from_selection.is_empty() && (typed.is_empty() || matches_selection || from_selection.len() > 1) {
+                let matches_selection = from_selection.first().and_then(|p| p.file_name()).is_some_and(|n| n.to_string_lossy() == typed || n.to_string_lossy() == self.name);
+                let several = from_selection.len() > 1 && self.name_from != NameFrom::Typed;
+                let paths = if !from_selection.is_empty() && (typed.is_empty() || matches_selection || several) {
                     if self.request.multi {
                         from_selection
                     } else {
@@ -231,11 +281,12 @@ impl Picker {
                     self.error = Some(tr("Type a name to save as.").into());
                     return selected.iter().find(|p| kind_within(p, LOOK) == PathKind::Dir).cloned();
                 }
-                if let Some(problem) = name_problem(&typed) {
+                let clicked = self.clicked(selected);
+                if let Some(problem) = name_problem(&typed).filter(|_| clicked.is_none()) {
                     self.error = Some(problem);
                     return None;
                 }
-                let path = self.with_extension(dir.join(&typed));
+                let path = clicked.unwrap_or_else(|| self.with_extension(dir.join(&typed)));
                 let there = kind_within(&path, LOOK);
                 if there == PathKind::Dir {
                     self.name.clear();
@@ -246,8 +297,9 @@ impl Picker {
                     self.error = Some(trf!("{path} isn't there.", path = folder));
                     return None;
                 }
-                if self.request.overwrite_prompt && there == PathKind::File {
-                    self.confirm_overwrite = Some(path);
+                // the app leaves asking to this, so a look that found out nothing asks as well
+                if self.request.overwrite_prompt && there != PathKind::Missing {
+                    self.confirm_overwrite = Some((path, there == PathKind::File));
                     return None;
                 }
                 self.answer(PickReply::Picked { filter_index: self.filter, paths: vec![path.into_os_string()] });
@@ -258,18 +310,13 @@ impl Picker {
 
     /// As the real dialog does: a name without an extension gets the one of the file type chosen.
     fn with_extension(&self, path: PathBuf) -> PathBuf {
-        if path.extension().is_some() {
+        if path.file_name().is_none_or(|n| has_extension(&n.to_string_lossy(), &self.request.filters, self.filter, &self.request.default_ext)) {
             return path;
         }
         let from_filter = self.request.filters.get(self.filter).and_then(|(_, s)| first_extension(s));
         let ext = from_filter.or(Some(self.request.default_ext.as_str()).filter(|e| !e.is_empty()));
         match ext {
-            Some(e) => {
-                let mut name = path.into_os_string();
-                name.push(".");
-                name.push(e.trim_start_matches('.'));
-                PathBuf::from(name)
-            }
+            Some(e) => add_extension(path, e),
             None => path,
         }
     }
@@ -351,7 +398,7 @@ impl Picker {
                 HostMessage::Controls(list) => self.controls = list,
                 HostMessage::Busy(true) => self.busy = Some(Instant::now()),
                 HostMessage::Busy(false) => self.busy = None,
-                HostMessage::SetName(name) => self.name = name,
+                HostMessage::SetName(name) => (self.name, self.name_from) = (name, NameFrom::App),
                 HostMessage::SetFilter(i) => {
                     self.filter = i.min(self.request.filters.len().saturating_sub(1));
                     t.dirty = true;
@@ -678,6 +725,9 @@ impl Picker {
             .hint_text(egui::RichText::new(hint).color(FAINT()))
             .lock_focus(true);
         let r = ui.add(edit);
+        if r.changed() {
+            self.name_from = NameFrom::Typed;
+        }
         if std::mem::take(&mut self.focus_name) {
             r.request_focus();
             let chars = self.name.chars().count();
@@ -849,26 +899,19 @@ impl App {
         if let Some(folder) = p.read_app(ctx, t) {
             self.acts.push(Act::Navigate(Loc::Dir(folder)));
         }
+        // a folder picked in the folder this was in before isn't meant any more: now it's the one that's open
+        if p.request.kind == Kind::Folder && p.told.as_ref().is_some_and(|(_, was, ..)| t.dir().unwrap_or(Path::new("")) != was) {
+            (p.name, p.name_from) = (String::new(), NameFrom::App);
+        }
         let selected = self.selected_paths(t);
         if selected != p.seen_selection {
             p.seen_selection = selected.clone();
             let dirs: HashSet<&str> = t.entries.iter().filter(|e| e.is_dir).map(|e| &*e.name).collect();
             let is_dir = |s: &PathBuf| s.file_name().is_some_and(|n| dirs.contains(n.to_string_lossy().as_ref()));
-            let names = |want_dirs: bool| -> Vec<String> { selected.iter().filter(|s| is_dir(s) == want_dirs).filter_map(|s| s.file_name().map(|n| n.to_string_lossy().into_owned())).collect() };
-            match p.request.kind {
-                Kind::Folder => {
-                    if let [one] = names(true).as_slice() {
-                        p.name = one.clone();
-                    }
-                }
-                _ => {
-                    let files = names(false);
-                    if let [one] = files.as_slice() {
-                        p.name = one.clone();
-                    } else if files.len() > 1 {
-                        p.name = quoted_names(&files);
-                    }
-                }
+            let want_dirs = p.request.kind == Kind::Folder;
+            let chosen: Vec<PathBuf> = selected.iter().filter(|s| is_dir(s) == want_dirs).cloned().collect();
+            if chosen.len() == 1 || (chosen.len() > 1 && !want_dirs) {
+                p.name_is(&chosen);
             }
         }
         let dir = t.dir().map(|d| d.to_path_buf());
@@ -880,14 +923,15 @@ impl App {
             ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0_f32, FAINT());
             ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0_f32, DIM());
             ui.visuals_mut().extreme_bg_color = RAISED();
-            if let Some(path) = p.confirm_overwrite.clone() {
+            if let Some((path, sure)) = p.confirm_overwrite.clone() {
                 egui::Frame::new().fill(RAISED()).stroke(Stroke::new(1.0_f32, WARN())).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         // the name alone, as a whole path can be wider than the window, and take the buttons with it
                         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         let room = ui.available_width() - 210.0;
-                        let gal = truncated(ui, &trf!("{name} already exists. Replace it?", name = name), FontId::proportional(13.5), TEXT(), room);
+                        let question = if sure { trf!("{name} already exists. Replace it?", name = name) } else { trf!("{name} may already exist. Replace it?", name = name) };
+                        let gal = truncated(ui, &question, FontId::proportional(13.5), TEXT(), room);
                         let (r, _) = ui.allocate_exact_size(vec2(room, 30.0), Sense::hover());
                         ui.painter().galley(pos2(r.left(), r.center().y - gal.size().y / 2.0), gal, TEXT());
                         if action_button(ui, tr("Replace"), true).clicked() {
@@ -934,6 +978,9 @@ impl App {
                     if let Some(i) = picked {
                         p.filter = i;
                         t.dirty = true;
+                        if let Some(name) = name_for_type(&p.name, &filters, i).filter(|_| p.request.kind == Kind::Save) {
+                            p.name = name;
+                        }
                     }
                 });
             }
@@ -1053,5 +1100,88 @@ mod tests {
         assert_eq!(split_names(&quoted_names(&names)), names);
         assert_eq!(split_names("plain name.txt"), ["plain name.txt"]);
         assert!(split_names("   ").is_empty());
+    }
+
+    /// A dialog for a folder of its own, with these files and folders (they end in `/`) in it.
+    fn picker(kind: Kind, called: &str, items: &[&str]) -> (Picker, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("daleris-pick-{called}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in items {
+            if i.ends_with('/') { std::fs::create_dir_all(dir.join(i)).unwrap() } else { std::fs::write(dir.join(i), "x").unwrap() }
+        }
+        let filters = vec![("PDF".to_string(), "*.pdf".to_string())];
+        (Picker::new(PickRequest { kind, multi: true, must_exist: true, overwrite_prompt: true, filters, ..Default::default() }), dir)
+    }
+
+    fn typed(p: &mut Picker, name: &str) {
+        (p.name, p.name_from) = (name.into(), NameFrom::Typed);
+    }
+
+    /// The paths the app got, below `dir`. Empty: no answer yet.
+    fn answer(p: &mut Picker, dir: &Path) -> Vec<PathBuf> {
+        let Some(PickReply::Picked { paths, .. }) = p.answered_with.take() else { return Vec::new() };
+        paths.iter().map(|x| Path::new(x).strip_prefix(dir).unwrap().to_path_buf()).collect()
+    }
+
+    #[test]
+    fn a_folder_dialog_never_gives_another_folder_than_the_one_named() {
+        let (mut p, dir) = picker(Kind::Folder, "folder", &["Project/Project/", "file"]);
+        for wrong in ["Backup", "file"] {
+            typed(&mut p, wrong);
+            assert_eq!(p.accept(&dir, &[]), None);
+            assert!(answer(&mut p, &dir).is_empty() && p.error.is_some(), "{wrong}");
+        }
+        typed(&mut p, "Project");
+        p.accept(&dir, &[]);
+        assert_eq!(answer(&mut p, &dir), [PathBuf::from("Project")]);
+        // left in the box by the selection, and not in the folder that's open now: that one is meant
+        p.name_is(&[dir.join("gone")]);
+        p.accept(&dir, &[]);
+        assert_eq!(answer(&mut p, &dir), [PathBuf::from("")]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn what_was_clicked_is_taken_as_it_is() {
+        let (mut p, dir) = picker(Kind::Open, "open", &["sub/", " a.pdf", "b.pdf", "c.pdf", "sub/b.pdf"]);
+        let (a, b, below) = (dir.join(" a.pdf"), dir.join("b.pdf"), dir.join("sub").join("b.pdf"));
+        p.name_is(std::slice::from_ref(&a));
+        p.accept(&dir, std::slice::from_ref(&a));
+        assert_eq!(answer(&mut p, &dir), [PathBuf::from(" a.pdf")]);
+        // a name typed over what several selected files put there
+        p.name_is(&[a.clone(), b.clone()]);
+        p.accept(&dir, &[a.clone(), b.clone()]);
+        assert_eq!(answer(&mut p, &dir).len(), 2);
+        typed(&mut p, "c.pdf");
+        p.accept(&dir, &[a, b.clone()]);
+        assert_eq!(answer(&mut p, &dir), [PathBuf::from("c.pdf")]);
+        // a double click, with something else typed before
+        p.choose(vec![b], &dir);
+        assert_eq!(answer(&mut p, &dir), [PathBuf::from("b.pdf")]);
+        // found by a search in a folder below: that file is asked about
+        p.request.kind = Kind::Save;
+        p.name_is(std::slice::from_ref(&below));
+        p.accept(&dir, std::slice::from_ref(&below));
+        assert_eq!(p.confirm_overwrite, Some((below, true)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_only_replaced_without_asking_when_its_not_there() {
+        let (mut p, dir) = picker(Kind::Save, "save", &["there.pdf"]);
+        // links in a circle give no answer, as a server that's too slow does
+        std::os::unix::fs::symlink(dir.join("slow.pdf"), dir.join("slow.pdf")).unwrap();
+        for (name, sure) in [("there", true), ("slow", false)] {
+            typed(&mut p, name);
+            p.accept(&dir, &[]);
+            assert!(answer(&mut p, &dir).is_empty(), "{name}");
+            assert_eq!(p.confirm_overwrite.take(), Some((dir.join(format!("{name}.pdf")), sure)));
+        }
+        typed(&mut p, "Invoice 28.12.2026");
+        p.accept(&dir, &[]);
+        assert_eq!(answer(&mut p, &dir), [PathBuf::from("Invoice 28.12.2026.pdf")]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -72,8 +72,9 @@ pub fn parse(args: &[OsString], is_dir: impl Fn(&Path) -> bool, exists: impl Fn(
     let mut select = false;
     let mut named: Option<OsString> = None;
     for arg in args {
-        // Text that isn't valid Unicode can't be a switch, so it's a path. Windows allows those.
-        let Some(text) = arg.to_str() else {
+        // Text that isn't valid Unicode can't be a switch, so it's a path. Windows allows those. Linux and macOS have none
+        // of these switches: there `/etc` is a folder.
+        let Some(text) = arg.to_str().filter(|_| cfg!(windows)) else {
             named.get_or_insert_with(|| arg.clone());
             continue;
         };
@@ -151,6 +152,10 @@ pub fn is_device(name: &str) -> bool {
 /// Undoes what quoting and URLs do to a path.
 fn clean(arg: &OsStr) -> OsString {
     let Some(text) = arg.to_str() else { return arg.to_os_string() };
+    // the shell has undone all quoting there, and a name may well begin or end with a space
+    if !cfg!(windows) {
+        return if text.starts_with("file:") { from_file_url(text).into() } else { arg.to_os_string() };
+    }
     let mut t = text.trim().trim_matches('"').trim().to_string();
     if t.len() >= 5 && t.is_char_boundary(5) && t[..5].eq_ignore_ascii_case("file:") {
         t = from_file_url(&t);
@@ -177,6 +182,10 @@ fn from_file_url(url: &str) -> String {
     } else {
         rest.to_string()
     };
+    if !cfg!(windows) {
+        // one slash is the root, and a server's name in front stays, for it to be found missing
+        return format!("/{}", percent_decode(path.strip_prefix('/').unwrap_or(&path)));
+    }
     percent_decode(&path).replace('/', "\\")
 }
 
@@ -224,8 +233,24 @@ mod tests {
     #[test]
     fn no_arguments_or_only_switches_name_nothing() {
         assert_eq!(run(&[]), Target::Nothing);
-        assert_eq!(run(&["/n,"]), Target::Nothing);
-        assert_eq!(run(&["/e,", "/n"]), Target::Nothing);
+        if cfg!(windows) {
+            assert_eq!(run(&["/n,"]), Target::Nothing);
+            assert_eq!(run(&["/e,", "/n"]), Target::Nothing);
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_path_is_taken_as_it_is_where_there_are_no_switches() {
+        let dir = |arg: &str| parse(&[arg.into()], |_| true, |_| true);
+        for p in ["/etc", "/nix/store", "/root/x", "/exports", "/net/share", "/select/a", "/home/nora/a ", " a", "\"a\""] {
+            assert_eq!(dir(p), Target::Dir(PathBuf::from(p)), "{p}");
+        }
+        for url in ["file:///home/nora/my%20music", "file:/home/nora/my%20music", "file://localhost/home/nora/my%20music"] {
+            assert_eq!(dir(url), Target::Dir(PathBuf::from("/home/nora/my music")), "{url}");
+        }
+        assert_eq!(dir("file://server/share"), Target::Dir(PathBuf::from("//server/share")));
+        assert_eq!(parse(&["/etc/hosts".into()], |_| false, |_| true), Target::Select(PathBuf::from("/etc/hosts")));
     }
 
     #[cfg(windows)]

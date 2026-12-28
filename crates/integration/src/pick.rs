@@ -3,6 +3,7 @@
 //! One line each way per message. Paths can hold what Unicode can't, which `\uXXXX` keeps.
 
 use std::ffi::{OsStr, OsString};
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
@@ -438,6 +439,37 @@ pub fn first_extension(spec: &str) -> Option<&str> {
     spec.split(';').map(str::trim).find_map(|p| p.strip_prefix("*.")).filter(|e| !e.is_empty() && !e.contains(['*', '?']))
 }
 
+/// The extension of `name` that one of the filters names, as it's written there. The longest, as in "a.tar.gz".
+fn filter_extension<'a>(name: &str, filters: &'a [(String, String)]) -> Option<&'a str> {
+    let ends = |e: &&str| name.len().checked_sub(e.len() + 1).and_then(|at| name.get(at..)).is_some_and(|end| end.starts_with('.') && end[1..].eq_ignore_ascii_case(e));
+    filters.iter().flat_map(|(_, spec)| spec.split(';')).filter_map(first_extension).filter(ends).max_by_key(|e| e.len())
+}
+
+/// Does a name typed to save as have an extension? One the dialog names, or one that looks like it: the end of a date,
+/// of "v1.2" or of "Nr. 5" is none. Someone who chose "All files" gets any name with a dot as it is.
+pub fn has_extension(name: &str, filters: &[(String, String)], filter_index: usize, default_ext: &str) -> bool {
+    let Some((_, end)) = name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()) else { return false };
+    let any_file = filters.get(filter_index).is_some_and(|(_, spec)| first_extension(spec).is_none());
+    let looks_like_one = end.chars().all(char::is_alphanumeric) && end.chars().any(char::is_alphabetic);
+    any_file || looks_like_one || (!end.is_empty() && end.eq_ignore_ascii_case(default_ext.trim_start_matches('.'))) || filter_extension(name, filters).is_some()
+}
+
+/// `path` with an extension after all that's there: `Path::with_extension` would take the year of a date for one.
+pub fn add_extension(path: PathBuf, ext: &str) -> PathBuf {
+    let mut name = path.into_os_string();
+    name.push(".");
+    name.push(ext.trim_start_matches('.'));
+    PathBuf::from(name)
+}
+
+/// The name once another file type is chosen: with the extension of that one instead of another type's. None if it stays.
+pub fn name_for_type(name: &str, filters: &[(String, String)], filter_index: usize) -> Option<String> {
+    let (_, spec) = filters.get(filter_index)?;
+    let new = first_extension(spec)?;
+    let old = filter_extension(name, filters).filter(|_| !matches_filter(name, spec))?;
+    Some(format!("{}{new}", &name[..name.len() - old.len()]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,6 +582,33 @@ mod tests {
         assert!(matches_filter("abcabd", "*ab?"));
         assert!(!matches_filter("abc", "a?"));
         assert!(matches_filter("x", "x**"));
+    }
+
+    #[test]
+    fn a_dot_in_a_name_isnt_an_extension_yet() {
+        let filters = [("PDF".to_string(), "*.pdf".to_string()), ("Parts".to_string(), "*.tar.gz;*.001".to_string()), ("All".to_string(), "*.*".to_string())];
+        for bare in ["Invoice", "Invoice 28.12.2026", "Report v1.2", "Offer Nr. 5", "Dr. Miller", "ends.", ".hidden"] {
+            assert!(!has_extension(bare, &filters, 0, "pdf"), "{bare}");
+        }
+        for whole in ["a.pdf", "a.PDF", "notes.txt", "song.mp3", "a.7z", "a.b.markdown", "part.001", "28.12.2026.pdf"] {
+            assert!(has_extension(whole, &filters, 0, "pdf"), "{whole}");
+        }
+        assert!(has_extension("Invoice 28.12.2026", &filters, 2, "pdf"), "any file was asked for");
+        assert!(!has_extension("Invoice 28.12.2026", &[], 0, "pdf"));
+        assert!(has_extension("a.5", &[], 0, ".5"));
+        assert_eq!(add_extension(PathBuf::from("Invoice 28.12.2026"), ".pdf"), PathBuf::from("Invoice 28.12.2026.pdf"));
+    }
+
+    #[test]
+    fn another_type_changes_the_extension_of_the_name() {
+        let filters = [("PNG".to_string(), "*.png".to_string()), ("JPEG".to_string(), "*.jpg;*.jpeg".to_string()), ("Archive".to_string(), "*.gz;*.tar.gz".to_string()), ("All".to_string(), "*.*".to_string())];
+        let to = |name: &str, i: usize| name_for_type(name, &filters, i);
+        assert_eq!(to("new.png", 1).as_deref(), Some("new.jpg"));
+        assert_eq!(to("new.PNG", 1).as_deref(), Some("new.jpg"));
+        assert_eq!(to("a.tar.gz", 0).as_deref(), Some("a.png"));
+        for (stays, i) in [("new.jpeg", 1), ("new.png", 3), ("new", 1), ("notes.txt", 1), ("on 28.12.2026", 1), ("ü", 0)] {
+            assert_eq!(to(stays, i), None, "{stays}");
+        }
     }
 
     #[test]

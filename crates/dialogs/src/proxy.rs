@@ -10,7 +10,7 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use daleris_integration::pick::{first_extension, Control, ControlItem, ControlKind, HostMessage, Kind, PickReply, PickRequest, STATE_NORMAL};
+use daleris_integration::pick::{add_extension, first_extension, has_extension, Control, ControlItem, ControlKind, HostMessage, Kind, PickReply, PickRequest, STATE_NORMAL};
 use daleris_integration::reg::Hive;
 use windows::core::{BOOL, implement, IUnknown, IUnknownImpl, Interface, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
@@ -553,16 +553,19 @@ impl Inner {
 /// A name typed without an extension gets the one the app asks for, as the real dialog does. The picker already did for
 /// the names it typed itself, so this is for apps that change the extension in their events.
 fn with_extension(path: &Path, inner: &Inner) -> PathBuf {
-    if !inner.kind_is_save || path.extension().is_some() || daleris_integration::target::kind_within(path, std::time::Duration::from_millis(500)) == daleris_integration::target::PathKind::Dir {
-        return path.to_path_buf();
-    }
+    use daleris_integration::target::{kind_within, PathKind};
     let st = inner.st();
     let index = st.filter_index.saturating_sub(1) as usize;
-    let ext = if st.default_ext.is_empty() { st.filters.get(index).and_then(|(_, s)| first_extension(s)).unwrap_or("") } else { st.default_ext.as_str() };
-    if ext.is_empty() {
+    if !inner.kind_is_save || path.file_name().is_none_or(|n| has_extension(&n.to_string_lossy(), &st.filters, index, &st.default_ext)) {
         return path.to_path_buf();
     }
-    path.with_extension(ext)
+    let ext = if st.default_ext.is_empty() { st.filters.get(index).and_then(|(_, s)| first_extension(s)).unwrap_or("") } else { st.default_ext.as_str() }.to_string();
+    drop(st);
+    // a file that's there is the one the person said yes to replacing
+    if ext.is_empty() || matches!(kind_within(path, std::time::Duration::from_millis(500)), PathKind::Dir | PathKind::File) {
+        return path.to_path_buf();
+    }
+    add_extension(path.to_path_buf(), &ext)
 }
 
 /// The same methods on both dialog types, which each need their own COM object type.

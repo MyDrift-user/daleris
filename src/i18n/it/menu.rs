@@ -122,6 +122,7 @@ pub const T: &[(&str, &str)] = &[
     ("File name", "Nome file"),
     ("Save", "Salva"),
     ("{name} already exists. Replace it?", "{name} esiste già. Vuoi sostituirlo?"),
+    ("{name} may already exist. Replace it?", "{name} potrebbe già esistere. Vuoi sostituirlo?"),
     ("Replace", "Sostituisci"),
     ("Keep it", "Mantieni"),
     ("Waiting for {app}", "In attesa di {app}"),
