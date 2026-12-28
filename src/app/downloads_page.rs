@@ -709,6 +709,7 @@ impl App {
     pub(super) fn downloads_dialogs(&mut self, ctx: &egui::Context) {
         self.remove_check(ctx);
         self.add_dialog(ctx);
+        self.show_handed_torrent();
         self.choose_dialog(ctx);
         self.keep_links();
     }
@@ -801,6 +802,17 @@ impl App {
         let want = Want { id: download::new_id(), url, folder: folder.unwrap_or_default(), name, go: Go::Look, ..Default::default() };
         self.want(vec![want.clone()]);
         self.downloads.choosing = Some(Choosing { want, what: None, on: Vec::new(), reading: false, error: String::new() });
+    }
+
+    /// A torrent the browser handed over waits for somebody to choose from it: in the window that's in front.
+    fn show_handed_torrent(&mut self) {
+        if !self.was_focused || self.op_dialog_open() || self.picker.is_some() {
+            return;
+        }
+        let waits = |(w, n): &&(Want, Now)| w.go == Go::Look && crate::fetch::from_browser(w) && n.torrent && n.size > 0;
+        if let Some((want, _)) = self.downloads.all.iter().find(waits).cloned() {
+            self.downloads.choosing = Some(Choosing { want, what: None, on: Vec::new(), reading: false, error: String::new() });
+        }
     }
 
     fn choose_dialog(&mut self, ctx: &egui::Context) {

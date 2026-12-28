@@ -113,7 +113,7 @@ fn plain(s: &str) -> String {
 }
 
 impl Want {
-    fn lines(&self) -> String {
+    pub(crate) fn lines(&self) -> String {
         let go = GO.iter().find(|g| g.0 == self.go).map_or("run", |g| g.1);
         format!(
             "url={}\nreferrer={}\ncookies={}\nagent={}\nfolder={}\nname={}\nsum={}\nprivate={}\ngo={go}\ntries={}\npick={}\n",
@@ -121,7 +121,7 @@ impl Want {
         )
     }
 
-    fn read(id: &str, s: &str) -> Option<Want> {
+    pub(crate) fn read(id: &str, s: &str) -> Option<Want> {
         let mut w = Want { id: id.into(), ..Default::default() };
         for (k, v) in s.lines().filter_map(|l| l.split_once('=')) {
             match k {
