@@ -346,6 +346,9 @@ pub fn is_damaged(path: &Path) -> bool {
 pub fn open(file: &Path) -> Result<Arc<Archive>, Problem> {
     static OPEN: Mutex<Vec<Arc<Archive>>> = Mutex::new(Vec::new());
     let md = std::fs::metadata(file).map_err(Problem::Io)?;
+    if !md.is_file() {
+        return Err(Problem::Io(crate::util::not_plain()));
+    }
     let (stamp, password) = ((md.len(), md.modified().ok()), password(file));
     let is = |a: &Arc<Archive>| a.file == file && a.stamp == stamp && a.password == password;
     if let Some(a) = OPEN.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|a| is(a)) {

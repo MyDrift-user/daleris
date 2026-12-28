@@ -528,15 +528,35 @@ pub fn system_accent() -> Option<Color32> {
     rc.is_ok().then(|| Color32::from_rgb(v as u8, (v >> 8) as u8, (v >> 16) as u8))
 }
 
+/// An answer: when it was asked for, when the desktop's settings had last been written then, and what it was.
+#[cfg(not(windows))]
+type Asked = std::sync::Mutex<Option<(std::time::Instant, Option<std::time::SystemTime>, Option<String>)>>;
+
+/// When the desktop last wrote its settings, where it's known which file they're in: dconf's, or macOS's own.
+#[cfg(not(windows))]
+fn settings_written() -> Option<std::time::SystemTime> {
+    let ours = crate::util::config_dir()?;
+    let file = if cfg!(target_os = "macos") { ours.ancestors().nth(2)?.join("Preferences/.GlobalPreferences.plist") } else { ours.with_file_name("dconf").join("user") }; // i18n-ignore: paths
+    std::fs::metadata(file).ok()?.modified().ok()
+}
+
+/// Whether an answer from `age` ago still does. Asking starts a program, so after ten seconds that's only done when the
+/// settings were written since, or nobody can tell, and otherwise every ten minutes: some come from elsewhere.
+#[cfg(not(windows))]
+fn still_true(age: std::time::Duration, written: Option<std::time::SystemTime>, now: impl FnOnce() -> Option<std::time::SystemTime>) -> bool {
+    age.as_secs() < 10 || (age.as_secs() < 600 && written.is_some() && written == now())
+}
+
 /// Run a small system query and keep its answer for a while (it is polled every couple of seconds).
 #[cfg(not(windows))]
-fn cached_query(slot: &'static std::sync::Mutex<Option<(std::time::Instant, Option<String>)>>, cmd: &str, args: &[&str]) -> Option<String> {
+fn cached_query(slot: &'static Asked, cmd: &str, args: &[&str]) -> Option<String> {
     let mut g = slot.lock().unwrap();
-    if let Some((at, v)) = g.as_ref() {
-        if at.elapsed() < std::time::Duration::from_secs(10) {
+    if let Some((at, written, v)) = g.as_ref() {
+        if still_true(at.elapsed(), *written, settings_written) {
             return v.clone();
         }
     }
+    let written = settings_written();
     let v = std::process::Command::new(cmd)
         .args(args)
         .stderr(std::process::Stdio::null())
@@ -544,7 +564,7 @@ fn cached_query(slot: &'static std::sync::Mutex<Option<(std::time::Instant, Opti
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    *g = Some((std::time::Instant::now(), v.clone()));
+    *g = Some((std::time::Instant::now(), written, v.clone()));
     v
 }
 
@@ -596,9 +616,9 @@ fn desktop_buttons() -> WindowButtons {
     use std::time::{Duration, Instant};
     static KNOWN: Mutex<Option<(Instant, WindowButtons)>> = Mutex::new(None);
     let ask = || {
-        let out = std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.wm.preferences", "button-layout"]).stderr(std::process::Stdio::null()).output().ok(); // i18n-ignore: the desktop's own names
-        let said = out.filter(|o| o.status.success()).and_then(|o| button_layout(&String::from_utf8_lossy(&o.stdout)));
-        said.unwrap_or_else(|| {
+        static SLOT: Asked = Mutex::new(None);
+        let said = cached_query(&SLOT, "gsettings", &["get", "org.gnome.desktop.wm.preferences", "button-layout"]); // i18n-ignore: the desktop's own names
+        said.and_then(|s| button_layout(&s)).unwrap_or_else(|| {
             // nothing to go by: a tiling desktop manages its windows itself, others get all three
             let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
             let tiles = ["hyprland", "sway", "i3", "niri", "river", "bspwm", "dwm", "qtile", "awesome", "xmonad"].iter().any(|t| desktop.contains(t));
@@ -635,7 +655,7 @@ fn desktop_buttons() -> WindowButtons {
 /// Is the system in dark mode? macOS: AppleInterfaceStyle; Linux: GNOME/GTK colour scheme.
 #[cfg(not(windows))]
 pub fn system_dark() -> bool {
-    static SLOT: std::sync::Mutex<Option<(std::time::Instant, Option<String>)>> = std::sync::Mutex::new(None);
+    static SLOT: Asked = std::sync::Mutex::new(None);
     if cfg!(target_os = "macos") {
         return cached_query(&SLOT, "defaults", &["read", "-g", "AppleInterfaceStyle"]).is_some_and(|v| v.contains("Dark")); // i18n-ignore: the system's own setting value
     }
@@ -649,7 +669,7 @@ pub fn system_dark() -> bool {
 /// The system accent colour (macOS accent setting, GNOME 47+ accent-color).
 #[cfg(not(windows))]
 pub fn system_accent() -> Option<Color32> {
-    static SLOT: std::sync::Mutex<Option<(std::time::Instant, Option<String>)>> = std::sync::Mutex::new(None);
+    static SLOT: Asked = std::sync::Mutex::new(None);
     if cfg!(target_os = "macos") {
         // -1 graphite, 0 red, 1 orange, 2 yellow, 3 green, 4 blue (default, key absent), 5 purple, 6 pink
         let v = cached_query(&SLOT, "defaults", &["read", "-g", "AppleAccentColor"]);
@@ -1211,6 +1231,19 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!(off.is_empty(), "off the middle: {off:#?}");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_desktop_is_only_asked_again_once_a_setting_was_written() {
+        use std::time::{Duration, SystemTime};
+        let (then, later) = (SystemTime::UNIX_EPOCH, SystemTime::now());
+        let after = |secs, was, now| still_true(Duration::from_secs(secs), was, || now);
+        assert!(after(5, None, None) && after(5, Some(then), Some(later)));
+        assert!(after(60, Some(then), Some(then)), "nothing was written");
+        assert!(!after(60, Some(then), Some(later)));
+        assert!(!after(60, None, None), "without the file it's asked every ten seconds");
+        assert!(!after(600, Some(then), Some(then)), "and now and then all the same");
     }
 
     #[test]

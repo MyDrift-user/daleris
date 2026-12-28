@@ -104,7 +104,7 @@ fn prompt(name: &str) -> String {
 /// An SVG file's text, as far as an icon's can go.
 fn read(p: &Path) -> Result<String, Refused> {
     let mut bytes = Vec::new();
-    std::fs::File::open(p).and_then(|f| f.take(svg_icon::LARGEST_FILE as u64 + 1).read_to_end(&mut bytes)).map_err(|e| Refused::Unread(e.to_string()))?;
+    crate::util::open_plain(p).and_then(|f| f.take(svg_icon::LARGEST_FILE as u64 + 1).read_to_end(&mut bytes)).map_err(|e| Refused::Unread(e.to_string()))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 

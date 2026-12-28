@@ -3156,6 +3156,8 @@ impl App {
         let known: Vec<char> = self.drives.iter().map(|d| d.letter).collect();
         let started = bg::spawn("drives", move || {
             let quick = fsx::drives_quick();
+            // before any of them is looked at, so that each is on a lane of its own: a dead one stays there for good
+            fsx::set_network_roots(quick.iter().filter(|d| d.kind == DriveKind::Network).map(|d| d.root.clone()).collect());
             // free before the list arrives, so a look asked for meanwhile can start when it does
             busy.store(false, Ordering::Release);
             let _ = tx.send(Msg::Drives(quick.clone()));
@@ -3403,7 +3405,6 @@ impl App {
                             None => n,
                         })
                         .collect();
-                    fsx::set_network_roots(self.drives.iter().filter(|d| d.kind == DriveKind::Network).map(|d| d.root.clone()).collect());
                     self.drive_wait.retain(|l, _| self.drives.iter().any(|d| d.letter == *l));
                     for d in self.drives.iter().filter(|d| d.kind == DriveKind::Network && !d.checked) {
                         self.drive_wait.entry(d.letter).or_insert_with(Instant::now);
@@ -4576,12 +4577,14 @@ impl App {
         }
 
         self.screenshot(ctx);
-        // A folder at rest is left alone: drawing it takes a slow PC longer than one would think. What changes by itself
-        // is looked for while drawing, though. The window kept ready for Win + E draws nothing till it's shown.
+        // A page at rest is left alone: drawing it takes a slow PC longer than one would think. What changes by itself
+        // is looked for while drawing, though, on most pages of Settings too, and the others are told by what looks after
+        // it. The window kept ready for Win + E draws nothing till it's shown.
         if !waits_for_win_e() {
             let t = &self.tabs[self.active];
             let growing = t.growing.values().any(|g| g.last.elapsed() < Duration::from_secs(10));
-            let moves = !matches!(t.loc, Loc::Dir(_)) || t.loading || t.refreshing || t.error.is_some() || growing || !self.transfers.jobs.is_empty() || t.dir().is_some_and(fsx::is_network_path);
+            let slow_drive = self.drive_wait.values().any(|w| w.elapsed() < DRIVE_SLOW);
+            let moves = t.loc == Loc::Settings || slow_drive || t.loading || t.refreshing || t.error.is_some() || growing || !self.transfers.jobs.is_empty() || t.dir().is_some_and(fsx::is_network_path);
             let network = self.drives.iter().any(|d| d.kind == DriveKind::Network);
             ctx.request_repaint_after(Duration::from_secs(if moves { 2 } else if network { DRIVE_POLL.as_secs() } else { 60 }));
         } else {

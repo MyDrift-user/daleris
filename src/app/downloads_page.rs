@@ -136,7 +136,7 @@ fn has_files(url: &str) -> bool {
 fn read_torrent(file: &Path) -> Option<(Vec<u8>, Details)> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    let f = std::fs::File::open(file).ok().filter(|f| f.metadata().is_ok_and(|m| m.is_file()))?;
+    let f = crate::util::open_plain(file).ok()?;
     f.take(torrent::MOST_DETAILS as u64 + 1).read_to_end(&mut bytes).ok()?;
     let d = torrent::details(&bytes)?;
     Some((bytes, d))

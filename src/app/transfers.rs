@@ -7,7 +7,7 @@
 
 use std::io::{BufRead, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 
 use super::ops::{errors, file_name, readout};
 use super::settings_page::{button, small_btn};
@@ -581,12 +581,30 @@ impl Work {
         }
         tell
     }
+
+    /// Nothing to do and nothing to show, until something is asked for.
+    fn idle(&self) -> bool {
+        !self.busy() && !self.alone && self.ctx.is_none() && !self.wants_window()
+    }
 }
 
 static WORK: Mutex<Option<Work>> = Mutex::new(None);
+/// Whoever may have changed something about the work says so here.
+static STIRRED: Condvar = Condvar::new();
 
 fn work<T>(f: impl FnOnce(&mut Work) -> T) -> T {
-    f(WORK.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(Work::default))
+    let r = f(WORK.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(Work::default));
+    STIRRED.notify_all();
+    r
+}
+
+/// Between two looks at the work: `moment`, or when it was `quiet` at the last one, for as long as it stays that.
+fn rest(quiet: bool, moment: Duration) {
+    if !quiet {
+        return std::thread::sleep(moment);
+    }
+    let w = WORK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    drop(STIRRED.wait_while(w, |w| w.as_ref().is_none_or(Work::idle)));
 }
 
 fn tell(t: &Told) {
@@ -754,6 +772,7 @@ pub fn serve() -> eframe::Result<()> {
     });
     bg::spawn("progress", report);
     loop {
+        let quiet = work(|w| w.idle());
         if work(|w| w.wants_window()) {
             if let Err(e) = window() {
                 log::error!("no window for the file transfers, which go on without: {e}");
@@ -762,7 +781,7 @@ pub fn serve() -> eframe::Result<()> {
         } else if work(|w| w.alone && !w.busy()) {
             return Ok(());
         }
-        std::thread::sleep(Duration::from_millis(30));
+        rest(quiet, Duration::from_millis(30));
     }
 }
 
@@ -787,6 +806,8 @@ fn report() {
     let (mut shown, mut asking) = ((0, shell::TaskbarState::Off), 0);
     let mut over: HashMap<u64, usize> = HashMap::new();
     loop {
+        // from before the look, so that the end of a job is still told and written down
+        let quiet = work(|w| w.idle());
         let jobs: Vec<(u64, Arc<Job>)> = work(|w| w.jobs.iter().filter(|e| !e.ended).filter_map(|e| Some((e.id?, e.job.clone()))).collect());
         over.retain(|id, _| jobs.iter().any(|j| j.0 == *id));
         for (id, j) in &jobs {
@@ -831,7 +852,7 @@ fn report() {
             }
             asking = ask;
         }
-        std::thread::sleep(Duration::from_millis(150));
+        rest(quiet, Duration::from_millis(150));
     }
 }
 
@@ -1292,6 +1313,20 @@ fn side_row(ui: &mut Ui, label: &str, s: &Side, newer: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn with_nothing_to_do_it_sleeps_until_something_comes() {
+        assert!(work(|w| w.idle()));
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            rest(true, Duration::ZERO);
+            let _ = tx.send(());
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "it's still asleep");
+        work(|w| w.alone = true);
+        assert!(rx.recv_timeout(Duration::from_secs(10)).is_ok(), "the window is gone, so it has to see to its end");
+        work(|w| w.alone = false);
+    }
 
     #[test]
     fn what_is_running_is_read_back_as_written() {

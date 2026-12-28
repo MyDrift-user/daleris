@@ -4,6 +4,10 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Linux: a network mount whose server is gone no longer makes every drive disappear
+- Linux and macOS: a pipe in a folder no longer keeps previews and other folders from opening
+- A folder that may not be read says so instead of looking empty
+- Daleris does nothing while nothing happens: no helper that wakes up all the time, no programs started every ten seconds, and pages at rest aren't drawn again
 - Search leaves out what was just deleted or moved, shows new names, and finds new files right away instead of after ten minutes
 - Leaving something out of a search with a minus works for types, sizes and dates too
 - "Today" and the other dates in filters and searches begin at midnight where you are
