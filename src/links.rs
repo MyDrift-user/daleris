@@ -17,17 +17,22 @@ mod imp {
     use daleris_integration::reg::Hive;
     use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
-    const LINK: &str = r"Software\Classes\Daleris.magnet";
-    const FILE: &str = r"Software\Classes\Daleris.torrent";
+    use daleris_integration::{app::NAME, by_build};
+
+    const LINK_ID: &str = by_build!("Daleris.magnet", "DalerisNightly.magnet"); // i18n-ignore: names in the registry
+    const FILE_ID: &str = by_build!("Daleris.torrent", "DalerisNightly.torrent"); // i18n-ignore: names in the registry
+    const LINK: &str = by_build!(r"Software\Classes\Daleris.magnet", r"Software\Classes\DalerisNightly.magnet");
+    const FILE: &str = by_build!(r"Software\Classes\Daleris.torrent", r"Software\Classes\DalerisNightly.torrent");
     const MAGNET: &str = r"Software\Classes\magnet";
     const ENDING: &str = r"Software\Classes\.torrent";
-    const ABOUT: &str = r"Software\Daleris\Capabilities";
+    const OWN: &str = by_build!(r"Software\Daleris", r"Software\Daleris Nightly");
+    const ABOUT: &str = by_build!(r"Software\Daleris\Capabilities", r"Software\Daleris Nightly\Capabilities");
     const APPS: &str = r"Software\RegisteredApplications";
     const COMMAND: &str = r"shell\open\command";
 
     /// Whether a command there is this one, also of a copy that has moved since.
     fn ours(command: &str) -> bool {
-        command.to_ascii_lowercase().contains("daleris") && command.contains(" --torrent ")
+        command.to_ascii_lowercase().contains("daleris") && command.to_ascii_lowercase().contains("nightly") == daleris_integration::app::NIGHTLY.is_some() && command.contains(" --torrent ")
     }
 
     /// What Windows needs to offer Daleris for these. Which program the person chose for them Windows keeps to itself,
@@ -45,13 +50,13 @@ mod imp {
             if magnet.is_some_and(|c| ours(&c)) {
                 h.delete_tree(MAGNET);
             }
-            if ending.as_deref() == Some("Daleris.torrent") { // i18n-ignore: names in the registry and for the desktop
+            if ending.as_deref() == Some(FILE_ID) { // i18n-ignore: names in the registry and for the desktop
                 h.delete_value(ENDING, "");
             }
-            h.delete_value(&format!(r"{ENDING}\OpenWithProgids"), "Daleris.torrent"); // i18n-ignore: names in the registry and for the desktop
-            h.delete_value(APPS, "Daleris"); // i18n-ignore: names in the registry and for the desktop
+            h.delete_value(&format!(r"{ENDING}\OpenWithProgids"), FILE_ID); // i18n-ignore: names in the registry and for the desktop
+            h.delete_value(APPS, NAME); // i18n-ignore: names in the registry and for the desktop
             [LINK, FILE, ABOUT].iter().for_each(|k| h.delete_tree(k));
-            for k in [&format!(r"{ENDING}\OpenWithProgids"), ENDING, r"Software\Daleris"] {
+            for k in [&format!(r"{ENDING}\OpenWithProgids"), ENDING, OWN] {
                 h.delete_if_empty(k);
             }
             return Ok(());
@@ -65,20 +70,20 @@ mod imp {
             (FILE.to_string(), "", "Torrent".to_string()), // i18n-ignore: what Windows calls the kind of file
             (format!(r"{FILE}\DefaultIcon"), "", format!("{exe},0")),
             (format!(r"{FILE}\{COMMAND}"), "", command.clone()),
-            (format!(r"{ENDING}\OpenWithProgids"), "Daleris.torrent", String::new()), // i18n-ignore: names in the registry and for the desktop
-            (ABOUT.to_string(), "ApplicationName", "Daleris".to_string()), // i18n-ignore: names in the registry and for the desktop
-            (ABOUT.to_string(), "ApplicationDescription", "Daleris".to_string()), // i18n-ignore: names in the registry and for the desktop
-            (format!(r"{ABOUT}\UrlAssociations"), "magnet", "Daleris.magnet".to_string()), // i18n-ignore: names in the registry and for the desktop
-            (format!(r"{ABOUT}\FileAssociations"), ".torrent", "Daleris.torrent".to_string()), // i18n-ignore: names in the registry and for the desktop
-            (APPS.to_string(), "Daleris", ABOUT.to_string()), // i18n-ignore: names in the registry and for the desktop
+            (format!(r"{ENDING}\OpenWithProgids"), FILE_ID, String::new()), // i18n-ignore: names in the registry and for the desktop
+            (ABOUT.to_string(), "ApplicationName", NAME.to_string()), // i18n-ignore: names in the registry and for the desktop
+            (ABOUT.to_string(), "ApplicationDescription", NAME.to_string()), // i18n-ignore: names in the registry and for the desktop
+            (format!(r"{ABOUT}\UrlAssociations"), "magnet", LINK_ID.to_string()), // i18n-ignore: names in the registry and for the desktop
+            (format!(r"{ABOUT}\FileAssociations"), ".torrent", FILE_ID.to_string()), // i18n-ignore: names in the registry and for the desktop
+            (APPS.to_string(), NAME, ABOUT.to_string()), // i18n-ignore: names in the registry and for the desktop
         ];
         if magnet.is_none_or(|c| ours(&c)) {
             all.push((MAGNET.to_string(), "", "URL:magnet".to_string()));
             all.push((MAGNET.to_string(), "URL Protocol", String::new())); // i18n-ignore: a registry value's name
             all.push((format!(r"{MAGNET}\{COMMAND}"), "", command));
         }
-        if ending.is_none_or(|p| p.is_empty() || p == "Daleris.torrent") { // i18n-ignore: names in the registry and for the desktop
-            all.push((ENDING.to_string(), "", "Daleris.torrent".to_string())); // i18n-ignore: names in the registry and for the desktop
+        if ending.is_none_or(|p| p.is_empty() || p == FILE_ID) { // i18n-ignore: names in the registry and for the desktop
+            all.push((ENDING.to_string(), "", FILE_ID.to_string())); // i18n-ignore: names in the registry and for the desktop
         }
         match all.iter().find(|(k, n, v)| !h.write_text(k, n, v)) {
             Some((k, ..)) => Err(trf!("Couldn't write {file}: {error}", file = k, error = std::io::Error::last_os_error())),
@@ -92,7 +97,7 @@ mod imp {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
 
-    const NAME: &str = "daleris-torrents.desktop";
+    const NAME: &str = daleris_integration::by_build!("daleris-torrents.desktop", "daleris-nightly-torrents.desktop");
     const TYPES: [&str; 2] = ["x-scheme-handler/magnet", "application/x-bittorrent"];
     /// what had them before, one for each type
     const BEFORE: &str = "X-Daleris-Before=";
@@ -149,7 +154,7 @@ mod imp {
         }).collect();
         // a file for the desktop reads a backslash once more itself
         let quoted = quoted.replace('\\', "\\\\");
-        format!("[Desktop Entry]\nType=Application\nName=Daleris\nIcon=daleris\nExec=\"{quoted}\" --torrent %u\nMimeType={};\nNoDisplay=true\nTerminal=false\n{BEFORE}{before}\n", TYPES.join(";")) // i18n-ignore: a file for the desktop
+        format!("[Desktop Entry]\nType=Application\nName={}\nIcon={}\nExec=\"{quoted}\" --torrent %u\nMimeType={};\nNoDisplay=true\nTerminal=false\n{BEFORE}{before}\n", daleris_integration::app::NAME, daleris_integration::app::ID, TYPES.join(";")) // i18n-ignore: a file for the desktop
     }
 
     /// Takes the name out of the person's list of which program opens what, where it would lead to nothing.
@@ -329,7 +334,8 @@ mod tests {
         assert!(e.contains("\nExec=\"/opt/my \\\\\"apps\\\\\"/100%%/daleris\" --torrent %u\n"), "{e}");
         assert!(e.contains("\nMimeType=x-scheme-handler/magnet;application/x-bittorrent;\n"));
         let f = std::env::temp_dir().join(format!("daleris-mimeapps-{}", std::process::id()));
-        std::fs::write(&f, "[Default Applications]\ntext/plain=a.desktop\nx-scheme-handler/magnet=daleris-torrents.desktop\n[Added Associations]\napplication/x-bittorrent=daleris-torrents.desktop;b.desktop;\n").unwrap();
+        let ours = daleris_integration::by_build!("daleris-torrents.desktop", "daleris-nightly-torrents.desktop");
+        std::fs::write(&f, format!("[Default Applications]\ntext/plain=a.desktop\nx-scheme-handler/magnet={ours}\n[Added Associations]\napplication/x-bittorrent={ours};b.desktop;\n")).unwrap();
         super::imp::forget(&f).unwrap();
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "[Default Applications]\ntext/plain=a.desktop\n[Added Associations]\napplication/x-bittorrent=b.desktop\n");
         let _ = std::fs::remove_file(f);

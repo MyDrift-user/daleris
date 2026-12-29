@@ -1,36 +1,36 @@
 <!-- Built by installer\windows\package.ps1 once per language (en-US, de-DE, it-IT, each with installer\<culture>.wxl) into
-     one MSI whose wizard is in the language Windows is shown in.
+     one MSI whose wizard is in the language Windows is shown in. What it's called comes from windows\names.ps1.
      Silent, for this PC, from an admin prompt: msiexec /i name.msi /qn ALLUSERS=1 [APPLICATIONFOLDER="D:\Apps\Daleris"]
      Silent, for one account, no admin needed: msiexec /i name.msi /qn ALLUSERS=2 MSIINSTALLPERUSER=1 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <!-- One ProductCode for all three languages of a build, as a language transform needs: package.ps1 makes it. -->
-  <Package Name="Daleris" Manufacturer="MyDrift" Version="$(var.Version)" Language="!(loc.Language)" ProductCode="$(var.ProductCode)" UpgradeCode="A87468C2-85E0-4FB0-9878-BF6064FC3D7F" Scope="perUserOrMachine">
+  <Package Name="$(var.App)" Manufacturer="MyDrift" Version="$(var.Version)" Language="!(loc.Language)" ProductCode="$(var.ProductCode)" UpgradeCode="$(var.UpgradeCode)" Scope="perUserOrMachine">
     <!-- Same version too: a rebuilt release must replace the old one, not install next to it. And whatever language each
          was installed in, or an English one would go next to a German one. -->
     <MajorUpgrade AllowSameVersionUpgrades="yes" IgnoreLanguage="yes" DowngradeErrorMessage="!(loc.DowngradeError)" />
     <MediaTemplate EmbedCab="yes" />
-    <Icon Id="app.ico" SourceFile="assets\icon.ico" />
+    <Icon Id="app.ico" SourceFile="$(var.Art)\icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="app.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/MyDrift-user/daleris" />
-    <Property Id="ApplicationFolderName" Value="Daleris" />
+    <Property Id="ApplicationFolderName" Value="$(var.App)" />
     <Property Id="WixAppFolder" Value="WixPerMachineFolder" />
     <!-- The wizard's own defaults are the 32-bit Program Files, and Apps instead of the usual Programs. -->
     <SetProperty Id="WixPerMachineFolder" Value="[ProgramFiles64Folder][ApplicationFolderName]" After="WixSetDefaultPerMachineFolder" Sequence="both" />
     <SetProperty Id="WixPerUserFolder" Value="[LocalAppDataFolder]Programs\[ApplicationFolderName]" After="WixSetDefaultPerUserFolder" Sequence="both" />
     <WixVariable Id="WixUILicenseRtf" Value="target\license.rtf" />
-    <WixVariable Id="WixUIBannerBmp" Value="assets\installer-banner.bmp" />
-    <WixVariable Id="WixUIDialogBmp" Value="assets\installer-dialog.bmp" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.Art)\installer-banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.Art)\installer-dialog.bmp" />
     <!-- Offers this PC or just this account, and works on the folder called APPLICATIONFOLDER below. -->
     <ui:WixUI Id="WixUI_Advanced" />
     <StandardDirectory Id="ProgramFiles6432Folder">
-      <Directory Id="APPLICATIONFOLDER" Name="Daleris" />
+      <Directory Id="APPLICATIONFOLDER" Name="$(var.App)" />
     </StandardDirectory>
     <Component Directory="APPLICATIONFOLDER">
-      <File Source="target\release\daleris.exe" KeyPath="yes">
+      <File Source="target\release\$(var.Id).exe" KeyPath="yes">
         <!-- A plain shortcut: an advertised one isn't a real link to the program. The ID matches main.rs.
              It has no Icon of its own, as that's kept in a folder each upgrade deletes, and pins keep pointing there. -->
-        <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Daleris" WorkingDirectory="APPLICATIONFOLDER" Advertise="no">
-          <ShortcutProperty Key="System.AppUserModel.ID" Value="MyDrift.Daleris" />
+        <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="$(var.App)" WorkingDirectory="APPLICATIONFOLDER" Advertise="no">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="$(var.AppUserModelId)" />
         </Shortcut>
       </File>
     </Component>
@@ -62,16 +62,16 @@
     <CustomAction Id="LockInstallFolder" Directory="APPLICATIONFOLDER" Execute="deferred" Impersonate="no" Return="check"
                   ExeCommand='"[SystemFolder]icacls.exe" "[APPLICATIONFOLDER]." /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /C' />
     <CustomAction Id="CreateUpdateTask" Directory="APPLICATIONFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
-                  ExeCommand='"[SystemFolder]schtasks.exe" /Create /F /TN "Daleris Updater" /SC HOURLY /RU SYSTEM /RL HIGHEST /TR "\"[APPLICATIONFOLDER]daleris.exe\" --update-service"' />
+                  ExeCommand='"[SystemFolder]schtasks.exe" /Create /F /TN "$(var.App) Updater" /SC HOURLY /RU SYSTEM /RL HIGHEST /TR "\"[APPLICATIONFOLDER]$(var.Id).exe\" --update-service"' />
     <CustomAction Id="DeleteUpdateTask" Directory="APPLICATIONFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
-                  ExeCommand='"[SystemFolder]schtasks.exe" /Delete /F /TN "Daleris Updater"' />
+                  ExeCommand='"[SystemFolder]schtasks.exe" /Delete /F /TN "$(var.App) Updater"' />
     <!-- Only when really uninstalling: an upgrade first removes the old version, and the installer running it is in this folder. -->
     <CustomAction Id="DeleteUpdates" Directory="APPLICATIONFOLDER" Execute="deferred" Impersonate="no" Return="ignore"
                   ExeCommand='"[SystemFolder]cmd.exe" /c rmdir /s /q "[APPLICATIONFOLDER]updates"' />
     <!-- Only when really uninstalling, as the person who is, so that folders go back to File Explorer for them. Anyone else
          on the PC who had it on gets the same from the launcher, the next time they open a folder. Never stops an uninstall. -->
     <CustomAction Id="RestoreExplorer" Directory="APPLICATIONFOLDER" Execute="deferred" Impersonate="yes" Return="ignore"
-                  ExeCommand='"[APPLICATIONFOLDER]daleris.exe" --restore-explorer' />
+                  ExeCommand='"[APPLICATIONFOLDER]$(var.Id).exe" --restore-explorer' />
     <InstallExecuteSequence>
       <Custom Action="RestoreExplorer" Before="RemoveFiles" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
       <Custom Action="DeleteUpdates" Before="RemoveFiles" Condition='ALLUSERS=1 AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />

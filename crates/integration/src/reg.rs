@@ -13,29 +13,30 @@ use windows::core::PCWSTR;
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
-use crate::Feature;
+use crate::{by_build, Feature};
 
 pub const FOLDER_OPEN: &str = r"Software\Classes\Folder\shell\open\command";
 pub const FOLDER_EXPLORE: &str = r"Software\Classes\Folder\shell\explore\command";
 pub const WIN_E: &str = r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command";
 pub const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 pub const RUN_ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
-pub const RUN_VALUE: &str = "Daleris Win+E";
-pub const RUN_JUMP_VALUE: &str = "Daleris Ctrl+G";
-pub const RUN_READY_VALUE: &str = "Daleris ready window";
-const CLEANUP_VALUE: &str = "Daleris cleanup";
+pub const RUN_VALUE: &str = by_build!("Daleris Win+E", "Daleris Nightly Win+E");
+pub const RUN_JUMP_VALUE: &str = by_build!("Daleris Ctrl+G", "Daleris Nightly Ctrl+G");
+pub const RUN_READY_VALUE: &str = by_build!("Daleris ready window", "Daleris Nightly ready window");
+const CLEANUP_VALUE: &str = by_build!("Daleris cleanup", "Daleris Nightly cleanup");
 /// `CLSID_FileOpenDialog` and `CLSID_FileSaveDialog`.
 pub const DIALOG_CLSIDS: [&str; 2] = ["{DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7}", "{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}"];
 /// The COM class AutoPlay creates to open a phone or camera: served by the launcher, see its `autoplay.rs`.
-pub const AUTOPLAY_CLSID: windows::core::GUID = windows::core::GUID::from_u128(0x6d3a1f0c_9b2e_4e57_a8c4_2f1d7b9e5a31);
-const AUTOPLAY_CLSID_TEXT: &str = "{6D3A1F0C-9B2E-4E57-A8C4-2F1D7B9E5A31}";
+pub const AUTOPLAY_CLSID: windows::core::GUID = windows::core::GUID::from_u128(by_build!(0x6d3a1f0c_9b2e_4e57_a8c4_2f1d7b9e5a31, 0x2e4b7c90_5d1f_4b83_9a6e_c07f3d8812b4));
+const AUTOPLAY_CLSID_TEXT: &str = by_build!("{6D3A1F0C-9B2E-4E57-A8C4-2F1D7B9E5A31}", "{2E4B7C90-5D1F-4B83-9A6E-C07F3D8812B4}");
 /// AutoPlay's name for our handler, and where it's listed.
-const AUTOPLAY_HANDLER: &str = "DalerisOpenDevice";
+const AUTOPLAY_HANDLER: &str = by_build!("DalerisOpenDevice", "DalerisNightlyOpenDevice");
 const AUTOPLAY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers";
 /// The events File Explorer's own "Open device to view files" is offered for: phones and other devices over MTP.
 pub const AUTOPLAY_EVENTS: [&str; 3] = [r"MTPMediaPlayerArrival", r"WPD\Source\{80E170D2-1055-4A3E-B952-82CC4F8A8689}", r"WPD\Sink\{80E170D2-1055-4A3E-B952-82CC4F8A8689}"];
 /// Everything of ours lives below this, except what Windows itself has to find elsewhere.
-pub const OWN_KEY: &str = r"Software\Daleris\Integration";
+pub const OWN_KEY: &str = by_build!(r"Software\Daleris\Integration", r"Software\Daleris Nightly\Integration");
+/// An administrator's word counts for both builds.
 const POLICY_KEY: &str = r"Software\Policies\Daleris";
 /// What the window and the Ctrl + G watcher tell each other, under `OWN_KEY`.
 pub const JUMP_FOLDER: &str = "JumpFolder";
@@ -89,7 +90,7 @@ pub fn writes(feature: Feature, s: &Support) -> Vec<Write> {
             v.push(w(format!(r"Software\Classes\CLSID\{AUTOPLAY_CLSID_TEXT}\LocalServer32"), "", format!("\"{launcher}\" --autoplay")));
             let handler = format!(r"{AUTOPLAY}\Handlers\{AUTOPLAY_HANDLER}");
             v.push(w(&handler, "Action", "Open device to view files"));
-            v.push(w(&handler, "Provider", "Daleris"));
+            v.push(w(&handler, "Provider", crate::app::NAME));
             v.push(w(&handler, "DefaultIcon", format!("{launcher},0")));
             v.push(w(&handler, "CLSID", AUTOPLAY_CLSID_TEXT));
             v.push(w(&handler, "InitCmdLine", ""));
@@ -393,7 +394,7 @@ impl Hive {
         }
         self.delete_tree(&format!(r"{OWN_KEY}\Backup"));
         self.delete_tree(OWN_KEY);
-        self.delete_if_empty(r"Software\Daleris");
+        self.delete_if_empty(&format!(r"Software\{}", crate::app::NAME));
     }
 
     /// Our key once nothing's left in it but the bookkeeping.
@@ -478,7 +479,7 @@ pub fn logs_dir() -> Option<PathBuf> {
 }
 
 fn local_dir(name: &str) -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|a| PathBuf::from(a).join("Daleris").join(name))
+    std::env::var_os("LOCALAPPDATA").map(|a| PathBuf::from(a).join(crate::app::NAME).join(name))
 }
 
 /// Removes the support folder now, or at next sign-in for what's still loaded in a running app.

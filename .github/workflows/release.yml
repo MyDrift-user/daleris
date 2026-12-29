@@ -1,9 +1,17 @@
 name: Release
+run-name: ${{ (github.event_name == 'schedule' || inputs.nightly) && 'Nightly build' || 'Release' }}
 
-# Started by hand: Actions -> Release -> Run workflow.
+# A release is started by hand: Actions -> Release -> Run workflow. Every night the same makes a nightly build of what's on
+# main, if anything is new: an app of its own beside the released one, see crates/integration/src/app.rs.
 on:
+  schedule:
+    - cron: "23 2 * * *"
   workflow_dispatch:
     inputs:
+      nightly:
+        description: "Make a nightly build instead, also when nothing is new (its version is the date)"
+        type: boolean
+        default: false
       version:
         description: "Version to release, to check it's the one in Cargo.toml (empty: use Cargo.toml's)"
         required: false
@@ -24,12 +32,32 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.read.outputs.version }}
+      # the version once more for a nightly build, empty for a release
+      nightly: ${{ steps.read.outputs.nightly }}
+      # empty when there's nothing new to build
+      go: ${{ steps.read.outputs.go }}
     steps:
       - uses: actions/checkout@v7
       - id: read
         env:
           WANTED: ${{ inputs.version }}
+          NIGHTLY: ${{ github.event_name == 'schedule' || inputs.nightly }}
         run: |
+          if [ "$NIGHTLY" = true ]; then
+            # year.month.day and hour, as in 26.12.2903: goes up with each, and fits what an MSI takes for a version
+            read -r year month day hour < <(date -u '+%-y %-m %-d %H')
+            v="$year.$month.$day$hour"
+            echo "version=$v" >> "$GITHUB_OUTPUT"
+            echo "nightly=$v" >> "$GITHUB_OUTPUT"
+            last=$(git ls-remote origin refs/tags/nightly | cut -f1)
+            if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$last" = "$GITHUB_SHA" ]; then
+              echo "Nothing is new since the last nightly build" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "go=true" >> "$GITHUB_OUTPUT"
+            fi
+            exit 0
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           if [ -n "$WANTED" ] && [ "$v" != "$WANTED" ]; then
             echo "Cargo.toml says $v, the input says $WANTED"
@@ -39,9 +67,11 @@ jobs:
 
   windows:
     needs: version
+    if: needs.version.outputs.go
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      DALERIS_NIGHTLY: ${{ needs.version.outputs.nightly }}
     steps:
       - uses: actions/checkout@v7
 
@@ -76,66 +106,67 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $base = "daleris-v$env:VERSION-windows-x64"
-          $exe = "$env:ProgramFiles\Daleris\daleris.exe"
           . installer\windows\test-lib.ps1
+          $base = "$AppFile-v$env:VERSION-windows-x64"
+          $exe = "$env:ProgramFiles\$AppName\$AppFile.exe"
           $p = Start-Process "dist\$base-setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/ALLUSERS' -Wait -PassThru
           if ($p.ExitCode -or -not (Test-Path $exe)) { throw "setup.exe did not install" }
-          schtasks /Query /TN 'Daleris Updater' 2>$null
+          schtasks /Query /TN "$AppName Updater" 2>$null
           if ($LASTEXITCODE) { throw "setup.exe didn't add the update task" }
-          Assert-Locked "$env:ProgramFiles\Daleris"
-          if (-not (Test-Path "$env:ProgramFiles\Daleris\machine-install.txt")) { throw "setup.exe didn't mark a PC-wide install" }
-          $p = Start-Process "$env:ProgramFiles\Daleris\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          Assert-Locked "$env:ProgramFiles\$AppName"
+          if (-not (Test-Path "$env:ProgramFiles\$AppName\machine-install.txt")) { throw "setup.exe didn't mark a PC-wide install" }
+          $p = Start-Process "$env:ProgramFiles\$AppName\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           Start-Sleep -Seconds 5
           if ($p.ExitCode -or (Test-Path $exe)) { throw "setup.exe did not uninstall" }
           $msi = (Resolve-Path "dist\$base.msi").Path
           $p = Start-Process msiexec -ArgumentList '/i',"`"$msi`"",'/qn','/norestart','ALLUSERS=1' -Wait -PassThru
           if ($p.ExitCode -or -not (Test-Path $exe)) { throw "MSI did not install: $($p.ExitCode)" }
-          if (-not (Test-Path "$env:ProgramFiles\Daleris\LICENSE.txt")) { throw "MSI did not install the licence" }
+          if (-not (Test-Path "$env:ProgramFiles\$AppName\LICENSE.txt")) { throw "MSI did not install the licence" }
 
           # The Start menu shortcut has to be a normal link, with the app's ID, and Windows has to list the app.
           $menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs"
-          $target = (New-Object -ComObject WScript.Shell).CreateShortcut("$menu\Daleris.lnk").TargetPath
+          $target = (New-Object -ComObject WScript.Shell).CreateShortcut("$menu\$AppName.lnk").TargetPath
           if ($target -ne $exe) { throw "The shortcut points to '$target'" }
-          $iconPath = (New-Object -ComObject WScript.Shell).CreateShortcut("$menu\Daleris.lnk").IconLocation
+          $iconPath = (New-Object -ComObject WScript.Shell).CreateShortcut("$menu\$AppName.lnk").IconLocation
           if ($iconPath -match 'Installer') { throw "The shortcut's icon is in a folder upgrades delete: $iconPath" }
-          $id = (New-Object -ComObject Shell.Application).NameSpace($menu).ParseName('Daleris.lnk').ExtendedProperty('System.AppUserModel.ID')
-          if ($id -ne 'MyDrift.Daleris') { throw "The shortcut's app ID is '$id'" }
-          function Listed { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'Daleris') }
+          $id = (New-Object -ComObject Shell.Application).NameSpace($menu).ParseName("$AppName.lnk").ExtendedProperty('System.AppUserModel.ID')
+          if ($id -ne $AppUserModelId) { throw "The shortcut's app ID is '$id'" }
+          function Listed { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq $AppName) }
           if ((Listed).Count -ne 1) { throw "Windows lists Daleris $((Listed).Count) times" }
 
           # A PC-wide install gets the task that installs updates silently, and loses it again.
-          function Task { schtasks /Query /TN 'Daleris Updater' 2>$null; $LASTEXITCODE -eq 0 }
+          function Task { schtasks /Query /TN "$AppName Updater" 2>$null; $LASTEXITCODE -eq 0 }
           if (-not (Task)) { throw "The MSI didn't add the update task" }
 
           $p = Start-Process msiexec -ArgumentList '/x',"`"$msi`"",'/qn','/norestart' -Wait -PassThru
-          if ($p.ExitCode -or (Test-Path $exe) -or (Test-Path "$menu\Daleris.lnk")) { throw "MSI did not uninstall: $($p.ExitCode)" }
+          if ($p.ExitCode -or (Test-Path $exe) -or (Test-Path "$menu\$AppName.lnk")) { throw "MSI did not uninstall: $($p.ExitCode)" }
           if (Task) { throw "Uninstalling the MSI left the update task" }
 
           # For one account: in their own folder, with no task.
-          $own = "$env:LOCALAPPDATA\Programs\Daleris\daleris.exe"
+          $own = "$env:LOCALAPPDATA\Programs\$AppName\$AppFile.exe"
           $p = Start-Process msiexec -ArgumentList '/i',"`"$msi`"",'/qn','/norestart','ALLUSERS=2','MSIINSTALLPERUSER=1' -Wait -PassThru
           if ($p.ExitCode -or -not (Test-Path $own)) { throw "MSI did not install for one account: $($p.ExitCode)" }
           if (Task) { throw "A per-user MSI added the update task" }
-          if (Test-Path "$env:LOCALAPPDATA\Programs\Daleris\machine-install.txt") { throw "A per-user MSI was marked as PC-wide" }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\$AppName\machine-install.txt") { throw "A per-user MSI was marked as PC-wide" }
           $p = Start-Process msiexec -ArgumentList '/x',"`"$msi`"",'/qn','/norestart','ALLUSERS=2','MSIINSTALLPERUSER=1' -Wait -PassThru
           if ($p.ExitCode -or (Test-Path $own)) { throw "MSI did not uninstall for one account: $($p.ExitCode)" }
 
           # A chosen folder, without any screens.
           $dir = 'C:\Apps\Daleris Test'
           $p = Start-Process msiexec -ArgumentList '/i',"`"$msi`"",'/qn','/norestart',"ALLUSERS=1","APPLICATIONFOLDER=`"$dir`"" -Wait -PassThru
-          if ($p.ExitCode -or -not (Test-Path "$dir\daleris.exe")) { throw "MSI did not install into a chosen folder: $($p.ExitCode)" }
+          if ($p.ExitCode -or -not (Test-Path "$dir\$AppFile.exe")) { throw "MSI did not install into a chosen folder: $($p.ExitCode)" }
           Assert-Locked $dir
           if (-not (Test-Path "$dir\machine-install.txt")) { throw "The MSI didn't mark a PC-wide install in a chosen folder" }
           $p = Start-Process msiexec -ArgumentList '/x',"`"$msi`"",'/qn','/norestart' -Wait -PassThru
-          if ($p.ExitCode -or (Test-Path "$dir\daleris.exe")) { throw "MSI did not uninstall from a chosen folder: $($p.ExitCode)" }
+          if ($p.ExitCode -or (Test-Path "$dir\$AppFile.exe")) { throw "MSI did not uninstall from a chosen folder: $($p.ExitCode)" }
 
           # Installing over the published release has to replace it, for this PC and for one account alike.
           New-Item -ItemType Directory old | Out-Null
-          gh release download --repo "$env:GITHUB_REPOSITORY" --pattern 'daleris-*.msi' --dir old
+          [string[]]$newest = if ($env:DALERIS_NIGHTLY) { @('nightly') } else { @() }      # there's none before the first nightly build
+          gh release download @newest --repo "$env:GITHUB_REPOSITORY" --pattern "$AppFile-*.msi" --dir old
           $previous = Get-ChildItem old -Filter *.msi | Select-Object -First 1
           if ($previous) {
-            function ListedAnywhere { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'Daleris') }
+            function ListedAnywhere { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq $AppName) }
             foreach ($scope in @(@('ALLUSERS=1'), @('ALLUSERS=2', 'MSIINSTALLPERUSER=1'))) {
               $installed = if ($scope.Count -eq 1) { $exe } else { $own }
               $p = Start-Process msiexec -ArgumentList (@('/i', "`"$($previous.FullName)`"", '/qn', '/norestart') + $scope) -Wait -PassThru
@@ -148,6 +179,26 @@ jobs:
               if ($p.ExitCode -or (Test-Path $installed)) { throw "MSI did not uninstall after upgrading ($scope): $($p.ExitCode)" }
             }
           }
+
+          # A nightly build and the release live side by side: installing or removing one leaves the other alone.
+          if ($env:DALERIS_NIGHTLY) {
+            New-Item -ItemType Directory release | Out-Null
+            gh release download --repo "$env:GITHUB_REPOSITORY" --pattern 'daleris-*.msi' --dir release
+            $release = (Get-ChildItem release -Filter *.msi | Select-Object -First 1).FullName
+            $other = "$env:LOCALAPPDATA\Programs\Daleris\daleris.exe"
+            $scope = '/qn', '/norestart', 'ALLUSERS=2', 'MSIINSTALLPERUSER=1'
+            function Msi($what, $file) { $p = Start-Process msiexec -ArgumentList (@($what, "`"$file`"") + $scope) -Wait -PassThru; if ($p.ExitCode) { throw "msiexec ${what} ${file}: $($p.ExitCode)" } }
+            Msi '/i' $release
+            $before = (Get-FileHash $other).Hash
+            Msi '/i' $msi
+            if (-not (Test-Path $own) -or (Get-FileHash $other).Hash -ne $before) { throw "The nightly build changed the release" }
+            Msi '/x' $msi
+            if ((Test-Path $own) -or -not (Test-Path $other)) { throw "Removing the nightly build took the release along" }
+            Msi '/i' $msi
+            Msi '/x' $release
+            if ((Test-Path $other) -or -not (Test-Path $own)) { throw "Removing the release took the nightly build along" }
+            Msi '/x' $msi
+          }
           $global:LASTEXITCODE = 0
 
       - uses: actions/upload-artifact@v7
@@ -158,6 +209,7 @@ jobs:
 
   linux:
     needs: version
+    if: needs.version.outputs.go
     strategy:
       fail-fast: false
       matrix:
@@ -169,6 +221,7 @@ jobs:
     env:
       NAME: ${{ matrix.name }}
       VERSION: ${{ needs.version.outputs.version }}
+      DALERIS_NIGHTLY: ${{ needs.version.outputs.nightly }}
     steps:
       - uses: actions/checkout@v7
 
@@ -188,9 +241,12 @@ jobs:
         run: bash installer/linux/package.sh
 
       - name: Test packages on clean systems
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          base="dist/daleris-v$VERSION-$NAME"
-          check() { docker run --rm -v "$PWD:/w" -w /w "$1" sh installer/linux/test-package.sh "$2" "$3"; }
+          . installer/names.sh
+          base="dist/$ID-v$VERSION-$NAME"
+          check() { docker run --rm -e DALERIS_NIGHTLY -v "$PWD:/w" -w /w "$1" sh installer/linux/test-package.sh "$2" "$3"; }
           check debian:stable "$base.deb" "$NAME-debian-deb"
           check fedora:latest "$base.rpm" "$NAME-fedora-rpm"
           check debian:stable "$base.AppImage" "$NAME-debian-appimage"
@@ -199,6 +255,16 @@ jobs:
             check ubuntu:22.04 "$base.deb" "$NAME-ubuntu-deb"
             check opensuse/tumbleweed "$base.rpm" "$NAME-opensuse-rpm"
             check archlinux:latest "$base.pkg.tar.zst" "$NAME-arch-pkg"
+          fi
+          # a nightly build and the release live side by side
+          if [ -n "$DALERIS_NIGHTLY" ]; then
+            gh release download --pattern "*-$NAME.deb" --output release.deb
+            docker run --rm -v "$PWD:/w" -w /w debian:stable sh -euc '
+              apt-get update -qq
+              apt-get install -y --no-install-recommends ./release.deb "./$1" >/dev/null
+              daleris --version && daleris-nightly --version
+              apt-get remove -y daleris-nightly >/dev/null
+              daleris --version' sh "$base.deb"
           fi
 
       - uses: actions/upload-artifact@v7
@@ -215,6 +281,7 @@ jobs:
 
   macos:
     needs: version
+    if: needs.version.outputs.go
     strategy:
       fail-fast: false
       matrix:
@@ -225,6 +292,7 @@ jobs:
     env:
       NAME: ${{ matrix.name }}
       VERSION: ${{ needs.version.outputs.version }}
+      DALERIS_NIGHTLY: ${{ needs.version.outputs.nightly }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -254,9 +322,11 @@ jobs:
   # The browser extension, for Chromium browsers and for Firefox.
   extension:
     needs: version
+    if: needs.version.outputs.go && !needs.version.outputs.nightly
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      DALERIS_NIGHTLY: ${{ needs.version.outputs.nightly }}
     steps:
       - uses: actions/checkout@v7
 
@@ -278,6 +348,7 @@ jobs:
   # Every kind of install really updates itself, from the old version to a new one, with a throwaway key.
   update-test:
     needs: version
+    if: needs.version.outputs.go
     strategy:
       fail-fast: false
       matrix:
@@ -289,6 +360,7 @@ jobs:
     env:
       NAME: ${{ matrix.name }}
       VERSION: ${{ needs.version.outputs.version }}
+      DALERIS_NIGHTLY: ${{ needs.version.outputs.nightly }}
       DOTNET_ROLL_FORWARD: Major
     steps:
       - uses: actions/checkout@v7
@@ -331,7 +403,7 @@ jobs:
         run: bash installer/macos/test-update.sh
 
   release:
-    if: inputs.publish
+    if: inputs.publish && !needs.version.outputs.nightly
     needs: [version, windows, linux, macos, extension, update-test]
     runs-on: ubuntu-latest
     # Holds the signing key, and waits for an approval on GitHub before it runs.
@@ -340,6 +412,7 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      DALERIS_NIGHTLY: ${{ needs.version.outputs.nightly }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -401,3 +474,69 @@ jobs:
             gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
           done
           exit 1
+
+  # The newest nightly build is always in the one release called "nightly", which is a pre-release, so that the newest
+  # release stays the newest one. Nobody approves it, so it has a key of its own, which the released program doesn't accept.
+  nightly:
+    if: needs.version.outputs.nightly && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.publish)
+    needs: [version, windows, linux, macos, update-test]
+    runs-on: ubuntu-latest
+    environment: nightly
+    concurrency: nightly
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: repo
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: release-*
+          merge-multiple: true
+
+      - name: Sign the update list
+        env:
+          UPDATE_KEY: ${{ secrets.DALERIS_NIGHTLY_KEY }}
+        run: |
+          [ -n "$UPDATE_KEY" ] || { echo "The DALERIS_NIGHTLY_KEY secret is missing"; exit 1; }
+          cd dist
+          { echo "version $VERSION"; sha256sum -- * | sed -E 's/^([0-9a-f]+) +\*?/file \1 /'; } > ../latest.json
+          cd ..
+          printf '%s\n' "$UPDATE_KEY" > "$RUNNER_TEMP/key.pem"
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/key.pem" -rawin -in latest.json -out latest.json.sig
+          rm -f "$RUNNER_TEMP/key.pem"
+          # the program itself has to accept it, with the key built into it
+          binary="$RUNNER_TEMP/daleris"
+          cp "dist/daleris-nightly-v$VERSION-linux-x64" "$binary"
+          chmod +x "$binary"
+          HOME="$RUNNER_TEMP" "$binary" --verify-manifest latest.json latest.json.sig
+
+      - name: Publish
+        run: |
+          {
+            echo "What's on \`main\` right now, built every night something is new. It installs beside Daleris as an app of its own with an orange icon, with its own settings, and updates itself to the next nightly build. Things may be half done or broken: [tell me](https://github.com/$GH_REPO/issues) if so, with the version from Settings > About & updates."
+            echo
+            echo "**Version $VERSION**, from $GITHUB_SHA. If you don't want surprises, take [the newest release](https://github.com/$GH_REPO/releases/latest)."
+            awk '/^## / { if (on) exit; on = $0 == "## Unreleased"; if (!on) exit; print "\n## New since the last release"; next } on' repo/CHANGELOG.md
+          } > notes.md
+          again() { for wait in 10 30 60; do "$@" && return; sleep "$wait"; done; "$@"; }
+          if ! gh release view nightly >/dev/null 2>&1; then
+            again gh release create nightly --prerelease --latest=false --target "$GITHUB_SHA" --title "Daleris Nightly" --notes-file notes.md
+          fi
+          # first the new files, then the list that leads to them, and only then the old ones go: whoever asks for an
+          # update meanwhile gets either build whole
+          again gh release upload nightly dist/* --clobber
+          again gh release upload nightly latest.json latest.json.sig --clobber
+          gh release view nightly --json assets --jq '.assets[].name' | grep -v -e "-v$VERSION-" -e '^latest\.json' | while read -r old; do
+            gh release delete-asset nightly "$old" --yes
+          done
+          again gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true
+          again gh release edit nightly --prerelease --title "Daleris Nightly" --notes-file notes.md

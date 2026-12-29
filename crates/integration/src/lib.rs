@@ -2,9 +2,10 @@
 //! the registry changes each switch makes and how they're undone, how a command line is read, the channel to a
 //! running window, and which apps the DLL leaves alone.
 //!
-//! Only `target` and `deny` hold anything that isn't Windows' own, so those are the two that also build elsewhere,
+//! Only `app`, `target` and `deny` hold anything that isn't Windows' own, so those also build elsewhere,
 //! which lets their tests run on every system.
 
+pub mod app;
 pub mod deny;
 pub mod pick;
 pub mod target;

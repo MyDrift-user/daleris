@@ -454,7 +454,7 @@ impl Browser {
     fn file(&self) -> Option<PathBuf> {
         let name = if self.firefox { "firefox" } else { "chromium" };
         // Firefox passes this path on, which is how `started_by_one` knows it
-        std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Daleris").join("browser").join(name).join(format!("{HOST}.json"))) // i18n-ignore: folder names
+        std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(daleris_integration::app::NAME).join("browser").join(name).join(format!("{HOST}.json"))) // i18n-ignore: folder names
     }
 
     #[cfg(windows)]

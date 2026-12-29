@@ -1,6 +1,7 @@
 //! Telling whether the small programs that stay running do so, and stopping them: the Win + E hook and the Ctrl + G
 //! watcher, both in the launcher, and the window kept ready for Win + E.
 
+use crate::by_build;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Threading::{OpenEventW, OpenMutexW, SetEvent, EVENT_MODIFY_STATE, SYNCHRONIZATION_SYNCHRONIZE};
@@ -18,10 +19,10 @@ pub struct Agent {
 // SAFETY: these only ever point at string constants.
 unsafe impl Sync for Agent {}
 
-pub const HOOK: Agent = Agent { running: w!(r"Local\DalerisWinEHook"), stop: w!(r"Local\DalerisWinEHookStop"), arg: "--win-e-hook" };
-pub const JUMP: Agent = Agent { running: w!(r"Local\DalerisDialogJump"), stop: w!(r"Local\DalerisDialogJumpStop"), arg: "--dialog-jump" };
+pub const HOOK: Agent = Agent { running: by_build!(w!(r"Local\DalerisWinEHook"), w!(r"Local\DalerisNightlyWinEHook")), stop: by_build!(w!(r"Local\DalerisWinEHookStop"), w!(r"Local\DalerisNightlyWinEHookStop")), arg: "--win-e-hook" };
+pub const JUMP: Agent = Agent { running: by_build!(w!(r"Local\DalerisDialogJump"), w!(r"Local\DalerisNightlyDialogJump")), stop: by_build!(w!(r"Local\DalerisDialogJumpStop"), w!(r"Local\DalerisNightlyDialogJumpStop")), arg: "--dialog-jump" };
 /// The window kept ready for Win + E, while it waits: Daleris itself, started by the launcher with this argument.
-pub const READY: Agent = Agent { running: w!(r"Local\DalerisReadyWindow"), stop: w!(r"Local\DalerisReadyWindowStop"), arg: "--ready-window" };
+pub const READY: Agent = Agent { running: by_build!(w!(r"Local\DalerisReadyWindow"), w!(r"Local\DalerisNightlyReadyWindow")), stop: by_build!(w!(r"Local\DalerisReadyWindowStop"), w!(r"Local\DalerisNightlyReadyWindowStop")), arg: "--ready-window" };
 
 impl Agent {
     pub fn is_running(&self) -> bool {

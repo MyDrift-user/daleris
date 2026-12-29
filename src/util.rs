@@ -5,6 +5,11 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+#[cfg(any(windows, target_os = "macos"))]
+use daleris_integration::app::NAME;
+#[cfg(not(any(windows, target_os = "macos")))]
+use daleris_integration::app::ID;
+
 /// A folder from the environment, ignored when empty or relative as the XDG rules ask.
 #[cfg(not(windows))]
 fn env_dir(var: &str) -> Option<PathBuf> {
@@ -12,14 +17,14 @@ fn env_dir(var: &str) -> Option<PathBuf> {
 }
 
 /// Where the settings file and icon packs live:
-/// `%APPDATA%\Daleris`, `~/Library/Application Support/Daleris` or `~/.config/daleris`.
+/// `%APPDATA%\Daleris`, `~/Library/Application Support/Daleris` or `~/.config/daleris`, or those of the nightly build.
 pub fn config_dir() -> Option<PathBuf> {
     #[cfg(windows)]
-    return std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Daleris")); // i18n-ignore: folder name
+    return std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(NAME)); // i18n-ignore: folder name
     #[cfg(target_os = "macos")]
-    return env_dir("HOME").map(|h| h.join("Library/Application Support/Daleris")); // i18n-ignore: folder name
+    return env_dir("HOME").map(|h| h.join("Library/Application Support").join(NAME)); // i18n-ignore: folder name
     #[cfg(not(any(windows, target_os = "macos")))]
-    return env_dir("XDG_CONFIG_HOME").or_else(|| env_dir("HOME").map(|h| h.join(".config"))).map(|d| d.join("daleris"));
+    return env_dir("XDG_CONFIG_HOME").or_else(|| env_dir("HOME").map(|h| h.join(".config"))).map(|d| d.join(ID));
 }
 
 /// Is this the top of the drive the system runs from?
@@ -38,7 +43,7 @@ pub fn is_system_root(path: &std::path::Path) -> bool {
 /// Brings along the settings from when the app was called Bolt Explorer. Only Windows saved any then.
 pub fn adopt_old_settings() {
     #[cfg(windows)]
-    if let Some(new) = config_dir().filter(|d| !d.exists()) {
+    if let Some(new) = config_dir().filter(|d| !d.exists() && daleris_integration::app::NIGHTLY.is_none()) {
         if let Some(old) = new.parent().map(|p| p.join("BoltExplorer")).filter(|d| d.is_dir()) {
             let _ = std::fs::rename(old, new);
         }
@@ -156,14 +161,14 @@ pub fn not_plain() -> std::io::Error {
 }
 
 /// Where the log goes:
-/// `%LOCALAPPDATA%\Daleris\logs`, `~/Library/Logs/Daleris` or `~/.local/state/daleris`.
+/// `%LOCALAPPDATA%\Daleris\logs`, `~/Library/Logs/Daleris` or `~/.local/state/daleris`, or those of the nightly build.
 pub fn log_dir() -> Option<PathBuf> {
     #[cfg(windows)]
-    return std::env::var_os("LOCALAPPDATA").map(|a| PathBuf::from(a).join("Daleris").join("logs")); // i18n-ignore: folder name
+    return std::env::var_os("LOCALAPPDATA").map(|a| PathBuf::from(a).join(NAME).join("logs")); // i18n-ignore: folder name
     #[cfg(target_os = "macos")]
-    return env_dir("HOME").map(|h| h.join("Library/Logs/Daleris"));
+    return env_dir("HOME").map(|h| h.join("Library/Logs").join(NAME));
     #[cfg(not(any(windows, target_os = "macos")))]
-    return env_dir("XDG_STATE_HOME").or_else(|| env_dir("HOME").map(|h| h.join(".local/state"))).map(|d| d.join("daleris"));
+    return env_dir("XDG_STATE_HOME").or_else(|| env_dir("HOME").map(|h| h.join(".local/state"))).map(|d| d.join(ID));
 }
 
 /// A path as plain letters, for a line of words with a tab or a `|` between them. Byte by byte, so any name gets through,

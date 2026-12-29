@@ -2,6 +2,7 @@
 # For the update test: builds the release files twice with the test key, as this version into old/ and as 99.0.0 into
 # www/, with a signed list next to them. Needs VERSION and NAME.
 set -euo pipefail
+. installer/names.sh
 
 package() {
   case "$RUNNER_OS" in
@@ -24,12 +25,14 @@ cargo build --release --locked $(workspace) --features update-test
 package
 mv dist old
 
+# a nightly build has its version from there
+[ -z "${DALERIS_NIGHTLY:-}" ] || export DALERIS_NIGHTLY=99.0.0
 perl -i -pe 'if (!$done && s/^version = ".*"/version = "99.0.0"/) { $done = 1 }' Cargo.toml
 cargo build --release $(workspace) --features update-test
 VERSION=99.0.0 package
 mv dist www
 
-signer="old/daleris-v$VERSION-$NAME"
+signer="old/$ID-v$VERSION-$NAME"
 [ "$RUNNER_OS" = Windows ] && signer="$signer-portable.exe"
 chmod +x "$signer"
 cd www

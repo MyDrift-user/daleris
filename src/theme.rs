@@ -1201,12 +1201,13 @@ pub fn logo() -> usize {
 }
 
 fn logo_svg(which: usize, side: u32) -> &'static str {
+    use daleris_integration::by_build;
     // the simpler drawings for small sizes, as in the icon packs
     match (which, side <= 24) {
-        (0, false) => include_str!("../assets/logos/tempo.svg"),
-        (0, true) => include_str!("../assets/logos/tempo-small.svg"),
-        (_, false) => include_str!("../assets/logos/tabs.svg"),
-        (_, true) => include_str!("../assets/logos/tabs-small.svg"),
+        (0, false) => by_build!(include_str!("../assets/logos/tempo.svg"), include_str!("../assets/nightly/tempo.svg")),
+        (0, true) => by_build!(include_str!("../assets/logos/tempo-small.svg"), include_str!("../assets/nightly/tempo-small.svg")),
+        (_, false) => by_build!(include_str!("../assets/logos/tabs.svg"), include_str!("../assets/nightly/tabs.svg")),
+        (_, true) => by_build!(include_str!("../assets/logos/tabs-small.svg"), include_str!("../assets/nightly/tabs-small.svg")),
     }
 }
 

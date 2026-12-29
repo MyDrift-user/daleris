@@ -1040,7 +1040,7 @@ fn window() -> eframe::Result<()> {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(tr("File transfers"))
-        .with_app_id("daleris")
+        .with_app_id(daleris_integration::app::ID)
         .with_icon(Arc::new(icon))
         .with_inner_size([WIDTH, 170.0])
         .with_resizable(false)
@@ -1056,7 +1056,7 @@ fn window() -> eframe::Result<()> {
     #[cfg(windows)]
     shell::choose_renderer(&mut options);
     let shown = eframe::run_native(
-        "Daleris", // i18n-ignore: the app's name, used as its id
+        daleris_integration::app::NAME, // used as its id
         options,
         Box::new(move |cc| {
             install(&cc.egui_ctx);

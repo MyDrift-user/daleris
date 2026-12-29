@@ -2,6 +2,7 @@
 # Runs inside a clean distro container: installs a package, starts the program on a virtual
 # screen, then uninstalls it. Usage: test-package.sh <package> <screenshot name>
 set -eu
+. ./installer/names.sh
 
 file="./$1"
 shot="$PWD/screens/$2.png"
@@ -32,20 +33,20 @@ export DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1
 
 case "$file" in
   *.AppImage) export APPIMAGE_EXTRACT_AND_RUN=1; program="$file" ;;
-  *) program=daleris ;;
+  *) program="$ID" ;;
 esac
 timeout 90 "$program" --screenshot "$shot" --path /tmp/demo
 test -s "$shot"
 
 case "$file" in
   *.AppImage) exit 0 ;;
-  *.deb) apt-get remove -y daleris ;;
+  *.deb) apt-get remove -y "$ID" ;;
   *.rpm)
-    if command -v zypper >/dev/null; then zypper -n rm daleris
-    else dnf remove -y daleris; fi ;;
-  *.pkg.tar.zst) pacman -R --noconfirm daleris ;;
+    if command -v zypper >/dev/null; then zypper -n rm "$ID"
+    else dnf remove -y "$ID"; fi ;;
+  *.pkg.tar.zst) pacman -R --noconfirm "$ID" ;;
 esac
-if command -v daleris >/dev/null; then
-  echo "daleris is still there after uninstalling"
+if command -v "$ID" >/dev/null; then
+  echo "$ID is still there after uninstalling"
   exit 1
 fi

@@ -29,7 +29,7 @@ pub const ALWAYS_LEFT_ALONE: &[&str] = &[
     "ctfmon.exe", "shellexperiencehost.exe", "startmenuexperiencehost.exe", "searchhost.exe", "searchapp.exe", "runtimebroker.exe", "applicationframehost.exe", "systemsettings.exe", "msiexec.exe",
     "consent.exe", "logonui.exe", "dwm.exe", "fontdrvhost.exe", "spoolsv.exe", "wuauclt.exe", "pickerhost.exe", "filepicker.exe", "mmc.exe", "taskmgr.exe", "regedit.exe",
     // ourselves
-    "daleris.exe", "daleris-open.exe",
+    "daleris.exe", "daleris-nightly.exe", "daleris-open.exe",
 ];
 
 /// Parts of a program's folder that mean it's a game or belongs to a game store, however it's called.

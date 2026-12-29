@@ -230,6 +230,8 @@ Every setting can be fixed or given a default through Group Policy, with templat
 
 Get the installer from **[Releases](../../releases)**. On Windows that's `...-windows-x64-setup.exe`, or the portable `.exe` if you don't want to install anything. There are packages for Debian, Ubuntu, Fedora, openSUSE and Arch, an AppImage, and a disk image for macOS. [All files, silent installs and how updates work](docs/install.md)
 
+Want to try what's new before it's released? **[Daleris Nightly](../../releases/tag/nightly)** is built every night, installs beside Daleris as an app of its own and keeps itself up to date. [More about it](docs/install.md#nightly-builds)
+
 Good to know before you start:
 
 - The installers aren't signed by a known publisher, so Windows SmartScreen warns you the first time.

@@ -352,14 +352,14 @@ pub fn tab_landing() -> TabLanding {
     TabLanding::Desktop(at.x, at.y)
 }
 
-/// Whether process `pid` is a Daleris window, by its program's name.
+/// Whether process `pid` is a window of this Daleris, by its program's name.
 fn is_daleris(pid: u32) -> bool {
     let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else { return false };
     let mut buf = [0u16; 1024];
     let mut len = buf.len() as u32;
     let ok = unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len) }.is_ok();
     let _ = unsafe { CloseHandle(process) };
-    ok && Path::new(&String::from_utf16_lossy(&buf[..len as usize])).file_name().is_some_and(|n| n.eq_ignore_ascii_case("daleris.exe"))
+    ok && Path::new(&String::from_utf16_lossy(&buf[..len as usize])).file_name().is_some_and(|n| n.eq_ignore_ascii_case(daleris_integration::app::EXE))
 }
 
 /// Hands a tab to the window of process `pid`, letting it come to the front. True if it took it.

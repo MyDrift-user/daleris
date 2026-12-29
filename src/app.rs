@@ -4876,7 +4876,7 @@ impl App {
         // the file dialog writes down what other programs save, too
         crate::history::keep(self.settings.history && (self.writes_settings() || (self.picker.is_some() && self.shot.is_none())));
         self.auto_update_on.store(self.settings.auto_update, Ordering::Relaxed);
-        let title = self.picker.as_ref().map_or_else(|| format!("{} - Daleris", self.tabs[self.active].loc.title()), Picker::window_title); // i18n-ignore: the place's name (translated) and the app's name, alike in every language
+        let title = self.picker.as_ref().map_or_else(|| format!("{} - {}", self.tabs[self.active].loc.title(), daleris_integration::app::NAME), Picker::window_title); // i18n-ignore: the place's name (translated) and the app's name, alike in every language
         if title != self.window_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.window_title = title;

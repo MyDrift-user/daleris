@@ -38,7 +38,7 @@ pub fn init_com() {
 /// comes with. It would just not start.
 pub fn say_no_window(error: &str) {
     let text = trf!("Daleris can't open its window, as this PC's graphics driver offers neither OpenGL 2.0 nor Direct3D 12. Installing the driver from the maker of the graphics card usually helps.\n\n{error}", error = error);
-    let (text, title) = (wide(&text), w!("Daleris")); // i18n-ignore: the app's name
+    let (text, title) = (wide(&text), daleris_integration::by_build!(w!("Daleris"), w!("Daleris Nightly"))); // i18n-ignore: the app's name
     unsafe {
         MessageBoxW(None, PCWSTR(text.as_ptr()), title, MB_OK | MB_ICONERROR);
     }
@@ -2265,7 +2265,7 @@ pub fn set_shortcut_icons(which: usize) {
     let pinned = env("APPDATA").map(|a| a.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"));
     let start = env("APPDATA").map(|a| a.join(r"Microsoft\Windows\Start Menu\Programs"));
     let desktop = crate::fsx::known_folders().into_iter().find(|p| p.name == "Desktop").map(|p| p.path); // i18n-ignore: a place name the code compares
-    for dir in [pinned, start.clone(), start.map(|s| s.join("Daleris")), desktop].into_iter().flatten() { // i18n-ignore: a folder name
+    for dir in [pinned, start.clone(), start.map(|s| s.join(daleris_integration::app::NAME)), desktop].into_iter().flatten() { // i18n-ignore: a folder name
         links.extend(std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"))));
     }
     for lnk in links {

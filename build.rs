@@ -2,6 +2,8 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/icon.ico");
     println!("cargo:rerun-if-changed=assets/icon-tabs.ico");
+    println!("cargo:rerun-if-changed=assets/nightly");
+    println!("cargo:rerun-if-env-changed=DALERIS_NIGHTLY");
     embed_icon();
     // The DLLs the program imports come from System32 only, never from its own folder, which for the portable program
     // can be Downloads, where anything can be put next to it. OpenGL is the exception: glutin loads it by name when the
@@ -33,7 +35,15 @@ fn main() {
 fn embed_icon() {
     let mut res = winresource::WindowsResource::new();
     // 1 is the program's icon, 2 the other one people can choose: see shell.rs
-    res.set_icon_with_id("assets/icon.ico", "1").set_icon_with_id("assets/icon-tabs.ico", "2").set("ProductName", "Daleris").set("FileDescription", "Daleris");
+    // a nightly build has its own, see crates/integration/src/app.rs, and its number, which the MSI needs to go up too
+    let nightly = std::env::var("DALERIS_NIGHTLY").ok().filter(|v| !v.is_empty());
+    let (name, icons) = if nightly.is_some() { ("Daleris Nightly", "assets/nightly") } else { ("Daleris", "assets") };
+    res.set_icon_with_id(&format!("{icons}/icon.ico"), "1").set_icon_with_id(&format!("{icons}/icon-tabs.ico"), "2").set("ProductName", name).set("FileDescription", name);
+    if let Some(v) = nightly {
+        let number = v.split('.').fold(0, |n, part| n << 16 | part.parse::<u64>().expect("DALERIS_NIGHTLY is a version such as 26.12.2903")) << 16;
+        res.set_version_info(winresource::VersionInfo::FILEVERSION, number).set_version_info(winresource::VersionInfo::PRODUCTVERSION, number);
+        res.set("FileVersion", &v).set("ProductVersion", &v);
+    }
     if let Err(e) = res.compile() {
         println!("cargo:warning=building without the embedded icon: {e}");
     }

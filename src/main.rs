@@ -59,6 +59,7 @@ mod torrent;
 mod update;
 mod util;
 
+use daleris_integration::app::{ID, NAME};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -74,7 +75,7 @@ fn main() -> eframe::Result<()> {
     if std::env::args_os().nth(1).is_some_and(|a| a == "--transfers") {
         #[cfg(windows)]
         unsafe {
-            let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::w!("MyDrift.Daleris"));
+            let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(daleris_integration::by_build!(windows::core::w!("MyDrift.Daleris"), windows::core::w!("MyDrift.DalerisNightly")));
         }
         return app::serve_transfers();
     }
@@ -98,7 +99,7 @@ fn main() -> eframe::Result<()> {
     // The same ID as the installers' shortcuts, so the taskbar treats the window and shortcut as one app.
     #[cfg(windows)]
     unsafe {
-        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::w!("MyDrift.Daleris"));
+        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(daleris_integration::by_build!(windows::core::w!("MyDrift.Daleris"), windows::core::w!("MyDrift.DalerisNightly")));
     }
     let mut screenshot: Option<PathBuf> = None;
     let mut wanted = app::Wanted::default();
@@ -197,7 +198,7 @@ fn main() -> eframe::Result<()> {
     if !is_picker && screenshot.is_none() {
         std::thread::spawn(browser::repair);
     }
-    let window_title = picker.as_ref().map_or("Daleris".to_string(), app::Picker::window_title); // i18n-ignore: the app's name as window title
+    let window_title = picker.as_ref().map_or(NAME.to_string(), app::Picker::window_title); // i18n-ignore: the app's name as window title
     if is_picker {
         app::end_pick_with_parent();
         wanted.dir = picker.as_ref().and_then(app::Picker::start_folder);
@@ -206,7 +207,7 @@ fn main() -> eframe::Result<()> {
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title(window_title)
         // matches the .desktop file, which is how Wayland desktops find the icon
-        .with_app_id("daleris")
+        .with_app_id(ID)
         .with_inner_size(test_size().unwrap_or(if is_picker { [920.0, 600.0] } else { [1280.0, 800.0] }))
         .with_min_inner_size(if is_picker { [560.0, 400.0] } else { [720.0, 420.0] })
         .with_icon(std::sync::Arc::new(theme::logo_icon()))
@@ -259,7 +260,7 @@ fn main() -> eframe::Result<()> {
     options.glow_options.vsync = !cfg!(windows);
     #[cfg(windows)]
     shell::choose_renderer(&mut options);
-    let result = eframe::run_native("Daleris", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, wanted, query, screenshot, picker))))); // i18n-ignore: the app's name, used as its id
+    let result = eframe::run_native(NAME, options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, wanted, query, screenshot, picker))))); // i18n-ignore: the app's name, used as its id
     match &result {
         Ok(()) => log::info!("exited"),
         Err(e) => {

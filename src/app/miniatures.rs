@@ -205,7 +205,7 @@ impl App {
             let bar = Rect::from_min_size(r.min, vec2(r.width(), 28.0));
             window_buttons(&p, bar, 1.7, DIM(), mac_buttons(false), &buttons);
             let at = if cfg!(target_os = "windows") { (bar.left() + 12.0, Align2::LEFT_CENTER) } else { (bar.center().x, Align2::CENTER_CENTER) };
-            p.text(pos2(at.0, bar.center().y), at.1, "Daleris", FontId::proportional(12.0), DIM()); // i18n-ignore: the app's name
+            p.text(pos2(at.0, bar.center().y), at.1, daleris_integration::app::NAME, FontId::proportional(12.0), DIM()); // i18n-ignore: the app's name
             strip = strip.translate(vec2(0.0, 24.0));
         }
         let mut x = strip.left() + 10.0 + if s.title_custom { 17.0 * buttons.0.len() as f32 } else { 0.0 };
@@ -214,7 +214,7 @@ impl App {
             x += 28.0;
         }
         if s.title_custom && s.title_name {
-            let g = p.text(pos2(x + 2.0, strip.center().y), Align2::LEFT_CENTER, "Daleris", FontId::proportional(13.0), DIM()); // i18n-ignore: the app's name
+            let g = p.text(pos2(x + 2.0, strip.center().y), Align2::LEFT_CENTER, daleris_integration::app::NAME, FontId::proportional(13.0), DIM()); // i18n-ignore: the app's name
             x = g.right() + 12.0;
         }
         let name = |p: &egui::Painter, r: Rect, text: &str, front: bool| {
