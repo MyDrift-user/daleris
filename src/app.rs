@@ -458,6 +458,8 @@ fn watch_colours(ctx: egui::Context) {
 const BIG_FOLDER: usize = 30_000;
 /// The list's width at which there's room for the preview pane beside it.
 const LIST_LEAST: f32 = 360.0;
+/// How narrow the preview pane can be made.
+const PREVIEW_LEAST: f32 = 232.0;
 
 /// A hundred thousand names take a moment to let go of, so that's done away from the window. The C library on Linux
 /// keeps the memory for later unless it's told to give it back.
@@ -1079,6 +1081,8 @@ pub struct Settings {
     folder_sizes_network: bool,
     /// details-view column widths you set (column id to width)
     col_w: HashMap<String, f32>,
+    /// how wide someone made the preview pane
+    preview_w: Option<f32>,
     /// search box 'Subfolders' switch (on = search every folder below)
     nested_search: bool,
     /// ... on network drives too, where it lists every folder below on the server
@@ -1366,6 +1370,7 @@ impl Settings {
             folder_sizes: true,
             folder_sizes_network: false,
             col_w: HashMap::new(),
+            preview_w: None,
             nested_search: true,
             nested_search_network: false,
             regex_search: false,
@@ -2057,6 +2062,7 @@ impl Settings {
                             }
                         }
                     }
+                    "preview_w" => s.preview_w = v.parse::<f32>().ok().filter(|w| w.is_finite()).map(|w| w.clamp(PREVIEW_LEAST, 3000.0)),
                     "ffirst" => {
                         if let Some((folder, on)) = v.rsplit_once('\t') {
                             s.folder_firsts.insert(folder.to_string(), on == "1");
@@ -2311,6 +2317,9 @@ impl Settings {
             let mut widths: Vec<_> = self.col_w.iter().collect();
             widths.sort_by_key(|(k, _)| k.as_str());
             out += &format!("colw={}\n", widths.iter().map(|(k, w)| format!("{k}:{w:.0}")).collect::<Vec<_>>().join(";"));
+        }
+        if let Some(w) = self.preview_w {
+            put(&mut out, "preview_w", format!("{w:.0}"));
         }
         if !self.menu_order.is_empty() {
             put(&mut out, "morder", menu_layout::write_keys(&self.menu_order));
@@ -4782,7 +4791,7 @@ impl App {
                 self.settings_nav(root, &mut t);
             }
             // two lists and a preview beside them need the room, and one list some of it. The setting stays as it is
-            let left = root.available_width() - self.preview_w;
+            let left = root.available_width() - 280.0;
             let room = if other.is_none() { left >= LIST_LEAST } else { ctx.content_rect().width() >= 1000.0 };
             let shown = self.settings.show_preview && !t.loc.is_page() && room;
             // by the tab, so that going to another one moves nothing
@@ -5777,6 +5786,14 @@ mod tests {
         s.custom.remove(0);
         s.fix_ribbon();
         assert!(!s.ribbon_left.contains(&key) && !s.ribbon_hidden.contains(&key));
+    }
+
+    #[test]
+    fn the_preview_pane_stays_as_wide_as_it_was_made() {
+        let load = |line: &str| Settings::load_from(Some(format!("version=3\n{line}\n")));
+        assert!(Settings::defaults().preview_w.is_none() && !Settings::defaults().body().contains("preview_w"));
+        assert_eq!(Settings::load_from(Some(load("preview_w=512").text(&[]))).preview_w, Some(512.0));
+        assert_eq!([load("preview_w=5").preview_w, load("preview_w=NaN").preview_w, load("preview_w=wide").preview_w], [Some(PREVIEW_LEAST), None, None]);
     }
 
     #[test]
