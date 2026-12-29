@@ -4,15 +4,15 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\test-lib.ps1"
 
 $new = '99.0.0'
-$oldBase = (Resolve-Path 'old').Path + "\daleris-v$env:VERSION-windows-x64"
+$oldBase = (Resolve-Path 'old').Path + "\$AppFile-v$env:VERSION-windows-x64"
 $www = (Resolve-Path 'www').Path
-$newBase = "$www\daleris-v$new-windows-x64"
-$task = 'Daleris Updater'
-$systemLog = "$env:windir\System32\config\systemprofile\AppData\Local\Daleris\logs"
-$ownLog = "$env:LOCALAPPDATA\Daleris\logs"
+$newBase = "$www\$AppFile-v$new-windows-x64"
+$task = "$AppName Updater"
+$systemLog = "$env:windir\System32\config\systemprofile\AppData\Local\$AppName\logs"
+$ownLog = "$env:LOCALAPPDATA\$AppName\logs"
 $policy = 'HKLM:\SOFTWARE\Policies\Daleris'
-$switch = "$env:ProgramData\Daleris\auto-update.txt"
-$defaultFolder = "$env:ProgramFiles\Daleris"
+$switch = "$env:ProgramData\$AppName\auto-update.txt"
+$defaultFolder = "$env:ProgramFiles\$AppName"
 
 Set-Content 'C:\daleris-update-test.txt' 'http://127.0.0.1:18765'
 $server = Start-Process python -ArgumentList '-m', 'http.server', '18765', '--bind', '127.0.0.1', '--directory', "`"$www`"" -PassThru -WindowStyle Hidden
@@ -32,7 +32,7 @@ function Version($exe) { (Run $exe '--version').Text.Trim() }
 
 function Assert-Version($exe, $version) {
   $got = Version $exe
-  if ($got -ne "Daleris $version") { throw "$exe is '$got', not $version" }
+  if ($got -ne "$AppName $version") { throw "$exe is '$got', not $version" }
 }
 
 # Where the installer of the update being tested writes its log.
@@ -50,14 +50,14 @@ function Show-Logs {
   }
 }
 
-function Installer-Running { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "daleris-v$new" -and $_.ProcessId -ne $PID -and $_.Name -notmatch 'python|pwsh|powershell' }).Count -gt 0 }
+function Installer-Running { @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "$AppFile-v$new" -and $_.ProcessId -ne $PID -and $_.Name -notmatch 'python|pwsh|powershell' }).Count -gt 0 }
 
 # Waits for the installer the update started, then checks that it says it worked.
 function Wait-Updated($exe) {
   foreach ($i in 1..72) {
     Start-Sleep 5
     if ((Installer-Running)) { continue }
-    try { if ((Version $exe) -eq "Daleris $new") { break } } catch {}
+    try { if ((Version $exe) -eq "$AppName $new") { break } } catch {}
     if ($i -eq 72) { Show-Logs; throw "$exe didn't update" }
   }
   Assert-Version $exe $new
@@ -87,11 +87,11 @@ function Remove-Setup($folder) {
   Start-Sleep 5
 }
 
-function Listed($root) { @(Get-ItemProperty "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'Daleris') }
+function Listed($root) { @(Get-ItemProperty "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue | Where-Object DisplayName -eq $AppName) }
 
 # The task installs the update for a PC-wide install, which stays where it is, locked, listed once and with its task.
 function Test-Machine($folder) {
-  $exe = "$folder\daleris.exe"
+  $exe = "$folder\$AppFile.exe"
   Assert-Version $exe $env:VERSION
   $script:installerLog = "$folder\updates\installer.log"
   schtasks /Run /TN $task | Out-Null
@@ -100,7 +100,7 @@ function Test-Machine($folder) {
   Assert-Locked $folder
   if ((Listed 'HKLM:').Count -ne 1) { throw "Windows lists Daleris $((Listed 'HKLM:').Count) times" }
   $xml = schtasks /Query /TN $task /XML | Out-String
-  if ($LASTEXITCODE -or -not $xml.Contains("$folder\daleris.exe")) { throw "After updating, the task doesn't run $exe" }
+  if ($LASTEXITCODE -or -not $xml.Contains("$folder\$AppFile.exe")) { throw "After updating, the task doesn't run $exe" }
   if ($folder -ne $defaultFolder -and (Test-Path $defaultFolder)) { throw "The update also installed to the default folder" }
   # with nothing new to do, it removes its download
   schtasks /Run /TN $task | Out-Null
@@ -127,7 +127,7 @@ function Assert-Stays($exe, $expectedCode, $logText) {
 
 # The process that does the downloads, sharing a torrent for good: it never ends by itself, and has no window.
 $shared = "$ownLog\downloads"
-$settings = "$env:APPDATA\Daleris\settings.txt"
+$settings = "$env:APPDATA\$AppName\settings.txt"
 function Share-ForGood($exe) {
   New-Item $shared, (Split-Path $settings) -ItemType Directory -Force | Out-Null
   Set-Content $settings 'torrents_share=always'
@@ -139,6 +139,8 @@ function Share-ForGood($exe) {
   [IO.File]::WriteAllBytes("$shared\1.torrent", [byte[]]($ascii.GetBytes('d4:infod6:lengthi1000e4:name10:shared.bin12:piece lengthi65536e6:pieces20:') + $sum + $ascii.GetBytes('ee')))
   [IO.File]::WriteAllText("$shared\1.want", "url=https://example.org/a.torrent`ngo=run`ntries=0`n")
   [IO.File]::WriteAllText("$shared\1.now", "state=sharing`nfile=$file`nsize=1000`ngot=1000`ntorrent=1`n")
+  # the update of the test before asked such processes to go a moment ago, which counts for a while
+  Remove-Item "$ownLog\updates\waits" -Force -ErrorAction SilentlyContinue
   $p = Start-Process $exe -ArgumentList '--downloads' -PassThru
   Start-Sleep 10
   if ($p.HasExited) { Show-Logs; throw "Nothing is shared: $(Get-Content -Raw "$shared\1.now")" }
@@ -163,11 +165,11 @@ try {
 
   Say 'PC-wide MSI, default folder'
   Install-Msi "$oldBase.msi" 'ALLUSERS=1'
-  $exe = "$defaultFolder\daleris.exe"
+  $exe = "$defaultFolder\$AppFile.exe"
   $sharing = Share-ForGood $exe
   Test-Machine $defaultFolder
   Stop-Sharing $sharing
-  $target = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Daleris.lnk").TargetPath
+  $target = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\$AppName.lnk").TargetPath
   if ($target -ne $exe) { throw "After updating, the shortcut points to '$target'" }
   Remove-Msi "$newBase.msi" 'ALLUSERS=1'
   Assert-Gone $defaultFolder
@@ -241,7 +243,7 @@ try {
   & $restore
 
   # signed, but the file isn't what the list says
-  $text = (Get-Content -Raw $list) -replace '(?m)^file [0-9a-f]+ (daleris-v.*\.msi)\s*$', ('file ' + ('0' * 64) + ' $1')
+  $text = (Get-Content -Raw $list) -replace '(?m)^file [0-9a-f]+ (daleris(?:-nightly)?-v.*\.msi)\s*$', ('file ' + ('0' * 64) + ' $1')
   [IO.File]::WriteAllText($list, $text)
   & "$oldBase-portable.exe" --test-sign $list $signature | Out-Null
   Assert-Stays $exe 1 "didn't match its signed checksum"
@@ -254,7 +256,7 @@ try {
   & $restore
 
   Say 'The task waits while Daleris is open'
-  $fake = "$env:TEMP\open\daleris.exe"
+  $fake = "$env:TEMP\open\$AppFile.exe"
   New-Item (Split-Path $fake) -ItemType Directory -Force | Out-Null
   Copy-Item "$env:windir\System32\ping.exe" $fake
   $open = Start-Process $fake -ArgumentList '-n', '300', '127.0.0.1' -PassThru -WindowStyle Hidden
@@ -289,7 +291,7 @@ try {
   Remove-Msi "$newBase.msi" 'ALLUSERS=1'
   Assert-Gone $defaultFolder
 
-  $own = "$env:LOCALAPPDATA\Programs\Daleris"
+  $own = "$env:LOCALAPPDATA\Programs\$AppName"
   foreach ($test in @(
       @{ Name = 'One account, MSI, default folder'; Folder = $own; Msi = $true; Extra = @() },
       @{ Name = 'One account, MSI, chosen folder'; Folder = "$env:LOCALAPPDATA\Daleris MSI Test"; Msi = $true; Extra = @("APPLICATIONFOLDER=`"$env:LOCALAPPDATA\Daleris MSI Test`"") },
@@ -298,7 +300,7 @@ try {
     Say $test.Name
     $perUser = 'ALLUSERS=2', 'MSIINSTALLPERUSER=1'
     if ($test.Msi) { Install-Msi "$oldBase.msi" ($perUser + $test.Extra) } else { Install-Setup (@('/CURRENTUSER') + $test.Extra) }
-    $exe = "$($test.Folder)\daleris.exe"
+    $exe = "$($test.Folder)\$AppFile.exe"
     Assert-Version $exe $env:VERSION
     $script:installerLog = "$ownLog\updates\installer.log"
     $sharing = Share-ForGood $exe
@@ -306,7 +308,7 @@ try {
     if ($r.Code -or $r.Text -notmatch 'InstallsOnClose') { Show-Logs; throw "--update-now said '$($r.Text)', exit $($r.Code)" }
     Wait-Updated $exe
     Stop-Sharing $sharing
-    if ($test.Folder -ne $own -and (Test-Path "$own\daleris.exe")) { throw "The update also installed to the default folder" }
+    if ($test.Folder -ne $own -and (Test-Path "$own\$AppFile.exe")) { throw "The update also installed to the default folder" }
     if (Test-Path "$($test.Folder)\machine-install.txt") { throw "It became a PC-wide install" }
     schtasks /Query /TN $task 2>$null | Out-Null
     if ($LASTEXITCODE -eq 0) { throw "An install for one account added the task" }
@@ -316,7 +318,7 @@ try {
   }
 
   Say 'Portable'
-  $portable = "$env:TEMP\portable\daleris.exe"
+  $portable = "$env:TEMP\portable\$AppFile.exe"
   New-Item (Split-Path $portable) -ItemType Directory -Force | Out-Null
   Copy-Item "$oldBase-portable.exe" $portable
   $r = Run $portable '--update-now'

@@ -1,13 +1,15 @@
 # Builds the Windows release files into dist/, from what `cargo build --release --workspace` and a 32-bit build of
-# daleris-dialogs left in target\. Needs VERSION, Inno Setup and WiX.
-$base = "daleris-v$env:VERSION-windows-x64"
+# daleris-dialogs left in target\. Needs VERSION, Inno Setup and WiX. With DALERIS_NIGHTLY it's the nightly build.
+. "$PSScriptRoot\names.ps1"
+$base = "$AppFile-v$env:VERSION-windows-x64"
 New-Item -ItemType Directory -Force dist | Out-Null
+if ($AppFile -ne 'daleris') { Copy-Item target\release\daleris.exe "target\release\$AppFile.exe" -Force }
 # The file dialog DLLs, under the names the installers and the program use.
 Copy-Item target\release\daleris_dialogs.dll target\release\daleris-dialogs-x64.dll -Force
 $x86 = 'target\i686-pc-windows-msvc\release\daleris_dialogs.dll', 'target\i686-pc-windows-gnu\release\daleris_dialogs.dll' | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $x86) { throw "No 32-bit daleris_dialogs.dll: build daleris-dialogs for i686-pc-windows-msvc first" }
 Copy-Item $x86 target\release\daleris-dialogs-x86.dll -Force
-& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$env:VERSION" "/DOutputName=$base-setup" installer\setup.iss
+& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$env:VERSION" "/DOutputName=$base-setup" "/DApp=$AppName" "/DId=$AppFile" "/DArt=$AppArt" "/DAppUserModelId=$AppUserModelId" "/DSetupId=$SetupId" installer\setup.iss
 if ($LASTEXITCODE) { throw "ISCC failed" }
 # The wizard shows the licence as RTF, which is plain text with its special characters escaped.
 $lines = (Get-Content LICENSE) -replace '\\', '\\' -replace '\{', '\{' -replace '\}', '\}'
@@ -21,7 +23,7 @@ New-Item -ItemType Directory -Force $msiDir | Out-Null
 $productCode = "{$([guid]::NewGuid().ToString().ToUpper())}"
 $languages = [ordered]@{ 'en-US' = 1033; 'de-DE' = 1031; 'it-IT' = 1040 }
 foreach ($culture in $languages.Keys) {
-    wix build -arch x64 -ext WixToolset.UI.wixext -culture $culture -loc "installer\$culture.wxl" -d "Version=$env:VERSION" -d "ProductCode=$productCode" -o "$msiDir\$culture.msi" installer\app.wxs
+    wix build -arch x64 -ext WixToolset.UI.wixext -culture $culture -loc "installer\$culture.wxl" -d "Version=$env:VERSION" -d "ProductCode=$productCode" -d "App=$AppName" -d "Id=$AppFile" -d "Art=$AppArt" -d "AppUserModelId=$AppUserModelId" -d "UpgradeCode=$UpgradeCode" -o "$msiDir\$culture.msi" installer\app.wxs
     if ($LASTEXITCODE) { throw "wix failed for $culture" }
 }
 $installer = New-Object -ComObject WindowsInstaller.Installer
@@ -65,8 +67,8 @@ Call $db 'Commit' @() | Out-Null
 [void][Runtime.InteropServices.Marshal]::ReleaseComObject($db)
 "MSI languages: $(Get (Get (Call $installer 'OpenDatabase' @($english, 0)) 'SummaryInformation' @(0)) 'Property' @(7))"
 Copy-Item $english "dist\$base.msi"
-Copy-Item target\release\daleris.exe "dist\$base-portable.exe"
-Compress-Archive -Path target\release\daleris.exe, target\release\daleris-open.exe, target\release\daleris-dialogs-x64.dll, target\release\daleris-dialogs-x86.dll, LICENSE, THIRD-PARTY-NOTICES.txt -DestinationPath "dist\$base.zip"
-Compress-Archive -Path PolicyDefinitions\* -DestinationPath "dist\daleris-v$env:VERSION-policy-definitions.zip"
-Copy-Item LICENSE "dist\daleris-v$env:VERSION-LICENSE.txt"
-Copy-Item THIRD-PARTY-NOTICES.txt "dist\daleris-v$env:VERSION-THIRD-PARTY-NOTICES.txt"
+Copy-Item "target\release\$AppFile.exe" "dist\$base-portable.exe"
+Compress-Archive -Path "target\release\$AppFile.exe", target\release\daleris-open.exe, target\release\daleris-dialogs-x64.dll, target\release\daleris-dialogs-x86.dll, LICENSE, THIRD-PARTY-NOTICES.txt -DestinationPath "dist\$base.zip"
+Compress-Archive -Path PolicyDefinitions\* -DestinationPath "dist\$AppFile-v$env:VERSION-policy-definitions.zip"
+Copy-Item LICENSE "dist\$AppFile-v$env:VERSION-LICENSE.txt"
+Copy-Item THIRD-PARTY-NOTICES.txt "dist\$AppFile-v$env:VERSION-THIRD-PARTY-NOTICES.txt"

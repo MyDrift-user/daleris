@@ -518,7 +518,7 @@ impl Swarm {
                 listen: Some(ListenerOptions { mode: ListenerMode::TcpAndUtp, listen_addr: if around.alone { ([127, 0, 0, 1], 0).into() } else { any }, enable_upnp_port_forwarding: upnp, ipv4_only: v4, ..Default::default() }),
                 disable_local_service_discovery: around.alone,
                 ipv4_only: v4,
-                client_name_and_version: Some(concat!("Daleris/", env!("CARGO_PKG_VERSION")).into()), // i18n-ignore: a program's name for others
+                client_name_and_version: Some(format!("Daleris/{}", crate::update::CURRENT)), // i18n-ignore: a program's name for others
                 ..Default::default()
             };
             rt.block_on(Session::new_with_opts(PathBuf::new(), o))

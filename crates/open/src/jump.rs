@@ -47,7 +47,7 @@ fn log(what: &str) {
 fn say(text: &str) {
     log(text);
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    unsafe { MessageBoxW(None, PCWSTR(wide.as_ptr()), w!("Daleris"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND) }; // i18n-ignore: the app's name
+    unsafe { MessageBoxW(None, PCWSTR(wide.as_ptr()), daleris_integration::by_build!(w!("Daleris"), w!("Daleris Nightly")), MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND) }; // i18n-ignore: the app's name
 }
 
 pub fn run() {

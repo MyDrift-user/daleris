@@ -1,4 +1,5 @@
-//! Updates from GitHub releases. Every release carries `latest.json`, listing its version and the SHA-256 of each file,
+//! Updates from GitHub releases: a release from the newest one, a nightly build from the one that holds the newest nightly
+//! build, each signed with a key of its own that the other doesn't accept. Every release carries `latest.json`, listing its version and the SHA-256 of each file,
 //! and `latest.json.sig`, an Ed25519 signature of that list. Nothing is installed unless the signature matches the key
 //! built in here and the file matches its hash. How an update lands depends on how the program was installed:
 //!
@@ -17,9 +18,16 @@ use std::time::Duration;
 use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest, Sha256};
 
+use daleris_integration::app::{ID, NAME, NIGHTLY};
+use daleris_integration::by_build;
+
 use crate::i18n::tr;
 
-pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
+/// A nightly build is numbered by when it was made: year, month, and day with the hour, as in 26.12.2903.
+pub const CURRENT: &str = match NIGHTLY {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 pub const PROJECT: &str = "https://github.com/MyDrift-user/daleris";
 pub const RELEASES: &str = "https://github.com/MyDrift-user/daleris/releases";
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
@@ -32,6 +40,10 @@ const PUBLIC_KEY: [u8; 32] = [0x9c, 0x15, 0x85, 0x04, 0x5a, 0x56, 0x53, 0xf1, 0x
 /// can still reach every copy, and leave the leaked key out from then on.
 #[cfg_attr(feature = "update-test", allow(dead_code))]
 const BACKUP_PUBLIC_KEY: [u8; 32] = [0xfe, 0x59, 0xb6, 0xe3, 0x3e, 0x36, 0xa4, 0x88, 0xc6, 0x46, 0xd6, 0x66, 0xfa, 0xd4, 0xf7, 0xc7, 0x60, 0x75, 0x84, 0x1c, 0xcc, 0x9b, 0xd3, 0x8d, 0x0e, 0x44, 0x29, 0x0f, 0xb7, 0xe4, 0x0e, 0x04];
+
+/// The one for nightly builds, which nobody approves one by one: it can't sign a release.
+#[cfg_attr(feature = "update-test", allow(dead_code))]
+const NIGHTLY_PUBLIC_KEY: [u8; 32] = [0x7d, 0xb8, 0x36, 0x04, 0x21, 0xa4, 0x5f, 0xf9, 0x97, 0x47, 0xef, 0x3d, 0xa6, 0x22, 0x63, 0x90, 0x0b, 0xb8, 0xe8, 0xde, 0x01, 0xe5, 0x28, 0x9f, 0x2b, 0x72, 0x40, 0x88, 0xc0, 0x63, 0xc7, 0x33];
 
 /// The `update-test` feature is only for the release workflow's update test, which must not depend on the real key.
 /// A program built with it trusts this published key, and is never released: the release job checks that the program
@@ -46,7 +58,7 @@ fn trusted_keys() -> Vec<[u8; 32]> {
 
 #[cfg(not(feature = "update-test"))]
 fn trusted_keys() -> Vec<[u8; 32]> {
-    vec![PUBLIC_KEY, BACKUP_PUBLIC_KEY]
+    vec![by_build!(PUBLIC_KEY, NIGHTLY_PUBLIC_KEY), BACKUP_PUBLIC_KEY]
 }
 
 // ---------------------------------------------------------------- versions and the signed list
@@ -206,7 +218,7 @@ pub fn detect() -> Install {
     }
 }
 
-/// The ending of the release file this install needs, after `daleris-v1.2.3-`.
+/// The ending of the release file this install needs, after `daleris-v1.2.3-` or `daleris-nightly-v26.12.2903-`.
 fn asset_suffix(install: &Install) -> Option<String> {
     let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
     Some(match install {
@@ -290,7 +302,7 @@ fn updates_dir(service: bool) -> Option<PathBuf> {
 
 fn fetch_manifest(dir: &Path, service: bool) -> Result<Manifest, String> {
     let test = base_url(service);
-    let base = test.clone().map(|u| u.trim_end_matches('/').to_string()).unwrap_or_else(|| format!("{RELEASES}/latest/download"));
+    let base = test.clone().map(|u| u.trim_end_matches('/').to_string()).unwrap_or_else(|| format!("{RELEASES}/{}", by_build!("latest/download", "download/nightly")));
     let (list, sig) = (dir.join("latest.json"), dir.join("latest.json.sig"));
     download(&format!("{base}/latest.json"), &list, test.is_some())?;
     download(&format!("{base}/latest.json.sig"), &sig, test.is_some())?;
@@ -302,13 +314,15 @@ fn fetch_manifest(dir: &Path, service: bool) -> Result<Manifest, String> {
 /// checking again right before it runs.
 fn fetch_asset(manifest: &Manifest, install: &Install, dir: &Path, service: bool) -> Result<(PathBuf, String), String> {
     let suffix = asset_suffix(install).ok_or(tr("This copy can't update itself"))?;
-    let name = format!("daleris-v{}-{suffix}", manifest.version);
+    let name = format!("{ID}-v{}-{suffix}", manifest.version);
     let hash = manifest.files.iter().find(|(n, _)| *n == name).map(|(_, h)| h.as_str()).ok_or_else(|| trf!("The release has no {name}", name = name))?;
     let path = dir.join(&name);
     if sha256_of(&path).as_deref() != Some(hash) {
         let test = base_url(service);
         let url = match &test {
             Some(base) => format!("{}/{name}", base.trim_end_matches('/')),
+            // there's one release for all nightly builds, which holds the newest
+            None if NIGHTLY.is_some() => format!("{RELEASES}/download/nightly/{name}"),
             None => format!("{RELEASES}/download/v{}/{name}", manifest.version),
         };
         download(&url, &path, test.is_some())?;
@@ -487,7 +501,7 @@ fn replace_mac_app(app: &Path, dmg: &Path) -> Result<(), String> {
     let output = hidden("hdiutil").args(["attach", "-nobrowse", "-readonly", "-plist"]).arg(dmg).output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&output.stdout).to_string();
     let volume = text.split("<string>").filter_map(|s| s.split("</string>").next()).find(|s| s.starts_with("/Volumes/")).ok_or(tr("Couldn't open the update's disk image"))?.to_string();
-    let source = Path::new(&volume).join("Daleris.app"); // i18n-ignore: the app bundle's file name
+    let source = Path::new(&volume).join(format!("{NAME}.app"));
     let fresh = app.with_extension("new");
     let _ = std::fs::remove_dir_all(&fresh);
     let copied = hidden("ditto").arg(&source).arg(&fresh).status().is_ok_and(|s| s.success());
@@ -805,7 +819,7 @@ fn install_linux_package(packager: LinuxPackager, package: &Path, hash: &str) ->
 /// The settings page's switch for a machine install, as the task can't read anyone's settings: 0 or 1 in this file.
 #[cfg(windows)]
 fn machine_switch_file() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("ProgramData")?).join("Daleris").join("auto-update.txt")) // i18n-ignore: folder name
+    Some(PathBuf::from(std::env::var_os("ProgramData")?).join(NAME).join("auto-update.txt")) // i18n-ignore: folder name
 }
 
 #[cfg(not(windows))]
@@ -845,9 +859,10 @@ fn machine_may_update(policy: &crate::policy::Policy, switch: Option<bool>) -> b
 
 #[cfg(windows)]
 fn another_copy_running() -> bool {
-    let output = hidden(&system_tool("tasklist")).args(["/FI", "IMAGENAME eq daleris.exe", "/NH", "/FO", "CSV"]).output(); // i18n-ignore: tasklist's filter
+    use daleris_integration::app::EXE;
+    let output = hidden(&system_tool("tasklist")).args(["/FI", &format!("IMAGENAME eq {EXE}"), "/NH", "/FO", "CSV"]).output(); // i18n-ignore: tasklist's filter
     // this process is one of them
-    output.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).matches("daleris.exe").count() > 1)
+    output.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).matches(EXE).count() > 1)
 }
 
 #[cfg(not(windows))]
@@ -927,7 +942,7 @@ pub fn handle_command_line() -> Option<i32> {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     match args.first().map(String::as_str) {
         Some("--version") => {
-            println!("Daleris {CURRENT}"); // i18n-ignore: the app's name and version, which scripts compare
+            println!("{NAME} {CURRENT}"); // i18n-ignore: the app's name and version, which scripts compare
             log::info!("--version: {CURRENT}");
             Some(0)
         }
@@ -989,7 +1004,23 @@ mod tests {
     fn the_real_key_is_a_valid_key() {
         assert!(VerifyingKey::from_bytes(&PUBLIC_KEY).is_ok());
         assert!(VerifyingKey::from_bytes(&BACKUP_PUBLIC_KEY).is_ok());
+        assert!(VerifyingKey::from_bytes(&NIGHTLY_PUBLIC_KEY).is_ok());
         assert_ne!(PUBLIC_KEY, BACKUP_PUBLIC_KEY);
+        assert_ne!(PUBLIC_KEY, NIGHTLY_PUBLIC_KEY);
+    }
+
+    #[cfg(not(feature = "update-test"))]
+    #[test]
+    fn a_release_and_a_nightly_build_dont_take_each_others_updates() {
+        assert_eq!(trusted_keys().contains(&NIGHTLY_PUBLIC_KEY), NIGHTLY.is_some());
+        assert_eq!(trusted_keys().contains(&PUBLIC_KEY), NIGHTLY.is_none());
+    }
+
+    #[test]
+    fn a_later_nightly_build_is_newer() {
+        assert!(is_newer("26.12.2903", "26.12.903"), "the 29th after the 9th");
+        assert!(is_newer("27.1.103", "26.12.3103"), "a new year");
+        assert!(is_newer("26.12.2915", "26.12.2903"), "a second one on a day");
     }
 
     #[cfg(not(feature = "update-test"))]

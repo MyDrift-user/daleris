@@ -99,7 +99,7 @@ fn start_ready_window() {
     // One start at a time per person and session: several asks at once (Win + E pressed again and again on a busy
     // PC, a window shown while another was starting) would each start a copy, and all but one would end again.
     use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
-    let Ok(starting) = (unsafe { windows::Win32::System::Threading::CreateMutexW(None, true, windows::core::w!(r"Local\DalerisReadyWindowStarting")) }) else { return };
+    let Ok(starting) = (unsafe { windows::Win32::System::Threading::CreateMutexW(None, true, daleris_integration::by_build!(windows::core::w!(r"Local\DalerisReadyWindowStarting"), windows::core::w!(r"Local\DalerisNightlyReadyWindowStarting"))) }) else { return };
     let ours = unsafe { GetLastError() } != ERROR_ALREADY_EXISTS;
     if ours && !daleris_integration::pipe::ready_is_up() {
         if let Some(exe) = hive.program_path().filter(|p| p.is_file()) {

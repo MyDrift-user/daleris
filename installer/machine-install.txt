@@ -1,1 +1,1 @@
-Daleris was installed for everyone on this PC. Updates come from the "Daleris Updater" scheduled task.
+Installed for everyone on this PC. Updates come from the scheduled task with this program's name and "Updater".

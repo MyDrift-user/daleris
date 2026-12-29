@@ -26,7 +26,7 @@ const PAGES: [(&str, &[(Page, &str, &str)]); 4] = [
     (tx("Basics"), &[(Page::General, I_SETTINGS, tx("General")), (Page::Appearance, I_PALETTE, tx("Appearance")), (Page::Icons, I_PICTURE, tx("Icons"))]),
     (tx("Files"), &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search")), (Page::History, I_HISTORY, tx("History")), (Page::Downloads, I_DOWNLOAD, tx("Downloads")), (Page::Git, I_BRANCH, tx("Git")), (Page::Explorer, I_EXPLORER, tx("Windows Explorer"))]),
     (tx("Layout"), &[(Page::Sidebar, I_NAVPANE, tx("Sidebar")), (Page::Ribbon, I_GRID, tx("Ribbon bar")), (Page::ContextMenu, I_MENU, tx("Right-click menu")), (Page::Shortcuts, I_KEYBOARD, tx("Keyboard shortcuts"))]),
-    ("Daleris", &[(Page::About, I_INFO, tx("About & updates"))]), // i18n-ignore: the app's name
+    (daleris_integration::app::NAME, &[(Page::About, I_INFO, tx("About & updates"))]), // i18n-ignore: the app's name
 ];
 
 /// Every page there is here, with its group: standing in for File Explorer only means something on Windows.
@@ -1408,7 +1408,7 @@ impl App {
                 paint_logo(ui.painter(), r);
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("Daleris").size(20.0).strong()); // i18n-ignore: the app's name
+                    ui.label(egui::RichText::new(daleris_integration::app::NAME).size(20.0).strong()); // i18n-ignore: the app's name
                     ui.add_space(2.0);
                     ui.label(trf!("Version {version}", version = crate::update::CURRENT));
                     ui.add_space(4.0);
@@ -1421,7 +1421,7 @@ impl App {
                         ui.spacing_mut().item_spacing = vec2(20.0, 6.0);
                         for (label, url) in [
                             (tr("Project"), crate::update::PROJECT.to_string()),
-                            (tr("What's new"), crate::update::RELEASES.to_string()),
+                            (tr("What's new"), format!("{}{}", crate::update::RELEASES, daleris_integration::by_build!("", "/tag/nightly"))),
                             (tr("Report a problem"), format!("{}/issues", crate::update::PROJECT)),
                             (tr("Licence"), format!("{}/blob/main/LICENSE", crate::update::PROJECT)),
                         ] {

@@ -90,9 +90,9 @@ fn session() -> u32 {
     id
 }
 
-/// `\\.\pipe\daleris-<user>-<session>`.
+/// `\\.\pipe\daleris-<user>-<session>`, or that of the nightly build.
 pub fn pipe_name() -> Option<String> {
-    Some(format!(r"\\.\pipe\daleris-{}-{}", sid_text()?, session()))
+    Some(format!(r"\\.\pipe\{}-{}-{}", crate::app::ID, sid_text()?, session()))
 }
 
 /// The pipe one window listens on, so another window can hand it a tab dragged onto it: `<pipe_name>-w<pid>`.

@@ -902,7 +902,8 @@ fn config(w: &Want, url: &str, piece: Option<(u64, Option<u64>)>) -> String {
         c += &format!("range = \"{from}-{}\"\n", to.map_or(String::new(), |t| (t - 1).to_string()));
     }
     c += "silent\nshow-error\nlocation\nmax-redirs = 20\ngloboff\nproto = \"=http,https\"\nproto-redir = \"=http,https\"\nconnect-timeout = 20\nspeed-limit = 1\nspeed-time = 90\ninclude\nsuppress-connect-headers\n";
-    let agent = if w.agent.is_empty() { concat!("Daleris/", env!("CARGO_PKG_VERSION")) } else { &w.agent }; // i18n-ignore: a program's name for servers
+    let own = format!("Daleris/{}", crate::update::CURRENT); // i18n-ignore: a program's name for servers
+    let agent = if w.agent.is_empty() { &own } else { &w.agent };
     c += &format!("user-agent = {}\n", q(agent));
     if crate::download::is_web(&w.referrer) {
         c += &format!("referer = {}\n", q(&w.referrer));

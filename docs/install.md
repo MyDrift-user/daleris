@@ -49,6 +49,22 @@ Daleris looks for a new release at startup and every 6 hours, and installs it by
 
 Every release lists its files' checksums in `latest.json`, signed in `latest.json.sig`. Daleris checks that signature against a key built into it, and refuses anything that doesn't match. Administrators can fix automatic updates on or off with the **AutomaticUpdates** policy, or stop Daleris looking for updates at all with **DisableUpdates**. `daleris --update-now` does an update check from a script.
 
+## Nightly builds
+
+Daleris Nightly is what's being worked on right now, for trying new things before they're released. It's built every night something is new, and always in the release called **[nightly](../../../releases/tag/nightly)**. Things in it may be half done or broken.
+
+It's an app of its own with an orange icon, so it can be installed beside Daleris and neither changes the other:
+
+| | Daleris | Daleris Nightly |
+|---|---|---|
+| Version | such as `0.0.9` | the day and hour it was built, such as `26.12.2903` |
+| Updates to | the newest release | the newest nightly build |
+| Files | `daleris-v...` | `daleris-nightly-v...` |
+| Command on Linux | `daleris` | `daleris-nightly` |
+| Its own | settings, log, history, downloads and saved passwords | the same, starting empty |
+
+Everything on this page is true for it too, with `Daleris Nightly` or `daleris-nightly` in place of the name, also in the folders below. Policies count for both. What only one program can have on a PC, such as Win + E, Open and Save dialogs, magnet links or the browser extension, stays with Daleris: it's off in the nightly build until you switch it on there. Have it on in one of the two only. Going back to releases is uninstalling Daleris Nightly.
+
 ## Settings file and logs
 
 Settings are a plain text file with one `name=value` per line, also shown under **Settings > About & updates**. Open windows read it again when they get focus.

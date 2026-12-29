@@ -1,6 +1,9 @@
+# What it's called, for the tests that read this.
+. "$PSScriptRoot\names.ps1"
+
 # Only admins and SYSTEM may change a folder whose program the update task runs as SYSTEM, and it still has to run.
 function Assert-Locked($folder) {
-  $p = Start-Process "$folder\daleris.exe" -ArgumentList '--version' -Wait -PassThru
+  $p = Start-Process "$folder\$AppFile.exe" -ArgumentList '--version' -Wait -PassThru
   if ($p.ExitCode) { throw "The program in $folder doesn't run: $($p.ExitCode)" }
   foreach ($path in @($folder) + @(Get-ChildItem $folder -Recurse | ForEach-Object FullName)) {
     $rules = (Get-Acl $path).Access

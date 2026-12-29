@@ -8,7 +8,7 @@
 /// What the entries are called, so they can be found and removed by hand too.
 #[cfg_attr(any(test, target_os = "macos"), allow(dead_code))]
 fn title(id: &str) -> String {
-    format!("Daleris: {id}") // i18n-ignore: the app's name, and what it finds the entry by
+    format!("{}: {id}", daleris_integration::app::NAME) // i18n-ignore: the app's name, and what it finds the entry by
 }
 
 /// Whether this process may only read. In the tests each thread is one of its own.
@@ -118,7 +118,7 @@ mod system {
 mod system {
     use security_framework::passwords::{delete_generic_password, get_generic_password, set_generic_password};
 
-    const SERVICE: &str = "Daleris"; // i18n-ignore: the app's name
+    const SERVICE: &str = daleris_integration::app::NAME;
 
     pub fn read(id: &str) -> Option<String> {
         String::from_utf8(get_generic_password(SERVICE, id).ok()?).ok()
