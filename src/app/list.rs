@@ -1403,19 +1403,35 @@ impl App {
                 self.read_preview();
             }
         }
+        // as wide as someone made it, and narrower for as long as the window has no room for that
+        let most = (root.available_width() - LIST_LEAST).max(PREVIEW_LEAST);
+        let id = root.scope_id().with("preview");
+        let grip = id.with("__resize"); // i18n-ignore: egui's name for it
+        if !root.ctx().read_response(grip).is_some_and(|r| r.dragged() || r.drag_stopped()) {
+            self.preview_w = self.settings.preview_w.unwrap_or(by_look(300.0, 280.0)).min(most);
+            let outer_rect = Rect::from_min_size(root.max_rect().min, vec2(self.preview_w, 1.0));
+            root.ctx().data_mut(|d| d.insert_persisted(id, egui::containers::panel::PanelState { outer_rect }));
+        }
+        let made = |app: &mut App, ctx: &egui::Context, w: f32| {
+            app.preview_w = w;
+            if ctx.read_response(grip).is_some_and(|r| r.drag_stopped()) {
+                app.settings.preview_w = Some(w);
+                app.save_settings();
+            }
+        };
         if own() {
             // it slides in from the right, as wide as it stays, and takes with it what's below it
             let frame = shapes::side_sheet(egui::Margin::same(8)).outer_margin(egui::Margin { left: 4, right: 8, top: 8, bottom: 0 });
             let body = |app: &mut App, ui: &mut Ui| app.preview_body(ui, t);
             let id = egui::Id::unique("preview-body");
             if there >= 1.0 {
-                let panel = egui::Panel::right("preview").default_size(self.preview_w).size_range(232.0..=652.0).frame(frame);
+                let panel = egui::Panel::right("preview").default_size(self.preview_w).size_range(PREVIEW_LEAST..=most).frame(frame);
                 let r = shapes::divided(root, panel, "preview", false, false, |ui| {
                     let room = ui.available_rect_before_wrap();
                     ui.scope_builder(egui::UiBuilder::new().scope_id(id).max_rect(room), |ui| body(self, ui));
                     ui.advance_cursor_after_rect(room);
                 });
-                self.preview_w = r.response.rect.width();
+                made(self, root.ctx(), r.response.rect.width());
                 return;
             }
             let w = self.preview_w;
@@ -1430,7 +1446,8 @@ impl App {
             return;
         }
         let frame = egui::Frame::new().fill(SIDE()).inner_margin(egui::Margin::same(14));
-        egui::Panel::right("preview").resizable(true).default_size(300.0).size_range(220.0..=640.0).frame(frame).show_separator_line(false).show(root, |ui| self.preview_body(ui, t));
+        let r = egui::Panel::right("preview").resizable(true).default_size(self.preview_w).size_range(PREVIEW_LEAST..=most).frame(frame).show_separator_line(false).show(root, |ui| self.preview_body(ui, t));
+        made(self, root.ctx(), r.response.rect.width());
     }
 
     fn preview_body(&mut self, ui: &mut Ui, t: &Tab) {
