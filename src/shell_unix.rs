@@ -176,6 +176,9 @@ fn spawn_wait(c: &mut Command, most: std::time::Duration) -> bool {
 
 fn thumbnail(path: &Path, size: u32, never_larger: bool) -> Option<RawImg> {
     let ext = path.extension()?.to_string_lossy().to_lowercase();
+    if ext == "pdf" {
+        return crate::pdf::first_page(path, size).map(|(w, h, rgba)| RawImg { w, h, rgba, premultiplied: true });
+    }
     if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp") {
         return None;
     }

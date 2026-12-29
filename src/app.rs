@@ -4406,7 +4406,7 @@ impl App {
         const STEPS: [i32; 10] = [256, 320, 400, 512, 640, 800, 1000, 1280, 1600, 2048];
         let kind = kind_of(e.ext(), e.is_dir);
         let own_icons = self.settings.pack() != "system" || self.fills_gap(e.ext(), e.is_dir);
-        let has_one = matches!(kind, Kind::Image | Kind::Video) || (kind == Kind::Document && !own_icons);
+        let has_one = matches!(kind, Kind::Image | Kind::Video) || (kind == Kind::Document && !own_icons) || (cfg!(not(windows)) && e.ext() == "pdf");
         if !has_one || e.attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) != 0 || fsx::is_remote(path) || crate::archive::is_inside(path) {
             return Err(false);
         }

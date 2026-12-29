@@ -186,6 +186,32 @@ fn work(path: &Path, password: Option<&str>, wanted: &(Mutex<Wanted>, Condvar), 
     }
 }
 
+/// The first page as a picture, its longer side `side` pixels long: how wide and high it is, and its pixels. None when
+/// there's none, when it needs a password, and when it takes too long, as nobody waits for a preview.
+#[cfg(not(windows))]
+pub fn first_page(path: &Path, side: u32) -> Option<(usize, usize, Vec<u8>)> {
+    const MOST_READ: u64 = 100 << 20;
+    if std::fs::metadata(path).ok().filter(|m| m.is_file())?.len() > MOST_READ {
+        return None;
+    }
+    let (tx, rx) = channel();
+    let path = path.to_path_buf();
+    // a thread of its own, so that one that never ends holds up no other picture
+    crate::bg::spawn("pdf-page", move || {
+        let draw = || {
+            let pdf = Pdf::new_with_password(std::fs::read(&path).ok()?, "").ok()?;
+            let page = pdf.pages().first()?;
+            let (w, h) = page.render_dimensions();
+            let to = (side as f32).min(MOST_SIDE) / w.max(h).max(1.0);
+            let look = hayro::PixmapSettings { x_scale: to, y_scale: to, bg_color: hayro::vello_cpu::color::palette::css::WHITE };
+            let p = hayro::render(page, &hayro::RenderCache::new(), &interpret::InterpreterSettings::default(), &hayro::RenderSettings::default(), &look);
+            Some((usize::from(p.width()), usize::from(p.height()), p.data_as_u8_slice().to_vec()))
+        };
+        let _ = tx.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(draw)).ok().flatten());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(10)).ok().flatten()
+}
+
 /// The text of one page after the other, for the search inside files, until `each` has had enough. False when the file
 /// can't be read, or needs a password.
 pub fn texts(bytes: Vec<u8>, mut each: impl FnMut(&str) -> bool) -> bool {
@@ -318,6 +344,19 @@ pub mod tests {
 
     fn next(d: &Doc) -> Got {
         d.got.recv_timeout(std::time::Duration::from_secs(30)).expect("an answer")
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_first_page_is_a_picture_and_what_is_broken_none() {
+        let p = std::env::temp_dir().join(format!("daleris-page-{}.pdf", std::process::id()));
+        std::fs::write(&p, with_text(&[&["Hello"], &["no"]])).unwrap(); // i18n-ignore: a test's text
+        let (w, h, px) = first_page(&p, 600).unwrap();
+        assert!((w, h) == (600, 400) && px.len() == w * h * 4 && px[..4] == [255; 4] && px.chunks(4).any(|c| c[0] < 60));
+        std::fs::write(&p, "%PDF-1.7 and nothing more").unwrap(); // i18n-ignore: a test's text
+        assert!(first_page(&p, 600).is_none());
+        std::fs::remove_file(&p).unwrap();
+        assert!(first_page(&p, 600).is_none());
     }
 
     #[test]

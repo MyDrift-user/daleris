@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- Linux and macOS: the preview pane shows the first page of a PDF
 - The preview pane stays as wide as you made it, also the next time Daleris starts, and can be made wider than before. In a small window it gives way to the list
 - The preview pane shows pictures as wide as the pane and as high as there is room for, instead of small ones with empty space around them. Text uses all of its height too
 - The branch of a repository is a button in the ribbon bar now, with the same menu as before, instead of small print in the bottom bar. Settings > Ribbon bar moves or hides it. Who had it switched off doesn't get it
