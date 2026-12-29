@@ -72,7 +72,7 @@ VALUES
                                       person on their own. Windows and Linux
   ShowGit                   DWORD     1 on (the default when git is installed), 0 off: everything about Git in folders
   GitMarks                  DWORD     1 on (the default), 0 off: marks on changed, new, staged and ignored files
-  GitBranch                 DWORD     1 on (the default), 0 off: the branch in the bottom bar
+  GitBranch                 DWORD     1 on (the default), 0 off: the branch in the ribbon bar
   GitHideIgnored            DWORD     1 on, 0 off (the default): files a repository ignores aren't listed
   GitNetwork                DWORD     1 on, 0 off (the default): on network drives too, where git reads every file's
                                       details over the network
@@ -234,7 +234,7 @@ VALUES
   ExplorerDialogExclusions  SZ        apps that keep the Windows file dialog, separated by |, as names or folders
 
   Ribbon items: new sep1 cut copy paste rename delete sep2 sort filter view more terminal hidden panes preview
-                downloads duplicates clone
+                downloads duplicates clone git
   Also as many dividers as needed, sep3, sep4 and so on, and commands from CustomCommands for ribbon, as bar: and the
   name in lower case.
   Fixing RibbonLeft or RibbonRight shows only the items listed on either side.

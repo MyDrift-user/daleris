@@ -38,7 +38,7 @@
       <string id="DisableTorrentsExplain">Daleris takes no magnet links and .torrent files and shows nothing about them. Torrents that are in the list already stop, and come back once this is off again. A .torrent file on a website is downloaded like any other file.</string>
       <string id="ShowGit">Show Git in folders</string>
       <string id="GitMarks">Git: marks on files</string>
-      <string id="GitBranch">Git: branch in the bottom bar</string>
+      <string id="GitBranch">Git: branch in the ribbon bar</string>
       <string id="GitHideIgnored">Git: hide ignored files</string>
       <string id="GitNetwork">Git: on network drives too</string>
       <string id="GitColumnMessage">Git: column with the last commit</string>

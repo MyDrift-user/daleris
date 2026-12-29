@@ -1134,7 +1134,7 @@ pub struct Settings {
 }
 
 /// Everything the ribbon bar can show: id, icon, name in Settings.
-const RIBBON_ITEMS: [(&str, &str, &str); 20] = [
+const RIBBON_ITEMS: [(&str, &str, &str); 21] = [
     ("new", I_ADD, tx("New")),
     ("sep1", I_GRIP, tx("Divider")),
     ("cut", I_CUT, tx("Cut")),
@@ -1146,6 +1146,7 @@ const RIBBON_ITEMS: [(&str, &str, &str); 20] = [
     ("sort", I_SORT, tx("Sort")),
     ("filter", I_FILTER, tx("Filter")),
     ("view", I_LIST, tx("View")),
+    ("git", I_BRANCH, tx("Git branch")),
     ("more", I_MORE, tx("Three dots (menu for this folder)")),
     ("terminal", I_TERMINAL, tx("Open in Terminal")),
     ("hidden", I_EYE, tx("Show hidden items")),
@@ -1166,7 +1167,8 @@ fn is_bar_divider(id: &str) -> bool {
 
 /// Not on the bar until someone puts them there, see `fix_ribbon`.
 const RIBBON_EXTRA: [&str; 3] = ["duplicates", "clone", "downloads"];
-const RIBBON_LEFT: [&str; 11] = ["new", "sep1", "cut", "copy", "paste", "rename", "delete", "sep2", "sort", "filter", "view"];
+/// The branch is only there in a repository, so it's the last: nothing moves when it comes and goes.
+const RIBBON_LEFT: [&str; 12] = ["new", "sep1", "cut", "copy", "paste", "rename", "delete", "sep2", "sort", "filter", "view", "git"];
 /// The preview pane's button is over the pane, at the window's edge.
 const RIBBON_RIGHT: [&str; 6] = ["more", "terminal", "hidden", "panes", "shelf", "preview"];
 
@@ -1436,8 +1438,9 @@ impl Settings {
                 self.ribbon_left.push(id.to_string());
             }
         }
-        // one's own go to the end of the left side
-        self.ribbon_left.extend(own.iter().filter(|id| seen.insert(id.to_string())).cloned());
+        // one's own go to the end of the left side, before the branch, which comes and goes
+        let at = self.ribbon_left.len() - usize::from(self.ribbon_left.last().is_some_and(|l| l == "git"));
+        self.ribbon_left.splice(at..at, own.iter().filter(|id| seen.insert(id.to_string())).cloned());
         self.ribbon_hidden.retain(|id| RIBBON_ITEMS.iter().any(|(k, _, _)| k == id) || own.contains(id));
         // new ones go before the preview pane's button where that's the last
         let add = |right: &mut Vec<String>, id: &str| {
@@ -2171,6 +2174,11 @@ impl Settings {
             s.ribbon_left.retain(|id| id != "downloads");
         }
         s.fix_ribbon();
+        // the branch was in the bottom bar, with a switch of its own: who had it off doesn't get its button either
+        if !s.git_branch && !pol.has_fixed("git_branch") {
+            s.git_branch = true;
+            s.ribbon_hidden.insert("git".into());
+        }
         s.enforce(&pol);
         crate::remote::learn(&s.servers);
         s
@@ -5710,7 +5718,7 @@ mod tests {
         let key = s.custom[0].key();
         assert_eq!(key, "bar:open   here");
         assert_eq!(s.ribbon_left[..3], ["new", "sep7", "cut"]);
-        assert_eq!(s.ribbon_left.last(), Some(&key), "a new one is at the end");
+        assert!(s.ribbon_left.ends_with(&[key.clone(), "git".into()]), "a new one is at the end, before what comes and goes");
         assert!(!s.ribbon_left.iter().any(|id| id == "sepx" || id == "bar:gone" || id.starts_with("custom:")));
         s.ribbon_left.retain(|id| *id != key);
         s.ribbon_left.insert(0, key.clone());
@@ -5720,6 +5728,17 @@ mod tests {
         s.custom.remove(0);
         s.fix_ribbon();
         assert!(!s.ribbon_left.contains(&key) && !s.ribbon_hidden.contains(&key));
+    }
+
+    #[test]
+    fn the_branch_is_on_the_bar_unless_it_was_off() {
+        let shown = |s: &Settings| s.ribbon_shown(&s.ribbon_left).last().is_some_and(|id| id == "git");
+        let was = |on: u8| Settings::load_from(Some(format!("version=3\ngit_branch={on}\nrleft=new|cut|sort|filter|view\nrhide=cut\n")));
+        assert!(shown(&was(1)) && !shown(&was(0)));
+        let mut s = was(0);
+        assert!(s.ribbon_hidden.contains("cut") && s.git_branch);
+        s.ribbon_hidden.remove("git");
+        assert!(shown(&Settings::load_from(Some(s.text(&[])))), "put back there, it stays");
     }
 
     #[test]

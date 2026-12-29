@@ -245,7 +245,7 @@ impl App {
                     to = Page::Branches;
                 }
                 line_between(ui);
-                let most = ((ui.ctx().content_rect().height() - 130.0) / ROW).clamp(3.0, 14.0).floor();
+                let most = ((ui.ctx().content_rect().height() - 225.0) / ROW).clamp(3.0, 14.0).floor();
                 egui::ScrollArea::vertical().id_salt("others").max_height(ROW * most).auto_shrink([false, true]).show_rows(ui, ROW, rows.len(), |ui, range| {
                     for (is_head, t) in &rows[range] {
                         if *is_head {
@@ -316,7 +316,7 @@ impl App {
     /// The files in a stash, each with its mark.
     fn stash_files(&self, ui: &mut Ui, id: &str) {
         const FILE: f32 = 24.0;
-        let most = ((ui.ctx().content_rect().height() - 300.0) / FILE).clamp(2.0, 10.0).floor();
+        let most = ((ui.ctx().content_rect().height() - 395.0) / FILE).clamp(2.0, 10.0).floor();
         let Some(files) = self.git.sync.contents.known.get(id) else {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), FILE), Sense::hover());
             chrome::shimmer(ui, Rect::from_center_size(r.center(), vec2(160.0, 3.0)));
