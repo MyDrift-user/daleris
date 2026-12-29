@@ -107,8 +107,6 @@ fn slider_value(at: f32, (min, max): (u16, u16)) -> u16 {
     ((z / 5.0).round() * 5.0) as u16
 }
 
-/// How wide the zoom slider in the bottom bar is, with its number and the way back.
-const ZOOM_ROOM: f32 = 180.0;
 
 /// A command's icon in front of the word on a button in the ribbon bar: out of sight when `command_before` draws it.
 fn room_for(glyph: &'static str) -> egui::RichText {
@@ -121,13 +119,13 @@ fn worded(word: &str) -> egui::RichText {
 }
 
 /// How high the buttons in the ribbon bar are, of its 40.
-const BAR_BUTTON_H: f32 = 33.0;
+pub(super) const BAR_BUTTON_H: f32 = 33.0;
 
 /// How far below the ribbon bar what its buttons open is.
-const BAR_GAP: f32 = 2.0;
+pub(super) const BAR_GAP: f32 = 2.0;
 
 /// A button's place in the ribbon bar, as high as the bar: the buttons aren't all alike, and what they open is on one line.
-fn under_bar(button: Rect) -> Rect {
+pub(super) fn under_bar(button: Rect) -> Rect {
     if own() {
         return button;
     }
@@ -1217,8 +1215,9 @@ impl App {
 
     pub(super) fn command_bar(&mut self, root: &mut Ui, t: &mut Tab) {
         self.dress_bar();
-        let left = self.settings.ribbon_shown(&self.settings.ribbon_left);
-        let right = self.settings.ribbon_shown(&self.settings.ribbon_right);
+        let git = self.has_git_button(t);
+        let shown = |side: &[String]| self.settings.ribbon_shown(side).into_iter().filter(|id| git || id != "git").collect::<Vec<_>>();
+        let (left, right) = (shown(&self.settings.ribbon_left), shown(&self.settings.ribbon_right));
         if left.is_empty() && right.is_empty() {
             return;
         }
@@ -1238,11 +1237,13 @@ impl App {
                 let divides = |id: Option<&String>| id.is_none_or(|id| is_bar_divider(id));
                 let toggles = own().then(|| [Toggles::new(ui, "left", left.len()), Toggles::new(ui, "right", right.len())]);
                 let part = |bar: &'static str, side: &[String], n: usize| Part { bar, n, first: n == 0 || divides(side.get(n - 1)), last: divides(side.get(n + 1)), toggles: toggles.as_ref().map(|t| &t[usize::from(bar == "right")]) };
+                self.git.room = (right.len() as f32) * 36.0 + 24.0;
                 for (n, id) in left.iter().enumerate() {
                     self.ribbon_item(ui, t, id, part("left", &left, n));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
+                    self.git.room = 8.0;
                     for (n, id) in right.iter().enumerate().rev() {
                         // in a narrow window, the ones next to the left side give way to it
                         let one = by_look(34.0, 46.0);
@@ -1409,6 +1410,7 @@ impl App {
                     command_before(ui, b.rect, view_glyph, true);
                 }
             }
+            "git" => self.git_button(ui, t, part),
             "more" => {
                 let r = command(ui, I_MORE, tr("Menu for this folder"), t.dir().is_some());
                 // a click on it while its menu is open only closes that
@@ -1959,7 +1961,7 @@ impl App {
                 if !self.settings.activity {
                     self.transfer_status(ui);
                     self.download_status(ui);
-                    self.git_status(ui);
+                    self.git_status(ui, t);
                 }
                 let small = |s: String| egui::RichText::new(s).size(12.0).color(DIM());
                 if let Some(s) = &t.search {
@@ -2033,15 +2035,7 @@ impl App {
                         ui.label(small(trf!("{drive}, {free} free of {total}", drive = d.title(), free = fmt_size(d.free), total = fmt_size(d.total))));
                     }
                     ui.add_space(14.0);
-                    let before = ui.available_width();
                     self.zoom_slider(ui, t);
-                    // the slider comes and goes, and the branch stays where it is: its room is kept, but in a narrow window
-                    let taken = before - ui.available_width();
-                    if taken < 1.0 && ui.ctx().content_rect().width() >= 900.0 {
-                        ui.add_space(ZOOM_ROOM);
-                    }
-                    ui.add_space(20.0);
-                    self.git_branch(ui, t);
                 });
             });
         });

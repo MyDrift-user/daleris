@@ -190,7 +190,7 @@ You need [Git](https://git-scm.com) installed. All of it can be switched off in 
 
 ### What changed, at a glance
 
-Changed, new, staged and conflicting files have a small mark. The bottom bar shows the branch and how far it's ahead or behind. Columns can show each item's last commit, and the right-click menu opens exactly that file on GitHub, GitLab, Forgejo or Gitea.
+Changed, new, staged and conflicting files have a small mark. The ribbon bar shows the branch and how far it's ahead or behind. Columns can show each item's last commit, and the right-click menu opens exactly that file on GitHub, GitLab, Forgejo or Gitea.
 
 ![A repository with marks on what changed, and each item's last commit in a column](assets/screenshots/git.webp)
 

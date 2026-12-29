@@ -41,7 +41,6 @@ impl App {
             let on = s.git;
             let off = || Forced::off(!on, &[(tr("Show Git in folders"), tr("Off"))]);
             ch |= switch_row_if(ui, SUB, off(), &mut s.git_marks, "git_marks", tr("Marks on files"), tr("Changed, new, staged, renamed or in conflict. Ignored files are faint. Point at a file's icon for what its mark says."), None);
-            ch |= switch_row_if(ui, SUB, off(), &mut s.git_branch, "git_branch", tr("Branch in the bottom bar"), tr("With how many commits it's ahead and behind, and a merge or rebase that isn't finished."), None);
             if switch_row_if(ui, SUB, off(), &mut s.git_hide_ignored, "git_hide_ignored", tr("Hide ignored files"), tr("What a repository's .gitignore leaves out. It's in the filter panel too."), None) {
                 (ch, again) = (true, true);
             }

@@ -1,4 +1,4 @@
-//! Git in the list, the bottom bar and Settings.
+//! Git in the list, the ribbon bar and Settings.
 
 pub const T: &[(&str, &str)] = &[
     ("Git", "Git"),
@@ -48,8 +48,7 @@ pub const T: &[(&str, &str)] = &[
     ("In the folders of a repository: marks on what has changed, the branch, and links to its page on the web.", "Nelle cartelle di un repository: segni su ciò che è cambiato, il branch e link alla sua pagina sul web."),
     ("Marks on files", "Segni sui file"),
     ("Changed, new, staged, renamed or in conflict. Ignored files are faint. Point at a file's icon for what its mark says.", "Modificati, nuovi, preparati, rinominati o in conflitto. I file ignorati sono sbiaditi. Punta l'icona di un file per vedere cosa dice il suo segno."),
-    ("Branch in the bottom bar", "Branch nella barra inferiore"),
-    ("With how many commits it's ahead and behind, and a merge or rebase that isn't finished.", "Con quanti commit è avanti e indietro, e un merge o rebase non finito."),
+    ("Git branch", "Branch Git"),
     ("What a repository's .gitignore leaves out. It's in the filter panel too.", "Ciò che il .gitignore di un repository esclude. È anche nel pannello dei filtri."),
     ("Git looks at every file of the repository, which takes long over a network and loads the server.", "Git guarda ogni file del repository, cosa che in rete richiede tempo e carica il server."),
     ("Columns in the Details view", "Colonne nella vista Dettagli"),

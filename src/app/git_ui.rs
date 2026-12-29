@@ -1,4 +1,4 @@
-//! Git where the files are: marks on them, the branch in the bottom bar, the last commit of each in columns, and links to
+//! Git where the files are: marks on them, the branch in the ribbon bar, the last commit of each in columns, and links to
 //! the web. What git has to say is asked for beside the window, see `crate::git`: one run at a time for a repository, only
 //! for the folders on screen, and the longer one takes the longer it is until the next.
 
@@ -23,6 +23,8 @@ pub(super) struct GitView {
     pub(super) page: git_page::PageState,
     /// clones, the server and other branches
     pub(super) sync: git_sync::Sync,
+    /// how much of the ribbon bar the branch's button leaves to the others
+    pub(super) room: f32,
 }
 
 struct Folder {
@@ -395,6 +397,11 @@ impl App {
         (at != b".git" && !at.starts_with(b".git/")).then_some((top, r, at))
     }
 
+    /// The repository's own folder.
+    pub(super) fn git_top(&self, path: &Path) -> Option<PathBuf> {
+        self.git_at(path).map(|(top, ..)| top.clone())
+    }
+
     /// Whether the tab shows a folder of a repository.
     pub(super) fn in_git(&self, t: &Tab) -> bool {
         t.dir().is_some_and(|d| self.git.folders.get(d).is_some_and(|f| f.top.is_some()) && self.git_at(d).is_some_and(|(_, r, _)| r.status.is_some()))
@@ -518,26 +525,23 @@ impl App {
         }
     }
 
-    /// The branch, in the bottom bar. Laid out from the right.
-    pub(super) fn git_branch(&mut self, ui: &mut Ui, t: &Tab) {
-        let Some(dir) = t.dir().filter(|_| self.settings.git_branch) else { return };
-        if self.git.folders.get(dir).is_none_or(|f| f.top.is_none()) {
-            return;
-        }
-        let Some((top, r, _)) = self.git_at(dir) else { return };
-        let room = ui.available_width() - 24.0;
-        if room < 60.0 {
-            return;
-        }
-        let small = FontId::proportional(12.0);
+    /// Whether the ribbon bar has the branch: in a repository.
+    pub(super) fn has_git_button(&self, t: &Tab) -> bool {
+        let known = |d: &Path| self.git.folders.get(d).is_some_and(|f| f.top.is_some()) && self.git_at(d).is_some_and(|(_, r, _)| r.why.is_some() || r.status.is_some());
+        self.settings.git_branch && t.dir().is_some_and(known)
+    }
+
+    /// The branch, in the ribbon bar.
+    pub(super) fn git_button(&mut self, ui: &mut Ui, t: &Tab, part: shapes::Part<'_>) {
+        let Some((top, r, _)) = t.dir().and_then(|d| self.git_at(d)) else { return };
+        let room = ui.available_width() - self.git.room;
         if let Some(why) = r.why.clone() {
             let top = top.clone();
-            let g = truncated(ui, tr("Git is off here"), small, DIM(), room - 20.0);
-            let resp = bar_part(ui, 20.0 + g.size().x, tr("Git is off here"));
-            ui.painter().text(pos2(resp.rect.left() + 7.0, resp.rect.center().y), Align2::CENTER_CENTER, ic(I_SHIELD), icon_font(12.0), DIM());
-            ui.painter().galley(pos2(resp.rect.left() + 18.0, resp.rect.center().y - g.size().y / 2.0), g, DIM());
-            show_above_bar(ui, &resp, egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(14)), |ui| self.git_why(ui, &top, &why));
-            let _ = resp.on_hover_text(tr("Click to see why"));
+            let resp = branch_button(ui, part, I_SHIELD, tr("Git is off here"), &[], room);
+            let open = under_button(ui, &resp, egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(14)), |ui| self.git_why(ui, &top, &why));
+            if !open {
+                let _ = resp.on_hover_text(tr("Click to see why"));
+            }
             return;
         }
         let Some(s) = r.status.clone() else { return };
@@ -550,48 +554,38 @@ impl App {
             Doing::Revert => tr("Reverting"),
             Doing::Bisect => tr("Bisecting"),
         });
-        let line = |ui: &Ui, s: &str, c| truncated(ui, s, small.clone(), c, 200.0);
         // after the name: how far ahead and behind, then what's going on
-        let mut after: Vec<(Option<&'static str>, Arc<egui::Galley>)> = Vec::new();
-        for (glyph, n) in [(I_UP, s.head.ahead), (I_DOWN, s.head.behind)] {
-            if n > 0 {
-                after.push((Some(glyph), line(ui, &fmt_count(n as usize), DIM())));
+        let mut after: Vec<(Option<&'static str>, String, Color32)> = Vec::new();
+        let jobs = self.git_jobs(&top);
+        if let Some((_, _, done)) = jobs.first() {
+            after.push((None, done.map_or_else(|| "…".to_string(), |d| format!("{:.0} %", d * 100.0)), ACCENT()));
+        } else {
+            for (glyph, n) in [(I_UP, s.head.ahead), (I_DOWN, s.head.behind)] {
+                if n > 0 {
+                    after.push((Some(glyph), fmt_count(n as usize), DIM()));
+                }
             }
         }
         // changes of this branch that are put aside
         let aside = self.own_stashes(&s).len();
         if aside > 0 {
-            after.push((Some(I_STASH), line(ui, "", DIM())));
+            after.push((Some(I_STASH), String::new(), DIM()));
         }
         if let Some(d) = doing {
-            after.push((None, line(ui, d, CAUTION())));
+            after.push((None, d.to_string(), CAUTION()));
         }
-        let tail: f32 = after.iter().map(|(g, t)| 8.0 + if g.is_some() { 12.0 } else { 0.0 } + t.size().x).sum();
-        let shown = truncated(ui, &name, small.clone(), DIM(), (room - 18.0 - tail).clamp(24.0, 260.0));
-        let resp = bar_part(ui, 18.0 + shown.size().x + tail, &name);
-        let y = resp.rect.center().y;
-        let mut x = resp.rect.left();
-        ui.painter().text(pos2(x + 7.0, y), Align2::CENTER_CENTER, ic(I_BRANCH), icon_font(12.0), DIM());
-        x += 18.0;
-        let w = shown.size().x;
-        ui.painter().galley(pos2(x, y - shown.size().y / 2.0), shown, DIM());
-        x += w;
-        for (glyph, text) in after {
-            x += 8.0;
-            if let Some(g) = glyph {
-                ui.painter().text(pos2(x + 5.0, y), Align2::CENTER_CENTER, ic(g), icon_font(10.0), DIM());
-                x += 12.0;
-            }
-            let w = text.size().x;
-            ui.painter().galley(pos2(x, y - text.size().y / 2.0), text, DIM());
-            x += w;
-        }
+        let resp = branch_button(ui, part, I_BRANCH, &name, &after, room);
         let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
         // asked for a moment before they're needed
         if let Some(k) = known.as_ref().filter(|_| open || resp.contains_pointer()) {
             self.git_branches(&top, k, &s);
         }
-        show_above_bar(ui, &resp, glass::menu_frame(ui.style()), |ui| {
+        under_button(ui, &resp, glass::menu_frame(ui.style()), |ui| {
+            for (id, label, _) in &jobs {
+                if menu_item(ui, I_STOP, &trf!("Stop: {what}", what = label), "") {
+                    self.stop_git_job(*id);
+                }
+            }
             if known.as_ref().is_some_and(|k| !self.branch_menu(ui, &top, k, &s)) {
                 return;
             }
@@ -730,32 +724,63 @@ pub(super) fn programs_box(ui: &mut Ui, asks: &[(String, String)]) {
     });
 }
 
-/// Something in the bottom bar to click on, `w` wide.
-fn bar_part(ui: &mut Ui, w: f32, name: &str) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(w, 18.0), Sense::click());
+/// The ribbon bar's button for the branch, `room` wide at most: the name gets shorter, and goes when there's none left for
+/// it, and at last what stands after it does too.
+fn branch_button(ui: &mut Ui, part: shapes::Part<'_>, glyph: &'static str, name: &str, after: &[(Option<&'static str>, String, Color32)], room: f32) -> Response {
+    const TEXT_AT: f32 = 34.0;
+    const ARROW: f32 = 26.0;
+    let mut after: Vec<_> = after.iter().map(|(g, t, c)| (*g, truncated(ui, t, FontId::proportional(12.5), *c, 200.0), *c)).collect();
+    let mut tail: f32 = after.iter().map(|(g, t, _)| 8.0 + if g.is_some() { 12.0 } else { 0.0 } + t.size().x).sum();
+    if room < TEXT_AT + tail {
+        after.clear();
+        tail = 0.0;
+    }
+    let left = room - TEXT_AT - tail - ARROW;
+    let shown = (left >= 40.0).then(|| truncated(ui, name, FontId::proportional(13.5), TEXT(), left.min(220.0)));
+    let w = shown.as_ref().map_or(if after.is_empty() { TEXT_AT } else { TEXT_AT + tail }, |g| TEXT_AT + g.size().x + tail + ARROW).round();
+    let (r, resp) = ui.allocate_exact_size(vec2(w, by_look(chrome::BAR_BUTTON_H, 32.0)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-    let (open, all) = (egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)), r.expand2(BAR_PART));
-    if open && own() {
-        // the foot of its menu
-        ui.painter().add(shapes::Join::of(ui.ctx(), all, false).neck(ui.ctx().pixels_per_point(), R_ROW(), R_ROW()));
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    if own() {
+        part.paint(ui, r, &resp, false, open);
     } else if open || resp.hovered() || resp.has_focus() {
-        ui.painter().rect_filled(all, CornerRadius::same(R_ROW()), HOVER());
+        ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), HOVER());
+    }
+    let (p, y) = (ui.painter(), r.center().y);
+    command(p, pos2(r.left() + if w > TEXT_AT { 19.0 } else { 17.0 }, y), glyph, 15.0, TEXT(), true);
+    let mut x = r.left() + if shown.is_some() { TEXT_AT } else { 24.0 };
+    let named = shown.is_some();
+    if let Some(g) = shown {
+        let w = g.size().x;
+        p.galley(pos2(x, y - g.size().y / 2.0), g, TEXT());
+        x += w;
+    }
+    for (glyph, text, col) in after {
+        x += 8.0;
+        if let Some(g) = glyph {
+            p.text(pos2(x + 5.0, y), Align2::CENTER_CENTER, ic(g), icon_font(10.0), col);
+            x += 12.0;
+        }
+        let w = text.size().x;
+        p.galley(pos2(x, y - text.size().y / 2.0), text, col);
+        x += w;
+    }
+    if named {
+        p.text(pos2(r.right() - 15.0, y), Align2::CENTER_CENTER, ic(I_CHEV_D), icon_font(9.0), DIM());
     }
     resp
 }
 
-/// How far what's lit goes past the text of a part of the bottom bar.
-const BAR_PART: egui::Vec2 = vec2(5.0, 1.0);
-
-/// The menu of a part of the bottom bar, one shape with it in Daleris's own look.
-fn show_above_bar(ui: &Ui, resp: &Response, frame: egui::Frame, add: impl FnOnce(&mut Ui)) {
-    let popup = above_bar(resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+/// What the branch's button opens, with things to type in, so a click in it doesn't close it. Whether it's open.
+fn under_button(ui: &Ui, resp: &Response, frame: egui::Frame, add: impl FnOnce(&mut Ui)) -> bool {
+    let popup = egui::Popup::from_toggle_button_response(resp).anchor(chrome::under_bar(resp.rect)).align(egui::RectAlign::BOTTOM_START).align_alternatives(&[egui::RectAlign::BOTTOM_END]).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let open = popup.is_open();
     if own() {
-        let part = resp.rect.expand2(BAR_PART);
-        glass::show_hung_in(popup.anchor(part), ui.ctx(), part, frame, add);
+        glass::show_hung_in(popup, ui.ctx(), resp.rect, frame, add);
     } else {
-        glass::show_in(popup, ui.ctx(), frame, add);
+        glass::show_in(popup.gap(chrome::BAR_GAP), ui.ctx(), frame, add);
     }
+    open
 }
 
 /// A popup that stands on the bottom bar over what opened it.

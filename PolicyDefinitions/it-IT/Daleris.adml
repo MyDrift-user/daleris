@@ -38,7 +38,7 @@
       <string id="DisableTorrentsExplain">Daleris non accetta link magnet e file .torrent e non ne mostra nulla. I torrent già nell'elenco si fermano e tornano quando questa opzione è di nuovo disattivata. Un file .torrent su un sito viene scaricato come qualsiasi altro file.</string>
       <string id="ShowGit">Mostra Git nelle cartelle</string>
       <string id="GitMarks">Git: segni sui file</string>
-      <string id="GitBranch">Git: branch nella barra inferiore</string>
+      <string id="GitBranch">Git: branch nella barra dei comandi</string>
       <string id="GitHideIgnored">Git: nascondi i file ignorati</string>
       <string id="GitNetwork">Git: anche sulle unità di rete</string>
       <string id="GitColumnMessage">Git: colonna con l'ultimo commit</string>

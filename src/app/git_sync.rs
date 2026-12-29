@@ -1,4 +1,4 @@
-//! Git that goes to a server or switches branches: the dialog that clones, the menu of the branch in the bottom bar, how
+//! Git that goes to a server or switches branches: the dialog that clones, the menu of the branch in the ribbon bar, how
 //! far things are, what's asked meanwhile, and what the browser's extension wants. Stashes are in `stash`. The work itself
 //! is in `crate::git`.
 
@@ -309,9 +309,23 @@ impl App {
         (s.last_id, stop, tell, Turn { busy, before })
     }
 
-    /// In the bottom bar: how far it is, and a click to end it.
-    pub(super) fn git_status(&mut self, ui: &mut Ui) {
-        let shown: Vec<&Job> = self.git.sync.jobs.iter().filter(|j| !j.quiet).collect();
+    /// What the branch's button says about its repository while there's no activity center: each job's number, what it is and
+    /// how far.
+    pub(super) fn git_jobs(&self, top: &Path) -> Vec<(u64, String, Option<f32>)> {
+        let of = Of::Repo(top.to_path_buf());
+        let jobs = self.git.sync.jobs.iter().filter(|j| !self.settings.activity && !j.quiet && j.of == of);
+        jobs.map(|j| (j.id, j.label.clone(), j.told.lock().unwrap_or_else(PoisonError::into_inner).map(|t| t.0))).collect()
+    }
+
+    pub(super) fn stop_git_job(&self, id: u64) {
+        self.git.sync.jobs.iter().filter(|j| j.id == id).for_each(|j| j.stop.store(true, Ordering::Relaxed));
+    }
+
+    /// In the bottom bar: how far it is, and a click to end it. Not what the branch's button says already.
+    pub(super) fn git_status(&mut self, ui: &mut Ui, t: &Tab) {
+        let on_bar = self.has_git_button(t) && [&self.settings.ribbon_left, &self.settings.ribbon_right].iter().any(|s| self.settings.ribbon_shown(s).iter().any(|id| id == "git"));
+        let there = t.dir().filter(|_| on_bar).and_then(|d| self.git_top(d)).map(Of::Repo);
+        let shown: Vec<&Job> = self.git.sync.jobs.iter().filter(|j| !j.quiet && there.as_ref() != Some(&j.of)).collect();
         let Some(first) = shown.first() else { return };
         let told = *first.told.lock().unwrap_or_else(PoisonError::into_inner);
         let speed = told.filter(|t| t.1 > 0).map(|t| format!("{}/s", fmt_size(t.1))).unwrap_or_default();
@@ -909,8 +923,8 @@ impl App {
             act = m.at.and_then(|a| lines.get(a)).cloned();
         }
         // as high as with all of them, so that nothing moves while they get fewer, with room for a new one
-        // as far as the window has room above the bottom bar for the rest of the menu too
-        let room = ((ui.ctx().content_rect().height() - 290.0 - above) / ROW).clamp(2.0, 9.0) as usize;
+        // as far as the window has room below the ribbon bar for the rest of the menu too
+        let room = ((ui.ctx().content_rect().height() - 385.0 - above) / ROW).clamp(2.0, 9.0) as usize;
         let high = ROW * (all.len() + 1).min(room) as f32;
         let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), high));
         ui.allocate_rect(area, Sense::hover());
