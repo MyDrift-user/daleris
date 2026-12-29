@@ -417,7 +417,7 @@ pub enum ImgReq {
     /// Small icon + type name, by extension (cheap, shared) or by full path (exe/lnk/ico, drives).
     Icon { key: String, path: String, by_attrs: bool, is_dir: bool, px: u32 },
     /// Shell thumbnail (images, videos, PDFs…, falls back to a big icon).
-    Thumb { key: String, path: PathBuf, size: i32, icon_only: bool, preview_only: bool },
+    Thumb { key: String, path: PathBuf, size: i32, icon_only: bool, preview_only: bool, /* Windows never makes them larger */ #[allow(dead_code)] never_larger: bool },
     /// The icon Explorer shows for a known folder (Desktop, Downloads…), read from its
     /// shell identity rather than its disk folder (which can carry a custom desktop.ini icon).
     KnownFolder { key: String, id: windows::core::GUID, px: u32 },
@@ -547,7 +547,7 @@ impl Loader {
                             let (img, tn) = unsafe { file_icon(path, *by_attrs, *is_dir, *px) };
                             ImgResult { key: key.clone(), img, type_name: tn, nobody_knows: if *is_dir { None } else { unknown_ending(Path::new(path)) } }
                         }
-                        ImgReq::Thumb { key, path, size, icon_only, preview_only } => {
+                        ImgReq::Thumb { key, path, size, icon_only, preview_only, .. } => {
                             let img = unsafe { thumbnail(path, *size, *icon_only, *preview_only) };
                             ImgResult { key: key.clone(), img, type_name: None, nobody_knows: if key.ends_with(":true") { None } else { unknown_ending(path) } }
                         }

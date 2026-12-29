@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- The preview pane shows pictures as wide as the pane and as high as there is room for, instead of small ones with empty space around them. Text uses all of its height too
 - The branch of a repository is a button in the ribbon bar now, with the same menu as before, instead of small print in the bottom bar. Settings > Ribbon bar moves or hides it. Who had it switched off doesn't get it
 - Open and save dialogs, their fields and their buttons have Daleris's own look throughout
 - The buttons for deleting for good are at the right of the dialog, like in every other one

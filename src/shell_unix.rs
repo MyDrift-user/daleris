@@ -48,7 +48,7 @@ pub struct RawImg {
 pub enum ImgReq {
     #[allow(dead_code)]
     Icon { key: String, path: String, by_attrs: bool, is_dir: bool, px: u32 },
-    Thumb { key: String, path: PathBuf, size: i32, icon_only: bool, #[allow(dead_code)] preview_only: bool },
+    Thumb { key: String, path: PathBuf, size: i32, icon_only: bool, #[allow(dead_code)] preview_only: bool, never_larger: bool },
     #[allow(dead_code)]
     KnownFolder { key: String, id: KfId, px: u32 },
     #[allow(dead_code)]
@@ -122,7 +122,7 @@ fn spawn_worker(i: usize, q: Queue, tx: Sender<ImgResult>, ctx: eframe::egui::Co
                 v.pop().unwrap()
             };
             let res = match &req {
-                ImgReq::Thumb { key, path, size, icon_only, .. } => ImgResult { key: key.clone(), img: if *icon_only { None } else { thumbnail(path, *size as u32) }, type_name: None, nobody_knows: None },
+                ImgReq::Thumb { key, path, size, icon_only, never_larger, .. } => ImgResult { key: key.clone(), img: if *icon_only { None } else { thumbnail(path, *size as u32, *never_larger) }, type_name: None, nobody_knows: None },
                 other => ImgResult { key: other.key().to_string(), img: None, type_name: None, nobody_knows: None },
             };
             if tx.send(res).is_err() {
@@ -135,7 +135,7 @@ fn spawn_worker(i: usize, q: Queue, tx: Sender<ImgResult>, ctx: eframe::egui::Co
 
 /// A picture file at about `size` pixels, such as a person's account picture.
 pub fn picture(path: &Path, size: u32) -> Option<RawImg> {
-    thumbnail(path, size)
+    thumbnail(path, size, false)
 }
 
 /// The first page of a document, a picture out of a film or the like, as Quick Look on macOS draws it.
@@ -151,7 +151,7 @@ pub fn document(path: &Path, side: u32) -> Option<RawImg> {
     c.args(["-t", "-s", &side.to_string(), "-o"]).arg(&dir).arg(&path);
     let ran = spawn_wait(&mut c, std::time::Duration::from_secs(10));
     let made = std::fs::read_dir(&dir).ok().and_then(|mut d| d.find_map(|e| e.ok().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "png"))));
-    let img = made.filter(|_| ran).and_then(|p| thumbnail(&p, side));
+    let img = made.filter(|_| ran).and_then(|p| thumbnail(&p, side, false));
     let _ = std::fs::remove_dir_all(dir);
     img
 }
@@ -174,7 +174,7 @@ fn spawn_wait(c: &mut Command, most: std::time::Duration) -> bool {
     }
 }
 
-fn thumbnail(path: &Path, size: u32) -> Option<RawImg> {
+fn thumbnail(path: &Path, size: u32, never_larger: bool) -> Option<RawImg> {
     let ext = path.extension()?.to_string_lossy().to_lowercase();
     if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp") {
         return None;
@@ -184,6 +184,7 @@ fn thumbnail(path: &Path, size: u32) -> Option<RawImg> {
         return None;
     }
     let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let size = if never_larger { size.min(img.width().max(img.height())) } else { size };
     let t = img.thumbnail(size.max(16), size.max(16)).to_rgba8();
     let (w, h) = (t.width() as usize, t.height() as usize);
     Some(RawImg { w, h, rgba: t.into_raw(), premultiplied: false })
