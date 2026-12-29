@@ -1439,23 +1439,39 @@ impl App {
                 return;
             };
             let path = self.preview.path.clone().unwrap();
+            let high = ui.available_height();
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                let w = ui.available_width();
-                if own() && !matches!(self.preview.content, PvContent::Text { .. }) {
-                    // pictures as wide as the sheet, icons in the middle
-                    let r = Rect::from_min_size(ui.cursor().min, vec2(w, (w * 2.0 / 3.0).min(320.0)));
+                let (w, top) = (ui.available_width(), ui.cursor().top());
+                let mut main_end = top;
+                if !matches!(self.preview.content, PvContent::Text { .. }) {
                     let shown = self.preview.copy.clone().unwrap_or_else(|| path.clone());
-                    let media = matches!(kind_of(e.ext(), e.is_dir), Kind::Image | Kind::Video | Kind::Document);
-                    self.draw_thumb(ui, if media { r } else { r.shrink2(vec2(0.0, 24.0)) }, &shown, e.ext(), e.is_dir, e.attrs, e.mtime);
-                    ui.add_space(r.height() + 12.0);
-                } else if !matches!(self.preview.content, PvContent::Text { .. }) {
-                    let side = w.min(320.0);
-                    let r = Rect::from_min_size(ui.cursor().min + vec2((w - side) / 2.0, 0.0), vec2(side, side * 0.78));
-                    ui.painter().rect_filled(r, CornerRadius::same(R_CARD()), pal().code_bg);
-                    glass::rim(ui.painter(), r, R_CARD());
-                    let shown = self.preview.copy.clone().unwrap_or_else(|| path.clone());
-                    self.draw_thumb(ui, r.shrink(12.0), &shown, e.ext(), e.is_dir, e.attrs, e.mtime);
-                    ui.add_space(side * 0.78 + 12.0);
+                    // a picture is as wide as the pane, and as high as leaves room for what's below it
+                    let inset = by_look(12.0, 0.0);
+                    let least = by_look(w.min(320.0) * 0.78, (w * 2.0 / 3.0).min(320.0));
+                    let place = Rect::from_min_size(ui.cursor().min + vec2(inset, inset), vec2(w - 2.0 * inset, (high - self.preview.below - 12.0).max(least) - 2.0 * inset));
+                    let ground = ui.painter().add(egui::Shape::Noop);
+                    let h = match self.draw_large(ui, place, &shown, &e) {
+                        Ok(r) => r.height() + 2.0 * inset,
+                        Err(coming) => {
+                            // icons are in the middle, and a picture that's still to come has the place of the one before
+                            let h = self.preview.picture.filter(|_| coming).map_or(least, |s| super::fit_rect(place, s).height() + 2.0 * inset);
+                            let r = Rect::from_min_size(ui.cursor().min, vec2(w, h));
+                            if coming {
+                                self.draw_icon(ui, Rect::from_center_size(r.center(), egui::Vec2::splat(w.min(h).min(320.0) * 0.5)), &shown, e.ext(), e.is_dir, e.attrs);
+                            } else {
+                                let r = if own() { r.shrink2(vec2(0.0, 24.0)) } else { Rect::from_center_size(r.center(), vec2(w.min(320.0), h)).shrink(12.0) };
+                                self.draw_thumb(ui, r, &shown, e.ext(), e.is_dir, e.attrs, e.mtime);
+                            }
+                            h
+                        }
+                    };
+                    if !own() {
+                        let r = Rect::from_min_size(ui.cursor().min, vec2(w, h));
+                        ui.painter().set(ground, egui::Shape::rect_filled(r, CornerRadius::same(R_CARD()), pal().code_bg));
+                        glass::rim(ui.painter(), r, R_CARD());
+                    }
+                    ui.add_space(h + 12.0);
+                    main_end = ui.cursor().top();
                 }
                 // words stand a little further in than pictures
                 let pad = by_look(0, 12);
@@ -1468,10 +1484,12 @@ impl App {
                     PvContent::Text { text, truncated, lines } => {
                         egui::Frame::new().fill(pal().code_bg).corner_radius(by_look(6, 8)).inner_margin(10).show(ui, |ui| {
                             ui.set_width(w - 20.0);
-                            egui::ScrollArea::both().id_salt("pvtext").max_height(440.0).auto_shrink([false, true]).show(ui, |ui| {
+                            let most = (high - (ui.cursor().top() - top) - self.preview.below - 12.0).max(200.0);
+                            egui::ScrollArea::both().id_salt("pvtext").max_height(most).min_scrolled_height(most).auto_shrink([false, true]).show(ui, |ui| {
                                 ui.add(egui::Label::new(egui::RichText::new(text).monospace().size(12.0).color(TEXT())).extend());
                             });
                         });
+                        main_end = ui.cursor().top();
                         let note = if *truncated { trn!(*lines, "{n} line, preview truncated", "{n} lines, preview truncated") } else { trn!(*lines, "{n} line", "{n} lines") };
                         ui.label(egui::RichText::new(note).size(by_look(11.5, 12.0)).color(FAINT()));
                     }
@@ -1525,6 +1543,11 @@ impl App {
                     }
                 });
                 });
+                let below = ui.cursor().top() - main_end;
+                if (below - self.preview.below).abs() > 0.5 {
+                    self.preview.below = below;
+                    ui.ctx().request_repaint();
+                }
             });
     }
 

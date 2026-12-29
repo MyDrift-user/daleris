@@ -560,6 +560,10 @@ struct Preview {
     content: PvContent,
     /// a file in an archive, as a copy that can be read
     copy: Option<PathBuf>,
+    /// how large the picture shown last is itself, for its place until the next one is there
+    picture: Option<egui::Vec2>,
+    /// how high what stands below the picture or the text was in the last frame
+    below: f32,
 }
 
 #[derive(Clone)]
@@ -2688,7 +2692,7 @@ impl App {
             indexes: Vec::new(),
             net_deep_asked: false,
             drag_left_window: false,
-            preview: Preview { path: None, entry: None, stamp: 0, reading: false, generation: 0, content: PvContent::Nothing, copy: None },
+            preview: Preview { path: None, entry: None, stamp: 0, reading: false, generation: 0, content: PvContent::Nothing, copy: None, picture: None, below: 260.0 },
             toast: None,
             drop_hint: None,
             pin_hint: None,
@@ -4368,26 +4372,14 @@ impl App {
         let key = if media { format!("t:{px}:{own_icons}:{}:{mtime}", path.to_string_lossy().to_lowercase()) } else { format!("t:{px}:e:{row_ext}:{is_dir}") };
         let p = path.to_path_buf();
         let k2 = key.clone();
-        match self.tex(&key, || ImgReq::Thumb { key: k2, path: p, size: px, icon_only: !media, preview_only: own_icons }) {
+        match self.tex(&key, || ImgReq::Thumb { key: k2, path: p, size: px, icon_only: !media, preview_only: own_icons, never_larger: false }) {
             Some(id) => {
                 let size = match self.icons.get(&key) {
                     Some(Slot::Ready(t)) => t.size_vec2() / ui.ctx().pixels_per_point(),
                     _ => rect.size(),
                 };
-                let r = fit_rect(rect, size);
                 let solid = matches!(kind, Kind::Image | Kind::Video | Kind::Document) && self.solid_thumbs.contains(&key);
-                // photos have round corners in Daleris's own look, pages stay pages
-                let corner = if own() && solid && kind != Kind::Document { 8 } else { 0 };
-                if solid && corner == 0 {
-                    preview_edge(ui.painter(), r);
-                }
-                let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                if corner > 0 {
-                    ui.painter().add(egui::epaint::RectShape::filled(r, CornerRadius::same(corner), Color32::WHITE).with_texture(id, all));
-                    ui.painter().rect_stroke(r, CornerRadius::same(corner), Stroke::new(1.0_f32, TEXT().gamma_multiply(0.1)), StrokeKind::Inside);
-                } else {
-                    ui.painter().image(id, r, all, Color32::WHITE);
-                }
+                draw_picture(ui, fit_rect(rect, size), id, kind, solid);
             }
             None => {
                 // the same size as icons that never ask for a preview, when a pack draws both
@@ -4396,6 +4388,63 @@ impl App {
                 self.draw_icon(ui, r, path, row_ext, is_dir, attrs);
             }
         }
+    }
+
+    /// The picture of a file in the preview pane: as wide as `room` is, and as high as it is itself, but no higher than
+    /// `room`. Gives back its place, or without one whether it's still to come.
+    fn draw_large(&mut self, ui: &Ui, room: Rect, path: &Path, e: &Entry) -> Result<Rect, bool> {
+        /// In pixels. In steps, so that making the pane wider doesn't make each picture anew all the time.
+        const STEPS: [i32; 10] = [256, 320, 400, 512, 640, 800, 1000, 1280, 1600, 2048];
+        let kind = kind_of(e.ext(), e.is_dir);
+        let own_icons = self.settings.pack() != "system" || self.fills_gap(e.ext(), e.is_dir);
+        let has_one = matches!(kind, Kind::Image | Kind::Video) || (kind == Kind::Document && !own_icons);
+        if !has_one || e.attrs & (fsx::A_RECALL_ON_DATA | fsx::A_OFFLINE) != 0 || fsx::is_remote(path) || crate::archive::is_inside(path) {
+            return Err(false);
+        }
+        let ppp = ui.ctx().pixels_per_point();
+        let place = |size: egui::Vec2| {
+            let r = fit_rect(room, size);
+            Rect::from_min_size(pos2(r.left(), room.top()), r.size())
+        };
+        let name = path.to_string_lossy().to_lowercase();
+        let key = |px: i32| format!("t:{px}:large:{own_icons}:{name}:{}", e.mtime);
+        // how high it is only shows once it's there
+        let side = self.preview.picture.map_or(room.width(), |s| place(s).size().max_elem()) * ppp;
+        let px = STEPS.into_iter().find(|s| *s as f32 >= side - 1.0).unwrap_or(2048);
+        let k = key(px);
+        self.tex(&k, || ImgReq::Thumb { key: k.clone(), path: path.to_path_buf(), size: px, icon_only: false, preview_only: own_icons, never_larger: true });
+        // one of another size will do until it's there
+        let there = std::iter::once(px).chain(STEPS.into_iter().rev()).map(key).find(|k| matches!(self.icons.get(k), Some(Slot::Ready(_))));
+        let Some(there) = there else { return Err(!matches!(self.icons.get(&k), Some(Slot::Failed))) };
+        let solid = self.solid_thumbs.contains(&there);
+        let Some(Slot::Ready(t)) = self.icons.get(&there) else { return Err(false) };
+        if !solid && kind != Kind::Image {
+            return Err(false);
+        }
+        let r = place(t.size_vec2() / ppp);
+        if self.preview.picture != Some(t.size_vec2() / ppp) {
+            self.preview.picture = Some(t.size_vec2() / ppp);
+            // it may be wanted in another size now
+            ui.ctx().request_repaint();
+        }
+        draw_picture(ui, r, t.id(), kind, solid);
+        Ok(r)
+    }
+}
+
+/// The picture of a file at `r`. `solid`: it's one, and not an icon.
+fn draw_picture(ui: &Ui, r: Rect, id: egui::TextureId, kind: Kind, solid: bool) {
+    // photos have round corners in Daleris's own look, pages stay pages
+    let corner = if own() && solid && kind != Kind::Document { 8 } else { 0 };
+    if solid && corner == 0 {
+        preview_edge(ui.painter(), r);
+    }
+    let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    if corner > 0 {
+        ui.painter().add(egui::epaint::RectShape::filled(r, CornerRadius::same(corner), Color32::WHITE).with_texture(id, all));
+        ui.painter().rect_stroke(r, CornerRadius::same(corner), Stroke::new(1.0_f32, TEXT().gamma_multiply(0.1)), StrokeKind::Inside);
+    } else {
+        ui.painter().image(id, r, all, Color32::WHITE);
     }
 }
 
