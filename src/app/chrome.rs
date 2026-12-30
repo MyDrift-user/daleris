@@ -134,7 +134,10 @@ pub(super) fn under_bar(button: Rect) -> Rect {
 
 /// A button in the ribbon bar that opens a menu.
 fn bar_menu<'a>(ui: &mut Ui, label: impl egui::IntoAtoms<'a>, add: impl FnOnce(&mut Ui)) -> Response {
-    let b = ui.add(egui::Button::new(label));
+    // the id the button gets, and with it that of its menu
+    let open = egui::Popup::is_id_open(ui.ctx(), ui.next_auto_id().with("popup"));
+    let b = glass::button(ui, open, egui::Button::new(label));
+    debug_assert_eq!(open, egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&b)));
     bar_list(ui, &b, add);
     b
 }
@@ -989,7 +992,8 @@ impl App {
         let before = t.scope;
         let own_scope = if self.switches(t).subfolders { Scope::Subfolders } else { Scope::ThisFolder };
         let mut rescan = false;
-        let help = child.add(egui::Button::new(egui::RichText::new("?").size(12.5).color(DIM())).frame_when_inactive(false));
+        let open = egui::Popup::is_id_open(ui.ctx(), help_id);
+        let help = glass::button(&mut child, open, egui::Button::new(egui::RichText::new("?").size(12.5).color(DIM())).frame_when_inactive(false));
         let popup = egui::Popup::menu(&help).id(help_id).align(egui::RectAlign::BOTTOM_END);
         let list = |ui: &mut Ui| {
                 ui.set_min_width(320.0);

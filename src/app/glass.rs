@@ -177,6 +177,21 @@ fn see_through_lines(ui: &mut Ui) {
     }
 }
 
+/// The fill and line of a button in Explorer's look while its menu is open, where menus are glass: the same as theirs.
+/// None where it has its usual look. In Daleris's own look the two are one shape anyway, see `Hung`.
+pub(super) fn open_look() -> Option<(Color32, Stroke)> {
+    (LOOK.get().is_some() && !own()).then(|| (fill(), Stroke::new(1.0_f32, LINE())))
+}
+
+/// A button of egui's with that, `open` while its menu is.
+pub(super) fn button(ui: &mut Ui, open: bool, b: egui::Button<'_>) -> Response {
+    let Some((fill, line)) = open_look().filter(|_| open) else { return ui.add(b) };
+    let below = ui.painter().add(egui::Shape::Noop);
+    let r = ui.add(b.fill(Color32::TRANSPARENT).stroke(Stroke::NONE));
+    ui.painter().set(below, egui::epaint::RectShape::new(r.rect, CornerRadius::same(R_BUTTON()), fill, line, StrokeKind::Inside));
+    r
+}
+
 /// What a menu is filled with.
 pub(super) fn fill() -> Color32 {
     thin(egui::Frame::new().fill(RAISED())).fill
@@ -424,6 +439,21 @@ mod tests {
             let on_menu = f32::from(v.g()) + f32::from(menu) * (1.0 - f32::from(v.a()) / 255.0);
             assert!(v.a() < 80 && (on_menu - f32::from(hover)).abs() < 6.0, "{on_menu} for {hover}");
         }
+    }
+
+    #[test]
+    fn an_open_button_is_as_clear_as_its_menu_only_in_explorers_look() {
+        use crate::theme::{ACCENTS, Palette, apply};
+        let ctx = egui::Context::default();
+        allow(true);
+        apply(&ctx, Palette::explorer(false, ACCENTS[0].1));
+        set(65, 75);
+        assert_eq!(open_look().unwrap().0, frame(&ctx.global_style()).fill);
+        set(0, 75);
+        assert!(open_look().is_none(), "solid menus leave it as it was");
+        set(65, 75);
+        apply(&ctx, Palette::new(true, ACCENTS[0].1));
+        assert!(open_look().is_none(), "there it's one shape with its menu");
     }
 
     #[test]

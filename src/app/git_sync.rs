@@ -331,7 +331,7 @@ impl App {
         let speed = told.filter(|t| t.1 > 0).map(|t| format!("{}/s", fmt_size(t.1))).unwrap_or_default();
         let about = shown.iter().map(|j| j.label.as_str()).collect::<Vec<_>>().join("\n");
         let resp = App::bar_progress(ui, I_BRANCH, told.map(|t| t.0), Some(&speed), tr("Click to stop it"), &about);
-        git_ui::above_bar(&resp).show(|ui| {
+        glass::show(git_ui::above_bar(&resp), ui.ctx(), |ui| {
             for j in shown {
                 if menu_item(ui, I_STOP, &trf!("Stop: {what}", what = j.label), "") {
                     j.stop.store(true, Ordering::Relaxed);
