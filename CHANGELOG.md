@@ -4,6 +4,7 @@ What changed for people using Daleris, compared with the version before. A relea
 
 ## Unreleased
 
+- In Explorer's look, a button whose menu is open has the same transparency as the menu
 - **Daleris Nightly**: a build of what's being worked on, made every night something is new. It installs beside Daleris as an app of its own with an orange icon and its own settings, and updates itself to the next nightly build
 - Linux and macOS: the preview pane shows the first page of a PDF
 - The preview pane stays as wide as you made it, also the next time Daleris starts, and can be made wider than before. In a small window it gives way to the list

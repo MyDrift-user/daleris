@@ -673,13 +673,14 @@ impl Picker {
                 ui.visuals_mut().widgets.inactive.bg_stroke = edge();
                 let arrow = egui::RichText::new(ic(I_CHEV_D)).font(icon_font(9.0)).color(DIM());
                 let popup = egui::Id::unique(("pick-menu", id));
-                let one = own() && egui::Popup::is_id_open(ui.ctx(), popup);
+                let open = egui::Popup::is_id_open(ui.ctx(), popup);
+                let one = own() && open;
                 let below = ui.painter().add(egui::Shape::Noop);
                 let mut button = egui::Button::new((label, arrow)).min_size(vec2(84.0, 28.0));
                 if one {
                     button = button.fill(Color32::TRANSPARENT).stroke(Stroke::NONE);
                 }
-                let button = ui.add(button);
+                let button = glass::button(ui, open, button);
                 if one {
                     ui.painter().set(below, shapes::Join::of(ui.ctx(), button.rect, false).neck(ui.ctx().pixels_per_point(), 14, 14));
                 }
@@ -811,6 +812,8 @@ pub(super) fn field_dropdown(ui: &mut Ui, salt: impl std::hash::Hash + std::fmt:
     let open = egui::Popup::is_id_open(ui.ctx(), popup);
     let fill = if !enabled {
         by_look(WELL(), FIELD())
+    } else if let Some((fill, _)) = glass::open_look().filter(|_| open) {
+        fill
     } else if resp.hovered() || open {
         by_look(HOVER(), DOWN())
     } else {

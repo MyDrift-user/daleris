@@ -743,6 +743,8 @@ fn branch_button(ui: &mut Ui, part: shapes::Part<'_>, glyph: &'static str, name:
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     if own() {
         part.paint(ui, r, &resp, false, open);
+    } else if let Some((fill, line)) = glass::open_look().filter(|_| open) {
+        ui.painter().rect(r, CornerRadius::same(R_BUTTON()), fill, line, StrokeKind::Inside);
     } else if open || resp.hovered() || resp.has_focus() {
         ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), HOVER());
     }

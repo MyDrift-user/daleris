@@ -670,7 +670,9 @@ impl App {
         if (a.open && explorer) || (!a.open && resp.hovered()) {
             // the panel hangs on it
             let c = CornerRadius::same(by_look(5, 16));
-            ui.painter().rect_filled(r, if a.open { CornerRadius { sw: 0, se: 0, ..c } } else { c }, HOVER());
+            let c = if a.open { CornerRadius { sw: 0, se: 0, ..c } } else { c };
+            let (fill, line) = glass::open_look().filter(|_| a.open).unwrap_or((HOVER(), Stroke::NONE));
+            ui.painter().rect(r, c, fill, line, StrokeKind::Inside);
         }
         a.ring.show(ui, r.center(), &parts, sign);
         focus_ring(ui, r, 6, &resp);
