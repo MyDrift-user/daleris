@@ -7,7 +7,7 @@ What changed for people using Daleris, compared with the version before. A relea
 - **Settings > Appearance > Look** is one choice, Windows Explorer or Daleris, and changes nothing but the look. It stays chosen whatever else you set
 - Theme and accent colour can be chosen with Explorer's look on Windows too. Who had Explorer's colours goes on following Windows
 - The window background is one choice: solid, Mica or see-through
-- Settings > General has two buttons that set several settings at once: like Windows Explorer, or as Daleris recommends
+- **Settings > General > Set up Daleris** has buttons that set many settings at once: Windows Explorer, Windows Explorer with everything Daleris can do, Daleris on Mica (Windows 11), and Daleris
 - Hiding a button of the search box no longer switches off what it's for
 - Policies: Look replaces ExplorerColours and ExplorerLines, and WindowBackground replaces ExplorerMica. The old names still count. WindowTransparency now needs WindowBackground at clear
 - In Explorer's look, a button whose menu is open has the same transparency as the menu
