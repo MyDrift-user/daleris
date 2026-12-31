@@ -105,15 +105,6 @@ impl Palette {
         Palette { top: p.bg, ribbon: p.bg, side: p.panel, status: p.chrome, tile: p.panel, row_cursor: p.row_sel, behind: p.chrome, back: p.bg, card: p.panel, ..p }
     }
 
-    /// The same colours for the shapes of the look in use: in Daleris's, a tab, its bars and its list are one sheet.
-    pub fn shaped(self, explorer: bool) -> Palette {
-        if explorer || !self.explorer {
-            return Palette { explorer, ..self };
-        }
-        // Explorer's colours, whose fields would be white on white there
-        Palette { explorer, top: self.bg, field: self.chrome, side: self.panel, status: self.chrome, behind: self.chrome, well: self.chrome, knob: self.bg, control: self.hover, card: self.panel, tile: self.panel, ..self }
-    }
-
     /// Windows Explorer's colours, from the visual style it draws its lists with and the WinUI colours of its bars.
     /// Explorer's sidebar, preview pane and status bar are the same colour as its list, and its places have no boxes.
     pub fn explorer(dark: bool, accent: Color32) -> Palette {

@@ -38,13 +38,17 @@ pub const SHARES: &[&str] = &["off", "ratio", "always"];
 /// that's selected or pointed at, or never.
 pub const BADGES: &[&str] = &["large", "always", "rest", "never"];
 
+/// The look: Windows Explorer's or Daleris's own.
+pub const LOOKS: &[&str] = &["explorer", "daleris"];
+/// What's behind the window: a colour, Mica (Windows 11 only), or whatever is there.
+pub const BACKGROUNDS: &[&str] = &["solid", "mica", "clear"];
+
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 125] = [
+const VALUES: [(&str, &str, Kind); 124] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
-    ("ExplorerColours", "explorer_colours", Kind::Bool),
-    ("ExplorerLines", "explorer_lines", Kind::Bool),
-    ("ExplorerMica", "explorer_mica", Kind::Bool),
+    ("Look", "look", Kind::OneOf(LOOKS)), // i18n-ignore: registry value name
+    ("WindowBackground", "background", Kind::OneOf(BACKGROUNDS)),
     ("ExplorerMicaBar", "explorer_mica_bar", Kind::Bool),
     ("OpenNewDrives", "open_new_drives", Kind::Bool),
     ("StartNewWindow", "start_new_window", Kind::Bool),
@@ -346,14 +350,29 @@ pub fn look_again() {
     *slot().write().unwrap() = Arc::new(read());
 }
 
+/// What policies up to 0.0.9 say about the look, in several values, as the one there is now.
+fn from_before(name: &str, value: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let on = |n: &str| value(n).and_then(|v| v.trim().parse::<u32>().ok()).map(|v| v != 0);
+    let now = match name {
+        "Look" => match (on("ExplorerColours"), on("ExplorerLines")) { // i18n-ignore: registry value name
+            (Some(true), _) | (_, Some(true)) => "explorer",
+            (Some(false), Some(false)) => "daleris",
+            _ => return None,
+        },
+        "WindowBackground" => if on("ExplorerMica")? { "mica" } else { "solid" },
+        _ => return None,
+    };
+    Some(now.into())
+}
+
 /// Builds the policy from where it's kept: what's fixed under a value name, and what's a default.
 fn build(fixed: impl Fn(&str) -> Option<String>, default: impl Fn(&str) -> Option<String>) -> Policy {
     let mut p = Policy::default();
     for (name, key, kind) in VALUES {
-        if let Some(v) = fixed(name).and_then(|raw| to_setting(kind, raw)) {
+        if let Some(v) = fixed(name).or_else(|| from_before(name, &fixed)).and_then(|raw| to_setting(kind, raw)) {
             p.fixed.push((key, v));
         }
-        if let Some(v) = default(name).and_then(|raw| to_setting(kind, raw)) {
+        if let Some(v) = default(name).or_else(|| from_before(name, &default)).and_then(|raw| to_setting(kind, raw)) {
             p.recommended.push((key, v));
         }
     }
@@ -689,6 +708,20 @@ mod tests {
         for name in VALUES.iter().map(|(name, _, _)| *name).chain(LOCKS) {
             assert!(guide.contains(name), "PolicyDefinitions/README.txt doesn't mention {name}");
         }
+    }
+
+    #[test]
+    fn policies_from_before_the_look_was_one_setting_still_count() {
+        let look = |text: &str| {
+            let (fixed, default) = parse_file(text);
+            let p = build(|name| value_of(&fixed, name), |name| value_of(&default, name));
+            (p.fixed_value("look").map(String::from), p.fixed_value("background").map(String::from), p.recommended_value("look").map(String::from))
+        };
+        let s = |v: &str| Some(v.to_string());
+        assert_eq!(look("ExplorerColours=1\nExplorerMica=0\n"), (s("explorer"), s("solid"), None));
+        assert_eq!(look("ExplorerColours=0\nExplorerLines=0\nExplorerMica=1\n"), (s("daleris"), s("mica"), None));
+        assert_eq!(look("ExplorerColours=0\nTheme=1\n"), (None, None, None), "this one was for the theme to count, which it does now");
+        assert_eq!(look("Look=daleris\nExplorerColours=1\n[Recommended]\nExplorerLines=1\n"), (s("daleris"), None, s("explorer")), "today's name goes first");
     }
 
     #[test]
