@@ -626,17 +626,30 @@ impl App {
         ui.add_space(BETWEEN - 12.0);
     }
 
-    /// Two buttons that set several settings in one go. They're no choice: nothing is on or off afterwards.
-    fn preset_row(&mut self, ui: &mut Ui) {
+    /// Buttons that set many settings in one go. They're no choice: nothing is on or off afterwards.
+    fn presets(&mut self, ui: &mut Ui) {
+        let all = [
+            (Preset::Explorer, tr("Windows Explorer"), tr("As close to Windows Explorer as it gets: its look, its window for copying, and none of the extras such as the activity button, Git, folder sizes and the preview pane.")),
+            (Preset::Enhanced, tr("Windows Explorer, enhanced"), tr("Windows Explorer's look with everything Daleris can do. Copying shows in the activity button, not in a window of its own.")),
+            (Preset::Mica, tr("Daleris with Mica"), tr("Daleris's own look, with Windows's Mica as the window background.")),
+            (Preset::Daleris, "Daleris", tr("Daleris's own look with a solid window background.")), // i18n-ignore: the app's name
+        ];
         let mut picked = None;
-        row(ui, 0.0, tr("Set up Daleris"), None, tr("Sets several settings at once. Each can be changed afterwards."), |ui| {
-            let own = button(ui, None, tr("As recommended"), true).on_hover_text(tr("Sets the look, window background, row height, icons and the search box's buttons the way Daleris is meant to be."));
-            let theirs = button(ui, None, tr("Like Windows Explorer"), true).on_hover_text(tr("Sets the look, theme, accent colour, window background, row height, icons and the search box's buttons the way Windows Explorer has them."));
-            picked = if theirs.clicked() { Some(true) } else { own.clicked().then_some(false) };
-            own | theirs
+        section(ui, tr("Set up Daleris"), tr("Each button sets many settings at once: look, window, bars, search box, file transfers, Git and more. Each can be changed afterwards."), |ui| {
+            ui.add_space(5.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                for (which, name, tip) in all.into_iter().filter(|p| p.0 != Preset::Mica || shell::has_mica()) {
+                    if button(ui, None, name, true).on_hover_text(tip).clicked() {
+                        picked = Some(which);
+                    }
+                }
+            });
+            ui.add_space(5.0);
         });
-        if let Some(explorer) = picked {
-            self.settings.preset(explorer);
+        if let Some(which) = picked {
+            self.settings.preset(which);
+            self.refilter_tabs();
             self.apply_theme();
         }
     }
@@ -964,9 +977,9 @@ impl App {
     fn page_general(&mut self, ui: &mut Ui) {
         group(ui, |ui| {
             self.language_row(ui);
-            self.preset_row(ui);
         });
         ui.add_space(BETWEEN);
+        self.presets(ui);
 
         let mut ch = false;
         section_title(ui, tr("Tabs and windows"), "", policy::is_fixed("no_tabs"));

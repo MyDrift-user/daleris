@@ -1254,19 +1254,49 @@ pub fn starts_with_custom_titlebar(screenshot: bool) -> bool {
     }
 }
 
-/// What the two buttons in Settings > General set, as (settings file key, like Windows Explorer, as Daleris recommends).
-/// Each is a setting that stands on its own; none for what a button leaves alone.
-const PRESETS: [(&str, &str, Option<&str>); 10] = [
-    ("look", "explorer", Some("daleris")),
-    ("theme", "0", None),
-    ("accent2", "7", None),
-    ("background", if cfg!(windows) { "mica" } else { "solid" }, Some("solid")),
-    ("explorer_mica_bar", "1", None),
-    ("iconpack", "system", Some("system")),
-    ("density", "0", Some("1")),
-    ("search_hide_sub", "1", Some("0")),
-    ("search_hide_regex", "1", Some("1")),
-    ("search_hide_help", "1", Some("0")),
+/// What a button in Settings > General leaves as it is.
+const KEEP: &str = "\0";
+
+/// The buttons in Settings > General, in the order of the columns of `PRESETS`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Preset {
+    /// as close to Windows Explorer as it gets
+    Explorer,
+    /// Explorer's look, with everything Daleris can do
+    Enhanced,
+    /// Daleris's look on Mica. Only offered where there is Mica
+    Mica,
+    Daleris,
+}
+
+/// What each button sets, by settings file key. Each is a setting that stands on its own.
+const PRESETS: [(&str, [&str; 4]); 24] = [
+    ("look", ["explorer", "explorer", "daleris", "daleris"]),
+    ("theme", ["0", "0", KEEP, KEEP]),
+    ("accent2", ["7", "7", KEEP, KEEP]),
+    ("background", if cfg!(windows) { ["mica", "mica", "mica", "solid"] } else { ["solid"; 4] }),
+    // through all of the front sheet it would leave Daleris's buttons without an edge
+    ("explorer_mica_bar", ["1", "1", "0", KEEP]),
+    ("iconpack", ["system"; 4]),
+    ("density", ["0", "0", "1", "1"]),
+    ("title_logo", ["0", "1", "1", "1"]),
+    ("title_name2", ["0"; 4]),
+    ("title_downloads", ["0", "1", "1", "1"]),
+    ("search_hide_sub", ["1", "0", "0", "0"]),
+    ("search_hide_regex", ["1", "0", "1", "1"]),
+    ("search_hide_inside", ["1", "0", "0", "0"]),
+    ("search_hide_help", ["1", "0", "0", "0"]),
+    // what runs: Explorer's window, the activity center alone, or both
+    ("activity", ["0", "1", "1", "1"]),
+    ("transfer_window", ["float", "none", "float", "float"]),
+    ("transfer_bar", ["0", "1", "1", "1"]),
+    ("native_props", ["1", "0", "0", "0"]),
+    ("preview", ["0", "1", "1", "1"]),
+    ("folder_sizes", ["0", "1", "1", "1"]),
+    ("git", ["0", "1", "1", "1"]),
+    ("git_marks", [KEEP, "1", "1", "1"]),
+    ("git_branch", [KEEP, "1", "1", "1"]),
+    ("rhide", ["filter|git|terminal|hidden|panes|shelf|downloads|duplicates|clone", "duplicates|clone|downloads", "duplicates|clone|downloads", "duplicates|clone|downloads"]),
 ];
 
 impl Settings {
@@ -1511,12 +1541,17 @@ impl Settings {
 
     /// Sets what a button in Settings > General does, as if each were changed by hand: nothing remembers which was
     /// pressed, and what a policy fixes stays as it is.
-    fn preset(&mut self, explorer: bool) {
+    fn preset(&mut self, which: Preset) {
         let pol = policy::current();
-        for (k, theirs, own) in PRESETS {
-            if let Some(v) = if explorer { Some(theirs) } else { own }.filter(|_| !pol.is_fixed(k)) {
-                self.set_value(k, v);
+        for (k, values) in PRESETS {
+            let v = values[which as usize];
+            if v == KEEP || pol.is_fixed(k) {
+                continue;
             }
+            // the person's own commands that aren't on the ribbon bar stay off it
+            let own: Vec<String> = if k == "rhide" { self.ribbon_hidden.iter().filter(|id| id.starts_with(ON_BAR)).cloned().collect() } else { Vec::new() };
+            self.set_value(k, v);
+            self.ribbon_hidden.extend(own);
         }
     }
 
@@ -1986,7 +2021,7 @@ impl Settings {
         let mut gone = vec!["explorer_look", "explorer_colours", "explorer_lines", "explorer_mica"];
         let mut new = String::new();
         if whole == Some(true) {
-            for (k, v, _) in PRESETS.iter().filter(|(k, ..)| !matches!(*k, "look" | "background")) {
+            for (k, v) in [("theme", "0"), ("accent2", "7"), ("explorer_mica_bar", "1"), ("iconpack", "system"), ("density", "0"), ("search_hide_sub", "1"), ("search_hide_regex", "1"), ("search_hide_help", "1")] {
                 gone.push(k);
                 new += &format!("{k}={v}\n");
             }
@@ -5863,9 +5898,9 @@ mod tests {
     fn no_setting_changes_another() {
         let others = |s: &Settings, key: &str| s.value_lines().into_iter().filter(|(k, _)| *k != key).collect::<Vec<_>>();
         let values = [("look", vec!["explorer", "daleris"]), ("animations", vec!["system", "on", "off"]), ("background", vec!["solid", "mica", "clear"]), ("theme", vec!["0", "1", "2"]), ("accent2", vec!["0", "3", "7"]), ("window_clear", vec!["0", "50", "100"])];
-        for explorer in [true, false] {
+        for which in EVERY_PRESET {
             let mut s = Settings::defaults();
-            s.preset(explorer);
+            s.preset(which);
             for (key, was) in s.value_lines() {
                 let all = values.iter().find(|(k, _)| *k == key).map_or(vec!["0", "1"], |(_, v)| v.clone());
                 for v in all {
@@ -5894,20 +5929,37 @@ mod tests {
         assert_eq!(["solid", "mica", "clear"].map(|b| (with(b).wants_mica(), with(b).clear())), [(false, 0), (cfg!(windows), 0), (false, 40)]);
     }
 
+    const EVERY_PRESET: [Preset; 4] = [Preset::Explorer, Preset::Enhanced, Preset::Mica, Preset::Daleris];
+
     #[test]
     fn the_presets_set_what_they_say_and_leave_what_is_managed() {
-        for (k, ..) in PRESETS {
-            assert!(Settings::defaults().value_lines().iter().any(|(n, _)| *n == k), "{k} is no setting");
-        }
+        let value = |s: &Settings, k: &str| s.value_lines().into_iter().find(|(n, _)| *n == k).unwrap_or_else(|| panic!("{k} is no setting")).1;
+        let same = |k: &str, a: &str, b: &str| if k == "rhide" { a.split('|').collect::<HashSet<_>>() == b.split('|').collect() } else { a == b };
         policy::HERE.set(Some(Default::default()));
-        let mut s = Settings { theme: 2, title_logo: false, regex_search: true, ..Settings::defaults() };
-        s.preset(false);
-        assert!(!s.explorer && s.background == "solid" && s.density == 1 && !s.search_hide_help);
-        assert!(s.theme == 2 && !s.title_logo && s.regex_search, "nothing else");
-        s.preset(true);
-        assert!(s.explorer && s.theme == 0 && s.accent == ACCENTS.len() && s.density == 0 && s.search_hide_help && s.regex_search);
+        // whichever was pressed before, each gives the same, and only what it says
+        for first in EVERY_PRESET {
+            for which in EVERY_PRESET {
+                let mut s = Settings { theme: 2, regex_search: true, ..Settings::defaults() };
+                s.ribbon_hidden.insert("bar:mine".into());
+                s.preset(first);
+                let before = s.value_lines();
+                s.preset(which);
+                assert!(s.ribbon_hidden.remove("bar:mine") && s.regex_search);
+                for (k, was) in before {
+                    let set = PRESETS.iter().find(|p| p.0 == k).map(|p| p.1[which as usize]).filter(|v| *v != KEEP);
+                    match set {
+                        Some("system") if k == "iconpack" => assert_eq!(value(&s, k), if prefers_bundled_icons() { "flat" } else { "system" }),
+                        Some(v) => assert!(same(k, &value(&s, k), v), "{which:?} after {first:?}: {k}"),
+                        None => assert_eq!(value(&s, k), was, "{which:?} changed {k}"),
+                    }
+                }
+            }
+        }
+        let mut s = Settings::defaults();
+        s.preset(Preset::Enhanced);
+        assert!(s.explorer && s.activity && s.transfer_window == "none", "the activity center alone");
         policy::HERE.set(Some(Arc::new(policy::Policy { fixed: vec![("look", "explorer".into()), ("density", "0".into())], ..Default::default() })));
-        s.preset(false);
+        s.preset(Preset::Daleris);
         assert!(s.explorer && s.density == 0 && s.background == "solid", "what's managed stays, the rest is set");
         policy::HERE.set(None);
     }
