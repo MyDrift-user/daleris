@@ -65,6 +65,10 @@ pub fn quiet_moves(hwnd: isize, ctx: &eframe::egui::Context) {
         let _ = WAKE.set(ctx.clone());
         MAIN.store(hwnd, Ordering::Relaxed);
         let _ = unsafe { SetWindowSubclass(HWND(hwnd as *mut _), Some(quiet_moves_proc), 0x6d6f7665, 0) };
+        // what it was before the hook was there, see WM_ERASEBKGND
+        if with_direct3d() {
+            let _ = unsafe { InvalidateRect(Some(HWND(hwnd as *mut _)), None, true) };
+        }
     }
 }
 
@@ -130,6 +134,14 @@ unsafe extern "system" fn quiet_moves_proc(hwnd: HWND, msg: u32, wparam: WPARAM,
             INSERT.store(wparam.0 == VK_INSERT.0 as usize, Ordering::Relaxed);
         }
         match msg {
+            // Direct3D's picture lies over the window's own, which starts out white and would be what's behind the window
+            // in place of Mica. Black is clear there
+            WM_ERASEBKGND if with_direct3d() => {
+                let mut r = RECT::default();
+                let _ = GetClientRect(hwnd, &mut r);
+                let _ = PatBlt(HDC(wparam.0 as *mut _), 0, 0, r.right, r.bottom, BLACKNESS);
+                return LRESULT(1);
+            }
             WM_APPCOMMAND => {
                 // GET_APPCOMMAND_LPARAM: the command is in the high word, without the device bits
                 use windows::Win32::System::SystemServices::{APPCOMMAND_BROWSER_BACKWARD, APPCOMMAND_BROWSER_FORWARD};
@@ -2374,10 +2386,15 @@ pub fn shrink(img: RawImg, px: u32) -> RawImg {
 /// `start_with_direct3d` sets, takes Direct3D 12: on the graphics card or, without a driver for one, on the processor.
 const RENDERER: (&str, &str) = ("DALERIS_RENDERER", "direct3d");
 
+fn with_direct3d() -> bool {
+    static IS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IS.get_or_init(|| std::env::var(RENDERER.0).as_deref() == Ok(RENDERER.1))
+}
+
 /// Starts the program again with Direct3D, for a PC without a graphics driver that knows OpenGL. A program can only make
 /// one try at a window, so it takes a second process, and what that ended with is given back. None if this already is it.
 pub fn start_with_direct3d() -> Option<i32> {
-    if std::env::var(RENDERER.0).as_deref() == Ok(RENDERER.1) {
+    if with_direct3d() {
         return None;
     }
     log::warn!("OpenGL doesn't work here, trying Direct3D");
@@ -2386,7 +2403,7 @@ pub fn start_with_direct3d() -> Option<i32> {
 }
 
 pub fn choose_renderer(options: &mut eframe::NativeOptions) {
-    if std::env::var(RENDERER.0).as_deref() != Ok(RENDERER.1) {
+    if !with_direct3d() {
         return;
     }
     use eframe::egui_wgpu::{SurfaceConfig, WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
