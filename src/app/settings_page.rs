@@ -586,7 +586,7 @@ impl App {
         if motion::still() != (ctx.global_style().scroll_animation == egui::style::ScrollAnimation::none()) {
             apply(ctx, pal());
         }
-        if self.settings.theme != 0 && self.settings.accent < ACCENTS.len() && !self.settings.follows_windows() {
+        if self.settings.theme != 0 && self.settings.accent < ACCENTS.len() {
             return;
         }
         if !COLOURS_CHANGED.swap(false, Ordering::Relaxed) {
@@ -603,36 +603,40 @@ impl App {
         }
     }
 
-    /// The two looks, each applied in one go: they set the settings on these pages and the search box's buttons as if
-    /// changed by hand, and nothing remembers which was applied. The one everything matches now is marked.
+    /// Whether Daleris looks like Windows Explorer or like itself. That's all it decides.
     fn looks(&mut self, ui: &mut Ui) {
-        let what = if cfg!(windows) {
-            tr("Sets the colours, lines, Mica, row height, icons and the search box's buttons the way Windows Explorer has them, or the way Daleris looks on its own. Each stays yours to change afterwards.")
-        } else {
-            tr("Sets the colours, lines, row height and the search box's buttons the way Windows Explorer has them, or the way Daleris looks on its own. Each stays yours to change afterwards.")
-        };
-        section_title(ui, tr("Look"), what, false);
-        let managed = super::LOOKS.iter().any(|(k, ..)| policy::is_fixed(k));
-        let tip = if managed { format!("{what}\n\n{}\n{}", tr(MANAGED), tr("What your organization manages stays as it is.")) } else { what.to_string() };
+        let fixed = policy::is_fixed("look");
+        section_title(ui, tr("Look"), "", fixed);
         let p = pal();
-        // on Windows it follows Windows, and elsewhere what's chosen
-        let (dark, accent) = if cfg!(windows) { (system_dark(), system_accent().unwrap_or(ACCENTS[0].1)) } else { (p.dark, p.accent) };
+        let dots = miniatures::mac_buttons(self.settings.title_custom);
         let buttons = crate::theme::window_buttons(&self.settings.window_buttons);
-        let mut chosen = None;
-        tiles(ui, 2, 180.0, 260.0, |ui, i, w| {
-            let explorer = i == 0;
-            let palette = if explorer { Palette::explorer(dark, accent) } else { Palette::new(p.dark, p.accent) };
-            let name = if explorer { tr("Windows Explorer") } else { "Daleris" }; // i18n-ignore: the app's name
-            let r = window_tile(ui, w, name, self.settings.has_look(explorer), |p, r| miniatures::window(p, r, miniatures::Mini { palette, tabs: true, dots: false, buttons: buttons.clone() }));
-            if r.on_hover_text(&tip).clicked() {
-                chosen = Some(explorer);
-            }
-        });
+        ui.add_enabled_ui(!fixed, |ui| {
+            tiles(ui, 2, 180.0, 260.0, |ui, i, w| {
+                let explorer = i == 0;
+                let name = if explorer { tr("Windows Explorer") } else { "Daleris" }; // i18n-ignore: the app's name
+                let mini = miniatures::Mini { palette: Settings::look(explorer, p.dark, p.accent), tabs: true, dots, buttons: buttons.clone() };
+                if window_tile(ui, w, name, self.settings.explorer == explorer, |p, r| miniatures::window(p, r, mini)).clicked() {
+                    self.settings.explorer = explorer;
+                    self.apply_theme();
+                }
+            });
+        })
+        .response
+        .on_disabled_hover_text(tr(MANAGED));
         ui.add_space(BETWEEN - 12.0);
-        if let Some(explorer) = chosen {
-            self.settings.apply_look(explorer);
-            self.settings.off_if_hidden();
-            self.refilter_tabs();
+    }
+
+    /// Two buttons that set several settings in one go. They're no choice: nothing is on or off afterwards.
+    fn preset_row(&mut self, ui: &mut Ui) {
+        let mut picked = None;
+        row(ui, 0.0, tr("Set up Daleris"), None, tr("Sets several settings at once. Each can be changed afterwards."), |ui| {
+            let own = button(ui, None, tr("As recommended"), true).on_hover_text(tr("Sets the look, window background, row height, icons and the search box's buttons the way Daleris is meant to be."));
+            let theirs = button(ui, None, tr("Like Windows Explorer"), true).on_hover_text(tr("Sets the look, theme, accent colour, window background, row height, icons and the search box's buttons the way Windows Explorer has them."));
+            picked = if theirs.clicked() { Some(true) } else { own.clicked().then_some(false) };
+            own | theirs
+        });
+        if let Some(explorer) = picked {
+            self.settings.preset(explorer);
             self.apply_theme();
         }
     }
@@ -653,41 +657,36 @@ impl App {
         }
     }
 
-    /// Explorer's lines, and what's behind the window.
+    /// What's behind the window, and whether things move in it.
     fn window_rows(&mut self, ui: &mut Ui) {
         let s = &mut self.settings;
-        let mut changed = switch_row(ui, 0.0, &mut s.explorer_lines, "explorer_lines", tr("Explorer's lines"), tr("Explorer's lines between the panes and around the tab in front"), None);
-        // one or the other: the window's own colour, Mica (Windows 11 only), or whatever is behind the window
-        let (mica, fixed) = (shell::has_mica(), policy::is_fixed("window_clear"));
-        let mut kinds = vec![tr("Solid")];
-        kinds.extend(mica.then_some("Mica")); // i18n-ignore: Windows's name for it
-        // not where the administrator has it at none
-        kinds.extend((!fixed || s.window_clear > 0).then(|| tr("See-through")));
-        let at = if s.window_clear > 0 { kinds.len() - 1 } else { usize::from(mica && s.explorer_mica) };
-        let key = if fixed && s.window_clear > 0 { "window_clear" } else { "explorer_mica" };
-        if let Some(i) = choice_row(ui, key, tr("Window background"), tr("What's behind everything in the window: a colour, or what shows through it"), &kinds, at) {
-            s.window_clear = if kinds[i] == tr("See-through") { 50 } else { 0 };
-            if s.window_clear == 0 {
-                s.explorer_mica = kinds[i] == "Mica"; // i18n-ignore: as above
-            }
+        let mut changed = false;
+        let mica = shell::has_mica();
+        let kinds: Vec<(&str, &str)> = [("solid", tr("Solid")), ("mica", "Mica"), ("clear", tr("See-through"))].into_iter().filter(|k| mica || k.0 != "mica").collect(); // i18n-ignore: Windows's name for it
+        let names: Vec<&str> = kinds.iter().map(|k| k.1).collect();
+        let mut at = kinds.iter().position(|k| k.0 == s.background).unwrap_or(0);
+        if let Some(i) = choice_row(ui, "background", tr("Window background"), tr("What's behind everything in the window: a colour, or what shows through it"), &names, at) {
+            s.background = kinds[i].0.into();
+            at = i;
             changed = true;
         }
         // the window has to be made for it when it opens
         let late = (at > 0 && !crate::theme::can_see_through()).then(|| tr("Takes effect when Daleris starts again."));
-        let by = [(tr("Window background"), kinds[at])];
+        let by = [(tr("Window background"), names[at])];
+        let clear_on = kinds[at].0 == "clear";
         if mica {
             changed |= switch_row_if(ui, SUB, Forced::off(!s.wants_mica(), &by), &mut s.explorer_mica_bar, "explorer_mica_bar", tr("Through the tab in front too"), tr("A little of it through the tab in front and the address bar"), late);
         }
-        let why = (s.window_clear == 0).then(|| because(&by));
+        let why = (!clear_on).then(|| because(&by));
         let mut clear = s.window_clear;
         let tip = tr("How much of what's behind the window shows through it");
-        if decided(ui, why.as_deref(), tip, |ui, tip| percent_row(ui, SUB, &mut clear, "window_clear", tr("Transparency"), tip, late.filter(|_| s.window_clear > 0))) {
-            // none of it would be another background
+        if decided(ui, why.as_deref(), tip, |ui, tip| percent_row(ui, SUB, &mut clear, "window_clear", tr("Transparency"), tip, late.filter(|_| clear_on))) {
+            // none of it would look like another background
             s.window_clear = clear.max(5);
             changed = true;
         }
         if shell::can_frost() {
-            changed |= switch_row_if(ui, SUB, Forced::off(s.window_clear == 0, &by), &mut s.window_frost, "window_frost", tr("Frosted glass"), tr("Blurs what's behind the window"), None);
+            changed |= switch_row_if(ui, SUB, Forced::off(!clear_on, &by), &mut s.window_frost, "window_frost", tr("Frosted glass"), tr("Blurs what's behind the window"), None);
         }
         let system = if cfg!(windows) { tr("Same as Windows") } else { tr("Same as the system") };
         let at = motion::CHOICES.iter().position(|c| *c == s.animations).unwrap_or(0);
@@ -714,7 +713,7 @@ impl App {
             let s = &self.settings;
             let behind = if s.wants_mica() {
                 shell::Behind::Mica
-            } else if s.window_clear > 0 && s.window_frost {
+            } else if s.clear() > 0 && s.window_frost {
                 shell::Behind::Frost
             } else {
                 shell::Behind::Nothing
@@ -963,7 +962,10 @@ impl App {
 
     /// The language, tabs or windows, what a start and a new tab open, and what opens in what.
     fn page_general(&mut self, ui: &mut Ui) {
-        group(ui, |ui| self.language_row(ui));
+        group(ui, |ui| {
+            self.language_row(ui);
+            self.preset_row(ui);
+        });
         ui.add_space(BETWEEN);
 
         let mut ch = false;
@@ -1098,19 +1100,15 @@ impl App {
 
     fn page_appearance(&mut self, ui: &mut Ui) {
         self.looks(ui);
-        // on Windows, Explorer's colours follow it, so there's nothing to choose while they're on
-        let explorer = self.settings.follows_windows();
-        let why = if explorer { because(&[(tr("Explorer's colours"), tr("On"))]) } else { tr(MANAGED).to_string() };
         section_title(ui, tr("Theme"), "", policy::is_fixed("theme"));
         let accent = self.settings.palette().accent;
         let dots = miniatures::mac_buttons(self.settings.title_custom);
         let buttons = crate::theme::window_buttons(&self.settings.window_buttons);
-        ui.add_enabled_ui(!policy::is_fixed("theme") && !explorer, |ui| {
+        ui.add_enabled_ui(!policy::is_fixed("theme"), |ui| {
             tiles(ui, 3, 130.0, 300.0, |ui, i, w| {
                 let name = [if cfg!(windows) { tr("Follow Windows") } else { tr("Follow system") }, tr("Dark"), tr("Light")][i];
-                let chosen = if explorer { 0 } else { self.settings.theme as usize };
-                let r = window_tile(ui, w, name, chosen == i, |p, r| {
-                    let mini = |dark| miniatures::Mini { palette: Palette::new(dark, accent), tabs: true, dots, buttons: buttons.clone() };
+                let r = window_tile(ui, w, name, self.settings.theme as usize == i, |p, r| {
+                    let mini = |dark| miniatures::Mini { palette: Settings::look(self.settings.explorer, dark, accent), tabs: true, dots, buttons: buttons.clone() };
                     if i == 0 {
                         // half of each, as it can be either
                         miniatures::window(p, r, mini(false));
@@ -1127,13 +1125,9 @@ impl App {
             });
         })
         .response
-        .on_disabled_hover_text(&why);
+        .on_disabled_hover_text(tr(MANAGED));
         group(ui, |ui| {
-            let tip = if cfg!(windows) { tr("Explorer's colours, following Windows's light or dark mode and accent") } else { tr("The colours Windows Explorer has, light or dark as the theme is") };
-            if switch_row(ui, 0.0, &mut self.settings.explorer_colours, "explorer_colours", tr("Explorer's colours"), tip, None) {
-                self.apply_theme();
-            }
-            self.accent_row(ui, explorer);
+            self.accent_row(ui);
             self.window_rows(ui);
         });
         ui.add_space(BETWEEN);
@@ -1182,7 +1176,7 @@ impl App {
             ui.add_space(12.0);
             group(ui, |ui| {
                 let s = &mut self.settings;
-                let solid = Forced::off(s.window_clear == 0, &[(tr("Window background"), if s.wants_mica() { "Mica" } else { tr("Solid") })]); // i18n-ignore: Windows's name for it
+                let solid = Forced::off(s.clear() == 0, &[(tr("Window background"), if s.wants_mica() { "Mica" } else { tr("Solid") })]); // i18n-ignore: Windows's name for it
                 let mut ch = switch_row_if(ui, 0.0, solid, &mut s.menu_match, "menu_match", tr("Same as the window"), tr("Over a see-through window, menus are as transparent as it is, on frosted glass"), None);
                 let by_window = s.menus_match().then(|| because(&[(tr("Same as the window"), tr("On"))]));
                 ch |= decided(ui, by_window.as_deref(), tr("How much of what's behind a menu shows through it"), |ui, tip| percent_row(ui, 0.0, &mut s.menu_clear, "menu_clear", tr("Transparency"), tip, None));
@@ -1211,7 +1205,7 @@ impl App {
     }
 
     /// The accent colours, the system's own first.
-    fn accent_row(&mut self, ui: &mut Ui, explorer: bool) {
+    fn accent_row(&mut self, ui: &mut Ui) {
         let fixed = policy::is_fixed("accent2");
         // the system's own first: it's the default
         let mut opts: Vec<(usize, String, Color32)> = vec![(ACCENTS.len(), if cfg!(windows) { tr("Windows accent colour (follows your Windows settings)") } else { tr("System accent colour") }.into(), system_accent().unwrap_or(if pal().dark { ACCENTS[0].1 } else { ACCENTS[0].2 }))];
@@ -1220,15 +1214,14 @@ impl App {
         let slot = ((ui.available_width() - 150.0) / opts.len() as f32).clamp(20.0, 34.0);
         let k = slot / 34.0;
         let mut picked = None;
-        let why = because(&[(tr("Explorer's colours"), tr("On"))]);
-        decided(ui, explorer.then_some(why.as_str()), "", |ui, tip| row(ui, 0.0, tr("Accent colour"), None, tip, |ui| {
+        row(ui, 0.0, tr("Accent colour"), None, "", |ui| {
             let resp = ui
                 .add_enabled_ui(!fixed, |ui| {
                     let (area, resp) = ui.allocate_exact_size(vec2(slot * opts.len() as f32, slot), Sense::hover());
                     for (n, (i, name, c)) in opts.iter().enumerate() {
                         let r = Rect::from_min_size(area.min + vec2(slot * n as f32, 0.0), vec2(slot, slot));
                         let one = ui.interact(r, resp.id.with(n), Sense::click());
-                        let chosen = if explorer { n == 0 } else { self.settings.accent == *i };
+                        let chosen = self.settings.accent == *i;
                         one.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), chosen, name));
                         ui.painter().circle_filled(r.center(), 11.0 * k, *c);
                         if n == 0 {
@@ -1258,7 +1251,7 @@ impl App {
                 managed_note(ui);
             }
             resp
-        }));
+        });
         if let Some(i) = picked {
             self.settings.accent = i;
             self.apply_theme();
@@ -1723,16 +1716,9 @@ impl App {
                 hit
             };
             shown(ui, &mut self.settings.search_hide_sub, "search_hide_sub", tr("Subfolders"), "");
-            let inside = shown(ui, &mut self.settings.search_hide_inside, "search_hide_inside", tr("Inside files"), tr("Without its button, searching inside files is turned off. Writing content:word still works."));
-            let regex = shown(ui, &mut self.settings.search_hide_regex,"search_hide_regex", tr("Regular expressions"), tr("Without its button, regular expressions are turned off."));
+            shown(ui, &mut self.settings.search_hide_inside, "search_hide_inside", tr("Inside files"), tr("Writing content:word works without it too."));
+            shown(ui, &mut self.settings.search_hide_regex,"search_hide_regex", tr("Regular expressions"), "");
             shown(ui, &mut self.settings.search_hide_help, "search_hide_help", tr("Help"), tr("It has the search syntax, Search all drives and Rescan the index."));
-            if regex || inside {
-                let was = (self.settings.regex_search, self.settings.search_inside);
-                self.settings.off_if_hidden();
-                if was != (self.settings.regex_search, self.settings.search_inside) {
-                    self.refilter_tabs();
-                }
-            }
         });
         ui.add_space(BETWEEN);
         if ch {

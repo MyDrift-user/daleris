@@ -12,10 +12,14 @@
       <string id="ExplainRecommended">Dieser Wert ist ein Standard: Er gilt, bis ein Benutzer in der App einen eigenen Wert wählt, und kann jederzeit geändert werden.</string>
       <string id="ShowHiddenItems">Versteckte und Systemelemente anzeigen</string>
       <string id="HideDotfiles">Dotfiles und Dot-Ordner ausblenden (Windows)</string>
-      <string id="ExplorerColours">Die Farben des Explorers, wie in Windows eingestellt (Windows)</string>
-      <string id="ExplorerLines">Die Linien des Explorers zwischen den Bereichen und um die vordere Registerkarte (Windows)</string>
-      <string id="ExplorerMica">Mica hinter der Tableiste (Windows 11)</string>
-      <string id="ExplorerMicaBar">Mit Mica, etwas davon durch die vordere Registerkarte und die Adressleiste (Windows 11)</string>
+      <string id="Look">Stil</string>
+      <string id="LookExplorer">Windows-Explorer</string>
+      <string id="LookDaleris">Daleris</string>
+      <string id="WindowBackground">Fensterhintergrund</string>
+      <string id="WindowBackgroundSolid">Deckend</string>
+      <string id="WindowBackgroundMica">Mica (Windows 11)</string>
+      <string id="WindowBackgroundClear">Durchsichtig</string>
+      <string id="ExplorerMicaBar">Mit Mica als Fensterhintergrund, etwas davon durch die vordere Registerkarte und die Adressleiste (Windows 11)</string>
       <string id="OpenNewDrives">Eine Registerkarte für ein Laufwerk öffnen, wenn es angeschlossen wird (Windows)</string>
       <string id="StartNewWindow">Ein erneuter Start von Daleris öffnet ein neues Fenster (Windows)</string>
       <string id="ShareTransferNotes">Anderen auf Netzwerkfreigaben zeigen, was Sie kopieren, verschieben, löschen und geöffnet haben</string>
@@ -176,7 +180,7 @@
       <string id="AnimationsSystem">Wie das System</string>
       <string id="AnimationsOn">Ein</string>
       <string id="AnimationsOff">Aus</string>
-      <string id="WindowTransparency">Transparenz des Fensters</string>
+      <string id="WindowTransparency">Transparenz eines durchsichtigen Fensters</string>
       <string id="WindowFrost">Was hinter einem transparenten Fenster liegt, unscharf zeigen</string>
       <string id="MenuTransparency">Transparenz der Menüs</string>
       <string id="MenusLikeWindow">Menüs so durchsichtig wie das Fenster</string>
@@ -295,8 +299,10 @@
       <presentation id="RowHeight"><dropdownList refId="RowHeight" noSort="true" /></presentation>
       <presentation id="TransferWindow"><dropdownList refId="TransferWindow" noSort="true" /></presentation>
       <presentation id="WindowButtons"><dropdownList refId="WindowButtons" noSort="true" /></presentation>
+      <presentation id="Look"><dropdownList refId="Look" noSort="true" /></presentation>
+      <presentation id="WindowBackground"><dropdownList refId="WindowBackground" noSort="true" /></presentation>
       <presentation id="Animations"><dropdownList refId="Animations" noSort="true" /></presentation>
-      <presentation id="WindowTransparency"><decimalTextBox refId="WindowTransparency" defaultValue="0" spinStep="5">Prozent, von 0 bis 100</decimalTextBox></presentation>
+      <presentation id="WindowTransparency"><decimalTextBox refId="WindowTransparency" defaultValue="50" spinStep="5">Prozent, von 0 bis 100</decimalTextBox></presentation>
       <presentation id="MenuTransparency"><decimalTextBox refId="MenuTransparency" defaultValue="0" spinStep="5">Prozent, von 0 bis 100</decimalTextBox></presentation>
       <presentation id="MenuBlur"><decimalTextBox refId="MenuBlur" defaultValue="60" spinStep="5">Prozent, von 0 bis 100</decimalTextBox></presentation>
       <presentation id="ZoomDetails"><decimalTextBox refId="ZoomDetails" defaultValue="100" spinStep="10">Prozent, von 60 bis 300</decimalTextBox></presentation>

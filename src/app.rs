@@ -932,12 +932,10 @@ pub struct Settings {
     show_hidden: bool,
     /// names starting with a dot, whatever their attributes say
     hide_dotfiles: bool,
-    /// Explorer's colours, following Windows's light or dark mode and accent. Windows only
-    explorer_colours: bool,
-    /// Explorer's lines between the panes and around the front tab, the open place marked by its colour alone
-    explorer_lines: bool,
-    /// Mica behind the tab strip, on a Windows 11 that has it
-    explorer_mica: bool,
+    /// the look: Windows Explorer's, or Daleris's own. It decides nothing else
+    explorer: bool,
+    /// what's behind the window, one of `policy::BACKGROUNDS`
+    background: String,
     /// with Mica, a little of it through the tab in front and the address bar row, as in Explorer
     explorer_mica_bar: bool,
     /// open a tab when Windows opens a drive that was just connected, such as a USB stick. Windows only
@@ -1108,7 +1106,7 @@ pub struct Settings {
     skip_names: Vec<String>,
     skip_types: Vec<String>,
     skip_patterns: Vec<String>,
-    /// how far one can see through the window, in percent, and whether what's behind it is blurred
+    /// how far one can see through the window when its background is that, in percent, and whether what's behind it is blurred
     window_clear: u16,
     /// whether things move, one of `motion::CHOICES`
     animations: String,
@@ -1235,7 +1233,7 @@ fn is_new_drive(dir: &Path) -> bool {
 /// where that costs nothing: macOS and Wayland are told when it's solid after all.
 pub fn starts_see_through() -> bool {
     let s = Settings::load();
-    s.window_clear > 0 || (s.wants_mica() && shell::has_mica()) || cfg!(target_os = "macos") || (cfg!(not(windows)) && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty()))
+    s.clear() > 0 || (s.wants_mica() && shell::has_mica()) || cfg!(target_os = "macos") || (cfg!(not(windows)) && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty()))
 }
 
 /// The logo of the settings file, before the first window has it as its icon.
@@ -1256,34 +1254,28 @@ pub fn starts_with_custom_titlebar(screenshot: bool) -> bool {
     }
 }
 
-/// The two looks Settings > Appearance can apply in one go, as (settings file key, Explorer's value, Daleris's own).
-/// Not settings: each of these is one in its own right, and the buttons only set them, see `apply_look`.
-const LOOKS: [(&str, &str, &str); 9] = [
-    ("explorer_colours", "1", "0"),
-    ("explorer_lines", "1", "0"),
-    ("explorer_mica", "1", "0"),
-    ("explorer_mica_bar", "1", "1"),
-    ("iconpack", "system", "system"),
-    ("density", "0", "1"),
-    ("search_hide_sub", "1", "0"),
-    ("search_hide_regex", "1", "1"),
-    ("search_hide_help", "1", "0"),
+/// What the two buttons in Settings > General set, as (settings file key, like Windows Explorer, as Daleris recommends).
+/// Each is a setting that stands on its own; none for what a button leaves alone.
+const PRESETS: [(&str, &str, Option<&str>); 10] = [
+    ("look", "explorer", Some("daleris")),
+    ("theme", "0", None),
+    ("accent2", "7", None),
+    ("background", if cfg!(windows) { "mica" } else { "solid" }, Some("solid")),
+    ("explorer_mica_bar", "1", None),
+    ("iconpack", "system", Some("system")),
+    ("density", "0", Some("1")),
+    ("search_hide_sub", "1", Some("0")),
+    ("search_hide_regex", "1", Some("1")),
+    ("search_hide_help", "1", Some("0")),
 ];
-
-/// A look's value for a setting here: where Windows's icons can't be had, Daleris's.
-fn look_value(key: &str, v: &'static str) -> &'static str {
-    if key == "iconpack" && prefers_bundled_icons() { "flat" } else { v }
-}
 
 impl Settings {
     fn defaults() -> Settings {
         Settings {
             show_hidden: false,
             hide_dotfiles: true,
-            // Explorer's look on Windows, see `LOOKS`
-            explorer_colours: cfg!(windows),
-            explorer_lines: cfg!(windows),
-            explorer_mica: cfg!(windows),
+            explorer: cfg!(windows),
+            background: if cfg!(windows) { "mica" } else { "solid" }.into(),
             explorer_mica_bar: true,
             open_new_drives: true,
             start_new_window: true,
@@ -1387,7 +1379,7 @@ impl Settings {
             skip_names: Vec::new(),
             skip_types: Vec::new(),
             skip_patterns: Vec::new(),
-            window_clear: 0,
+            window_clear: 50,
             animations: crate::motion::CHOICES[0].into(),
             window_frost: true,
             menu_clear: 0,
@@ -1502,52 +1494,29 @@ impl Settings {
         self.sections.sort_by_key(|s| order.iter().position(|id| *id == s.id).unwrap_or(order.len()));
     }
 
-    /// Explorer's colours in use as Windows has them now, so that theme and accent aren't chosen here. Elsewhere there's
-    /// no Windows to follow, and they're Explorer's colours for the theme and accent chosen.
-    fn follows_windows(&self) -> bool {
-        cfg!(windows) && self.explorer_colours
+    /// How far one can see through the window, in percent: not at all with another background.
+    fn clear(&self) -> u16 {
+        if self.background == "clear" { self.window_clear } else { 0 }
     }
 
     /// Whether menus take their look from the window: it's wanted, and there's something to take.
     fn menus_match(&self) -> bool {
-        self.menu_match && self.window_clear > 0 && crate::theme::can_see_through()
+        self.menu_match && self.clear() > 0 && crate::theme::can_see_through()
     }
 
-    /// Mica wanted behind the tab strip. Windows only, and not with a window one can see through: there's one or the
-    /// other behind it.
+    /// Mica wanted behind the tab strip. Windows only.
     fn wants_mica(&self) -> bool {
-        cfg!(windows) && self.explorer_mica && self.window_clear == 0
+        cfg!(windows) && self.background == "mica"
     }
 
-    /// Sets every setting of a look the way it has it: Explorer's, or Daleris's own. A one-off, as if each were changed
-    /// by hand: nothing remembers which was applied, and what a policy fixes stays as it is.
-    fn apply_look(&mut self, explorer: bool) {
+    /// Sets what a button in Settings > General does, as if each were changed by hand: nothing remembers which was
+    /// pressed, and what a policy fixes stays as it is.
+    fn preset(&mut self, explorer: bool) {
         let pol = policy::current();
-        for (k, look, own) in LOOKS {
-            if !pol.is_fixed(k) {
-                self.set_value(k, look_value(k, if explorer { look } else { own }));
+        for (k, theirs, own) in PRESETS {
+            if let Some(v) = if explorer { Some(theirs) } else { own }.filter(|_| !pol.is_fixed(k)) {
+                self.set_value(k, v);
             }
-        }
-        // its Mica, which there's none of behind a window one can see through
-        if cfg!(windows) && explorer && !pol.is_fixed("window_clear") {
-            self.window_clear = 0;
-        }
-    }
-
-    /// Whether everything a look sets is as it sets it.
-    fn has_look(&self, explorer: bool) -> bool {
-        let now = self.value_lines();
-        LOOKS.iter().all(|(k, look, own)| now.iter().any(|(n, v)| n == k && v == look_value(k, if explorer { look } else { own })))
-    }
-
-    /// Hiding the switch for regular expressions, or the one for the text of files, turns that off, so a search never
-    /// quietly stays one. Called where a person hides it in Settings: a policy hiding it leaves the setting theirs.
-    fn off_if_hidden(&mut self) {
-        if self.search_hide_regex && !policy::is_fixed("regex_search") {
-            self.regex_search = false;
-        }
-        if self.search_hide_inside && !policy::is_fixed("search_inside") {
-            self.search_inside = false;
         }
     }
 
@@ -1635,7 +1604,7 @@ impl Settings {
     }
 
     fn palette(&self) -> Palette {
-        let mut p = self.colours().shaped(self.explorer_lines);
+        let mut p = self.colours();
         // Mica shows where the tab strip leaves its background empty
         if self.wants_mica() && crate::theme::can_see_through() {
             (p.chrome, p.behind) = (Color32::TRANSPARENT, Color32::TRANSPARENT);
@@ -1646,17 +1615,14 @@ impl Settings {
                 p.field = if p.dark { Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 0x0f) } else { Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 0xb3) };
             }
         }
-        if self.window_clear > 0 && crate::theme::can_see_through() {
+        if self.clear() > 0 && crate::theme::can_see_through() {
             // some of it stays, or the text would be gone over a picture
-            return p.see_through(1.0 - 0.9 * f32::from(self.window_clear) / 100.0);
+            return p.see_through(1.0 - 0.9 * f32::from(self.clear()) / 100.0);
         }
         p
     }
 
     fn colours(&self) -> Palette {
-        if self.follows_windows() {
-            return Palette::explorer(system_dark(), system_accent().unwrap_or(ACCENTS[0].1));
-        }
         let dark = match self.theme {
             0 => system_dark(),
             2 => false,
@@ -1672,7 +1638,12 @@ impl Settings {
             }
             None => system_accent().unwrap_or(if dark { ACCENTS[0].1 } else { ACCENTS[0].2 }),
         };
-        if self.explorer_colours { Palette::explorer(dark, accent) } else { Palette::new(dark, accent) }
+        Self::look(self.explorer, dark, accent)
+    }
+
+    /// The colours of a look.
+    fn look(explorer: bool, dark: bool, accent: Color32) -> Palette {
+        if explorer { Palette::explorer(dark, accent) } else { Palette::new(dark, accent) }
     }
 
     fn section_mut(&mut self, id: &str) -> Option<&mut SectionCfg> {
@@ -1696,10 +1667,8 @@ impl Settings {
         match k {
             "hidden" => self.show_hidden = on,
             "hide_dots" => self.hide_dotfiles = on,
-            // not kept itself: it sets the settings that make up Explorer's look
-            "explorer_colours" => self.explorer_colours = on,
-            "explorer_lines" => self.explorer_lines = on,
-            "explorer_mica" => self.explorer_mica = on,
+            "look" => self.explorer = if policy::LOOKS.contains(&v) { v == "explorer" } else { cfg!(windows) },
+            "background" => self.background = if policy::BACKGROUNDS.contains(&v) { v.to_string() } else { "solid".into() },
             "explorer_mica_bar" => self.explorer_mica_bar = on,
             "open_new_drives" => self.open_new_drives = on,
             "start_new_window" => self.start_new_window = on,
@@ -1740,9 +1709,9 @@ impl Settings {
             "preview" => self.show_preview = on,
             "ext" => self.show_ext = on,
             "view" => self.view = if v == "icons" { View::Icons } else { View::Details },
-            "theme" => self.theme = v.parse().unwrap_or(0),
+            "theme" => self.theme = v.parse().ok().filter(|t| *t <= 2).unwrap_or(0),
             "language" => self.language = if crate::i18n::CHOICES.iter().any(|(c, _)| *c == v) { v.to_string() } else { "system".into() },
-            "accent2" => self.accent = v.parse().unwrap_or(ACCENTS.len()),
+            "accent2" => self.accent = v.parse().unwrap_or(ACCENTS.len()).min(ACCENTS.len()),
             "native_props" => self.native_props = on,
             "folder_sizes" => self.folder_sizes = on,
             "folder_sizes_network" => self.folder_sizes_network = on,
@@ -1819,9 +1788,8 @@ impl Settings {
         let mut lines = vec![
             ("hidden", b(self.show_hidden)),
             ("hide_dots", b(self.hide_dotfiles)),
-            ("explorer_colours", b(self.explorer_colours)),
-            ("explorer_lines", b(self.explorer_lines)),
-            ("explorer_mica", b(self.explorer_mica)),
+            ("look", policy::LOOKS[usize::from(!self.explorer)].into()),
+            ("background", self.background.clone()),
             ("explorer_mica_bar", b(self.explorer_mica_bar)),
             ("open_new_drives", b(self.open_new_drives)),
             ("start_new_window", b(self.start_new_window)),
@@ -1994,14 +1962,48 @@ impl Settings {
     }
 
     /// The settings file's form, written as `version=` under its first line. A file without one is version 0, whose
-    /// old lines (`explorer_look`, `pin`) `load` turns into today's. A new form adds one here and its step in `load`.
+    /// old lines (`explorer_look`, `pin`) `load` turns into today's, and before 4 the look was in several, see `one_look`. A new form adds one here and its step in `load`.
     /// A file from a newer Daleris is read as far as this one understands it, and saving it drops the rest.
-    const VERSION: u32 = 3;
+    const VERSION: u32 = 4;
 
     fn load() -> Settings {
         // what's still on its way to the disk is newer than what's there
         let unsaved = UNSAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         Self::load_from(unsaved.filter(|u| u.tabs.is_none()).map(|u| u.text).or_else(|| Self::file().and_then(|f| crate::util::read_safely(&f))))
+    }
+
+    /// The text of a settings file from before version 4. The look was in settings of its own for the colours and the
+    /// lines then, Explorer's colours overruled theme and accent on Windows, and being able to see through the window
+    /// overruled Mica. Here each becomes the one choice there is now, so everything looks as it did.
+    fn one_look(text: &str, version: u32, windows: bool) -> String {
+        let last = |key: &str| text.lines().rev().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).map(str::trim);
+        let on = |key: &str| last(key).map(|v| v == "1");
+        let (colours, lines, mica) = (on("explorer_colours"), on("explorer_lines"), on("explorer_mica"));
+        // version 0: "Look like Windows Explorer" stood in for all of it, with choices of the person's own underneath
+        let whole = on("explorer_look").filter(|_| version == 0 && colours.is_none());
+        let clear = last("window_clear").map(|v| v.parse().unwrap_or(0) > 0);
+        let (had_colours, had_lines) = (colours.or(whole).unwrap_or(windows), lines.or(whole).unwrap_or(windows));
+        let mut gone = vec!["explorer_look", "explorer_colours", "explorer_lines", "explorer_mica"];
+        let mut new = String::new();
+        if whole == Some(true) {
+            for (k, v, _) in PRESETS.iter().filter(|(k, ..)| !matches!(*k, "look" | "background")) {
+                gone.push(k);
+                new += &format!("{k}={v}\n");
+            }
+        } else if windows && had_colours {
+            gone.extend(["theme", "accent2"]);
+        }
+        if colours.or(lines).or(whole).is_some() {
+            new += &format!("look={}\n", policy::LOOKS[usize::from(!had_colours && !had_lines)]);
+        }
+        if clear.or(mica).or(whole).is_some() {
+            let mica = windows && whole != Some(false) && mica.unwrap_or(true);
+            new += &format!("background={}\n", if clear == Some(true) { "clear" } else if mica { "mica" } else { "solid" });
+        }
+        if clear == Some(false) {
+            gone.push("window_clear");
+        }
+        text.lines().filter(|l| !l.split_once('=').is_some_and(|(k, _)| gone.contains(&k))).flat_map(|l| [l, "\n"]).chain([new.as_str()]).collect()
     }
 
     /// The settings from the text of a settings file, or for the first run.
@@ -2013,10 +2015,8 @@ impl Settings {
         let mut spins: Vec<(String, PathBuf)> = Vec::new();
         let first_run = saved.is_none();
         let version: u32 = saved.as_deref().and_then(|t| t.lines().find_map(|l| l.strip_prefix("version="))).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-        let mut old_look: Option<bool> = None;
-        let mut old_mica = true;
         let mut own_patterns = false;
-        if let Some(text) = saved {
+        if let Some(text) = saved.map(|t| if version < 4 { Self::one_look(&t, version, cfg!(windows)) } else { t }) {
             for line in text.lines() {
                 let Some((k, v)) = line.split_once('=') else { continue };
                 // written by `esc`, see `put`
@@ -2038,16 +2038,6 @@ impl Settings {
                 if pol.is_fixed(k) {
                     s.kept.push(line.to_string());
                     continue;
-                }
-                // before Explorer's look was made of settings of its own, it was one: see below
-                match k {
-                    "explorer_look" => {
-                        old_look = Some(v == "1");
-                        continue;
-                    }
-                    "explorer_colours" => old_look = None,
-                    "explorer_mica" => old_mica = v == "1",
-                    _ => {}
                 }
                 if s.set_value(k, v) {
                     continue;
@@ -2154,14 +2144,6 @@ impl Settings {
         // version 0: pins were all Quick access's
         if let Some(q) = s.section_mut("quick").filter(|_| version == 0) {
             q.pins.extend(legacy_pins);
-        }
-        // Version 0: "Look like Windows Explorer" stood in for its parts, which kept the person's own choices
-        // underneath, and Mica, on by default then (so not written), only showed with it.
-        if let Some(look) = old_look.filter(|_| version == 0) {
-            if look {
-                s.apply_look(true);
-            }
-            s.explorer_mica = look && old_mica;
         }
         // the first run: what the administrator suggests for the sidebar and the person's own commands
         if first_run {
@@ -4870,7 +4852,7 @@ impl App {
         self.tend_duplicates();
         self.follow_logo(ctx);
         let s = &self.settings;
-        if s.menus_match() { glass::set(s.window_clear, 100) } else { glass::set(s.menu_clear, s.menu_blur) }
+        if s.menus_match() { glass::set(s.clear(), 100) } else { glass::set(s.menu_clear, s.menu_blur) }
         set_two_colours(self.settings.ribbon_colours);
         self.look_for_openers();
         // the file dialog writes down what other programs save, too
@@ -4932,7 +4914,7 @@ impl eframe::App for App {
         // elsewhere the system has a word for each
         #[cfg(not(windows))]
         if let Some(w) = frame.winit_window().filter(|_| crate::theme::can_see_through()) {
-            let clear = self.settings.window_clear > 0;
+            let clear = self.settings.clear() > 0;
             let look = (clear, clear && self.settings.window_frost);
             if self.behind != Some(look) {
                 w.set_transparent(look.0);
@@ -5875,47 +5857,86 @@ mod tests {
         assert_eq!(s.theme, 0);
     }
 
+    /// Changing any one setting leaves every other as it was, whatever they're at: nothing in the settings file stands
+    /// for something else in it.
     #[test]
-    fn explorers_colours_are_there_on_every_system() {
-        let mut s = Settings::defaults();
-        s.apply_look(true);
-        (s.theme, s.accent) = (2, 1);
-        let p = s.palette();
-        assert_eq!(p.side, p.bg, "its sidebar is the colour of its list");
-        assert!(p.explorer && (cfg!(windows) || (!p.dark && p.accent == ACCENTS[1].2)), "for the theme and accent chosen where there's no Windows to follow");
-        s.apply_look(false);
-        assert!(!s.palette().explorer && s.palette().side != s.palette().bg);
+    fn no_setting_changes_another() {
+        let others = |s: &Settings, key: &str| s.value_lines().into_iter().filter(|(k, _)| *k != key).collect::<Vec<_>>();
+        let values = [("look", vec!["explorer", "daleris"]), ("animations", vec!["system", "on", "off"]), ("background", vec!["solid", "mica", "clear"]), ("theme", vec!["0", "1", "2"]), ("accent2", vec!["0", "3", "7"]), ("window_clear", vec!["0", "50", "100"])];
+        for explorer in [true, false] {
+            let mut s = Settings::defaults();
+            s.preset(explorer);
+            for (key, was) in s.value_lines() {
+                let all = values.iter().find(|(k, _)| *k == key).map_or(vec!["0", "1"], |(_, v)| v.clone());
+                for v in all {
+                    let before = others(&s, key);
+                    assert!(s.set_value(key, v), "{key}");
+                    assert_eq!(others(&s, key), before, "{key}={v} changed something else");
+                }
+                s.set_value(key, &was);
+            }
+        }
     }
 
     #[test]
-    fn the_looks_only_set_settings_that_stand_on_their_own() {
-        let has = |s: &Settings, look: fn(&(&'static str, &'static str, &'static str)) -> &'static str| {
-            let now = s.value_lines();
-            LOOKS.iter().all(|p| now.iter().any(|(k, v)| k == &p.0 && v == look_value(p.0, look(p))))
-        };
+    fn theme_accent_and_look_all_count_together() {
+        for (explorer, (theme, accent)) in [true, false].into_iter().flat_map(|e| [(1, 0), (2, 0), (1, 4), (2, 4)].map(|t| (e, t))) {
+            let s = Settings { explorer, theme, accent, background: "solid".into(), ..Settings::defaults() };
+            let p = s.palette();
+            assert_eq!((p.explorer, p.dark, p.accent), (explorer, theme == 1, if theme == 1 { ACCENTS[accent].1 } else { ACCENTS[accent].2 }));
+            assert_eq!(p.side == p.bg, explorer, "Explorer's sidebar is the colour of its list");
+        }
+    }
+
+    #[test]
+    fn the_background_is_one_choice() {
+        let with = |b: &str| Settings { background: b.into(), window_clear: 40, ..Settings::defaults() };
+        assert_eq!(["solid", "mica", "clear"].map(|b| (with(b).wants_mica(), with(b).clear())), [(false, 0), (cfg!(windows), 0), (false, 40)]);
+    }
+
+    #[test]
+    fn the_presets_set_what_they_say_and_leave_what_is_managed() {
+        for (k, ..) in PRESETS {
+            assert!(Settings::defaults().value_lines().iter().any(|(n, _)| *n == k), "{k} is no setting");
+        }
+        policy::HERE.set(Some(Default::default()));
+        let mut s = Settings { theme: 2, title_logo: false, regex_search: true, ..Settings::defaults() };
+        s.preset(false);
+        assert!(!s.explorer && s.background == "solid" && s.density == 1 && !s.search_hide_help);
+        assert!(s.theme == 2 && !s.title_logo && s.regex_search, "nothing else");
+        s.preset(true);
+        assert!(s.explorer && s.theme == 0 && s.accent == ACCENTS.len() && s.density == 0 && s.search_hide_help && s.regex_search);
+        policy::HERE.set(Some(Arc::new(policy::Policy { fixed: vec![("look", "explorer".into()), ("density", "0".into())], ..Default::default() })));
+        s.preset(false);
+        assert!(s.explorer && s.density == 0 && s.background == "solid", "what's managed stays, the rest is set");
+        policy::HERE.set(None);
+    }
+
+    #[test]
+    fn a_file_from_before_the_look_was_one_setting_looks_the_same() {
+        let lines = |text: &str, windows: bool| Settings::one_look(text, 3, windows).lines().map(String::from).collect::<Vec<_>>();
+        assert_eq!(lines("version=3\n", true), ["version=3"], "who changed nothing keeps the defaults");
+        assert_eq!(lines("version=3\ntheme=1\n", false), ["version=3", "theme=1"]);
+        assert_eq!(lines("theme=2\naccent2=3\ndensity=1\n", true), ["density=1"], "Explorer's colours followed Windows, whatever these said");
+        assert_eq!(lines("theme=1\nexplorer_colours=0\n", true), ["theme=1", "look=explorer"], "a theme of one's own, in Explorer's shapes");
+        assert_eq!(lines("explorer_colours=0\nexplorer_lines=0\nexplorer_mica=0\ntheme=1\n", true), ["theme=1", "look=daleris", "background=solid"]);
+        assert_eq!(lines("window_clear=60\n", true), ["window_clear=60", "background=clear"], "see-through went before Mica");
+        assert_eq!(lines("window_clear=0\n", true), ["background=mica"]);
+        assert_eq!(lines("explorer_colours=1\nexplorer_mica=1\ntheme=2\n", false), ["theme=2", "look=explorer", "background=solid"], "there was never Mica elsewhere");
+        // a choice under a policy is still there when that's gone
+        policy::HERE.set(Some(Arc::new(policy::Policy { fixed: vec![("look", "explorer".into())], ..Default::default() })));
+        let managed = Settings::load_from(Some("version=3\nexplorer_colours=0\nexplorer_lines=0\n".into()));
+        assert!(managed.explorer && managed.body().contains("look=daleris\n"));
+        policy::HERE.set(None);
+    }
+
+    #[test]
+    fn values_that_mean_nothing_are_the_default() {
         let mut s = Settings::defaults();
-        // Explorer's look by default on Windows, with Daleris's logo in the title bar all the same
-        assert_eq!(has(&s, |p| p.1), cfg!(windows));
-        assert!(s.title_logo && !s.title_name);
-        s.apply_look(false);
-        assert!(has(&s, |p| p.2));
-        s.apply_look(true);
-        assert!(has(&s, |p| p.1) && s.title_logo, "the logo isn't part of either look");
-        s.regex_search = true;
-        s.off_if_hidden();
-        assert!(!s.regex_search, "a hidden switch leaves regular expressions off");
-        s.search_inside = true;
-        s.off_if_hidden();
-        assert!(s.search_inside, "one that's shown changes nothing");
-        s.search_hide_inside = true;
-        s.off_if_hidden();
-        assert!(!s.search_inside);
-        // after that each one is a setting like any other: changing it changes nothing else, and no look is kept
-        s.density = 2;
-        assert!(s.explorer_colours && s.search_hide_help);
-        assert!(!s.set_value("explorer_look", "0"), "a look is no setting of its own");
-        assert!(!s.body().contains("explorer_look"));
-        assert!(!policy::covers("explorer_look"), "nor anything a policy sets");
+        for (k, v) in [("theme", "9"), ("accent2", "99"), ("look", "win11"), ("background", "glass")] {
+            s.set_value(k, v);
+        }
+        assert_eq!((s.theme, s.accent, s.explorer, s.background.as_str()), (0, ACCENTS.len(), cfg!(windows), "solid"));
     }
 
     /// Anything new in the settings file has to be something administrators can set too.
@@ -5980,7 +6001,7 @@ mod tests {
         let lines = |s: &Settings| { let b = s.body(); let mut l: Vec<String> = b.lines().map(String::from).collect(); l.sort(); l };
         let pins = |s: &Settings| s.sections.iter().flat_map(|s| s.pins.clone()).collect::<Vec<_>>();
         policy::HERE.set(Some(Default::default()));
-        let mine = Settings::load_from(Some("version=3\ntheme=2\nsection=network\t1\t0\tNetwork\nsection=quick\t1\t0\tQuick access\nspin=quick\t/srv/mine\n".into()));
+        let mine = Settings::load_from(Some("version=4\ntheme=2\nsection=network\t1\t0\tNetwork\nsection=quick\t1\t0\tQuick access\nspin=quick\t/srv/mine\n".into()));
         let own = lines(&mine);
         let managed = under(&mine, vec![("theme", "1".into()), (policy::SIDEBAR_PINS, "/srv/theirs".into()), (policy::SIDEBAR_ORDER, "quick|network".into())]);
         assert!(managed.theme == 1 && pins(&managed) == [PathBuf::from("/srv/theirs")], "the policy counts");
@@ -6086,11 +6107,11 @@ mod tests {
 
     #[test]
     fn an_old_settings_file_is_brought_up_to_date() {
-        let old = Settings::load_from(Some("explorer_look=1\nexplorer_mica=0\npin=/srv/work\n".into()));
-        assert!(old.explorer_colours && !old.explorer_mica, "its look is now the settings it stood for");
+        let old = Settings::load_from(Some("explorer_look=1\nexplorer_mica=0\ndensity=2\npin=/srv/work\n".into()));
+        assert!(old.explorer && old.background == "solid" && old.density == 0, "its look is now the settings it stood for");
         assert!(old.sections.iter().any(|s| s.id == "quick" && s.pins.contains(&PathBuf::from("/srv/work"))), "its pins are Quick access's");
         let new = Settings::load_from(Some(format!("{SETTINGS_HEADER}version={}\nexplorer_look=1\npin=/srv/work\n", Settings::VERSION)));
-        assert_eq!(new.explorer_colours, Settings::defaults().explorer_colours, "lines from before mean nothing in a newer file");
+        assert_eq!(new.explorer, Settings::defaults().explorer, "lines from before mean nothing in a newer file");
         assert!(!new.sections.iter().any(|s| s.pins.contains(&PathBuf::from("/srv/work"))));
     }
 

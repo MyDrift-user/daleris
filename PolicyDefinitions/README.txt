@@ -30,19 +30,22 @@ USING GPP (Group Policy Preferences)
   Values can be REG_DWORD or REG_SZ, and the search lists REG_MULTI_SZ, one item per line. Preferences stay in the registry after the item is removed
   unless you tick "Remove this item when it is no longer applied".
 
+POLICIES FROM 0.0.9 AND EARLIER
+  ExplorerColours and ExplorerLines are now Look, and ExplorerMica is WindowBackground. The old names
+  still count where the new one isn't set. Theme and AccentColor now apply with either look.
+  WindowTransparency no longer makes the window see-through by itself: set WindowBackground to clear.
+
 VALUES
   Name                      Type      Meaning
   ShowHiddenItems           DWORD     0 off, 1 on
   HideDotfiles              DWORD     0 off, 1 hides names that start with a dot. An item is hidden if this or ShowHiddenItems hides it.
                                       Windows only: on Linux and macOS those names are hidden items, see ShowHiddenItems
-  ExplorerColours           DWORD     1 on, 0 off: Explorer's colours, following Windows's light or dark mode and accent colour.
-                                      Theme and AccentColor don't apply then. On Linux and macOS they do. On by default on Windows
-  ExplorerLines             DWORD     1 on, 0 off: Explorer's lines between the panes and around the tab in front, and the
-                                      open place in the sidebar marked by its colour alone. On by default on Windows
-  ExplorerMica              DWORD     1 on, 0 off: Mica behind the tab bar. Windows 11 (22H2 and later); takes effect
-                                      when Daleris starts. On by default
-  ExplorerMicaBar           DWORD     1 on, 0 off: with ExplorerMica, a little of it through the tab in front and the
-                                      address bar, as in Explorer. Windows 11 (22H2 and later). On by default
+  Look                      SZ        explorer (the default on Windows) or daleris (the default elsewhere): whether Daleris
+                                      looks like Windows Explorer or like itself. It decides nothing else
+  WindowBackground          SZ        solid, mica (Windows 11, 22H2 and later, and the default there) or clear: what's
+                                      behind everything in the window. Takes effect when Daleris starts
+  ExplorerMicaBar           DWORD     1 on, 0 off: with WindowBackground mica, a little of it through the tab in front and
+                                      the address bar, as in Explorer. On by default
   OpenNewDrives             DWORD     1 on, 0 off: a tab opens when Windows opens a drive that was just connected, such
                                       as a USB stick. Windows only
   StartNewWindow            DWORD     1 on, 0 off: starting Daleris again, from Start, the taskbar or Win+E, opens a new
@@ -126,8 +129,9 @@ VALUES
                                       or the one pointed at) or never: the small badge for what a file is about, such as an invoice
   RowHeight                 DWORD     0 compact, 1 normal, 2 comfortable
   Animations                SZ        whether things move: system (as Windows or the desktop is set, the default), on or off
-  WindowTransparency        DWORD     0 to 100: how much of what's behind the window shows through it, in percent
-  WindowFrost               DWORD     1 on (the default), 0 off: with WindowTransparency, what's behind is blurred. Windows 11
+  WindowTransparency        DWORD     0 to 100, 50 by default: with WindowBackground clear, how much of what's behind the
+                                      window shows through it, in percent
+  WindowFrost               DWORD     1 on (the default), 0 off: with WindowBackground clear, what's behind is blurred. Windows 11
                                       (22H2 and later), macOS and KDE
   MenuTransparency          DWORD     0 to 100: how much of what's behind a menu shows through it, in percent
   MenusLikeWindow           DWORD     1 on (the default), 0 off: over a see-through window, menus are as transparent as it is,
