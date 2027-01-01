@@ -67,6 +67,18 @@ fn id_of(svg: &str, side: u32) -> (u64, u32) {
     (h.finish(), side)
 }
 
+/// Daleris's icon for an entry of a program that comes without one, such as 7-Zip's, by the names the entry goes by.
+/// `docs/menu-icons.md` says how to add some.
+fn bundled(e: &MEntry) -> Option<&'static str> {
+    static ALL: std::sync::LazyLock<HashMap<&str, &str>> = std::sync::LazyLock::new(|| programs().flat_map(|(keys, svg)| keys.split('|').map(move |k| (k, svg))).collect());
+    ALL.get(e.key.as_str()).or_else(|| ALL.get(e.alt_key.as_deref()?)).copied()
+}
+
+/// What's in the file: the names an icon is for, and the icon.
+fn programs() -> impl Iterator<Item = (&'static str, &'static str)> {
+    include_str!("../../assets/icons/programs.svgs").lines().filter_map(|l| l.split_once('\t'))
+}
+
 impl Settings {
     /// The icons that aren't the automatic ones: an administrator's fixed ones, the person's, then the default ones.
     fn icons_now(&self, pol: &Policy) -> HashMap<String, String> {
@@ -146,9 +158,7 @@ impl App {
     /// Gives the items and groups of a menu the icons chosen for them.
     pub(super) fn dress_menu(&mut self, list: &mut [Placed], pol: &Policy) {
         let icons = self.settings.icons_now(pol);
-        if !icons.is_empty() {
-            list.iter_mut().for_each(|(e, _)| self.dress(e, &icons));
-        }
+        list.iter_mut().for_each(|(e, _)| self.dress(e, &icons));
     }
 
     fn dress(&mut self, e: &mut MEntry, icons: &HashMap<String, String>) {
@@ -162,7 +172,9 @@ impl App {
             }
         }
         // Windows's items also go by their name, as they do for where they are in the menu
-        let Some(icon) = icons.get(&e.key).or_else(|| icons.get(e.alt_key.as_ref()?)).filter(|i| !i.is_empty()) else { return };
+        let chosen = icons.get(&e.key).or_else(|| icons.get(e.alt_key.as_ref()?)).filter(|i| !i.is_empty()).map(String::as_str);
+        // the program's own goes before Daleris's for it
+        let Some(icon) = chosen.or_else(|| bundled(e).filter(|_| !e.has_icon())) else { return };
         if icon.starts_with('<') {
             match self.own_icon(icon) {
                 Some(Ok(own)) => e.own = Some(own),
@@ -170,7 +182,7 @@ impl App {
                 // its place stays free for the moment it takes
                 None => (e.glyph, e.tex, e.own) = (None, None, None),
             }
-        } else if let Some((glyph, ..)) = COMMANDS.iter().find(|(_, name, _)| name == icon) {
+        } else if let Some((glyph, ..)) = COMMANDS.iter().find(|(_, name, _)| *name == icon) {
             (e.glyph, e.tex, e.own) = (Some(*glyph), None, None);
         }
     }
@@ -439,6 +451,24 @@ mod tests {
             let made = svg_icon::make(svg, 16);
             assert!(matches!(made, Ok((_, svg_icon::Picture::Parts(_)))), "{name}: an SVG like it is taken, in the theme's colours");
         }
+    }
+
+    #[test]
+    fn what_comes_without_an_icon_gets_daleris_s() {
+        let mut names = HashSet::new();
+        for (keys, svg) in programs() {
+            assert!(matches!(svg_icon::make(svg, 16), Ok((_, svg_icon::Picture::Parts(_)))), "{keys}: in the theme's colours");
+            for k in keys.split('|') {
+                assert!(k.starts_with("l:") || k.starts_with("v:"), "{k}: a name or a verb");
+                assert!(k == k.to_lowercase() && names.insert(k), "{k}: in small letters, and once");
+            }
+        }
+        let mut e = MEntry::act("v:sevenzipextracthere", "", "Hier entpacken", "", 0, Act::Refresh);
+        assert!(!e.has_icon() && bundled(&e).is_some(), "whatever language 7-Zip speaks");
+        (e.key, e.alt_key) = ("s:1".into(), Some("l:7-zip".into()));
+        assert!(bundled(&e).is_some(), "by its other name");
+        e.alt_key = None;
+        assert!(bundled(&e).is_none());
     }
 
     #[test]
