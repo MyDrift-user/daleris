@@ -2544,9 +2544,10 @@ fn tab_held_id() -> egui::Id {
 }
 
 /// Where an inactive tab lights up under the pointer: as far below the line along the tab in front's top as above
-/// the line under the strip (each a point thick, see `tab_outline`), so it touches neither.
+/// the line under the strip (each a point thick, see `tab_outline`), so it touches neither. In Daleris's own look, where
+/// the tabs have nothing between them, it's as far from the one in front as well.
 fn tab_hover_box(tab: Rect) -> Rect {
-    Rect::from_min_max(pos2(tab.left(), tab.top() + tab_inset()), pos2(tab.right(), tab.bottom() - tab_inset()))
+    tab.shrink2(vec2(by_look(0.0, tab_inset()), tab_inset()))
 }
 
 /// Where a panel that was just drawn meets what's still free of the window.
