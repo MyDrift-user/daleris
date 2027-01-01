@@ -280,7 +280,7 @@ pub(super) fn end_button(ui: &mut Ui, row: Rect, nth: usize, glyph: &'static str
         ui.painter().rect_stroke(r, CornerRadius::same(R_BUTTON()), Stroke::new(2.0_f32, TEXT()), StrokeKind::Inside);
     }
     if lit || resp.has_focus() {
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(12.0), if resp.hovered() { TEXT() } else { DIM() });
+        live::on(&resp, || letter(ui.painter(), r.center(), glyph, 12.0, if resp.hovered() { TEXT() } else { DIM() }));
     }
     resp.on_hover_text(tip).clicked()
 }

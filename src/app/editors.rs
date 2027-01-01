@@ -583,7 +583,7 @@ impl App {
                 ui.painter().rect_filled(r, CornerRadius::same(arrange::r_tile()), CONTROL());
                 ui.painter().rect_stroke(r, CornerRadius::same(arrange::r_tile()), by_look(Stroke::new(1.0_f32, LINE()), Stroke::NONE), StrokeKind::Inside);
                 arrange::grabbable(ui, &resp, r, arrange::r_tile());
-                ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, ic(I_ADD), icon_font(13.0), DIM());
+                live::on(&resp, || letter(ui.painter(), pos2(r.left() + 18.0, r.center().y), I_ADD, 13.0, DIM()));
                 ui.painter().galley(pos2(r.left() + 34.0, r.center().y - gal.size().y / 2.0), gal, TEXT());
                 let look = Rect::from_center_size(ui.input(|i| i.pointer.press_origin()).unwrap_or(r.center()), vec2(20.0, 34.0));
                 drag.pick_up(&resp, NEW_DIVIDER, look, false);

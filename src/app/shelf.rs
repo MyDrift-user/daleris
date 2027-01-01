@@ -642,7 +642,7 @@ impl App {
             p.rect_stroke(r, CornerRadius::same(by_look(5, 13)), line, StrokeKind::Inside);
             let colour = if on[i] { TEXT() } else { OFF() };
             let x = if compact { r.center().x } else { r.left() + 17.0 };
-            p.text(pos2(x, r.center().y), Align2::CENTER_CENTER, ic(glyph), icon_font(12.5), colour);
+            live::on(&resp, || letter(p, pos2(x, r.center().y), glyph, 12.5, colour));
             if !compact {
                 p.text(pos2(r.left() + 32.0, r.center().y), Align2::LEFT_CENTER, words[i], FontId::proportional(13.0), colour);
             }
@@ -767,7 +767,7 @@ impl App {
             off.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Take off the shelf")));
             ui.painter().rect_filled(x, CornerRadius::same(R_ROW()), if off.hovered() { HOVER() } else { CONTROL() });
             ui.painter().rect_stroke(x, CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
-            ui.painter().text(x.center(), Align2::CENTER_CENTER, ic(I_CLOSE), icon_font(9.0), TEXT());
+            live::on(&off, || letter(ui.painter(), x.center(), I_CLOSE, 9.0, TEXT()));
             if off.on_hover_text(tr("Take off the shelf")).clicked() {
                 self.shelf_take_off(vec![p.clone()]);
             }

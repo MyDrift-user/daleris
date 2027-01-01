@@ -417,7 +417,7 @@ pub(super) fn part_button(ui: &mut Ui, part: Part<'_>, w: f32, tip: &str, enable
     let (r, resp) = ui.allocate_exact_size(vec2(w, 32.0), if enabled { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tip));
     part.paint(ui, r, &resp, on, false);
-    draw(ui.painter(), r.center(), if enabled { TEXT() } else { OFF() });
+    live::on(&resp, || draw(ui.painter(), r.center(), if enabled { TEXT() } else { OFF() }));
     resp.on_hover_text(tip)
 }
 
@@ -430,10 +430,10 @@ pub(super) fn word_button(ui: &mut Ui, part: Part<'_>, glyph: &'static str, word
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, word));
     part.paint(ui, r, &resp, on, list || egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)));
     let col = if enabled { TEXT() } else { OFF() };
-    command(ui.painter(), pos2(r.left() + 19.0, r.center().y), glyph, 15.0, col, enabled);
+    live::on(&resp, || command(ui.painter(), pos2(r.left() + 19.0, r.center().y), glyph, 15.0, col, enabled));
     ui.painter().text(pos2(r.left() + 34.0, r.center().y), Align2::LEFT_CENTER, word, FontId::proportional(13.5), col);
     if let Some(a) = arrow {
-        ui.painter().text(pos2(r.right() - 15.0, r.center().y), Align2::CENTER_CENTER, ic(a), icon_font(9.0), if enabled { DIM() } else { OFF() });
+        live::on_part(&resp, "arrow", || letter(ui.painter(), pos2(r.right() - 15.0, r.center().y), a, 9.0, if enabled { DIM() } else { OFF() }));
     }
     resp
 }

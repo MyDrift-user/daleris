@@ -4,6 +4,7 @@ use std::sync::Arc;
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, TextStyle};
 
 use crate::i18n::tx;
+use crate::live;
 
 /// The colours of the current theme. Read through the `BG()`, `TEXT()`… functions.
 #[derive(Clone, Copy)]
@@ -427,18 +428,36 @@ pub const COMMANDS: [(&str, &str, &str); 70] = [
     (I_ENDING, "ending", tx("File ending")),
 ];
 
+/// Those that are drawn too, but are for no command somebody gives an icon.
+const SOUNDS: [(&str, &str); 4] = [(I_PLAY, "play"), (I_PAUSE, "pause"), (I_VOLUME, "volume"), (I_MUTE, "mute")];
+
+/// Those that end where they began when they've done what they do.
+const ROUND: [&str; 3] = [I_REFRESH, I_SETTINGS, I_HISTORY];
+
 /// The drawing of a command's icon in two colours, as File Explorer has them: lines as dark as the text (black in the
 /// file), and one part in the accent colour (blue), with what's on that in green.
-fn command_icon(glyph: &str) -> Option<&'static str> {
+fn command_icon(glyph: &str) -> Option<&'static Drawing> {
     let glyph = if glyph == I_REPAIR { I_PROPS } else { glyph };
-    command_svg(COMMANDS.iter().find(|(g, ..)| *g == glyph)?.1)
+    let name = COMMANDS.iter().map(|(g, n, _)| (g, n)).chain(SOUNDS.iter().map(|(g, n)| (g, n))).find(|(g, _)| **g == glyph)?.1;
+    drawing(name)
+}
+
+/// As it's in the file, with how it moves (see `live`), and at rest.
+struct Drawing {
+    moving: &'static str,
+    rest: String,
+}
+
+fn drawing(name: &str) -> Option<&'static Drawing> {
+    static ALL: std::sync::LazyLock<std::collections::HashMap<&str, Drawing>> = std::sync::LazyLock::new(|| {
+        include_str!("../assets/icons/commands.svgs").lines().filter_map(|l| l.split_once('\t')).map(|(n, s)| (n, Drawing { moving: s, rest: live::drawn(s, 0.0) })).collect()
+    });
+    ALL.get(name)
 }
 
 /// The same by its name.
 pub fn command_svg(name: &str) -> Option<&'static str> {
-    static ALL: std::sync::LazyLock<std::collections::HashMap<&str, &str>> =
-        std::sync::LazyLock::new(|| include_str!("../assets/icons/commands.svgs").lines().filter_map(|l| l.split_once('\t')).collect());
-    ALL.get(name).copied()
+    drawing(name).map(|d| d.rest.as_str())
 }
 
 /// Whether `command` draws it, rather than write it in a font for icons.
@@ -449,27 +468,83 @@ pub fn is_drawn(glyph: &str) -> bool {
 /// A command's icon with its middle at `c`: in two colours when it can be used (`on`), or else in `plain`. One
 /// that isn't drawn is as the font has it, at `size` points.
 pub fn command(p: &egui::Painter, c: egui::Pos2, glyph: &'static str, size: f32, plain: Color32, on: bool) {
-    /// what's drawn in one colour each: lines, the part in colour, and what's on that
-    type Parts = [Option<egui::TextureHandle>; 3];
     let two = TWO_COLOURS.load(Ordering::Relaxed);
-    let Some(svg) = command_icon(glyph) else {
-        p.text(c, egui::Align2::CENTER_CENTER, ic(glyph), icon_font(size), plain);
+    let Some(icon) = command_icon(glyph) else {
+        letter(p, c, glyph, size, plain);
         return;
     };
     let ctx = p.ctx();
     let side = icon_side(ctx);
+    if let Some(pose) = live::pose(ctx, glyph, ROUND.contains(&glyph)) {
+        // with room around it, as it may reach out of its square
+        let more = side / 4;
+        let svg = live::drawn(icon.moving, pose.at);
+        let svg = pose.was.and_then(|(was, part)| live::between(&live::drawn(command_icon(was)?.moving, pose.at), &svg, part)).unwrap_or(svg);
+        let edge = more as f32 * 16.0 / side as f32;
+        let svg = svg.replacen("viewBox=\"0 0 16 16\"", &format!("viewBox=\"-{edge} -{edge} {w} {w}\"", w = 16.0 + 2.0 * edge), 1); // i18n-ignore: a drawing
+        let (id, whole) = (pose.id.with("drawn"), side + 2 * more);
+        let parts = command_parts(ctx, &svg, whole, ctx.data(|d| d.get_temp::<Parts>(id)).unwrap_or_default());
+        ctx.data_mut(|d| d.insert_temp(id, parts.clone()));
+        paint_parts(p, c, &parts, whole, plain, on && two);
+        return;
+    }
     let id = egui::Id::unique(("command", glyph, side));
     let parts = ctx.data(|d| d.get_temp::<Parts>(id)).unwrap_or_else(|| {
-        let marks = ["#000", "#00f", "#0f0"];
-        let parts = marks.map(|m| {
-            // the others left out, and this one white, to be given its colour when it's drawn
-            let one = marks.iter().fold(svg.to_string(), |s, o| s.replace(&format!("\"{o}\""), if *o == m { "\"#fff\"" } else { "\"none\"" }));
-            svg.contains(&format!("\"{m}\"")).then(|| render_svg(&one, side)).flatten().map(|i| ctx.load_texture("command", i, egui::TextureOptions::LINEAR))
-        });
+        let parts = command_parts(ctx, &icon.rest, side, Parts::default());
         ctx.data_mut(|d| d.insert_temp(id, parts.clone()));
         parts
     });
-    paint_parts(p, c, &parts, plain, on && two);
+    paint_parts(p, c, &parts, side, plain, on && two);
+}
+
+/// What's drawn in one colour each: lines, the part in colour, and what's on that.
+type Parts = [Option<egui::TextureHandle>; 3];
+
+/// The parts of a drawing, in the textures of those before where there are some.
+fn command_parts(ctx: &egui::Context, svg: &str, side: u32, mut before: Parts) -> Parts {
+    let marks = ["#000", "#00f", "#0f0"];
+    std::array::from_fn(|n| {
+        // the others left out, and this one white, to be given its colour when it's drawn
+        let one = marks.iter().enumerate().fold(svg.to_string(), |s, (i, o)| s.replace(&format!("\"{o}\""), if i == n { "\"#fff\"" } else { "\"none\"" }));
+        let image = svg.contains(&format!("\"{}\"", marks[n])).then(|| render_svg(&one, side)).flatten()?;
+        Some(match before[n].take() {
+            Some(mut t) => {
+                t.set(image, egui::TextureOptions::LINEAR);
+                t
+            }
+            None => ctx.load_texture("command", image, egui::TextureOptions::LINEAR),
+        })
+    })
+}
+
+/// An icon that's a letter of a font. An arrow turns into another one and goes a little the way it shows, and the others
+/// draw in and let go.
+pub fn letter(p: &egui::Painter, c: egui::Pos2, glyph: &'static str, size: f32, col: Color32) {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    let Some(pose) = live::pose(p.ctx(), glyph, false) else {
+        p.text(c, egui::Align2::CENTER_CENTER, ic(glyph), icon_font(size), col);
+        return;
+    };
+    let way = |g: &str| match g {
+        I_CHEV_R => Some(0.0),
+        I_CHEV_D => Some(FRAC_PI_2),
+        I_CHEV_U => Some(-FRAC_PI_2),
+        _ => None,
+    };
+    let g = p.layout_no_wrap(ic(glyph).to_string(), icon_font(size), col);
+    let at = c - g.size() / 2.0;
+    let text = egui::epaint::TextShape::new(at, g, col);
+    if let Some(to) = way(glyph) {
+        let turned = pose.was.and_then(|(was, part)| Some(((way(was)? - to + PI).rem_euclid(TAU) - PI) * (1.0 - part))).unwrap_or(0.0);
+        let mut text = text.with_angle_and_anchor(turned, egui::Align2::CENTER_CENTER);
+        text.pos += egui::Vec2::angled(to) * pose.at * size * 0.14;
+        p.add(text);
+    } else {
+        let scale = 1.0 + 0.16 * pose.at;
+        let mut shape = egui::Shape::Text(text);
+        shape.transform(egui::emath::TSTransform::new(c.to_vec2() * (1.0 - scale), scale));
+        p.add(shape);
+    }
 }
 
 /// An icon in one colour, for what isn't a command.
@@ -478,7 +553,7 @@ pub fn sign(p: &egui::Painter, c: egui::Pos2, glyph: &'static str, size: f32, co
     if ![I_ADD, I_CLOSE, I_CHECK].contains(&glyph) {
         command(p, c, glyph, size, col, false);
     } else {
-        p.text(c, egui::Align2::CENTER_CENTER, ic(glyph), icon_font(size), col);
+        letter(p, c, glyph, size, col);
     }
 }
 
@@ -492,7 +567,7 @@ pub type OwnIcon = crate::svg_icon::Picture<egui::TextureHandle>;
 
 pub fn own_icon(p: &egui::Painter, c: egui::Pos2, icon: &OwnIcon, plain: Color32, on: bool) {
     match icon {
-        OwnIcon::Parts(parts) => paint_parts(p, c, parts, plain, on && TWO_COLOURS.load(Ordering::Relaxed)),
+        OwnIcon::Parts(parts) => paint_parts(p, c, parts, icon_side(p.ctx()), plain, on && TWO_COLOURS.load(Ordering::Relaxed)),
         OwnIcon::Whole(t) => {
             let mut p = p.clone();
             p.multiply_opacity(if on { 1.0 } else { 0.4 });
@@ -534,10 +609,9 @@ pub fn chosen_look(ui: &mut egui::Ui) {
     (s.bg_fill, s.stroke.color) = (SEL_STRONG(), ACCENT());
 }
 
-/// The parts of an icon over each other, each in its colour, or all in `plain` when it isn't `on`.
-fn paint_parts(p: &egui::Painter, c: egui::Pos2, parts: &[Option<egui::TextureHandle>; 3], plain: Color32, on: bool) {
+/// The parts of an icon over each other, `side` pixels wide, each in its colour, or all in `plain` when it isn't `on`.
+fn paint_parts(p: &egui::Painter, c: egui::Pos2, parts: &Parts, side: u32, plain: Color32, on: bool) {
     let ppp = p.ctx().pixels_per_point();
-    let side = icon_side(p.ctx());
     let colours = if on { [TEXT().gamma_multiply(0.86), ACCENT(), on_accent(pal().dark)] } else { [plain, plain, BG()] };
     let half = side as f32 / ppp / 2.0;
     // on whole pixels, so that its lines are sharp

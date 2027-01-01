@@ -38,6 +38,7 @@ src/
   remote/                 SFTP, FTP and WebDAV servers; installer/test/servers.sh starts some to test with
   theme.rs                colours, corners, sizes, icons and logo of both looks
   motion.rs               what moves in Daleris's own look: springs, and the Animations setting
+  live.rs                 icons that move under the pointer and with a click; how is in assets/icons/commands.svgs, as {ready|at rest|done}
   app/shapes.rs           the sheets, tabs and groups of commands of that look
   search.rs               parallel crawler, index and query language
   listing.rs              sorting and the filter panel

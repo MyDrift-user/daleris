@@ -13,6 +13,7 @@ What changed for people using Daleris, compared with the version before. A relea
 - In a list wider than its window, text and column titles end with dots within the row's box, instead of running on past it
 - In Daleris's look, a tab under the pointer no longer touches the one in front
 - **7-Zip's entries in the right-click menu have icons** that match the rest, without doing anything. One you chose, and one the program brings, goes before them. [How to change them, or use them for other programs](https://github.com/MyDrift-user/daleris/blob/main/docs/menu-icons.md)
+- **Icons move, and show what they do**: under the pointer one gets ready, and a click lets it happen, such as the lid of the bin that opens and shuts. One that becomes another, such as play and pause, turns into it. In both looks. Settings > Appearance > Animations turns it off
 - The search box has fewer buttons at first: help (?) is off unless you switch it on in Settings > Search, as regular expressions are. Its highlight fits into the box
 - Hiding a button of the search box no longer switches off what it's for
 - Policies: Look replaces ExplorerColours and ExplorerLines, and WindowBackground replaces ExplorerMica. The old names still count. WindowTransparency now needs WindowBackground at clear

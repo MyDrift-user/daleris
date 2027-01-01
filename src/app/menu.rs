@@ -1033,7 +1033,7 @@ impl App {
                         ui.painter().vline(r.left().round(), r.shrink2(vec2(0.0, 8.0)).y_range(), Stroke::new(1.0_f32, LINE()));
                     }
                     let text = if act.is_some() { TEXT() } else { OFF() };
-                    command(ui.painter(), r.center() - vec2(0.0, 9.0), glyph, 15.0, text, act.is_some());
+                    live::on(&resp, || command(ui.painter(), r.center() - vec2(0.0, 9.0), glyph, 15.0, text, act.is_some()));
                     ui.painter().text(r.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, name, FontId::proportional(QUICK_TEXT), text);
                     let resp = if tip.is_empty() { resp } else { resp.on_hover_text(tip) };
                     if resp.clicked() && ctx.input(|i| i.time) >= pp.settles {
@@ -1499,7 +1499,7 @@ impl App {
         let dresses = group || (zone != MenuMode::Hide && e.key != MORE && !["sort:", "view:"].iter().any(|k| e.key.starts_with(k)) && !matches!(e.kind, MKind::Quick(_)));
         entry_look(ui, rect, e, label.as_deref(), if group { 108.0 } else if dresses { 56.0 } else { 30.0 }, if zone == MenuMode::Hide { 0.75 } else if empty { 0.5 } else { 1.0 });
         if matches!(e.kind, MKind::Sub(_)) {
-            ui.painter().text(rect.right_center() - vec2(42.0, 0.0), Align2::CENTER_CENTER, ic(if open { I_CHEV_D } else { I_CHEV_R }), icon_font(10.0), DIM());
+            live::on(&row, || letter(ui.painter(), rect.right_center() - vec2(42.0, 0.0), if open { I_CHEV_D } else { I_CHEV_R }, 10.0, DIM()));
         }
         drag.pick_up(&row, &e.key, rect, line.loose);
         let (by, gone) = arrange::Dragging::keys(&row, false);
@@ -1718,7 +1718,7 @@ fn new_tiles(ui: &mut Ui, drag: &mut arrange::Dragging, todo: &mut Vec<Do>) {
             ui.painter().rect_filled(r, CornerRadius::same(arrange::r_tile()), CONTROL());
             ui.painter().rect_stroke(r, CornerRadius::same(arrange::r_tile()), by_look(Stroke::new(1.0_f32, LINE()), Stroke::NONE), StrokeKind::Inside);
             arrange::grabbable(ui, &resp, r, arrange::r_tile());
-            ui.painter().text(pos2(r.left() + 18.0, r.center().y), Align2::CENTER_CENTER, ic(glyph), icon_font(13.0), DIM());
+            live::on(&resp, || letter(ui.painter(), pos2(r.left() + 18.0, r.center().y), glyph, 13.0, DIM()));
             let gal = truncated(ui, name, FontId::proportional(13.5), TEXT(), r.width() - 42.0);
             ui.painter().galley(pos2(r.left() + 36.0, r.center().y - gal.size().y / 2.0), gal, TEXT());
             // what follows the pointer is as it will be in the menu
@@ -1846,10 +1846,10 @@ fn pop_row(ui: &mut Ui, e: &MEntry, chevron: bool, open: bool) -> Response {
         ui.painter().rect_filled(rect, CornerRadius::same(R_ROW()), glass::hover());
     }
     if chevron {
-        ui.painter().text(rect.right_center() - vec2(12.0, 0.0), Align2::CENTER_CENTER, ic(I_CHEV_R), icon_font(10.0), DIM());
+        live::on_part(&resp, "arrow", || letter(ui.painter(), rect.right_center() - vec2(12.0, 0.0), I_CHEV_R, 10.0, DIM()));
     }
     let c = rect.left_center() + vec2(14.0, 0.0);
-    entry_icon(ui.painter(), c, e, 14.0, if e.enabled { DIM() } else { OFF() }, e.enabled);
+    live::on(&resp, || entry_icon(ui.painter(), c, e, 14.0, if e.enabled { DIM() } else { OFF() }, e.enabled));
     let col = if e.enabled { TEXT() } else { OFF() };
     // with its end when there's no room for all of it, as what an app adds often ends in what it does or the file's ending
     let room = w - 44.0 - if chevron { 16.0 } else { shortcut_room(ui.ctx(), &e.shortcut) };

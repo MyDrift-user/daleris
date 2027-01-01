@@ -97,7 +97,7 @@ impl App {
         if b.hovered() || self.naming.is_some() {
             ui.painter().rect_filled(r, CornerRadius::same(R_ROW()), HOVER());
         }
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_SAVE), icon_font(12.0), DIM());
+        live::on(&b, || letter(ui.painter(), r.center(), I_SAVE, 12.0, DIM()));
         if b.on_hover_text(tip).clicked() {
             if self.naming.take().is_none() {
                 self.ask_search_name(t);

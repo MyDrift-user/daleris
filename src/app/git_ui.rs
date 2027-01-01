@@ -753,7 +753,7 @@ fn branch_button(ui: &mut Ui, part: shapes::Part<'_>, glyph: &'static str, name:
         ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), HOVER());
     }
     let (p, y) = (ui.painter(), r.center().y);
-    command(p, pos2(r.left() + if w > TEXT_AT { 19.0 } else { 17.0 }, y), glyph, 15.0, TEXT(), true);
+    live::on(&resp, || command(p, pos2(r.left() + if w > TEXT_AT { 19.0 } else { 17.0 }, y), glyph, 15.0, TEXT(), true));
     let mut x = r.left() + if shown.is_some() { TEXT_AT } else { 24.0 };
     let named = shown.is_some();
     if let Some(g) = shown {
@@ -772,7 +772,7 @@ fn branch_button(ui: &mut Ui, part: shapes::Part<'_>, glyph: &'static str, name:
         x += w;
     }
     if named {
-        p.text(pos2(r.right() - 15.0, y), Align2::CENTER_CENTER, ic(I_CHEV_D), icon_font(9.0), DIM());
+        live::on_part(&resp, "arrow", || letter(p, pos2(r.right() - 15.0, y), I_CHEV_D, 9.0, DIM()));
     }
     resp
 }

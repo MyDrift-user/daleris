@@ -48,16 +48,19 @@ fn title_button(ui: &mut Ui, sign: TitleSign, tip: &str, edge: bool, k: f32) -> 
     // greyed while another window is in front, as every window's are
     let front = ui.input(|i| i.viewport().focused).unwrap_or(true);
     let col = if red { Color32::WHITE } else if front || resp.hovered() { TEXT() } else { TEXT().gamma_multiply(0.45) };
-    if let TitleSign::Glyph(g) = sign {
-        crate::theme::sign(ui.painter(), r.center(), g, 12.5, col);
-    } else {
-        window_sign(ui, r, &sign, col, k);
-    }
+    live::on(&resp, || {
+        if let TitleSign::Glyph(g) = sign {
+            crate::theme::sign(ui.painter(), r.center(), g, 12.5, col);
+        } else {
+            window_sign(ui, r, &sign, col, k);
+        }
+    });
     focus_ring(ui, lit, 0, &resp);
     if k == 1.0 { resp.on_hover_text(tip) } else { resp }
 }
 
-/// A window's own signs, drawn on whole pixels: from a font they'd be between them, blurred and a size too large.
+/// A window's own signs, drawn on whole pixels: from a font they'd be between them, blurred and a size too large. They
+/// move as icons do (see `live`), and the one window turns into two.
 fn window_sign(ui: &Ui, r: Rect, sign: &TitleSign, col: Color32, k: f32) {
     let ppp = ui.ctx().pixels_per_point();
     // ten points, in whole pixels, with lines as thin as the screen's scale makes them
@@ -68,23 +71,37 @@ fn window_sign(ui: &Ui, r: Rect, sign: &TitleSign, col: Color32, k: f32) {
     let area = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(pos2(x / ppp, y / ppp), vec2(w / ppp, h / ppp));
     let p = ui.painter();
     let stroke = Stroke::new(line / ppp, col);
+    let name = match sign {
+        TitleSign::Glyph(_) => return,
+        TitleSign::Minimize => "minimize", // i18n-ignore: told apart by it
+        TitleSign::Maximize => "maximize", // i18n-ignore: told apart by it
+        TitleSign::Restore => "restore", // i18n-ignore: told apart by it
+        TitleSign::Close => "close", // i18n-ignore: told apart by it
+    };
+    let pose = live::pose(ui.ctx(), name, false);
+    let (go, turned) = pose.map_or((0.0, 1.0), |p| (p.at, p.was.map_or(1.0, |w| w.1)));
+    // smaller under the pointer, and let go by a click
+    let less = -0.12 * side * go;
     match sign {
         TitleSign::Glyph(_) => {}
         TitleSign::Minimize => {
-            p.rect_filled(area(x, y + (side / 2.0).floor(), side, line), CornerRadius::ZERO, col);
+            p.rect_filled(area(x + less.max(0.0), y + (side / 2.0).floor() - 2.0 * less.min(0.0), side - 2.0 * less.max(0.0), line), CornerRadius::ZERO, col);
         }
-        TitleSign::Maximize => {
-            p.rect_stroke(area(x, y, side, side), CornerRadius::same(1), stroke, StrokeKind::Inside);
-        }
-        TitleSign::Restore => {
-            let back = (side * 0.2).round();
-            p.rect_stroke(area(x, y + back, side - back, side - back), CornerRadius::same(1), stroke, StrokeKind::Inside);
-            // of the one behind, what shows above and to the right
-            p.rect_filled(area(x + back, y, side - back, line), CornerRadius::ZERO, col);
-            p.rect_filled(area(x + side - line, y, line, side - back), CornerRadius::ZERO, col);
+        TitleSign::Maximize | TitleSign::Restore => {
+            // how much there are two: the one behind comes out of the one in front
+            let two = if matches!(sign, TitleSign::Restore) { turned } else { 1.0 - turned };
+            let back = if pose.is_some() { side * 0.2 * two * (1.0 + 0.5 * go) } else { (side * 0.2).round() * two };
+            let less = less * (1.0 - two);
+            p.rect_stroke(area(x + less, y + back + less, side - back - 2.0 * less, side - back - 2.0 * less), CornerRadius::same(1), stroke, StrokeKind::Inside);
+            if two > 0.0 {
+                // of the one behind, what shows above and to the right
+                let col = col.gamma_multiply(two);
+                p.rect_filled(area(x + back, y, side - back, line), CornerRadius::ZERO, col);
+                p.rect_filled(area(x + side - line, y, line, side - back), CornerRadius::ZERO, col);
+            }
         }
         TitleSign::Close => {
-            let (a, b) = (0.5 * line, side - 0.5 * line);
+            let (a, b) = (0.5 * line + less, side - 0.5 * line - less);
             let c = |dx: f32, dy: f32| pos2((x + dx) / ppp, (y + dy) / ppp);
             p.line_segment([c(a, a), c(b, b)], stroke);
             p.line_segment([c(a, b), c(b, a)], stroke);
@@ -178,7 +195,7 @@ fn choice(ui: &mut Ui, on: bool, many: bool, glyph: Option<&'static str>, label:
         ui.painter().circle_filled(at(14.0), 2.5, strong);
     }
     if let Some(g) = glyph {
-        command(ui.painter(), at(38.0), g, 14.0, weak, enabled);
+        live::on(&resp, || command(ui.painter(), at(38.0), g, 14.0, weak, enabled));
     }
     ui.painter().text(at(start), Align2::LEFT_CENTER, label, FontId::proportional(13.5), strong);
     if !shortcut.is_empty() {
@@ -201,9 +218,10 @@ fn waits_for(tabs: &[Tab], index: &Arc<Index>) -> bool {
     tabs.iter().any(|t| t.search.as_ref().is_some_and(|s| Arc::ptr_eq(&s.index, index)))
 }
 
-fn command_before(ui: &Ui, button: Rect, glyph: &'static str, on: bool) {
+fn command_before(ui: &Ui, button: &Response, glyph: &'static str, on: bool) {
     if is_drawn(glyph) {
-        command(ui.painter(), pos2(button.left() + ui.spacing().button_padding.x + 13.5 / 2.0, button.center().y), glyph, 13.5, OFF(), on);
+        let at = pos2(button.rect.left() + ui.spacing().button_padding.x + 13.5 / 2.0, button.rect.center().y);
+        live::on(button, || command(ui.painter(), at, glyph, 13.5, OFF(), on));
     }
 }
 
@@ -401,7 +419,7 @@ impl App {
                         if close.hovered() {
                             ui.painter().rect_filled(close_r, CornerRadius::same(R_ROW()), HOVER());
                         }
-                        ui.painter().text(close_r.center(), Align2::CENTER_CENTER, ic(I_CLOSE), icon_font(10.0), DIM());
+                        live::on(&close, || letter(ui.painter(), close_r.center(), I_CLOSE, 10.0, DIM()));
                     }
                     focus_ring(ui, tab_hover_box(rect), r_tab_hover(), &resp);
                     focus_ring(ui, close_r, R_ROW(), &close);
@@ -924,7 +942,7 @@ impl App {
             if x.hovered() {
                 ui.painter().rect_filled(clear_r, CornerRadius::same(R_ROW()), HOVER());
             }
-            ui.painter().text(clear_r.center(), Align2::CENTER_CENTER, ic(I_CLOSE), icon_font(10.0), DIM());
+            live::on(&x, || letter(ui.painter(), clear_r.center(), I_CLOSE, 10.0, DIM()));
             if x.clicked() {
                 t.query.clear();
                 self.query_changed(t);
@@ -1370,7 +1388,7 @@ impl App {
                         self.look_for_new_items(d);
                     }
                     if !own() {
-                        command_before(ui, b.rect, I_ADD, in_dir);
+                        command_before(ui, &b, I_ADD, in_dir);
                     }
                 });
             }
@@ -1441,7 +1459,7 @@ impl App {
                     part_menu(ui, part, view_glyph, tr("View"), 0.0, Some(I_CHEV_D), list);
                 } else {
                     let b = bar_menu(ui, (room_for(view_glyph), worded(tr("View"))), list);
-                    command_before(ui, b.rect, view_glyph, true);
+                    command_before(ui, &b, view_glyph, true);
                 }
             }
             "git" => self.git_button(ui, t, part),
@@ -1588,7 +1606,7 @@ impl App {
             part_menu(ui, part, I_SORT, short(sort), widest, Some(if asc { I_CHEV_U } else { I_CHEV_D }), list)
         } else {
             let b = bar_menu(ui, (room_for(I_SORT), worded(&format!("{}  {}", tr(sort.label()), ic(caret)))), list);
-            command_before(ui, b.rect, I_SORT, ui.is_enabled());
+            command_before(ui, &b, I_SORT, ui.is_enabled());
             b
         };
         b.on_hover_text(tr("How this folder is sorted"));
@@ -1609,7 +1627,7 @@ impl App {
                 chosen_look(ui);
                 ui.add_enabled(can, button)
             });
-            command_before(ui, b.inner.rect, I_FILTER, b.inner.enabled());
+            command_before(ui, &b.inner, I_FILTER, b.inner.enabled());
             b.inner
         };
         if b.clicked() {
@@ -1624,7 +1642,8 @@ impl App {
             if t.filtered() {
                 ui.label(egui::RichText::new(trf!("{shown} of {total} shown", shown = fmt_count(t.view.len()), total = fmt_count(t.shown_of))).size(12.5).color(ACCENT()));
             }
-            let x = ui.add(egui::Button::new(egui::RichText::new(ic(I_CLOSE)).font(icon_font(10.0))).frame(false).min_size(vec2(22.0, 22.0))).on_hover_text(tr("Clear the filter"));
+            let x = ui.add(egui::Button::new("").frame(false).min_size(vec2(22.0, 22.0))).on_hover_text(tr("Clear the filter"));
+            live::on(&x, || letter(ui.painter(), x.rect.center(), I_CLOSE, 10.0, if x.hovered() { TEXT() } else { DIM() }));
             if x.clicked() {
                 self.acts.push(Act::ClearFilter);
             }
@@ -1888,7 +1907,7 @@ impl App {
             if resp.hovered() || resp.has_focus() {
                 ui.painter().rect_filled(r, CornerRadius::same(R_ROW()), HOVER());
             }
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_UNDO), icon_font(11.0), if resp.hovered() { TEXT() } else { DIM() });
+            live::on(&resp, || letter(ui.painter(), r.center(), I_UNDO, 11.0, if resp.hovered() { TEXT() } else { DIM() }));
             if resp.on_hover_text(tr("Back to 100 %")).clicked() {
                 to = Some(100);
             }
@@ -2361,7 +2380,7 @@ fn square_toggle(ui: &mut Ui, r: Rect, id: &str, among: Option<(&Toggles, usize)
     };
     ui.painter().rect_filled(r, CornerRadius::same(R_BUTTON()), fill);
     let col = if on { ACCENT() } else { DIM() };
-    draw(ui.painter(), r, col);
+    live::on(&resp, || draw(ui.painter(), r, col));
     focus_ring(ui, r, R_BUTTON(), &resp);
     resp.on_hover_text(tip).clicked() && enabled
 }

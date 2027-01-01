@@ -215,7 +215,8 @@ impl App {
                     if t.sort == k {
                         let caret = if t.asc { I_CHEV_U } else { I_CHEV_D };
                         let at = if own() { pos2(r.left() + after, r.center().y) } else { r.right_center() - vec2(10.0, 0.0) };
-                        painter.text(at, Align2::RIGHT_CENTER, ic(caret), icon_font(9.0), DIM());
+                        let w = painter.layout_no_wrap(ic(caret).to_string(), icon_font(9.0), DIM()).size().x;
+                        live::on(&resp, || letter(&painter, at - vec2(w / 2.0, 0.0), caret, 9.0, DIM()));
                     }
                     if resp.clicked() && !near_edge {
                         let mut s = t.spec();

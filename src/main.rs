@@ -27,6 +27,7 @@ mod saved_search;
 mod integration;
 mod links;
 mod listing;
+mod live;
 mod logging;
 mod marks;
 mod media;

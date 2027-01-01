@@ -1041,7 +1041,7 @@ fn menu_line(ui: &mut Ui, glyph: &'static str, label: &str, right: &str, on: boo
         ui.painter().rect_filled(r, CornerRadius::same(R_ROW()), if lit { SEL() } else { HOVER() });
     }
     let (strong, weak) = if on { (TEXT(), DIM()) } else { (OFF(), OFF()) };
-    command(ui.painter(), r.left_center() + vec2(14.0, 0.0), glyph, 14.0, weak, on);
+    live::on(&resp, || command(ui.painter(), r.left_center() + vec2(14.0, 0.0), glyph, 14.0, weak, on));
     let mut end = r.right() - 10.0;
     if !right.is_empty() {
         let g = truncated(ui, right, FontId::proportional(12.0), weak, r.width() / 3.0);
