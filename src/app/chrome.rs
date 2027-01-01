@@ -1011,12 +1011,19 @@ impl App {
 
         // help: query syntax, all drives, rescan
         let Some(help_r) = help_r else { return };
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(help_r).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let before = t.scope;
         let own_scope = if self.switches(t).subfolders { Scope::Subfolders } else { Scope::ThisFolder };
         let mut rescan = false;
         let open = egui::Popup::is_id_open(ui.ctx(), help_id);
-        let help = glass::button(&mut child, open, egui::Button::new(egui::RichText::new("?").size(12.5).color(DIM())).frame_when_inactive(false));
+        let help = ui.interact(help_r, help_id.with("button"), Sense::click());
+        help.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Help")));
+        // as large as the switches beside it, and as round as the end of the box it's in
+        let round = by_look(R_BUTTON(), 12);
+        if open || help.hovered() {
+            ui.painter().rect_filled(help_r, CornerRadius::same(round), if open { DOWN() } else { HOVER() });
+        }
+        ui.painter().text(help_r.center(), Align2::CENTER_CENTER, "?", FontId::proportional(12.5), if open { TEXT() } else { DIM() });
+        focus_ring(ui, help_r, round, &help);
         let popup = egui::Popup::menu(&help).id(help_id).align(egui::RectAlign::BOTTOM_END);
         let list = |ui: &mut Ui| {
                 ui.set_min_width(320.0);

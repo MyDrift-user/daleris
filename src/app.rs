@@ -1290,9 +1290,9 @@ const PRESETS: [(&str, [&str; 4]); 24] = [
     ("title_name2", ["0"; 4]),
     ("title_downloads", ["0", "1", "1", "1"]),
     ("search_hide_sub", ["1", "0", "0", "0"]),
-    ("search_hide_regex", ["1", "0", "1", "1"]),
+    ("search_hide_regex", ["1"; 4]),
     ("search_hide_inside", ["1", "0", "0", "0"]),
-    ("search_hide_help", ["1", "0", "0", "0"]),
+    ("search_hide_help", ["1"; 4]),
     // what runs: Explorer's window, the activity center alone, or both
     ("activity", ["0", "1", "1", "1"]),
     ("transfer_window", ["float", "none", "float", "float"]),
@@ -1424,7 +1424,7 @@ impl Settings {
             search_hide_sub: cfg!(windows),
             search_hide_regex: true,
             search_hide_inside: false,
-            search_hide_help: cfg!(windows),
+            search_hide_help: true,
             // all of it but cloud folders, which hold the person's own files
             skip_groups: search::SKIP_GROUPS.iter().enumerate().map(|(g, (key, ..))| vec![*key != "search_skip_cloud"; search::group_items(g).len()]).collect(),
             skip_hidden: true,
