@@ -261,13 +261,16 @@ impl App {
     }
 
     pub(super) fn remember_search(&mut self, t: &Tab) {
-        if !t.loc.is_page() {
+        if !t.loc.is_page() && self.intro.is_none() {
             self.put_recent(What::Search, &t.query, true);
         }
     }
 
     /// At the start of each frame: the folder in front, once someone stayed in it.
     pub(super) fn remember_stay(&mut self) {
+        if self.intro.is_some() {
+            return;
+        }
         let Some(t) = self.tabs.get(self.active) else { return };
         let Loc::Dir(p) = &t.loc else { return };
         if t.loading || t.error.is_some() || t.opened.elapsed() < STAYED || self.recents.here.as_ref() == Some(p) {

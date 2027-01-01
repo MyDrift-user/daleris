@@ -430,6 +430,9 @@ impl App {
         if let Some(list) = made_up().filter(|_| self.shot.is_some()) {
             return list;
         }
+        if let Some(parts) = self.intro.as_ref().and_then(|i| i.jobs(&self.ctx)) {
+            return examples(parts);
+        }
         let mut v: Vec<Doing> = self.transfers.jobs.iter().map(|j| transfer(Key::Own(j.id), j.title(), j.frac, j.speed.unwrap_or(0), j.how.as_ref())).collect();
         let board = self.board.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // a program of before 0.0.10 gives no numbers: then it's the place in its list
@@ -701,6 +704,7 @@ impl App {
         ui.ctx().accesskit_node_builder(said.id, |n| n.set_live(egui::accesskit::Live::Polite));
 
         a.button = Some(r);
+        intro::spot(ui.ctx(), "activity", r);
         let clicked = resp.clicked();
         if resp.hovered() && !a.open {
             let mut tip: Vec<String> = Vec::new();
@@ -1414,6 +1418,16 @@ fn lit(ui: &Ui, resp: &Response) {
         ui.painter().rect_filled(resp.rect, inner(), glass::hover());
     }
     focus_ring(ui, resp.rect, inner().nw, resp);
+}
+
+/// Jobs that are only there to show what they look like, for the introduction.
+fn examples(parts: [f32; 2]) -> Vec<Doing> {
+    let of = |n: usize, kind, glyph, title: &str, total: u64| {
+        let done = (total as f32 * parts[n]) as u64;
+        let speed = 64 << 20;
+        Doing { key: Key::Busy(u64::MAX - n as u64), kind, glyph, title: title.into(), detail: words(done, total, false, speed, Some((total - done) / speed)), frac: Some(parts[n]), stand: Stand::Goes, quiet: false, pause: true, stop: true }
+    };
+    vec![of(0, Kind::Files, I_COPY, tr("Copying holiday photos"), 2_400_000_000), of(1, Kind::Downloads, I_DOWNLOAD, "setup.zip", 5_100_000_000)]
 }
 
 /// Test hook for pictures of the ring and the panel: DALERIS_TEST_ACTIVITY="files:40;downloads:?;other:p10;files:a70", each

@@ -77,7 +77,8 @@ if grep -q 'CRASH' "$log"; then fail "a normal run crashed"; fi
 DALERIS_TEST_SETTINGS=1 run --screenshot "$out/settings-write.png" --path "$demo" || fail "settings run exited with $?"
 [ -s "$config" ] || fail "no settings file at $config"
 # By hand: comfortable rows, large icons and the old Windows icon setting, which must not leave blank icons.
-printf 'density=2\nview=icons\niconpack=system\n' >> "$config"
+# The introduction was closed half way, which leaves what's set alone; the pictures after this are without it.
+printf 'density=2\nview=icons\niconpack=system\nintro_seen=1\n' >> "$config"
 DALERIS_TEST_SETTINGS=1 run --screenshot "$out/settings-read.png" --path "$demo" || fail "second settings run exited with $?"
 grep -q '^density=2' "$config" || fail "a setting edited by hand was lost"
 

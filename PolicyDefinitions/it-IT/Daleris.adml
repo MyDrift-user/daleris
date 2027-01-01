@@ -22,6 +22,7 @@
       <string id="ExplorerMicaBar">Con Mica come sfondo della finestra, lasciarla trasparire un po' dalla scheda in primo piano e dalla barra degli indirizzi (Windows 11)</string>
       <string id="OpenNewDrives">Apri una scheda per un'unità quando viene collegata (Windows)</string>
       <string id="StartNewWindow">Avviare di nuovo Daleris apre una nuova finestra (Windows)</string>
+      <string id="ShowIntroduction">Mostra l'introduzione al primo avvio</string>
       <string id="ShareTransferNotes">Mostra agli altri sulle condivisioni di rete cosa copi, sposti, elimini e hai aperto</string>
       <string id="KeepHistory">Conserva una cronologia delle azioni sui file</string>
       <string id="HistoryDays">Per quanto tempo conservare la cronologia</string>
