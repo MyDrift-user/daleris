@@ -239,7 +239,7 @@ The new [README](https://github.com/MyDrift-user/daleris#readme) shows most of i
 - Windows: with "Keep a window ready for Win + E" on, starting Daleris from Start, the taskbar or another program and Ctrl+N show that window at once too
 - Icons of the commands other programs add to the right-click menu no longer go missing at random
 - The Recycle Bin takes no time any more, also for folders with many thousands of files, on the PC's drives, USB disks and sticks that have one. Where there's none, Daleris asks in its own window and deletes with its own engine
-- On a share whose server keeps deleted files, as Synology (#recycle), QNAP (@Recycle) and Samba (.recycle) can, Daleris says so, and Ctrl+Z gets them back from there
+- On a share whose server keeps deleted files, as Synology (`#recycle`), QNAP (`@Recycle`) and Samba (`.recycle`) can, Daleris says so, and Ctrl+Z gets them back from there
 - Linux: each drive's own Trash is used, as freedesktop.org describes it, without copying anything to the home folder
 - Delete, Cut, Copy and Paste in Windows's own menu are done by Daleris too, with its speed, its progress and Ctrl+Z
 - An eject button at the right of USB sticks, memory cards, disc drives and USB disks, in the sidebar and on This PC, and in their right-click menus. It says so when something on the drive is still open
