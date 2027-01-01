@@ -10,6 +10,7 @@ What changed for people using Daleris, compared with the version before. A relea
 - **Settings > General > Set up Daleris** has buttons that set many settings at once: Windows Explorer, Windows Explorer with everything Daleris can do, Daleris on Mica (Windows 11), and Daleris
 - **An introduction** on the first start shows what Daleris can do, step by step, and lets you choose how it looks, with the app itself beside it doing what each step is about. New installs start with "Windows Explorer, enhanced". Skip or Esc ends it at any time, and Settings > General shows it again. Policy: ShowIntroduction
 - Windows, on PCs without OpenGL: with Mica or a see-through window, the tab strip is no longer white
+- In a list wider than its window, text and column titles end with dots within the row's box, instead of running on past it
 - The search box has fewer buttons at first: help (?) is off unless you switch it on in Settings > Search, as regular expressions are. Its highlight fits into the box
 - Hiding a button of the search box no longer switches off what it's for
 - Policies: Look replaces ExplorerColours and ExplorerLines, and WindowBackground replaces ExplorerMica. The old names still count. WindowTransparency now needs WindowBackground at clear

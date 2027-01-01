@@ -23,6 +23,25 @@ fn col_right() -> f32 {
     by_look(16.0, 8.0)
 }
 
+/// How far the text in a row stays from the end of what's in sight of the row.
+const TEXT_END: f32 = 8.0;
+
+/// What of the list's width its rows fill, in Daleris's own look, where their box is never wider than what's in sight.
+fn in_sight(list: egui::Rangef) -> egui::Rangef {
+    if own() { egui::Rangef::new(list.min + 8.0, list.max - 8.0) } else { list }
+}
+
+/// Text in a column, cut short with dots where there's no more `room`. None where that leaves nothing to read, as in a
+/// column of which only the beginning is in sight.
+fn cell_text(ui: &Ui, text: &str, font: FontId, colour: Color32, room: f32) -> Option<Arc<egui::Galley>> {
+    const LEAST: f32 = 34.0;
+    if room <= 0.0 {
+        return None;
+    }
+    let g = truncated(ui, text, font, colour, room);
+    (room >= LEAST || !g.elided).then_some(g)
+}
+
 impl App {
     /// The columns and their widths: what you set by dragging, otherwise sensible defaults.
     /// Name fills the space that's left; Type shows every type name in full when there is
@@ -159,7 +178,9 @@ impl App {
     /// resize it, or double-click that line to fit the column to its longest entry.
     fn header(&mut self, ui: &mut Ui, t: &mut Tab, cols: &[ColSpec], hoff: f32) {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), by_look(30.0, 28.0)), Sense::hover());
-        let painter = ui.painter_at(rect);
+        // the titles end where the rows below them do
+        let sight = in_sight(rect.x_range());
+        let painter = ui.painter_at(Rect::from_x_y_ranges(sight, rect.y_range()));
         if !own() {
             painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0_f32, LINE()));
         }
@@ -170,16 +191,23 @@ impl App {
         let near_edge = ui.input(|i| i.pointer.press_origin().or(i.pointer.interact_pos())).is_some_and(|p| edge_xs.iter().any(|ex| (p.x - ex).abs() <= 7.0));
         for (i, c) in cols.iter().enumerate() {
             let r = Rect::from_min_size(pos2(x, rect.top()), vec2(c.w, rect.height()));
-            let visible = r.shrink2(vec2(6.0, 0.0)).intersect(rect);
+            let visible = r.shrink2(vec2(6.0, 0.0)).intersect(Rect::from_x_y_ranges(sight, rect.y_range()));
             if visible.width() > 1.0 {
                 let resp = ui.interact(visible, ui.scope_id().with(("hdr", c.id)), if c.sort.is_some() { Sense::click() } else { Sense::hover() });
                 if resp.hovered() && c.sort.is_some() {
-                    painter.rect_filled(r.shrink(2.0), CornerRadius::same(R_ROW()), by_look(HOVER(), ROW_HOVER()));
+                    painter.rect_filled(r.shrink(2.0).intersect(Rect::from_x_y_ranges(sight, rect.y_range())), CornerRadius::same(R_ROW()), by_look(HOVER(), ROW_HOVER()));
                 }
-                let label = truncated(ui, tr(c.label), FontId::proportional(by_look(12.5, 12.0)), DIM(), c.w - 24.0);
+                let sorted = c.sort == Some(t.sort);
+                let end = sight.max - TEXT_END;
+                let room = (end - r.left() - 8.0 - if sorted { 16.0 } else { 0.0 }).min(c.w - 24.0);
+                let Some(label) = cell_text(ui, tr(c.label), FontId::proportional(by_look(12.5, 12.0)), DIM(), room) else {
+                    x += c.w;
+                    edges.push((c.id, c.w, x));
+                    continue;
+                };
                 // the arrow stands beside the title, or above numbers, which are on the right, before it
                 let numbers = own() && c.id == "size";
-                let x = if numbers { r.width() - 12.0 - label.size().x } else { 8.0 };
+                let x = if numbers { (r.right() - 12.0).min(end) - r.left() - label.size().x } else { 8.0 };
                 let after = if numbers { x - 6.0 } else { x + label.size().x + 16.0 };
                 painter.galley(r.left_center() + vec2(x, -label.size().y / 2.0), label, DIM());
                 focus_ring(ui, visible, R_ROW(), &resp);
@@ -597,6 +625,12 @@ impl App {
                     let ok = self.drop_look(ui.ctx(), &row.path);
                     drop_mark(ui.painter(), inner, R_ROW(), ok);
                 }
+                // what's in the row ends within its box as well
+                let end = in_sight(sight).max - TEXT_END;
+                let whole_clip = ui.clip_rect();
+                if own() {
+                    ui.set_clip_rect(Rect::from_x_y_ranges(inner.x_range(), whole_clip.y_range()).intersect(whole_clip));
+                }
                 let cy = rect.center().y;
                 let mut x = rect.left() + COL_LEFT;
                 // the icon and the name: where an item is picked up, and clicked again to rename it
@@ -637,8 +671,9 @@ impl App {
                                 // who has it open, at the end of the name's column, and the name in what's left
                                 let openers = self.openers(t, &row.path);
                                 let face = (row_h - 6.0).clamp(14.0, 22.0 * z.max(1.0));
-                                let taken = self.draw_openers(ui, &openers, x + w - 10.0, cy, face);
-                                let room = w - 36.0 * z - 8.0 - if taken > 0.0 { taken + 10.0 } else { 0.0 };
+                                let last = (x + w - 10.0).min(end);
+                                let taken = self.draw_openers(ui, &openers, last, cy, face);
+                                let room = (last + 2.0 - tx) - if taken > 0.0 { taken + 10.0 } else { 0.0 };
                                 let g = if highlight.is_empty() {
                                     truncated(ui, &shown, FontId::proportional(13.5 * z), name_col, room)
                                 } else {
@@ -651,7 +686,7 @@ impl App {
                         "found" => {
                             let found = t.search.as_ref().and_then(|s| s.found(i));
                             if let Some(f) = found {
-                                let g = highlighted(ui, &f.short(), &[f.marked().to_lowercase()], w - 16.0, cell() * z);
+                                let g = highlighted(ui, &f.short(), &[f.marked().to_lowercase()], (w - 16.0).min(end - x - 8.0), cell() * z);
                                 ui.painter().galley(pos2(x + 8.0, cy - g.size().y / 2.0), g, TEXT());
                             }
                             if ui.rect_contains_pointer(Rect::from_min_size(pos2(x, rect.top()), vec2(w, row_h))) {
@@ -660,8 +695,9 @@ impl App {
                         }
                         "folder" => {
                             if let Some(f) = &row.folder {
-                                let g = truncated(ui, f, FontId::proportional(cell() * z), DIM(), w - 16.0);
-                                ui.painter().galley(pos2(x + 8.0, cy - g.size().y / 2.0), g, DIM());
+                                if let Some(g) = cell_text(ui, f, FontId::proportional(cell() * z), DIM(), (w - 16.0).min(end - x - 8.0)) {
+                                    ui.painter().galley(pos2(x + 8.0, cy - g.size().y / 2.0), g, DIM());
+                                }
                             }
                         }
                         "status" => {
@@ -692,13 +728,18 @@ impl App {
                             };
                             // a folder still being counted is shown fainter
                             let col = if id == "size" && row.is_dir && text.ends_with('…') { FAINT() } else if own() && selected { TEXT() } else { DIM() };
-                            let g = truncated(ui, &text, FontId::proportional(cell() * z), col, w - 16.0);
-                            let gx = if id == "size" { x + w - 12.0 - g.size().x } else { x + 8.0 };
-                            ui.painter().galley(pos2(gx, cy - g.size().y / 2.0), g, col);
+                            // half a number would be another one: a size is there as a whole, or not at all
+                            let size = id == "size";
+                            let room = if size { (w - 12.0).min(end - x) } else { (w - 16.0).min(end - x - 8.0) };
+                            if let Some(g) = cell_text(ui, &text, FontId::proportional(cell() * z), col, room).filter(|g| !size || !g.elided) {
+                                let gx = if size { (x + w - 12.0).min(end) - g.size().x } else { x + 8.0 };
+                                ui.painter().galley(pos2(gx, cy - g.size().y / 2.0), g, col);
+                            }
                         }
                     }
                     x += w;
                 }
+                ui.set_clip_rect(whole_clip);
                 focus_ring(ui, inner, R_ROW(), &resp);
                 self.row_interact(ui, t, &resp, &row, i, name_rect, name_rect);
             }
