@@ -44,7 +44,7 @@ pub const LOOKS: &[&str] = &["explorer", "daleris"];
 pub const BACKGROUNDS: &[&str] = &["solid", "mica", "clear"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 124] = [
+const VALUES: [(&str, &str, Kind); 125] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("Look", "look", Kind::OneOf(LOOKS)), // i18n-ignore: registry value name
@@ -52,6 +52,7 @@ const VALUES: [(&str, &str, Kind); 124] = [
     ("ExplorerMicaBar", "explorer_mica_bar", Kind::Bool),
     ("OpenNewDrives", "open_new_drives", Kind::Bool),
     ("StartNewWindow", "start_new_window", Kind::Bool),
+    ("ShowIntroduction", "intro", Kind::Bool),
     ("ShareTransferNotes", "share_marks", Kind::Bool),
     ("KeepHistory", "history", Kind::Bool),
     ("HistoryDays", "history_days", Kind::Max(3650)),

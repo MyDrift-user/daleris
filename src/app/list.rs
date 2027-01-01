@@ -976,6 +976,9 @@ impl App {
     /// item selected renames it.
     #[allow(clippy::too_many_arguments)]
     fn row_interact(&mut self, ui: &Ui, t: &mut Tab, resp: &Response, row: &Row, i: usize, grab: Rect, name: Rect) {
+        if self.intro.is_some() && [intro::PHOTO, intro::FOLDER].contains(&row.name.as_str()) {
+            intro::spot(ui.ctx(), if row.name == intro::PHOTO { "photo" } else { "folder" }, name);
+        }
         if t.cursor == Some(i) {
             self.cursor_at = Some((ui.ctx().cumulative_pass_nr(), name.left_bottom()));
         }
@@ -1366,6 +1369,7 @@ impl App {
     }
 
     pub(super) fn preview_panel(&mut self, root: &mut Ui, t: &Tab, there: f32, stays: bool) {
+        intro::spot(root.ctx(), "preview", root.available_rect_before_wrap().with_min_x(root.available_rect_before_wrap().right() - 200.0));
         // in every frame, and with a hundred thousand selected that's a long list of paths
         let target: Option<PathBuf> = if t.sel.len() == 1 { self.selected_paths(t).pop() } else { None };
         // from the list, which has it already; a look at the disk could stop the window on a dead server

@@ -16,7 +16,7 @@ const WINDOW_BUTTON_H: f32 = if cfg!(windows) { 30.0 } else { 40.0 };
 const WINDOW_BUTTON_EDGE: f32 = if cfg!(windows) { 1.0 } else { 0.0 };
 
 /// How high the title bar is, Daleris's own.
-fn title_h() -> f32 {
+pub(super) fn title_h() -> f32 {
     by_look(40.0, 44.0)
 }
 
@@ -33,10 +33,11 @@ enum TitleSign {
 const PAGE_BUTTON: f32 = 32.0;
 
 /// A button in the title bar, at the top of it. Close turns red under the pointer, and `edge` reaches to the window's.
-fn title_button(ui: &mut Ui, sign: TitleSign, tip: &str, edge: bool) -> Response {
+/// It's `k` times as large as usual, see `intro`.
+fn title_button(ui: &mut Ui, sign: TitleSign, tip: &str, edge: bool, k: f32) -> Response {
     let more = if edge { WINDOW_BUTTON_EDGE } else { 0.0 };
-    let (slot, _) = ui.allocate_exact_size(vec2(WINDOW_BUTTON + more, title_h()), Sense::hover());
-    let r = Rect::from_min_size(slot.min, vec2(WINDOW_BUTTON, if cfg!(windows) { WINDOW_BUTTON_H } else { title_h() }));
+    let (slot, _) = ui.allocate_exact_size(vec2(WINDOW_BUTTON + more, title_h()) * k, Sense::hover());
+    let r = Rect::from_min_size(slot.min, vec2(WINDOW_BUTTON, if cfg!(windows) { WINDOW_BUTTON_H } else { title_h() }) * k);
     let lit = r.with_max_x(slot.right());
     let resp = ui.interact(lit, ui.scope_id().with(("title-button", tip)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
@@ -50,18 +51,18 @@ fn title_button(ui: &mut Ui, sign: TitleSign, tip: &str, edge: bool) -> Response
     if let TitleSign::Glyph(g) = sign {
         crate::theme::sign(ui.painter(), r.center(), g, 12.5, col);
     } else {
-        window_sign(ui, r, &sign, col);
+        window_sign(ui, r, &sign, col, k);
     }
     focus_ring(ui, lit, 0, &resp);
-    resp.on_hover_text(tip)
+    if k == 1.0 { resp.on_hover_text(tip) } else { resp }
 }
 
 /// A window's own signs, drawn on whole pixels: from a font they'd be between them, blurred and a size too large.
-fn window_sign(ui: &Ui, r: Rect, sign: &TitleSign, col: Color32) {
+fn window_sign(ui: &Ui, r: Rect, sign: &TitleSign, col: Color32, k: f32) {
     let ppp = ui.ctx().pixels_per_point();
     // ten points, in whole pixels, with lines as thin as the screen's scale makes them
-    let line = ppp.floor().max(1.0);
-    let side = (10.0 * ppp).floor();
+    let line = (k * ppp).floor().max(1.0);
+    let side = (10.0 * k * ppp).floor();
     let at = |v: f32| (v * ppp).round();
     let (x, y) = (at(r.center().x) - (side / 2.0).floor(), at(r.center().y) - (side / 2.0).floor());
     let area = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(pos2(x / ppp, y / ppp), vec2(w / ppp, h / ppp));
@@ -236,7 +237,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().interact_size.y = usual;
                 if custom && !buttons.0.is_empty() {
-                    self.window_buttons(ui, &buttons.0, false);
+                    self.window_buttons(ui, &buttons.0, false, 1.0);
                     ui.add_space(8.0);
                 }
                 ui.spacing_mut().item_spacing.x = 2.0;
@@ -461,7 +462,9 @@ impl App {
                         // its hover the same height as an inactive tab's, clear of the line under the strip
                         ui.add_space(tab_y + tab_inset());
                         let tip = [(tr("New tab"), "newtab"), (tr("With Shift: the same folder again"), "sametab"), (tr("Reopen the last closed tab"), "reopentab")].map(|(name, id)| self.keys.tip(name, id)).join("\n");
-                        if icon_button_sized(ui, I_ADD, vec2(32.0, tab_h() - 2.0 * tab_inset()), &tip, true).clicked() {
+                        let r = icon_button_sized(ui, I_ADD, vec2(32.0, tab_h() - 2.0 * tab_inset()), &tip, true);
+                        intro::spot(ui.ctx(), "newtab", r.rect);
+                        if r.clicked() {
                             self.acts.push(Act::NewTab { same: ui.input(|i| i.modifiers.shift) });
                         }
                     });
@@ -484,9 +487,10 @@ impl App {
                 for (n, &g) in pages.iter().enumerate() {
                     let (tip, act) = if g == I_SETTINGS { (self.keys.tip(tr("Settings"), "settings"), Act::OpenSettings(None)) } else { (self.keys.tip(tr("Downloads"), "downloads"), Act::Downloads) };
                     // beside the window's buttons it's one of them: as large, and its icon on their line
+                    let from = ui.cursor().min;
                     let clicked = if custom {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        title_button(ui, TitleSign::Glyph(g), &tip, buttons.1.is_empty() && n + 1 == pages.len()).clicked()
+                        title_button(ui, TitleSign::Glyph(g), &tip, buttons.1.is_empty() && n + 1 == pages.len(), 1.0).clicked()
                     } else {
                         // on the tabs' line, as high as what lights up on them
                         ui.vertical(|ui| {
@@ -495,12 +499,13 @@ impl App {
                         })
                         .inner
                     };
+                    intro::spot(ui.ctx(), if g == I_SETTINGS { "settings" } else { "downloads" }, Rect::from_min_size(from, vec2(32.0, tab_h())));
                     if clicked {
                         self.acts.push(act);
                     }
                 }
                 if custom {
-                    self.window_buttons(ui, &buttons.1, true);
+                    self.window_buttons(ui, &buttons.1, true, 1.0);
                 }
             });
             if window_menu {
@@ -509,8 +514,26 @@ impl App {
         });
     }
 
+    /// The title bar of `window` with nothing but the window's buttons in it, in `k` times the points.
+    pub(super) fn bare_title(&mut self, ui: &mut Ui, window: Rect, k: f32) {
+        self.resize_grips(ui.ctx(), window, k);
+        if !self.settings.title_custom {
+            return;
+        }
+        let buttons = crate::theme::window_buttons(&self.settings.window_buttons);
+        let bar = window.with_max_y(window.top() + title_h() * k);
+        let bg = ui.interact(bar, ui.scope_id().with("bare-title"), Sense::click_and_drag());
+        self.title_drag(ui, &bg);
+        for (which, right) in [(&buttons.0, false), (&buttons.1, true)] {
+            let w = WINDOW_BUTTON * which.len() as f32 + if right { WINDOW_BUTTON_EDGE } else { 0.0 };
+            let x = if right { bar.right() - w * k } else { bar.left() };
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(x, bar.top()), vec2(w * k, bar.height()))).layout(egui::Layout::left_to_right(egui::Align::Min)));
+            self.window_buttons(&mut ui, which, right, k);
+        }
+    }
+
     /// Buttons of the window, at one end of the title bar.
-    fn window_buttons(&mut self, ui: &mut Ui, which: &[crate::theme::WindowButton], right: bool) {
+    fn window_buttons(&mut self, ui: &mut Ui, which: &[crate::theme::WindowButton], right: bool, k: f32) {
         use crate::theme::WindowButton as B;
         ui.spacing_mut().item_spacing.x = 0.0;
         self.maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
@@ -523,7 +546,7 @@ impl App {
                 B::Close => (TitleSign::Close, tr("Close"), egui::ViewportCommand::Close),
             };
             n += 1;
-            let resp = title_button(ui, sign, tip, right && n == which.len());
+            let resp = title_button(ui, sign, tip, right && n == which.len(), k);
             if resp.clicked() {
                 ui.ctx().send_viewport_cmd(command);
             }
@@ -598,13 +621,12 @@ impl App {
     }
 
     /// Without the Windows frame we provide our own resize edges.
-    pub(super) fn resize_grips(&mut self, ctx: &egui::Context) {
+    pub(super) fn resize_grips(&mut self, ctx: &egui::Context, r: Rect, k: f32) {
         if !self.settings.title_custom || self.maximized {
             return;
         }
         let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else { return };
-        let r = ctx.content_rect();
-        let m = 5.0;
+        let m = 5.0 * k;
         let (l, rt, tp, bt) = (pos.x <= r.left() + m, pos.x >= r.right() - m, pos.y <= r.top() + m, pos.y >= r.bottom() - m);
         use egui::viewport::ResizeDirection as D;
         let dir = match (l, rt, tp, bt) {
@@ -818,6 +840,7 @@ impl App {
 
     fn search_box(&mut self, ui: &mut Ui, t: &mut Tab, width: f32) {
         let (rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
+        intro::spot(ui.ctx(), "search", rect);
         let help_id = egui::Id::unique("search-help");
         let one = text_field_with(ui, rect, self.recents.search.open || self.naming.is_some() || egui::Popup::is_id_open(ui.ctx(), help_id));
         let cy = rect.center().y;

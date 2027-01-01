@@ -22,6 +22,7 @@
       <string id="ExplorerMicaBar">With Mica as the window background, a little of it through the tab in front and the address bar (Windows 11)</string>
       <string id="OpenNewDrives">Open a tab for a drive when it's connected (Windows)</string>
       <string id="StartNewWindow">Starting Daleris again opens a new window (Windows)</string>
+      <string id="ShowIntroduction">Show the introduction on the first start</string>
       <string id="ShareTransferNotes">Show others on network shares what you copy, move, delete and have open</string>
       <string id="KeepHistory">Keep a history of file actions</string>
       <string id="HistoryDays">How long the history is kept</string>

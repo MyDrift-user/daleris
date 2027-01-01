@@ -293,6 +293,7 @@ impl App {
         let panel = egui::Panel::left("sidebar").default_size(if self.picker.is_some() { 190.0 } else { usual }).size_range(least..=most).frame(frame);
         let in_dialog = self.picker.is_some();
         let body = |ui: &mut Ui| {
+            intro::spot(ui.ctx(), "sidebar", ui.max_rect());
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = by_look(1.0, 0.0);
                 // the bar has a place of its own beside the rows

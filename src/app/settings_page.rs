@@ -628,30 +628,32 @@ impl App {
 
     /// Buttons that set many settings in one go. They're no choice: nothing is on or off afterwards.
     fn presets(&mut self, ui: &mut Ui) {
-        let all = [
-            (Preset::Explorer, tr("Windows Explorer"), tr("As close to Windows Explorer as it gets: its look, its window for copying, and none of the extras such as the activity button, Git, folder sizes and the preview pane.")),
-            (Preset::Enhanced, tr("Windows Explorer, enhanced"), tr("Windows Explorer's look with everything Daleris can do. Copying shows in the activity button, not in a window of its own.")),
-            (Preset::Mica, tr("Daleris with Mica"), tr("Daleris's own look, with Windows's Mica as the window background.")),
-            (Preset::Daleris, "Daleris", tr("Daleris's own look with a solid window background.")), // i18n-ignore: the app's name
-        ];
         let mut picked = None;
         section(ui, tr("Set up Daleris"), tr("Each button sets many settings at once: look, window, bars, search box, file transfers, Git and more. Each can be changed afterwards."), |ui| {
             ui.add_space(5.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                for (which, name, tip) in all.into_iter().filter(|p| p.0 != Preset::Mica || shell::has_mica()) {
+                for (which, name, tip) in Preset::offered() {
                     if button(ui, None, name, true).on_hover_text(tip).clicked() {
                         picked = Some(which);
                     }
                 }
             });
             ui.add_space(5.0);
+            something_above(ui, true);
+            if row(ui, 0.0, tr("Introduction"), None, tr("A short look around, as on the first start. What you've set stays, unless you choose something else there."), |ui| button(ui, None, tr("Show"), true)).1.clicked() {
+                self.intro_asked = true;
+            }
         });
         if let Some(which) = picked {
-            self.settings.preset(which);
-            self.refilter_tabs();
-            self.apply_theme();
+            self.use_preset(which);
         }
+    }
+
+    pub(super) fn use_preset(&mut self, which: Preset) {
+        self.settings.preset(which);
+        self.refilter_tabs();
+        self.apply_theme();
     }
 
     /// Which language Daleris shows its text in. Each language is named in itself, so anyone can find their own.

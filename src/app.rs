@@ -32,6 +32,7 @@ mod fused;
 mod git_page;
 mod git_sync;
 mod git_ui;
+mod intro;
 mod glass;
 mod phosphor_icons;
 mod integration_page;
@@ -942,6 +943,12 @@ pub struct Settings {
     open_new_drives: bool,
     /// starting Daleris again opens a new window, not a tab in the open one. Windows only
     start_new_window: bool,
+    /// the introduction comes up by itself on the first start
+    intro: bool,
+    /// it was there, or this isn't the first start
+    intro_seen: bool,
+    /// there was no settings file yet. Not saved
+    fresh: bool,
     /// on network shares, leave a note while copying or moving, so other people's Daleris shows it
     share_marks: bool,
     /// what's done to files is written down, and for how many days that's kept, 0 for good
@@ -1299,6 +1306,20 @@ const PRESETS: [(&str, [&str; 4]); 24] = [
     ("rhide", ["filter|git|terminal|hidden|panes|shelf|downloads|duplicates|clone", "duplicates|clone|downloads", "duplicates|clone|downloads", "duplicates|clone|downloads"]),
 ];
 
+impl Preset {
+    /// Those there are here, each with its name and what it does.
+    fn offered() -> impl Iterator<Item = (Preset, &'static str, &'static str)> {
+        [
+            (Preset::Explorer, tr("Windows Explorer"), tr("As close to Windows Explorer as it gets: its look, its window for copying, and none of the extras such as the activity button, Git, folder sizes and the preview pane.")),
+            (Preset::Enhanced, tr("Windows Explorer, enhanced"), tr("Windows Explorer's look with everything Daleris can do. Copying shows in the activity button, not in a window of its own.")),
+            (Preset::Mica, tr("Daleris with Mica"), tr("Daleris's own look, with Windows's Mica as the window background.")),
+            (Preset::Daleris, "Daleris", tr("Daleris's own look with a solid window background.")), // i18n-ignore: the app's name
+        ]
+        .into_iter()
+        .filter(|p| p.0 != Preset::Mica || shell::has_mica())
+    }
+}
+
 impl Settings {
     fn defaults() -> Settings {
         Settings {
@@ -1309,6 +1330,9 @@ impl Settings {
             explorer_mica_bar: true,
             open_new_drives: true,
             start_new_window: true,
+            intro: true,
+            intro_seen: true,
+            fresh: false,
             share_marks: false,
             history: true,
             history_days: 90,
@@ -1542,10 +1566,20 @@ impl Settings {
     /// Sets what a button in Settings > General does, as if each were changed by hand: nothing remembers which was
     /// pressed, and what a policy fixes stays as it is.
     fn preset(&mut self, which: Preset) {
+        self.preset_but(which, |_| false);
+    }
+
+    /// What a new Daleris starts with. Nobody chose it, so what an administrator suggests goes first.
+    fn first_preset(&mut self) {
+        let pol = policy::current();
+        self.preset_but(Preset::Enhanced, |k| pol.recommended_value(k).is_some());
+    }
+
+    fn preset_but(&mut self, which: Preset, stays: impl Fn(&str) -> bool) {
         let pol = policy::current();
         for (k, values) in PRESETS {
             let v = values[which as usize];
-            if v == KEEP || pol.is_fixed(k) {
+            if v == KEEP || pol.is_fixed(k) || stays(k) {
                 continue;
             }
             // the person's own commands that aren't on the ribbon bar stay off it
@@ -1707,6 +1741,7 @@ impl Settings {
             "explorer_mica_bar" => self.explorer_mica_bar = on,
             "open_new_drives" => self.open_new_drives = on,
             "start_new_window" => self.start_new_window = on,
+            "intro" => self.intro = on,
             "share_marks" => self.share_marks = on,
             "history" => self.history = on,
             "history_days" => self.history_days = v.parse().unwrap_or(90),
@@ -1828,6 +1863,7 @@ impl Settings {
             ("explorer_mica_bar", b(self.explorer_mica_bar)),
             ("open_new_drives", b(self.open_new_drives)),
             ("start_new_window", b(self.start_new_window)),
+            ("intro", b(self.intro)),
             ("share_marks", b(self.share_marks)),
             ("history", b(self.history)),
             ("history_days", self.history_days.to_string()),
@@ -2049,6 +2085,7 @@ impl Settings {
         let mut legacy_pins: Vec<PathBuf> = Vec::new();
         let mut spins: Vec<(String, PathBuf)> = Vec::new();
         let first_run = saved.is_none();
+        (s.intro_seen, s.fresh) = (!first_run, first_run);
         let version: u32 = saved.as_deref().and_then(|t| t.lines().find_map(|l| l.strip_prefix("version="))).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
         let mut own_patterns = false;
         if let Some(text) = saved.map(|t| if version < 4 { Self::one_look(&t, version, cfg!(windows)) } else { t }) {
@@ -2087,6 +2124,7 @@ impl Settings {
                             }
                         }
                     }
+                    "intro_seen" => s.intro_seen = v == "1",
                     "preview_w" => s.preview_w = v.parse::<f32>().ok().filter(|w| w.is_finite()).map(|w| w.clamp(PREVIEW_LEAST, 3000.0)),
                     "ffirst" => {
                         if let Some((folder, on)) = v.rsplit_once('\t') {
@@ -2335,6 +2373,9 @@ impl Settings {
             widths.sort_by_key(|(k, _)| k.as_str());
             out += &format!("colw={}\n", widths.iter().map(|(k, w)| format!("{k}:{w:.0}")).collect::<Vec<_>>().join(";"));
         }
+        if !self.intro_seen {
+            out += "intro_seen=0\n";
+        }
         if let Some(w) = self.preview_w {
             put(&mut out, "preview_w", format!("{w:.0}"));
         }
@@ -2460,6 +2501,10 @@ pub struct App {
     popup_shut: f64,
     /// asks whether to reset the settings
     reset_asked: bool,
+    /// while it has the window
+    intro: Option<intro::Intro>,
+    /// for the next frame
+    intro_asked: bool,
     /// the keys that count, as the settings and policies have them this frame
     keys: shortcuts::Keys,
     /// Settings waits for new keys for a command
@@ -2756,6 +2801,8 @@ impl App {
             classic_at: None,
             popup_shut: 0.0,
             reset_asked: false,
+            intro: None,
+            intro_asked: false,
             keys: Default::default(),
             recording: None,
             #[cfg(not(windows))]
@@ -3006,16 +3053,23 @@ impl App {
             }
             return;
         }
+        self.push_tab(loc);
+        if activate {
+            self.active = self.tabs.len() - 1;
+        }
+    }
+
+    /// A tab after the others. Gives back its id.
+    fn push_tab(&mut self, loc: Loc) -> u64 {
         let mut t = Tab::new(self.next_id, loc);
         self.next_id += 1;
         if !self.settings.nested_search {
             t.scope = Scope::ThisFolder;
         }
         self.start_load(&mut t, false);
+        let id = t.id;
         self.tabs.push(t);
-        if activate {
-            self.active = self.tabs.len() - 1;
-        }
+        id
     }
 
     fn start_load(&mut self, t: &mut Tab, refresh: bool) {
@@ -4725,6 +4779,8 @@ impl App {
                 self.apply(Act::OpenSearch(id, false));
             }
         }
+        self.intro_drive(ctx);
+        self.intro_ground(ctx);
         self.remember_stay();
         let other = self.other_pane(ctx);
         let mut t = std::mem::replace(&mut self.tabs[self.active], Tab::new(0, Loc::ThisPc));
@@ -4856,7 +4912,9 @@ impl App {
         self.git_own_tend();
         self.filter_panel(ctx, &mut t);
         if self.picker.is_none() {
-            self.resize_grips(ctx);
+            if self.intro.is_none() {
+                self.resize_grips(ctx, ctx.content_rect(), 1.0);
+            }
         }
         self.quick_look_ui(ctx, &t);
         self.popup_ui(ctx);
@@ -4884,6 +4942,7 @@ impl App {
         if self.active >= self.tabs.len() {
             self.active = self.tabs.len() - 1;
         }
+        self.intro_around(ctx);
         self.tend_duplicates();
         self.follow_logo(ctx);
         let s = &self.settings;
@@ -4986,6 +5045,45 @@ impl eframe::App for App {
             raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
             raw.events.push(egui::Event::PointerGone);
         }
+        self.test_input(raw);
+        self.intro_wanted(raw.time.unwrap_or(0.0));
+        if let Some(i) = &mut self.intro {
+            i.frame_it(raw);
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // gone from the screen before saving, which can take a while when the settings folder is on a server
+        let closing = Instant::now();
+        #[cfg(windows)]
+        shell::hide_window(self.hwnd);
+        if let Some(p) = &mut self.picker {
+            p.cancel_if_unanswered();
+        }
+        if self.jump_told.is_some() {
+            crate::integration::clear_jump_folder();
+        }
+        self.leave_intro();
+        self.git_own_done(true);
+        self.end_git();
+        Settings::saved();
+        self.shelf.finish();
+        self.see_not_saved();
+        self.save_settings();
+        Settings::saved();
+        if let Some(updater) = &self.updater {
+            updater.run_pending_on_exit();
+        }
+        log::info!("closed, saving took {} ms", closing.elapsed().as_millis());
+        // a film that's open: its player ends before the program does
+        self.quick_look = None;
+        #[cfg(all(unix, not(target_os = "macos")))]
+        crate::media::finish();
+    }
+}
+
+impl App {
+    fn test_input(&mut self, raw: &mut egui::RawInput) {
         let Some(shot) = &self.shot else { return };
         // what moves is always as far in the same frame
         raw.time = Some(f64::from(shot.frames) / 60.0);
@@ -5088,36 +5186,6 @@ impl eframe::App for App {
         self.acts.extend(acts);
     }
 
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // gone from the screen before saving, which can take a while when the settings folder is on a server
-        let closing = Instant::now();
-        #[cfg(windows)]
-        shell::hide_window(self.hwnd);
-        if let Some(p) = &mut self.picker {
-            p.cancel_if_unanswered();
-        }
-        if self.jump_told.is_some() {
-            crate::integration::clear_jump_folder();
-        }
-        self.git_own_done(true);
-        self.end_git();
-        Settings::saved();
-        self.shelf.finish();
-        self.see_not_saved();
-        self.save_settings();
-        Settings::saved();
-        if let Some(updater) = &self.updater {
-            updater.run_pending_on_exit();
-        }
-        log::info!("closed, saving took {} ms", closing.elapsed().as_millis());
-        // a film that's open: its player ends before the program does
-        self.quick_look = None;
-        #[cfg(all(unix, not(target_os = "macos")))]
-        crate::media::finish();
-    }
-}
-
-impl App {
     /// Test runs (screenshots, forced title bar) must never overwrite the person's settings.
     fn writes_settings(&self) -> bool {
         self.picker.is_none() && (self.shot.is_none() || test_real_settings()) && std::env::var_os("DALERIS_TEST_NATIVE_TITLE").is_none() && !waits_for_win_e()
@@ -5127,7 +5195,7 @@ impl App {
     fn tab_list(&self) -> Vec<PathBuf> {
         self.tabs
             .iter()
-            .filter(|t| t.id != 0)
+            .filter(|t| t.id != 0 && !self.intro.as_ref().is_some_and(|i| i.has(t.id)))
             .filter_map(|t| if t.loc == Loc::ThisPc { Some(PathBuf::from(THIS_PC_TAB)) } else { t.dir().map(|p| p.to_path_buf()) })
             .collect()
     }

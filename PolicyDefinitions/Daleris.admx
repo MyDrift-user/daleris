@@ -64,6 +64,12 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
+    <policy name="Fixed_ShowIntroduction" class="Both" displayName="$(string.ShowIntroduction)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="ShowIntroduction">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="Fixed_ShareTransferNotes" class="Both" displayName="$(string.ShareTransferNotes)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="ShareTransferNotes">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -870,6 +876,12 @@
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
     <policy name="Rec_StartNewWindow" class="Both" displayName="$(string.StartNewWindow)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="StartNewWindow">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_ShowIntroduction" class="Both" displayName="$(string.ShowIntroduction)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="ShowIntroduction">
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <enabledValue><decimal value="1" /></enabledValue>

@@ -739,6 +739,10 @@ fn branch_button(ui: &mut Ui, part: shapes::Part<'_>, glyph: &'static str, name:
     let shown = (left >= 40.0).then(|| truncated(ui, name, FontId::proportional(13.5), TEXT(), left.min(220.0)));
     let w = shown.as_ref().map_or(if after.is_empty() { TEXT_AT } else { TEXT_AT + tail }, |g| TEXT_AT + g.size().x + tail + ARROW).round();
     let (r, resp) = ui.allocate_exact_size(vec2(w, by_look(chrome::BAR_BUTTON_H, 32.0)), Sense::click());
+    intro::spot(ui.ctx(), "git", r);
+    if ui.data_mut(|d| d.remove_temp::<bool>(intro::branch_id())).is_some() {
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&resp));
+    }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     if own() {

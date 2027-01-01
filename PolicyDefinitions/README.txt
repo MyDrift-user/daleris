@@ -50,6 +50,8 @@ VALUES
                                       as a USB stick. Windows only
   StartNewWindow            DWORD     1 on, 0 off: starting Daleris again, from Start, the taskbar or Win+E, opens a new
                                       window; off, a new tab in the open one. Windows only
+  ShowIntroduction          DWORD     1 on (the default), 0 off: the introduction comes up by itself the first time a person
+                                      starts Daleris. Off, it's still in Settings > General
   ShareTransferNotes        DWORD     1 on, 0 off: while copying, moving or deleting on a network share, or with files open
                                       there, Daleris leaves a small hidden note in the folder (.daleris-transit-*), with the
                                       person's name and Windows account picture, so Daleris on other PCs shows it, and removes it
