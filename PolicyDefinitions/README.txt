@@ -178,7 +178,7 @@ VALUES
                                       own choice in Settings, still decides whether searches are regular expressions.
                                       On by default
   SearchHideHelp            DWORD     1 on, 0 off: the search box has no ? button, with the search syntax, Search all
-                                      drives and Rescan the index. On by default on Windows
+                                      drives and Rescan the index. On by default
   SearchSkipAppData         DWORD     1: search never finds folders named AppData
   SearchSkipWindows         DWORD     1: search never finds folders named Windows, Program Files, Program Files (x86),
                                       ProgramData, $Recycle.Bin, System Volume Information, $WinREAgent or Recovery
