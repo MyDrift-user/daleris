@@ -107,8 +107,16 @@ impl Spring {
 
     /// Where it is in this frame. Asks for the next one while it's on its way.
     pub fn run(&mut self, ctx: &Context, takes: f32, near: f32) -> f32 {
-        let (now, frame) = ctx.input(|i| (i.time, f64::from(i.predicted_dt)));
         if !moves() {
+            (self.at, self.speed) = (self.to, 0.0);
+        }
+        self.go_on(ctx, takes, near)
+    }
+
+    /// The same in Explorer's look too, whose icons move as in Windows.
+    pub fn go_on(&mut self, ctx: &Context, takes: f32, near: f32) -> f32 {
+        let (now, frame) = ctx.input(|i| (i.time, f64::from(i.predicted_dt)));
+        if still() {
             (self.at, self.speed) = (self.to, 0.0);
         } else if !self.rests() {
             // the time it lay still doesn't count, and a frame that took long doesn't throw it

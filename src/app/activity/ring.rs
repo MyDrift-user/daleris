@@ -323,7 +323,9 @@ impl Drawing {
             arc(x.from.x + x.len.x * off, x.len.x.clamp(0.0, 1.0) * fill, x.col.gamma_multiply((x.len.x / LEAST).clamp(0.0, 1.0)));
         }
         let shown = self.shown.x.clamp(0.0, 1.0);
-        let at = |x: f32, y: f32| c + size * vec2(x - 10.0, y - 10.0);
+        // under the pointer and with a click only the sign moves: the ring says how far things are
+        let sign = size * (1.0 + 0.16 * live::pose(p.ctx(), "activity", false).map_or(0.0, |p| p.at)); // i18n-ignore: told apart by it
+        let at = |x: f32, y: f32| c + sign * vec2(x - 10.0, y - 10.0);
         let line = |pts: Vec<egui::Pos2>, w: f32, col: Color32| {
             for end in [pts.first(), pts.last()].into_iter().flatten() {
                 p.circle_filled(*end, w / 2.0, col);

@@ -386,7 +386,7 @@ impl App {
             let turned = motion::part(ui.ctx(), egui::Id::unique(("side-arrow", &sec.id)), sec.collapsed, motion::MOVE);
             shapes::arrow(ui.painter(), rect.left_center() + vec2(arrow_x, 0.0), turned, col);
         } else {
-            ui.painter().text(rect.left_center() + vec2(arrow_x, 0.0), Align2::CENTER_CENTER, ic(chev), icon_font(8.0), col);
+            live::on(&resp, || letter(ui.painter(), rect.left_center() + vec2(arrow_x, 0.0), chev, 8.0, col));
         }
         let name = truncated(ui, &tr_dyn(&sec.title), FontId::proportional(by_look(11.5, 12.0)), col, rect.width() - name_x - 6.0);
         let cut = name.elided;

@@ -407,13 +407,21 @@ pub(super) fn dropdown_row(ui: &mut Ui, indent: f32, key: &str, label: &str, tip
 
 /// A button in the app's own look, an icon before its words when `glyph` is given.
 pub(super) fn button(ui: &mut Ui, glyph: Option<&'static str>, label: &str, enabled: bool) -> Response {
-    let text = match glyph {
-        Some(g) => egui::RichText::new(format!("{}  {label}", ic(g))).font(icon_font(13.5)),
-        None => egui::RichText::new(label).size(13.5),
-    };
-    let b = egui::Button::new(text.color(TEXT())).stroke(edge()).corner_radius(R_FIELD()).min_size(vec2(0.0, by_look(30.0, 32.0)));
+    let mut text = egui::text::LayoutJob::default();
+    if let Some(g) = glyph {
+        // only its room where it's drawn below, as it moves
+        text.append(ic(g), 0.0, egui::TextFormat::simple(icon_font(13.5), if enabled { Color32::TRANSPARENT } else { TEXT() }));
+        text.append("  ", 0.0, egui::TextFormat::simple(icon_font(13.5), TEXT()));
+    }
+    text.append(label, 0.0, egui::TextFormat::simple(if glyph.is_some() { icon_font(13.5) } else { FontId::proportional(13.5) }, TEXT()));
+    let b = egui::Button::new(text).stroke(edge()).corner_radius(R_FIELD()).min_size(vec2(0.0, by_look(30.0, 32.0)));
     // on one line. Not by a style in a scope of its own, which takes the rest of the row, so the row would never wrap
-    ui.add_enabled(enabled, chrome::Filled(b.wrap_mode(egui::TextWrapMode::Extend), CONTROL()))
+    let b = ui.add_enabled(enabled, chrome::Filled(b.wrap_mode(egui::TextWrapMode::Extend), CONTROL()));
+    if let Some(g) = glyph.filter(|_| enabled) {
+        let w = ui.painter().layout_no_wrap(ic(g).to_string(), icon_font(13.5), TEXT()).size().x;
+        live::on(&b, || letter(ui.painter(), pos2(b.rect.left() + ui.spacing().button_padding.x + w / 2.0, b.rect.center().y), g, 13.5, TEXT()));
+    }
+    b
 }
 
 /// Tooltip and note on anything a policy fixes.
@@ -705,7 +713,7 @@ impl App {
         }
         let system = if cfg!(windows) { tr("Same as Windows") } else { tr("Same as the system") };
         let at = motion::CHOICES.iter().position(|c| *c == s.animations).unwrap_or(0);
-        if let Some(i) = choice_row(ui, "animations", tr("Animations"), tr("Whether tabs, menus and sheets move to their places or are there at once"), &[system, tr("On"), tr("Off")], at) {
+        if let Some(i) = choice_row(ui, "animations", tr("Animations"), tr("Whether tabs, menus, sheets and icons move, or are at their place at once"), &[system, tr("On"), tr("Off")], at) {
             s.animations = motion::CHOICES[i].into();
             changed = true;
         }
@@ -800,10 +808,10 @@ impl App {
                         }
                         let col = if active { TEXT() } else { DIM() };
                         let resp = if icons_only {
-                            command(ui.painter(), r.center(), g, 15.0, col, true);
+                            live::on(&resp, || command(ui.painter(), r.center(), g, 15.0, col, true));
                             resp.on_hover_text(tr(label))
                         } else {
-                            command(ui.painter(), r.left_center() + vec2(by_look(20.0, 18.0), 0.0), g, 14.5, col, true);
+                            live::on(&resp, || command(ui.painter(), r.left_center() + vec2(by_look(20.0, 18.0), 0.0), g, 14.5, col, true));
                             ui.painter().text(r.left_center() + vec2(by_look(40.0, 36.0), 0.0), Align2::LEFT_CENTER, tr(label), FontId::proportional(by_look(14.0, 13.5)), TEXT());
                             resp
                         };
@@ -1996,7 +2004,7 @@ pub(super) fn small_btn(ui: &mut Ui, glyph: &'static str, tip: &str) -> bool {
     if resp.has_focus() {
         ui.painter().rect_stroke(r, CornerRadius::same(R_BUTTON()), Stroke::new(2.0_f32, TEXT()), StrokeKind::Inside);
     }
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(glyph), icon_font(12.0), DIM());
+    live::on(&resp, || letter(ui.painter(), r.center(), glyph, 12.0, DIM()));
     resp.on_hover_text(tip).clicked()
 }
 

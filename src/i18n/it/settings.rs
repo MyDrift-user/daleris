@@ -98,7 +98,7 @@ pub const T: &[(&str, &str)] = &[
     ("Solid", "Pieno"),
     ("See-through", "Trasparente"),
     ("Animations", "Animazioni"),
-    ("Whether tabs, menus and sheets move to their places or are there at once", "Se schede, menu e superfici scorrono al loro posto o ci sono subito"),
+    ("Whether tabs, menus, sheets and icons move, or are at their place at once", "Se schede, menu, superfici e icone si muovono o sono subito al loro posto"),
     ("Window background", "Sfondo della finestra"),
     ("What's behind everything in the window: a colour, or what shows through it", "Ciò che sta dietro a tutto nella finestra: un colore, o ciò che traspare"),
     ("Takes effect when Daleris starts again.", "Avrà effetto al prossimo avvio di Daleris."),

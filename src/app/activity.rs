@@ -677,7 +677,7 @@ impl App {
             let (fill, line) = glass::open_look().filter(|_| a.open).unwrap_or((HOVER(), Stroke::NONE));
             ui.painter().rect(r, c, fill, line, StrokeKind::Inside);
         }
-        a.ring.show(ui, r.center(), &parts, sign);
+        live::on(&resp, || a.ring.show(ui, r.center(), &parts, sign));
         focus_ring(ui, r, 6, &resp);
 
         let live: Vec<&Doing> = a.now.iter().filter(|d| !d.quiet).collect();
@@ -993,7 +993,7 @@ impl App {
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &label));
             lit(ui, &resp);
             ui.painter().text(pos2(r.left() + TEXT_X, r.center().y), Align2::LEFT_CENTER, &label, FontId::proportional(13.5), TEXT());
-            ui.painter().text(pos2(r.right() - EDGE - 4.0, r.center().y), Align2::CENTER_CENTER, ic(I_CHEV_R), icon_font(10.0), DIM());
+            live::on(&resp, || letter(ui.painter(), pos2(r.right() - EDGE - 4.0, r.center().y), I_CHEV_R, 10.0, DIM()));
             rows.push(id);
             if resp.clicked() || (at == Some(id) && pressed == Some(Press::Enter)) {
                 asked.push(Asked::Downloads);

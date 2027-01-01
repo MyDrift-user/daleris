@@ -172,7 +172,7 @@ impl Offer {
                     if self.at == Some(i) && keys.by != 0 {
                         resp.scroll_to_me(None);
                     }
-                    ui.painter().text(pos2(r.left() + 14.0, r.center().y), Align2::CENTER_CENTER, ic(if l.clone.is_some() { I_BRANCH } else if l.known { I_HISTORY } else { I_FOLDER }), icon_font(13.0), DIM());
+                    live::on(&resp, || letter(ui.painter(), pos2(r.left() + 14.0, r.center().y), if l.clone.is_some() { I_BRANCH } else if l.known { I_HISTORY } else { I_FOLDER }, 13.0, DIM()));
                     let room = r.width() - 30.0 - if l.known { 30.0 } else { 8.0 };
                     let g = ending(ui, shown, room);
                     ui.painter().galley(pos2(r.left() + 30.0, r.center().y - g.size().y / 2.0), g, TEXT());
@@ -309,7 +309,7 @@ impl App {
             if resp.hovered() {
                 ui.painter().rect_filled(r, CornerRadius::same(R_ROW()), HOVER());
             }
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, ic(I_CHEV_D), icon_font(10.0), DIM());
+            live::on(&resp, || letter(ui.painter(), r.center(), I_CHEV_D, 10.0, DIM()));
             resp.on_hover_text(tr("Recent addresses"))
         })
     }

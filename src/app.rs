@@ -14,6 +14,7 @@ use crate::bg;
 use crate::fsx::{self, Cloud, CloudRoot, Drive, DriveKind, Entry, FailKind, FolderError, Place};
 use crate::listing::{self, folder_key, DateRange, ListFilter, SizeRange, SortKey, SortRow, SortSpec};
 use crate::i18n::{tr, tr_dyn, tx};
+use crate::live;
 use crate::policy;
 use crate::search::{self, Index, Query, Search};
 use crate::shell::{self, ImgReq, Loader, Op};
@@ -4684,11 +4685,13 @@ fn icon_button_in(ui: &mut Ui, glyph: &'static str, size: egui::Vec2, tip: &str,
         ui.painter().rect_filled(rect, CornerRadius::same(R_BUTTON()), if size.y == 30.0 || ribbon { HOVER() } else { GROUND_HOVER() });
     }
     let col = if enabled { TEXT() } else { OFF() };
-    if ribbon {
-        command(ui.painter(), rect.center(), glyph, 15.0, col, enabled);
-    } else {
-        sign(ui.painter(), rect.center(), glyph, 15.0, col);
-    }
+    live::on(&resp, || {
+        if ribbon {
+            command(ui.painter(), rect.center(), glyph, 15.0, col, enabled);
+        } else {
+            sign(ui.painter(), rect.center(), glyph, 15.0, col);
+        }
+    });
     focus_ring(ui, rect, R_BUTTON(), &resp);
     resp.on_hover_text(tip)
 }
@@ -4721,13 +4724,13 @@ fn menu_row(ui: &mut Ui, glyph: &'static str, label: &str, shortcut: &str, enabl
     if enabled && (resp.hovered() || resp.has_focus() || sub == Some(true)) {
         ui.painter().rect_filled(rect, CornerRadius::same(R_ROW()), glass::hover());
     }
-    command(ui.painter(), rect.left_center() + vec2(14.0, 0.0), glyph, 14.0, if enabled { DIM() } else { OFF() }, enabled);
+    live::on(&resp, || command(ui.painter(), rect.left_center() + vec2(14.0, 0.0), glyph, 14.0, if enabled { DIM() } else { OFF() }, enabled));
     ui.painter().text(rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), if enabled { TEXT() } else { OFF() });
     if !shortcut.is_empty() {
         ui.painter().text(rect.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, shortcut, FontId::proportional(12.0), FAINT());
     }
     if sub.is_some() {
-        ui.painter().text(rect.right_center() - vec2(12.0, 0.0), Align2::CENTER_CENTER, ic(I_CHEV_R), icon_font(10.0), DIM());
+        live::on_part(&resp, "arrow", || letter(ui.painter(), rect.right_center() - vec2(12.0, 0.0), I_CHEV_R, 10.0, DIM()));
     }
     resp
 }

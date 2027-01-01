@@ -380,7 +380,7 @@ fn menu_line(ui: &mut Ui, glyph: &'static str, label: &str, shortcut: &str, tip:
     if resp.has_focus() {
         ui.painter().rect_stroke(r, CornerRadius::same(R_ROW()), Stroke::new(1.0_f32, DIM()), StrokeKind::Inside);
     }
-    command(ui.painter(), r.left_center() + vec2(14.0, 0.0), glyph, 14.0, DIM(), true);
+    live::on(&resp, || command(ui.painter(), r.left_center() + vec2(14.0, 0.0), glyph, 14.0, DIM(), true));
     ui.painter().text(r.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT());
     ui.painter().text(r.right_center() - vec2(10.0, 0.0), Align2::RIGHT_CENTER, shortcut, FontId::proportional(12.0), FAINT());
     resp.on_hover_text(tip).clicked()

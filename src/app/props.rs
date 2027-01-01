@@ -265,7 +265,8 @@ impl App {
                 prop_row(ui, tr("Location"), |ui| {
                     ui.add(egui::Label::new(&loc).truncate()).on_hover_text(&loc);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let b = ui.add(egui::Button::new(egui::RichText::new(ic(I_COPY)).font(icon_font(12.0))).corner_radius(R_BUTTON()).min_size(vec2(28.0, 24.0)));
+                        let b = ui.add(egui::Button::new("").corner_radius(R_BUTTON()).min_size(vec2(28.0, 24.0)));
+                        live::on(&b, || letter(ui.painter(), b.rect.center(), I_COPY, 12.0, TEXT()));
                         if b.on_hover_text(tr("Copy full path")).clicked() {
                             shell::clipboard_set_text(&if far { fsx::readable(&p.paths[0]) } else { p.paths[0].display().to_string() });
                         }

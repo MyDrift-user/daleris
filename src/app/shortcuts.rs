@@ -719,7 +719,7 @@ fn key_chip(ui: &mut Ui, c: Combo, most: f32, on: bool, asked: bool, clash: bool
         if x.has_focus() {
             ui.painter().rect_stroke(at.shrink(3.0), CornerRadius::same(3), Stroke::new(1.0_f32, TEXT()), StrokeKind::Inside);
         }
-        ui.painter().text(at.center() - vec2(1.0, 0.0), Align2::CENTER_CENTER, ic(I_CLOSE), icon_font(8.5), if x.hovered() { TEXT() } else { DIM() });
+        live::on(&x, || letter(ui.painter(), at.center() - vec2(1.0, 0.0), I_CLOSE, 8.5, if x.hovered() { TEXT() } else { DIM() }));
         gone = x.on_hover_text(tr("Remove")).clicked();
     }
     (if cut { resp.on_hover_text(text) } else { resp }, gone)
