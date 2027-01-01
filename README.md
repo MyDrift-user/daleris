@@ -164,7 +164,7 @@ The sidebar, the ribbon bar and the right-click menu are yours to arrange. Setti
 
 ![Settings, where the entries of the right-click menu are dragged into place](assets/screenshots/right-click-menu.webp)
 
-Every entry can have another icon, also those of other programs and what's in their submenus: one of Daleris's, or any SVG. 7-Zip comes without icons, so we drew some. [Here they are, ready to copy](docs/7-zip-icons.md)
+Every entry can have another icon, also those of other programs and what's in their submenus: one of Daleris's, or any SVG. 7-Zip's come without icons, so Daleris brings some for them. [How to change them, or use them for other programs](docs/menu-icons.md)
 
 ![7-Zip's entries in the right-click menu, each with an icon that matches Daleris's](assets/screenshots/7zip-icons.webp)
 
