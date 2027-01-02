@@ -266,7 +266,13 @@ pub(super) fn row(ui: &mut Ui, indent: f32, label: &str, secondary: Option<egui:
 /// The switch, as in Windows 11: on, off, or with the knob in the middle when only part of what it stands for is on.
 /// `name` is what a screen reader calls it. Flipping it is up to the caller.
 pub(super) fn switch(ui: &mut Ui, state: Option<bool>, name: &str) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(40.0, by_look(20.0, 22.0)), Sense::click());
+    switch_sized(ui, state, name, 1.0)
+}
+
+/// The same in `k` times the points, for the introduction, where the app has its own.
+pub(super) fn switch_sized(ui: &mut Ui, state: Option<bool>, name: &str, k: f32) -> Response {
+    let round = |r: f32| CornerRadius::same((r * k).round() as u8);
+    let (r, resp) = ui.allocate_exact_size(vec2(40.0, by_look(20.0, 22.0)) * k, Sense::click());
     let on = state == Some(true);
     let enabled = ui.is_enabled();
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, on, name));
@@ -277,26 +283,26 @@ pub(super) fn switch(ui: &mut Ui, state: Option<bool>, name: &str) -> Response {
         let held = motion::part(ui.ctx(), id.with("held"), enabled && resp.is_pointer_button_down_on(), motion::QUICK);
         let p = ui.painter();
         // of the colour of what it is, not on its way there
-        p.rect_filled(r, CornerRadius::same(11), if !enabled { TRACK() } else if on { ACCENT() } else { USED() });
-        let knob = Rect::from_center_size(pos2(egui::lerp(r.left() + 11.0..=r.right() - 11.0, t), r.center().y), vec2(16.0, 16.0));
+        p.rect_filled(r, round(11.0), if !enabled { TRACK() } else if on { ACCENT() } else { USED() });
+        let knob = Rect::from_center_size(pos2(egui::lerp(r.left() + 11.0 * k..=r.right() - 11.0 * k, t), r.center().y), vec2(16.0, 16.0) * k);
         // while it's held it's wider, towards the middle
-        let more = 4.0 * held;
+        let more = 4.0 * k * held;
         let knob = Rect::from_min_max(knob.min - vec2(more * t, 0.0), knob.max + vec2(more * (1.0 - t), 0.0));
-        p.add(egui::epaint::RectShape::filled(knob, CornerRadius::same(8), if on { on_accent(pal().dark) } else { Color32::WHITE }).with_round_to_pixels(false));
+        p.add(egui::epaint::RectShape::filled(knob, round(8.0), if on { on_accent(pal().dark) } else { Color32::WHITE }).with_round_to_pixels(false));
         if resp.has_focus() {
-            p.rect_stroke(r.expand(3.0), CornerRadius::same(14), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
+            p.rect_stroke(r.expand(3.0 * k), round(14.0), Stroke::new(2.0 * k, TEXT()), StrokeKind::Outside);
         }
         return resp;
     }
     let t = ui.ctx().animate_value_with_time(id, to, ui.style().animation_time);
     let partly = state.is_none();
     let p = ui.painter();
-    p.rect_filled(r, CornerRadius::same(10), if on { ACCENT() } else { CONTROL() });
-    p.rect_stroke(r, CornerRadius::same(10), Stroke::new(1.0_f32, if on || partly { ACCENT() } else { FAINT() }), StrokeKind::Inside);
-    let x = egui::lerp(r.left() + 10.0..=r.right() - 10.0, t);
-    p.circle_filled(pos2(x, r.center().y), if resp.hovered() && enabled { 7.0 } else { 6.0 }, if on { Color32::WHITE } else if partly { ACCENT() } else { DIM() });
+    p.rect_filled(r, round(10.0), if on { ACCENT() } else { CONTROL() });
+    p.rect_stroke(r, round(10.0), Stroke::new(k, if on || partly { ACCENT() } else { FAINT() }), StrokeKind::Inside);
+    let x = egui::lerp(r.left() + 10.0 * k..=r.right() - 10.0 * k, t);
+    p.circle_filled(pos2(x, r.center().y), if resp.hovered() && enabled { 7.0 * k } else { 6.0 * k }, if on { Color32::WHITE } else if partly { ACCENT() } else { DIM() });
     if resp.has_focus() {
-        p.rect_stroke(r.expand(3.0), CornerRadius::same(13), Stroke::new(2.0_f32, TEXT()), StrokeKind::Outside);
+        p.rect_stroke(r.expand(3.0 * k), round(13.0), Stroke::new(2.0 * k, TEXT()), StrokeKind::Outside);
     }
     resp
 }

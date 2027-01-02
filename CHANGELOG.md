@@ -8,7 +8,7 @@ What changed for people using Daleris, compared with the version before. A relea
 - Theme and accent colour can be chosen with Explorer's look on Windows too. Who had Explorer's colours goes on following Windows
 - The window background is one choice: solid, Mica or see-through
 - **Settings > General > Set up Daleris** has buttons that set many settings at once: Windows Explorer, Windows Explorer with everything Daleris can do, Daleris on Mica (Windows 11), and Daleris
-- **An introduction** on the first start shows what Daleris can do, step by step, and lets you choose how it looks, with the app itself beside it doing what each step is about. New installs start with "Windows Explorer, enhanced". Skip or Esc ends it at any time, and Settings > General shows it again. Policy: ShowIntroduction
+- **An introduction** on the first start shows what Daleris can do, step by step, and lets you choose how it looks, with the app itself beside it doing what each step is about. Some steps set things up as well: folders and Win + E on Windows, the browser extension, and the folder for projects where Git is installed. New installs start with "Windows Explorer, enhanced". Skip or Esc ends it at any time, and Settings > General shows it again. Policy: ShowIntroduction
 - Windows, on PCs without OpenGL: with Mica or a see-through window, the tab strip is no longer white
 - In a list wider than its window, text and column titles end with dots within the row's box, instead of running on past it
 - In Daleris's look, a tab under the pointer no longer touches the one in front
