@@ -1249,6 +1249,11 @@ impl App {
     }
 }
 
+/// Where the browsers' extension is: the Chrome Web Store, or how to add it by hand.
+pub(super) fn open_extension(store: bool) {
+    shell::open_url(if store { "https://chromewebstore.google.com/detail/dngbiojehmgjloocdnkgkanajmhcjhgp" } else { "https://github.com/MyDrift-user/daleris/blob/main/extension/README.md#firefox" });
+}
+
 /// A speed limit: a number of MB/s, or nothing for none.
 fn limit_row(ui: &mut Ui, key: &'static str, label: &str, tip: &str, value: &mut u32) -> bool {
     let fixed = policy::is_fixed(key);
@@ -1291,19 +1296,24 @@ fn limit_row(ui: &mut Ui, key: &'static str, label: &str, tip: &str, value: &mut
 }
 
 impl App {
-    /// Where the browsers' extension is connected.
-    fn browsers_card(&mut self, ui: &mut Ui) {
+    /// The browsers this person has that the extension is for, and whether the one shop that has it is for any of them.
+    pub(super) fn browsers_here(&mut self) -> (Vec<&'static str>, bool) {
         // the disk is asked beside the window, now and then, as one can be installed meanwhile
         if self.browsers.1.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
             self.browsers.1 = Some(Instant::now());
             self.aside("browsers", crate::browser::browsers, |app, all| app.browsers.0 = all);
         }
         let here: Vec<&str> = self.browsers.0.iter().filter(|b| b.1).map(|b| b.0).collect();
+        let store = here != ["Firefox"]; // i18n-ignore: a browser's name
+        (here, store)
+    }
+
+    /// Where the browsers' extension is connected.
+    fn browsers_card(&mut self, ui: &mut Ui) {
+        let (here, store) = self.browsers_here();
         let names = here.join(", ");
         ui.add_space(14.0);
         let (mut ch, mut get) = (false, false);
-        // the one shop that has it is for all of them but Firefox
-        let store = here != ["Firefox"]; // i18n-ignore: a browser's name
         settings_page::group(ui, |ui| {
             let tip = if here.is_empty() {
                 tr("None of the browsers this works with is here: Chrome, Edge, Brave, Chromium, Vivaldi and Firefox").to_string()
@@ -1319,7 +1329,7 @@ impl App {
             });
         });
         if get {
-            shell::open_url(if store { "https://chromewebstore.google.com/detail/dngbiojehmgjloocdnkgkanajmhcjhgp" } else { "https://github.com/MyDrift-user/daleris/blob/main/extension/README.md#firefox" });
+            open_extension(store);
         }
         if ch {
             self.save_settings();

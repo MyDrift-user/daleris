@@ -15,6 +15,8 @@ pub(super) const FOLDER: &str = "invoices"; // i18n-ignore: a folder's name
 enum Step {
     Welcome,
     Look,
+    /// on Windows, where another program opens folders until somebody says otherwise
+    Folders,
     Tabs,
     Search,
     Preview,
@@ -25,7 +27,7 @@ enum Step {
     Own,
 }
 
-const STEPS: [Step; 10] = [Step::Welcome, Step::Look, Step::Tabs, Step::Search, Step::Preview, Step::Activity, Step::Downloads, Step::Places, Step::Git, Step::Own];
+const STEPS: [Step; 11] = [Step::Welcome, Step::Look, Step::Folders, Step::Tabs, Step::Search, Step::Preview, Step::Activity, Step::Downloads, Step::Places, Step::Git, Step::Own];
 
 /// What the window does by itself during a step.
 #[derive(Clone, Copy)]
@@ -50,7 +52,7 @@ type Beat = (f32, &'static str, Do);
 
 fn beats(step: Step) -> &'static [Beat] {
     match step {
-        Step::Welcome => &[],
+        Step::Welcome | Step::Folders => &[],
         Step::Look => &[(0.0, "", Do::Choose)],
         Step::Tabs => &[(1.3, "newtab", Do::Tab), (3.2, "list", Do::Panes)],
         Step::Search => &[(1.1, "search", Do::Type), (2.9, "list", Do::Nothing)],
@@ -420,6 +422,7 @@ impl App {
         // what was chosen has no activity or Git: then there's nothing to say about them
         let s = &self.settings;
         let steps: Vec<Step> = STEPS.into_iter().filter(|p| match p {
+            Step::Folders => cfg!(windows) && !crate::integration::is_elevated(),
             Step::Activity => s.activity,
             Step::Git => s.git && (leaving || i.samples.as_ref().is_none_or(|d| d.join(PROJECT).exists())),
             Step::Tabs => !s.no_tabs,
@@ -454,6 +457,9 @@ impl App {
             if i.step == Step::Look {
                 words.add_space(14.0 * k);
                 pick = self.intro_presets(&mut words, &i, k);
+            } else if !leaving {
+                words.add_space(18.0 * k);
+                self.intro_setup(&mut words, i.step, k);
             }
 
             let foot = place.foot;
@@ -462,8 +468,7 @@ impl App {
             let widest = [tr("Skip"), tr("Next"), tr("Back")].map(|l| ui.painter().layout_no_wrap(l.to_string(), FontId::proportional(13.5), TEXT()).size().x).into_iter().fold(0.0, f32::max);
             let (size, gap) = (vec2((widest + 30.0).max(96.0), 32.0) * k, 10.0 * k);
             let x = |n: f32| pos2(foot.right() - n * size.x - (n - 1.0) * gap, foot.center().y - size.y / 2.0);
-            // a button that isn't the main one lies on the ground, whose own colour it would have
-            let plain = (by_look(CONTROL(), GROUND_HOVER()), TEXT());
+            let plain = plain();
             let main = (ACCENT(), if own() { on_accent(pal().dark) } else { Color32::WHITE });
             // at the end there's nothing left to skip, and the one button takes the place of both
             if last {
@@ -614,6 +619,44 @@ impl App {
         p.add(egui::Shape::closed_line(shape(&[[0.0, 0.0], [0.0, 17.0], [4.0, 13.2], [6.8, 19.4], [9.6, 18.2], [6.9, 12.2], [12.2, 12.2]]), Stroke::new(1.3_f32, Color32::BLACK)));
     }
 
+    /// What can be set up in a step, beside what it says. It's the same as in Settings, and counts at once.
+    fn intro_setup(&mut self, ui: &mut Ui, step: Step, k: f32) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let mut ch = false;
+        match step {
+            Step::Folders => {
+                ch |= choice(ui, &mut self.settings.exp_folders, "exp_folders", tr("Open folders in Daleris"), k);
+                ch |= choice(ui, &mut self.settings.exp_win_e, "exp_win_e", tr("Win + E opens Daleris"), k);
+            }
+            Step::Downloads => {
+                let (here, store) = self.browsers_here();
+                if here.is_empty() {
+                    return;
+                }
+                ch |= choice(ui, &mut self.settings.browser_downloads, "browser_downloads", tr("Take over downloads from the browser"), k);
+                ui.add_space(8.0 * k);
+                if action(ui, tr("Get the extension"), k) {
+                    downloads_page::open_extension(store);
+                }
+            }
+            // only there with Git installed
+            Step::Git => {
+                let folder = self.projects_folder().display().to_string();
+                ui.add(egui::Label::new(egui::RichText::new(tr("Folder for projects")).size(14.0 * k)).wrap());
+                ui.add_space(3.0 * k);
+                ui.add(egui::Label::new(egui::RichText::new(&folder).monospace().size(12.0 * k).color(DIM())).truncate());
+                ui.add_space(10.0 * k);
+                if !policy::is_fixed("git_projects") && action(ui, tr("Choose folder…"), k) {
+                    self.pick_projects_folder();
+                }
+            }
+            _ => {}
+        }
+        if ch {
+            self.save_settings();
+        }
+    }
+
     /// The presets one below the other, each with a small picture of its look. The app shows the one that was clicked. Gives
     /// that back, None in it for the settings as they were.
     fn intro_presets(&mut self, ui: &mut Ui, i: &Intro, k: f32) -> Option<Option<Preset>> {
@@ -667,6 +710,33 @@ impl App {
     }
 }
 
+/// The colours of a button that isn't the main one. It lies on the ground, whose own colour it would have.
+fn plain() -> (Color32, Color32) {
+    (by_look(CONTROL(), GROUND_HOVER()), TEXT())
+}
+
+/// One of a step's settings: its name, and a switch. Whether it was clicked.
+fn choice(ui: &mut Ui, on: &mut bool, key: &str, name: &str, k: f32) -> bool {
+    let free = !policy::is_fixed(key);
+    let wide = ui.available_width();
+    let g = wrapped(ui.painter(), name.to_string(), FontId::proportional(14.0 * k), TEXT(), wide - 52.0 * k, 3);
+    let (r, _) = ui.allocate_exact_size(vec2(wide, g.size().y.max(22.0 * k) + 14.0 * k), Sense::hover());
+    ui.painter().galley(pos2(r.left(), r.center().y - g.size().y / 2.0), g, TEXT());
+    let at = Rect::from_center_size(pos2(r.right() - 20.0 * k, r.center().y), vec2(40.0, by_look(20.0, 22.0)) * k);
+    let mut right = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt(("intro-choice", key)));
+    let sw = right.add_enabled_ui(free, |ui| settings_page::switch_sized(ui, Some(*on), name, k)).inner;
+    let flip = free && sw.clicked();
+    *on ^= flip;
+    flip
+}
+
+/// A button below them.
+fn action(ui: &mut Ui, name: &str, k: f32) -> bool {
+    let w = ui.painter().layout_no_wrap(name.to_string(), FontId::proportional(13.5 * k), TEXT()).size().x + 32.0 * k;
+    let (r, _) = ui.allocate_exact_size(vec2(w.min(ui.available_width()), 32.0 * k), Sense::hover());
+    push(ui, r.min, r.size(), name, plain(), k)
+}
+
 /// A button as large as those of a window of this size are, in `k` times the points: its fill and the colour of its words.
 fn push(ui: &mut Ui, at: egui::Pos2, size: egui::Vec2, text: &str, (fill, words): (Color32, Color32), k: f32) -> bool {
     let r = Rect::from_min_size(at, size);
@@ -689,7 +759,7 @@ fn topics(ui: &mut Ui, foot: Rect, steps: &[Step], at: usize, k: f32) -> Option<
     let mut x = foot.left();
     for (n, name) in [tr("Settings"), tr("Introduction")].into_iter().enumerate() {
         // the welcome belongs to neither
-        let of: Vec<usize> = (0..steps.len()).filter(|&i| steps[i] != Step::Welcome && (steps[i] == Step::Look) == (n == 0)).collect();
+        let of: Vec<usize> = (0..steps.len()).filter(|&i| steps[i] != Step::Welcome && matches!(steps[i], Step::Look | Step::Folders) == (n == 0)).collect();
         let here = of.contains(&at);
         let g = ui.painter().layout_no_wrap(name.to_string(), FontId::proportional(13.0 * k), if here { TEXT() } else { DIM() });
         let gap = 4.0 * k;
@@ -802,6 +872,7 @@ fn words_of(step: Step) -> (&'static str, &'static str) {
     match step {
         Step::Welcome => (tx("Welcome to Daleris"), tx("A file explorer with tabs, search as you type, and one place for everything that's running. Here's a short look around.")),
         Step::Look => (tx("Choose how it looks"), tx("Each one sets up the look, the bars and the features in one go. All of it can be changed later in Settings.")),
+        Step::Folders => (tx("Let folders open here"), tx("Folders on the desktop, in Start and from other apps can open in Daleris instead of File Explorer. That's for your account only, and Settings takes it back at any time.")),
         Step::Tabs => (tx("Tabs and two panes"), tx("Each folder can have a tab of its own. Put two side by side, and drag files from one to the other.")),
         Step::Search => (tx("Search as you type"), tx("The list follows every letter. It can look in the folders below and inside files as well.")),
         Step::Preview => (tx("See it without opening it"), tx("The preview pane shows pictures, text and code beside the list. The space bar shows them large, over the window.")),

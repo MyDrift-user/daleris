@@ -79,10 +79,7 @@ impl App {
                 b
             });
             if pick {
-                self.pick_folder(|app, p| {
-                    app.settings.git_projects = p.to_string_lossy().into_owned();
-                    app.save_settings();
-                });
+                self.pick_projects_folder();
             } else if usual {
                 self.settings.git_projects.clear();
                 ch = true;
@@ -94,6 +91,13 @@ impl App {
         if ch {
             self.save_settings();
         }
+    }
+
+    pub(super) fn pick_projects_folder(&self) {
+        self.pick_folder(|app, p| {
+            app.settings.git_projects = p.to_string_lossy().into_owned();
+            app.save_settings();
+        });
     }
 
     /// Which kind each server is, as a link to a file looks different on each.
