@@ -43,6 +43,8 @@ pub(super) struct DownloadsView {
     choosing: Option<Choosing>,
     /// what the system was last told about magnet links and .torrent files
     linked: Option<bool>,
+    /// the same for the browsers' extension
+    browsers: Option<bool>,
 }
 
 /// The dialog that shows what's in a torrent, to choose from.
@@ -717,6 +719,28 @@ impl App {
         self.show_handed_torrent();
         self.choose_dialog(ctx);
         self.keep_links();
+        self.keep_browsers();
+    }
+
+    /// Tells the browsers once, and again whenever the switch or a policy changes, whether their extension finds Daleris.
+    fn keep_browsers(&mut self) {
+        let on = self.settings.browser_downloads;
+        if self.picker.is_some() || !self.writes_settings() || self.downloads.browsers == Some(on) {
+            return;
+        }
+        // somebody is only told when it was their click
+        let first = self.downloads.browsers.replace(on).is_none();
+        self.aside("keep-browsers", move || if first { crate::browser::keep(on) } else { crate::browser::connect(on) }, move |app, done| {
+            let Err(e) = done else { return };
+            log::warn!("couldn't tell the browsers: {}", crate::logging::private(&e));
+            if !first {
+                if on && !policy::is_fixed("browser_downloads") {
+                    app.settings.browser_downloads = false;
+                    app.save_settings();
+                }
+                app.toast(e, true);
+            }
+        });
     }
 
     /// Tells the system once, and again whenever the switch or a policy changes, who opens magnet links.
@@ -1276,39 +1300,29 @@ impl App {
         }
         let here: Vec<&str> = self.browsers.0.iter().filter(|b| b.1).map(|b| b.0).collect();
         let names = here.join(", ");
-        let was = !here.is_empty() && self.browsers.0.iter().filter(|b| b.1).all(|b| b.2);
         ui.add_space(14.0);
-        let (mut on, mut get) = (was, false);
+        let (mut ch, mut get) = (false, false);
+        // the one shop that has it is for all of them but Firefox
+        let store = here != ["Firefox"]; // i18n-ignore: a browser's name
         settings_page::group(ui, |ui| {
             let tip = if here.is_empty() {
                 tr("None of the browsers this works with is here: Chrome, Edge, Brave, Chromium, Vivaldi and Firefox").to_string()
             } else {
                 trf!("Lets the extension in {browsers} hand downloads over to Daleris, with your sign-in to the site. The browser goes on itself whenever Daleris doesn't take one.", browsers = names)
             };
-            ui.add_enabled_ui(!here.is_empty(), |ui| settings_page::switch_row(ui, 0.0, &mut on, "", tr("Take over downloads from the browser"), &tip, None));
-            settings_page::row(ui, 0.0, tr("Extension for the browser"), None, tr("Opens the page that says how to add it to your browser."), |ui| {
+            ui.add_enabled_ui(!here.is_empty(), |ui| ch = settings_page::switch_row(ui, 0.0, &mut self.settings.browser_downloads, "browser_downloads", tr("Take over downloads from the browser"), &tip, None));
+            let tip = if store { tr("Opens it in the Chrome Web Store, which is for Edge, Brave, Chromium and Vivaldi too.") } else { tr("Opens the page that says how to add it to your browser.") };
+            settings_page::row(ui, 0.0, tr("Extension for the browser"), None, tip, |ui| {
                 let b = settings_page::button(ui, Some(I_DOWNLOAD), tr("Get it"), true);
                 get = b.clicked();
                 b
             });
         });
         if get {
-            shell::open_url("https://github.com/MyDrift-user/daleris/tree/main/extension");
+            shell::open_url(if store { "https://chromewebstore.google.com/detail/dngbiojehmgjloocdnkgkanajmhcjhgp" } else { "https://github.com/MyDrift-user/daleris/blob/main/extension/README.md#firefox" });
         }
-        if on != was {
-            // shown as wanted until the answer is there
-            self.browsers.0.iter_mut().filter(|b| b.1).for_each(|b| b.2 = on);
-            self.browsers.1 = Some(Instant::now());
-            self.aside(
-                "browsers",
-                move || (crate::browser::connect(on), crate::browser::browsers()),
-                |app, (done, all)| {
-                    app.browsers = (all, Some(Instant::now()));
-                    if let Err(e) = done {
-                        app.toast(e, true);
-                    }
-                },
-            );
+        if ch {
+            self.save_settings();
         }
     }
 }

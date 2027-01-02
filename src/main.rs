@@ -196,9 +196,6 @@ fn main() -> eframe::Result<()> {
     }
     let _ = new_window;
     let is_picker = picker.is_some();
-    if !is_picker && screenshot.is_none() {
-        std::thread::spawn(browser::repair);
-    }
     let window_title = picker.as_ref().map_or(NAME.to_string(), app::Picker::window_title); // i18n-ignore: the app's name as window title
     if is_picker {
         app::end_pick_with_parent();

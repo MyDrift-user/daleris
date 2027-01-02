@@ -32,6 +32,7 @@
       <string id="DownloadsAtOnce">Gleichzeitige Downloads</string>
       <string id="DownloadsConnections">Verbindungen pro Download</string>
       <string id="DownloadsLimit">Geschwindigkeitslimit für Downloads</string>
+      <string id="BrowserDownloads">Downloads vom Browser übernehmen</string>
       <string id="TorrentsShare">Torrents nach Abschluss teilen</string>
       <string id="ShareOff">Aus</string>
       <string id="ShareRatio">Bis so viel gegeben wie genommen wurde</string>

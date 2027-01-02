@@ -535,18 +535,24 @@ fn connect_all(all: &[Browser], on: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// For every start: once connected it stays so, also after this program was moved, and in a browser installed since.
-pub fn repair() {
+/// For every start: has the browsers find this program when the extension may reach it, also after it was moved and in a
+/// browser installed since, or takes away what leads to it.
+pub fn keep(on: bool) -> Result<(), String> {
     #[cfg(windows)]
     if crate::integration::is_elevated() {
-        return;
+        return Ok(());
     }
-    let all = known();
-    if all.iter().any(|b| b.now().is_some()) {
-        if let Err(e) = connect_all(&all, true) {
-            log::warn!("couldn't keep the browsers connected: {}", crate::logging::private(e));
-        }
+    keep_all(&known(), on)
+}
+
+fn keep_all(all: &[Browser], on: bool) -> Result<(), String> {
+    if on {
+        return if all.iter().any(Browser::installed) { connect_all(all, true) } else { Ok(()) };
     }
+    // what leads to another Daleris isn't this one's to take away
+    let program = program().ok_or(tr("bad path"))?;
+    let ours: Vec<&Browser> = all.iter().filter(|b| b.now().is_some_and(|t| t == manifest(b.firefox, &program))).collect();
+    ours.iter().map(|b| b.clear().map_err(|e| e.to_string())).fold(Ok(()), Result::and)
 }
 
 /// `--browsers on` or `off`, and how it stands. The exit code if this was that.
@@ -566,6 +572,9 @@ pub fn handle_command_line() -> Option<i32> {
                 Some("off") => connect(false),
                 _ => Ok(()),
             };
+            if let Some(on) = args.get(1).filter(|a| done.is_ok() && ["on", "off"].contains(&a.as_str())) {
+                crate::app::set_browser_downloads(on == "on");
+            }
             for (name, installed, connected) in browsers() {
                 println!("{name}: installed={installed} connected={connected}");
             }
@@ -743,6 +752,7 @@ mod tests {
         let all = || known_in(&home, &home.join(".config"));
         std::fs::create_dir_all(&home).unwrap();
         assert!(connect_all(&all(), true).is_err(), "no browser here");
+        assert!(keep_all(&all(), true).is_ok(), "nobody asked for it");
         for b in all().iter().filter(|b| ["Chrome", "Brave"].contains(&b.name)) {
             std::fs::create_dir_all(b.profile.as_ref().unwrap()).unwrap();
         }
@@ -757,6 +767,12 @@ mod tests {
         std::fs::write(&list[0].file, manifest(false, "/old/daleris")).unwrap();
         connect_all(&list, true).unwrap();
         assert_eq!(list[0].now(), Some(manifest(false, &program().unwrap())));
+        // a start with the switch off takes away what leads here, but not what leads to another Daleris
+        std::fs::write(&list[0].file, manifest(false, "/other/daleris")).unwrap();
+        keep_all(&list, false).unwrap();
+        assert_eq!(there(), ["Chrome"]);
+        keep_all(&list, true).unwrap();
+        assert_eq!(there(), ["Chrome", "Brave", "Firefox"]);
         // another program's file stays, and so does its folder
         let other = list[0].file.with_file_name("other.json");
         std::fs::write(&other, "{}").unwrap();
