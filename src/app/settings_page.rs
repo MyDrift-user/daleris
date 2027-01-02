@@ -12,6 +12,7 @@ pub enum Page {
     Search,
     History,
     Downloads,
+    Check,
     Git,
     Sidebar,
     Ribbon,
@@ -24,14 +25,14 @@ pub enum Page {
 /// The pages in the order they're listed, in groups with a title each.
 const PAGES: [(&str, &[(Page, &str, &str)]); 4] = [
     (tx("Basics"), &[(Page::General, I_SETTINGS, tx("General")), (Page::Appearance, I_PALETTE, tx("Appearance")), (Page::Icons, I_PICTURE, tx("Icons"))]),
-    (tx("Files"), &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search")), (Page::History, I_HISTORY, tx("History")), (Page::Downloads, I_DOWNLOAD, tx("Downloads")), (Page::Git, I_BRANCH, tx("Git")), (Page::Explorer, I_EXPLORER, tx("Windows Explorer"))]),
+    (tx("Files"), &[(Page::Files, I_FOLDER, tx("Files & folders")), (Page::Search, I_SEARCH, tx("Search")), (Page::History, I_HISTORY, tx("History")), (Page::Downloads, I_DOWNLOAD, tx("Downloads")), (Page::Check, I_SHIELD, tx("Check files")), (Page::Git, I_BRANCH, tx("Git")), (Page::Explorer, I_EXPLORER, tx("Windows Explorer"))]),
     (tx("Layout"), &[(Page::Sidebar, I_NAVPANE, tx("Sidebar")), (Page::Ribbon, I_GRID, tx("Ribbon bar")), (Page::ContextMenu, I_MENU, tx("Right-click menu")), (Page::Shortcuts, I_KEYBOARD, tx("Keyboard shortcuts"))]),
     (daleris_integration::app::NAME, &[(Page::About, I_INFO, tx("About & updates"))]), // i18n-ignore: the app's name
 ];
 
 /// Every page there is here, with its group: standing in for File Explorer only means something on Windows.
 pub(super) fn pages() -> impl Iterator<Item = (usize, Page, &'static str, &'static str)> {
-    PAGES.iter().enumerate().flat_map(|(n, (_, g))| g.iter().map(move |(p, glyph, name)| (n, *p, *glyph, *name))).filter(|(_, p, ..)| *p != Page::Explorer || cfg!(windows))
+    PAGES.iter().enumerate().flat_map(|(n, (_, g))| g.iter().map(move |(p, glyph, name)| (n, *p, *glyph, *name))).filter(|(_, p, ..)| !matches!(p, Page::Explorer | Page::Check) || cfg!(windows) || (*p == Page::Check && std::env::var_os("DALERIS_TEST_CHECK").is_some()))
 }
 
 /// `icon packs` in the settings folder: each sub-folder is an icon pack of PNGs.
@@ -974,6 +975,7 @@ impl App {
                     Page::Search => self.page_search(ui),
                     Page::History => self.page_history(ui),
                     Page::Downloads => self.page_downloads(ui),
+                    Page::Check => self.page_check(ui),
                     Page::Git => self.page_git(ui),
                     _ => {
                         self.about_card(ui);

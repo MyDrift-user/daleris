@@ -56,6 +56,7 @@ impl App {
             Act::OpenWith(p) if crate::archive::is_inside(&p) => self.with_copy_of(p, |_, p| shell::open_with(&p)),
             Act::OpenWith(p) => shell::open_with(&p),
             Act::RunAdmin(p) => shell::run_as_admin(&p),
+            Act::Sandbox(paths) => self.open_in_sandbox(paths),
             Act::Extract(file) => self.extract_archive(file, None),
             Act::ExtractTo(paths) => self.pick_folder(move |app, to| match paths.as_slice() {
                 [one] if !crate::archive::is_inside(one) => app.extract_archive(one.clone(), Some(to)),

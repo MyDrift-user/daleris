@@ -952,6 +952,31 @@ pub fn run_program(program: &str, args: &str, dir: &Path) {
     start(PCWSTR::null(), program, args, Some(dir));
 }
 
+/// Runs a program as administrator, out of sight, and waits for how it ended. Not for the window's own thread.
+pub fn run_elevated(program: &str, args: &str) -> Result<u32, String> {
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    init_com();
+    let (p, a) = (wide(std::ffi::OsStr::new(program)), wide(std::ffi::OsStr::new(args)));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: w!("runas"), // i18n-ignore: a shell verb
+        lpFile: PCWSTR(p.as_ptr()),
+        lpParameters: PCWSTR(a.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe {
+        // also when the person says no
+        ShellExecuteExW(&mut info).map_err(|e| e.message())?;
+        let mut code = 0;
+        WaitForSingleObject(info.hProcess, INFINITE);
+        let read = GetExitCodeProcess(info.hProcess, &mut code);
+        let _ = CloseHandle(info.hProcess);
+        read.map(|()| code).map_err(|e| e.message())
+    }
+}
+
 pub fn run_as_admin(path: &Path) {
     start(w!("runas"), &path.to_string_lossy(), "", None);
 }

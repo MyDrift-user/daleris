@@ -99,6 +99,8 @@ pub struct Now {
     pub up: u64,
     /// `file` is a folder with several in it
     pub folder: bool,
+    /// Defender looked at it and found nothing (ok), or couldn't look (no). Empty when it wasn't asked
+    pub checked: String,
 }
 
 const GO: [(Go, &str); 4] = [(Go::Run, "run"), (Go::Pause, "pause"), (Go::Remove, "remove"), (Go::Look, "look")];
@@ -148,8 +150,8 @@ impl Now {
         let state = STATES.iter().find(|s| s.0 == self.state).map_or("queued", |s| s.1);
         let rest: Vec<String> = self.rest.iter().map(|(a, b)| format!("{a}-{b}")).collect();
         format!(
-            "state={state}\nfile={}\npart={}\nsize={}\ngot={}\nspeed={}\nconnections={}\nresumes={}\nerror={}\ntries={}\nended={}\nrest={}\ntag={}\nfrom={}\ntorrent={}\nup={}\nfolder={}\n",
-            esc(&self.file), esc(&self.part), self.size, self.got, self.speed, self.connections, u8::from(self.resumes), text(&self.error), self.tries, self.ended, rest.join(","), text(&self.tag), text(&self.from), u8::from(self.torrent), self.up, u8::from(self.folder)
+            "state={state}\nfile={}\npart={}\nsize={}\ngot={}\nspeed={}\nconnections={}\nresumes={}\nerror={}\ntries={}\nended={}\nrest={}\ntag={}\nfrom={}\ntorrent={}\nup={}\nfolder={}\nchecked={}\n",
+            esc(&self.file), esc(&self.part), self.size, self.got, self.speed, self.connections, u8::from(self.resumes), text(&self.error), self.tries, self.ended, rest.join(","), text(&self.tag), text(&self.from), u8::from(self.torrent), self.up, u8::from(self.folder), self.checked
         )
     }
 
@@ -174,6 +176,7 @@ impl Now {
                 "torrent" => n.torrent = v == "1",
                 "up" => n.up = v.parse().ok()?,
                 "folder" => n.folder = v == "1",
+                "checked" => n.checked = v.into(),
                 _ => {}
             }
         }

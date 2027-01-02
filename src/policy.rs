@@ -47,7 +47,7 @@ pub const LOOKS: &[&str] = &["explorer", "daleris"];
 pub const BACKGROUNDS: &[&str] = &["solid", "mica", "clear"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 128] = [
+const VALUES: [(&str, &str, Kind); 130] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("Look", "look", Kind::OneOf(LOOKS)), // i18n-ignore: registry value name
@@ -67,6 +67,8 @@ const VALUES: [(&str, &str, Kind); 128] = [
     ("DownloadsLimit", "downloads_limit", Kind::Max(104857600)),
     ("BrowserDownloads", "browser_downloads", Kind::Bool),
     ("DownloadWindow", "download_window", Kind::OneOf(DOWNLOAD_WINDOWS)),
+    ("CheckDownloads", "check_downloads", Kind::Bool),
+    ("SandboxInternet", "sandbox_network", Kind::Bool),
     ("TorrentsShare", "torrents_share", Kind::OneOf(SHARES)),
     ("TorrentsUploadLimit", "torrents_limit", Kind::Max(104857600)),
     ("TorrentsOpenPort", "torrents_upnp", Kind::Bool),

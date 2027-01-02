@@ -71,6 +71,8 @@ VALUES
   BrowserDownloads          DWORD     1 on (the default), 0 off: the browsers' extension may hand downloads to Daleris
   DownloadWindow            SZ        the small window for downloads from the browser: start (the default), end (only when
                                       one is done) or none
+  CheckDownloads            DWORD     1 on (the default), 0 off: Microsoft Defender looks at each download before it's there
+  SandboxInternet           DWORD     1 on, 0 off (the default): what's opened in Windows Sandbox can reach the internet
   TorrentsShare             SZ        how long a finished torrent is given to others: off (the default), ratio (until as much
                                       was given as taken) or always. While it's fetched it's always shared
   TorrentsUploadLimit       DWORD     the most KB a second given to others by all torrents together, 0 (the default) for no

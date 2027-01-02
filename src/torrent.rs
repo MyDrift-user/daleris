@@ -937,7 +937,7 @@ mod tests {
         let at = dir.join("list").join("1.now");
         write(&at.with_extension("torrent"), file).unwrap();
         let d = details(file).unwrap();
-        let rules = Rules { folder: dir.join("to"), by_type: false, at_once: 3, connections: 6, limit: 0, torrents: Some(Default::default()) };
+        let rules = Rules { folder: dir.join("to"), by_type: false, at_once: 3, connections: 6, limit: 0, check: false, torrents: Some(Default::default()) };
         Try { at, want: Want { id: "1".into(), url: bare(&d.hash, "x"), ..Default::default() }, hold: Default::default(), limit: Default::default(), rules, dir: dir.into() }
     }
 

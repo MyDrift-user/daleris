@@ -666,6 +666,11 @@ impl App {
                 v.push(MEntry::act("app:copycontents", I_COPY, tr("Copy file contents"), "", G_OPEN, Act::CopyContents(row.path.clone())));
             }
         }
+        if cfg!(windows) && !sealed && !far && !is_root {
+            let mut e = MEntry::act("app:sandbox", I_SHIELD, tr("Open in sandbox"), "", G_OPEN, Act::Sandbox(m.paths.clone()));
+            e.enabled = crate::check::sandbox() == crate::check::Sandbox::Ready;
+            v.push(e);
+        }
         if m.searching {
             v.push(MEntry::act("app:location", I_NEWFOLDER, tr("Open file location"), "", G_OPEN, Act::OpenLocation(row.path.clone())));
         }
@@ -1842,6 +1847,7 @@ fn pop_row(ui: &mut Ui, e: &MEntry, chevron: bool, open: bool) -> Response {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, by_look(28.0, 32.0)), if e.enabled { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, e.enabled, &e.label));
+    let resp = if !e.enabled && e.key == "app:sandbox" { resp.on_hover_text(check_page::why_not()) } else { resp };
     if e.enabled && (resp.hovered() || resp.has_focus() || open) {
         ui.painter().rect_filled(rect, CornerRadius::same(R_ROW()), glass::hover());
     }
