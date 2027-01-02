@@ -31,6 +31,9 @@ pub const PLACES: &[&str] = &["float", "top_left", "top_right", "bottom_left", "
 /// The buttons of Daleris's own title bar on Linux: the ones the desktop's windows have, all three, only Close, or none.
 pub const BUTTONS: &[&str] = &["auto", "all", "close", "none"];
 
+/// What a download from the browser shows: a small window from the start, the same only at the end, or nothing.
+pub const DOWNLOAD_WINDOWS: &[&str] = &["start", "end", "none"];
+
 /// How long a finished torrent is given to others: not at all, until as much was given as taken, or always.
 pub const SHARES: &[&str] = &["off", "ratio", "always"];
 
@@ -44,7 +47,7 @@ pub const LOOKS: &[&str] = &["explorer", "daleris"];
 pub const BACKGROUNDS: &[&str] = &["solid", "mica", "clear"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 127] = [
+const VALUES: [(&str, &str, Kind); 128] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("Look", "look", Kind::OneOf(LOOKS)), // i18n-ignore: registry value name
@@ -63,6 +66,7 @@ const VALUES: [(&str, &str, Kind); 127] = [
     ("DownloadsConnections", "downloads_connections", Kind::Max(16)),
     ("DownloadsLimit", "downloads_limit", Kind::Max(104857600)),
     ("BrowserDownloads", "browser_downloads", Kind::Bool),
+    ("DownloadWindow", "download_window", Kind::OneOf(DOWNLOAD_WINDOWS)),
     ("TorrentsShare", "torrents_share", Kind::OneOf(SHARES)),
     ("TorrentsUploadLimit", "torrents_limit", Kind::Max(104857600)),
     ("TorrentsOpenPort", "torrents_upnp", Kind::Bool),

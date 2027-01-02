@@ -1169,31 +1169,11 @@ impl Window {
             "bottom_right" => Some((true, true)),
             _ => None,
         };
-        let window = frame.winit_window();
-        let moved = self.put.is_some() && window.and_then(|w| w.outer_position().ok()).map(|p| (p.x, p.y)) != self.put;
-        let (Some((right, bottom)), Some(w), false) = (corner, window, moved) else {
-            #[cfg(windows)]
-            shell::keep_on_screen(work(|w| w.hwnd));
-            return;
-        };
+        if let Some(corner) = corner {
+            return into_corner(frame, corner, &mut self.put, work(|w| w.hwnd));
+        }
         #[cfg(windows)]
-        let area = shell::work_area(work(|w| w.hwnd));
-        // ponytail: the whole screen, less what a bar at its edges usually takes. Asking each desktop for its bars if
-        // that's ever not enough
-        #[cfg(not(windows))]
-        let area = w.current_monitor().or_else(|| w.primary_monitor()).map(|m| {
-            let (p, s, bar) = (m.position(), m.size(), (36.0 * m.scale_factor()) as i32);
-            (p.x, p.y + bar, p.x + s.width as i32, p.y + s.height as i32 - bar)
-        });
-        let Some((l, t, r, b)) = area else { return };
-        let (size, gap) = (w.outer_size(), (12.0 * w.scale_factor()) as i32);
-        let x = if right { r - size.width as i32 - gap } else { l + gap };
-        let y = if bottom { b - size.height as i32 - gap } else { t + gap };
-        // Wayland doesn't say where a window is, and doesn't take a place for it either
-        let Ok(mut to) = w.outer_position() else { return };
-        (to.x, to.y) = (x, y);
-        w.set_outer_position(to);
-        self.put = Some((x, y));
+        shell::keep_on_screen(work(|w| w.hwnd));
     }
 
     /// Closing it stops nothing. What was stopped already is put away; with something still going on it's out of the
@@ -1209,6 +1189,35 @@ impl Window {
             work(|w| w.away = true);
         }
     }
+}
+
+/// Into a corner of its screen, the right one and the lower one or not, unless the person has moved it since it was `put`
+/// there: then it only stays on the screen.
+pub(super) fn into_corner(frame: &eframe::Frame, (right, bottom): (bool, bool), put: &mut Option<(i32, i32)>, _hwnd: isize) {
+    let Some(w) = frame.winit_window() else { return };
+    if put.is_some() && w.outer_position().ok().map(|p| (p.x, p.y)) != *put {
+        #[cfg(windows)]
+        shell::keep_on_screen(_hwnd);
+        return;
+    }
+    #[cfg(windows)]
+    let area = shell::work_area(_hwnd);
+    // ponytail: the whole screen, less what a bar at its edges usually takes. Asking each desktop for its bars if
+    // that's ever not enough
+    #[cfg(not(windows))]
+    let area = w.current_monitor().or_else(|| w.primary_monitor()).map(|m| {
+        let (p, s, bar) = (m.position(), m.size(), (36.0 * m.scale_factor()) as i32);
+        (p.x, p.y + bar, p.x + s.width as i32, p.y + s.height as i32 - bar)
+    });
+    let Some((l, t, r, b)) = area else { return };
+    let (size, gap) = (w.outer_size(), (12.0 * w.scale_factor()) as i32);
+    let x = if right { r - size.width as i32 - gap } else { l + gap };
+    let y = if bottom { b - size.height as i32 - gap } else { t + gap };
+    // Wayland doesn't say where a window is, and doesn't take a place for it either
+    let Ok(mut to) = w.outer_position() else { return };
+    (to.x, to.y) = (x, y);
+    w.set_outer_position(to);
+    *put = Some((x, y));
 }
 
 fn job_title(j: &Job) -> String {

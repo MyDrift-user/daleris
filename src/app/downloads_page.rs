@@ -23,7 +23,7 @@ const KINDS: [(&str, &[State]); 5] = [
 const ASKED: Duration = Duration::from_secs(3);
 
 /// Removing an unfinished download asks first once this much of it is there.
-const WORTH_ASKING: u64 = 1 << 20;
+pub(super) const WORTH_ASKING: u64 = 1 << 20;
 
 #[derive(Default)]
 pub(super) struct DownloadsView {
@@ -1321,6 +1321,14 @@ impl App {
                 trf!("Lets the extension in {browsers} hand downloads over to Daleris, with your sign-in to the site. The browser goes on itself whenever Daleris doesn't take one.", browsers = names)
             };
             ui.add_enabled_ui(!here.is_empty(), |ui| ch = settings_page::switch_row(ui, 0.0, &mut self.settings.browser_downloads, "browser_downloads", tr("Take over downloads from the browser"), &tip, None));
+            let items: Vec<(String, bool)> = [tr("From the start"), tr("When it's done"), tr("Never")].iter().map(|l| (l.to_string(), true)).collect();
+            let at = policy::DOWNLOAD_WINDOWS.iter().position(|w| *w == self.settings.download_window).unwrap_or(0);
+            ui.add_enabled_ui(!here.is_empty() && self.settings.browser_downloads, |ui| {
+                if let Some(i) = settings_page::dropdown_row(ui, 0.0, "download_window", tr("Small window for them"), tr("Says how far a download from the browser is and where it goes, and opens it or its folder when it's done. Also while no other window of Daleris is open."), &items[at].0, &items, Some(at)) {
+                    self.settings.download_window = policy::DOWNLOAD_WINDOWS[i].into();
+                    ch = true;
+                }
+            });
             let tip = if store { tr("Opens it in the Chrome Web Store, which is for Edge, Brave, Chromium and Vivaldi too.") } else { tr("Opens the page that says how to add it to your browser.") };
             settings_page::row(ui, 0.0, tr("Extension for the browser"), None, tip, |ui| {
                 let b = settings_page::button(ui, Some(I_DOWNLOAD), tr("Get it"), true);

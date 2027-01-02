@@ -65,7 +65,7 @@ pub fn see_to_it() -> std::io::Result<()> {
 }
 
 /// Starts this program again, to go on after this one is gone.
-pub fn start_apart(args: &[&str]) -> std::io::Result<()> {
+pub fn start_apart(args: &[impl AsRef<std::ffi::OsStr>]) -> std::io::Result<()> {
     let me = crate::update::program().ok_or(std::io::ErrorKind::NotFound)?;
     let start = |_apart: bool| {
         let mut c = std::process::Command::new(&me);
@@ -98,11 +98,16 @@ fn fetching(all: &[(Want, Now)]) -> bool {
 /// Whether there's still something to do.
 fn open(w: &Want, n: &Now) -> bool {
     match n.state {
-        State::Done => false,
+        State::Done => astray(w, n),
         State::Failed => w.tries > n.tries,
         // how much there is in it is known once it was looked into
         _ => w.go != Go::Look || n.size == 0,
     }
+}
+
+/// Whether another folder was chosen for one that's finished by now, so that it has to go there.
+pub fn astray(w: &Want, n: &Now) -> bool {
+    w.go == Go::Run && n.state == State::Done && !is_torrent(w, n) && !w.folder.as_os_str().is_empty() && n.file.parent().is_some_and(|p| !p.as_os_str().is_empty() && p != w.folder)
 }
 
 /// Whether nobody chooses from it any more: the window that asked what's in it is gone.
@@ -439,6 +444,9 @@ fn a_page() -> String {
 }
 
 fn one(w: &Want, mut now: Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<Limit>, rules: &Rules) -> Option<Now> {
+    if astray(w, &now) {
+        return last_word(at, moved(w, now, at));
+    }
     (now.state, now.speed, now.connections) = (State::Running, 0, 0);
     now.error = gone(&mut now);
     let _ = write(at, &now.lines());
@@ -1190,6 +1198,55 @@ fn finish(w: &Want, now: &mut Now, at: &Path) -> Result<(), End> {
     Ok(())
 }
 
+/// Puts a finished one into the folder that was chosen for it. Where that doesn't work it stays, and says why.
+fn moved(w: &Want, mut now: Now, at: &Path) -> Now {
+    let from = now.file.clone();
+    let name = from.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let go = || {
+        std::fs::create_dir_all(&w.folder)?;
+        for n in 0..10_000 {
+            let to = numbered(&w.folder, &name, n);
+            match crate::fileops::rename_no_replace(&from, &to) {
+                Ok(()) => return Ok(to),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(e),
+                // another drive
+                Err(_) => break,
+            }
+        }
+        let (to, part, f) = claim(&w.folder, &name)?;
+        drop(f);
+        let done = std::fs::copy(&from, &part).and_then(|_| {
+            mark(&part, w);
+            crate::fileops::rename_no_replace(&part, &to)
+        });
+        if let Err(e) = done {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
+        let _ = std::fs::remove_file(&from);
+        Ok(to)
+    };
+    now.error.clear();
+    match go() {
+        Ok(to) => {
+            if !w.private {
+                crate::history::note(crate::history::Deed::Move, std::slice::from_ref(&from), &[w.folder.clone(), to.clone()], "");
+            }
+            now.file = to;
+        }
+        Err(e) => {
+            now.error = e.to_string();
+            // or it would be tried for ever
+            let back = Want { folder: from.parent().map(Path::to_path_buf).unwrap_or_default(), ..w.clone() };
+            if let Err(e) = write(&at.with_extension("want"), back.lines()) {
+                log::error!("a download's folder couldn't be written down: {e}");
+            }
+        }
+    }
+    now
+}
+
 fn sum_of(file: &Path, digits: usize) -> std::io::Result<String> {
     use sha2::{Digest, Sha256, Sha512};
     fn all<D: Digest>(file: &Path) -> std::io::Result<String> {
@@ -1427,6 +1484,31 @@ mod tests {
             assert_eq!((n.got, n.size), (data.len() as u64, data.len() as u64));
             std::fs::remove_dir_all(&self.dir).unwrap();
         }
+    }
+
+    #[test]
+    fn a_finished_one_goes_into_the_folder_chosen_since() {
+        let data = bytes(300_000);
+        let s = serve_it(data.clone(), Site::default());
+        let mut t = new("moves", &s.url);
+        let first = t.run();
+        assert!(first.state == State::Done && !open(&t.want, &first));
+        // one of that name is there already, and stays
+        let other = t.dir.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("a file.bin"), "x").unwrap();
+        t.want.folder = other.clone();
+        assert!(open(&t.want, &first));
+        let n = t.run();
+        assert!(n.state == State::Done && n.file.parent() == Some(&*other) && !first.file.exists() && !open(&t.want, &n), "{n:?}");
+        assert!(std::fs::read(&n.file).unwrap() == data && std::fs::read(other.join("a file.bin")).unwrap() == b"x");
+        // where it can't go it stays, says why, and isn't tried again
+        t.want.folder = other.join("a file.bin").join("in a file");
+        let stays = t.run();
+        assert!(stays.file == n.file && !stays.error.is_empty() && stays.file.exists(), "{stays:?}");
+        let want = Want::read("1", &std::fs::read_to_string(t.at.with_extension("want")).unwrap()).unwrap();
+        assert!(want.folder == other && !open(&want, &stays));
+        std::fs::remove_dir_all(&t.dir).unwrap();
     }
 
     #[test]

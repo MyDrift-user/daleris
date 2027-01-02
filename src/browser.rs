@@ -42,7 +42,11 @@ fn is_browsers(args: &[String]) -> bool {
 /// Takes the one message and answers it. The exit code.
 pub fn serve() -> i32 {
     // Rust passes bytes on as they are, also on Windows, where C would turn line ends into two bytes
+    let started = std::cell::RefCell::new(None);
     let put = |w: &Want| {
+        if w.go == Go::Run {
+            *started.borrow_mut() = Some(w.id.clone());
+        }
         download::put(w).map_err(|e| {
             log::error!("a download from the browser couldn't be started: {e}");
             // it may be written down all the same, and the browser goes on with it now
@@ -60,6 +64,7 @@ pub fn serve() -> i32 {
         Ok(more) => format!("{{\"ok\":true{}{more}}}", if more.is_empty() { "" } else { "," }),
         Err(why) => format!("{{\"ok\":false,\"reason\":{}}}", quoted(why)),
     };
+    let started = started.into_inner();
     // never what was in it: addresses and cookies are the person's
     match &done {
         Ok(_) => log::info!("answered the browser"),
@@ -67,6 +72,9 @@ pub fn serve() -> i32 {
     }
     let mut out = std::io::stdout().lock();
     let sent = out.write_all(&(text.len() as u32).to_ne_bytes()).and_then(|()| out.write_all(text.as_bytes())).and_then(|()| out.flush());
+    if let (Some(id), true) = (started, done.is_ok()) {
+        crate::app::show_download(&id);
+    }
     i32::from(done.is_err() || sent.is_err())
 }
 
@@ -370,6 +378,7 @@ fn known() -> Vec<Browser> {
         b("Edge", r"Microsoft\Edge\User Data", &[r"Software\Microsoft\Edge\NativeMessagingHosts"]), // i18n-ignore: a browser's name
         // built from Chromium, whose code only knows its own key and Chrome's
         b("Brave", r"BraveSoftware\Brave-Browser\User Data", &[r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts", CHROMIUM, CHROME]), // i18n-ignore: a browser's name
+        b("Brave Origin", r"BraveSoftware\Brave-Origin\User Data", &[r"Software\BraveSoftware\Brave-Origin\NativeMessagingHosts", CHROMIUM, CHROME]), // i18n-ignore: a browser's name
         b("Chromium", r"Chromium\User Data", &[CHROMIUM]), // i18n-ignore: a browser's name
         b("Vivaldi", r"Vivaldi\User Data", &[r"Software\Vivaldi\NativeMessagingHosts", CHROMIUM, CHROME]), // i18n-ignore: a browser's name
         Browser { name: "Firefox", profile: dir("APPDATA", r"Mozilla\Firefox"), firefox: true, keys: &[r"Software\Mozilla\NativeMessagingHosts"] }, // i18n-ignore: a browser's name
@@ -395,6 +404,7 @@ fn known_in(home: &Path, config: &Path) -> Vec<Browser> {
         b("Chrome", "google-chrome", "Google/Chrome"), // i18n-ignore: a browser's name
         b("Edge", "microsoft-edge", "Microsoft Edge"), // i18n-ignore: a browser's name
         b("Brave", "BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser"), // i18n-ignore: a browser's name
+        b("Brave Origin", "BraveSoftware/Brave-Origin", "BraveSoftware/Brave-Origin"), // i18n-ignore: a browser's name
         b("Chromium", "chromium", "Chromium"), // i18n-ignore: a browser's name
         b("Vivaldi", "vivaldi", "Vivaldi"), // i18n-ignore: a browser's name
     ];

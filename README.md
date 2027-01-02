@@ -130,7 +130,7 @@ Open a ZIP, 7z, RAR or tar file like any folder. Look around, search, preview, a
 
 ### Straight from your browser
 
-The [browser extension](extension/README.md) for Chrome, Edge, Brave, Chromium, Vivaldi and Firefox hands downloads to Daleris, together with your sign-in, so files behind a login work too. The button in the toolbar turns it off, everywhere or for one site. If Daleris isn't there, the browser downloads as always.
+The [browser extension](extension/README.md) for Chrome, Edge, Brave, Chromium, Vivaldi and Firefox hands downloads to Daleris, together with your sign-in, so files behind a login work too. The button in the toolbar turns it off, everywhere or for one site. A small window says how far a download is, lets you choose another folder, and opens the file when it's done. If Daleris isn't there, the browser downloads as always.
 
 ![Download with Daleris in the right-click menu of a link](assets/screenshots/browser-download.webp)
 

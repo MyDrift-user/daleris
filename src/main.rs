@@ -80,6 +80,22 @@ fn main() -> eframe::Result<()> {
         }
         return app::serve_transfers();
     }
+    // The small window for what the browser handed over, see src/app/download_window.rs
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--download-window") {
+        #[cfg(windows)]
+        unsafe {
+            let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(daleris_integration::by_build!(windows::core::w!("MyDrift.Daleris"), windows::core::w!("MyDrift.DalerisNightly")));
+        }
+        let shown = app::serve_download_window(&std::env::args_os().nth(2).unwrap_or_default().to_string_lossy());
+        if let Err(e) = &shown {
+            log::error!("no window for a download: {e}");
+            #[cfg(windows)]
+            if let Some(code) = shell::start_with_direct3d() {
+                std::process::exit(code);
+            }
+        }
+        return shown;
+    }
     // Downloading for all of them, see src/fetch.rs
     if std::env::args_os().nth(1).is_some_and(|a| a == "--downloads") {
         app::serve_downloads();
