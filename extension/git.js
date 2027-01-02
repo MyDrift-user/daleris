@@ -2,10 +2,27 @@
 
 const GIT_HOSTS = { "github.com": "github", "gitlab.com": "gitlab", "codeberg.org": "forgejo" };
 
-/** Whether Daleris does Git, and the servers it knows with their kind, as it said last. */
+/** Whether Daleris does Git, and the Git servers with their kind: those Daleris knows, as it said last, and those that
+ *  were recognised by a page of theirs. What Daleris says goes first. */
 const gitState = async () => {
-  const { git } = await chrome.storage.local.get({ git: { on: false, hosts: {} } });
-  return { on: git.on, hosts: { ...GIT_HOSTS, ...git.hosts } };
+  const { git, seen } = await chrome.storage.local.get({ git: { on: false, hosts: {} }, seen: {} });
+  return { on: git.on, hosts: { ...GIT_HOSTS, ...seen, ...git.hosts } };
+};
+
+/** An address that could be a repository's or something in one, on a server nobody knows yet. */
+const maybeRepo = (address, hosts) => {
+  const u = URL.canParse(address) ? new URL(address) : {};
+  return u.protocol === "https:" && !Object.hasOwn(hosts, u.host) && /^\/[\w.-]+\/[\w.-]+/.test(u.pathname);
+};
+
+/** Which Git server a page looks like it's from. Runs in the page, and only says which of the three. */
+const looksLike = () => {
+  const has = (what) => !!document.querySelector(what);
+  if (has(`body[data-page][class*="gl-"], meta[property="og:site_name"][content="GitLab"]`)) return "gitlab";
+  // GitHub on a company's own server
+  if (has(`meta[name="expected-hostname"][content="${location.hostname}"]`) && has(`meta[property="og:site_name"][content="GitHub"]`)) return "github";
+  // Gitea is one too: Forgejo comes from it
+  return has("html[data-theme] #navbar-logo") ? "forgejo" : null;
 };
 
 /** What stands where an owner's name would, but is a page of the site. */

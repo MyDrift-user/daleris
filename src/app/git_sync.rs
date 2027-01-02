@@ -18,7 +18,7 @@ const EACH: Duration = Duration::from_secs(10 * 60);
 const AFTER_FAIL: Duration = Duration::from_secs(60 * 60);
 
 /// Servers that need no introduction.
-const WELL_KNOWN: [&str; 3] = ["github.com", "gitlab.com", "codeberg.org"];
+pub(super) const WELL_KNOWN: [&str; 3] = ["github.com", "gitlab.com", "codeberg.org"];
 
 #[derive(Default)]
 pub(super) struct Sync {

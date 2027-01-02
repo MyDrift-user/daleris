@@ -26,7 +26,7 @@
   /** What marks the menu, on each kind of site. Texts that people write there can't have any of it. */
   const MARK = {
     github: `li[class*="ActionList"] a[href*="/archive/"][href$=".zip"]`,
-    forgejo: `[class*="clone-panel"] a.item.archive-link[href$=".zip"]`,
+    forgejo: `[class*="clone-panel"] a.item[href*="/archive/"][href$=".zip"]`,
     gitlab: `.gl-new-dropdown-contents input[name$="_project_clone"]`,
   };
 

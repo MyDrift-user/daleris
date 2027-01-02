@@ -104,8 +104,16 @@ impl App {
             let kinds = ["GitHub", "GitLab", tr("Forgejo or Gitea"), tr("Something else")];
             let items: Vec<(String, bool)> = kinds.iter().map(|k| (k.to_string(), true)).collect();
             let mut remove = None;
+            // always there, and what runs on them is no question
+            for host in git_sync::WELL_KNOWN {
+                let kind = git::Kind::of(host);
+                row(ui, 0.0, host, None, "", |ui| ui.label(egui::RichText::new(if kind == git::Kind::Forgejo { tr("Forgejo or Gitea") } else { kind.name().unwrap_or_default() }).color(DIM())));
+            }
             for i in 0..self.settings.git_servers.len() {
                 let host = self.settings.git_servers[i].0.clone();
+                if git_sync::WELL_KNOWN.contains(&host.as_str()) {
+                    continue;
+                }
                 let at = Kind::ALL.iter().position(|(k, _)| *k == self.settings.git_kind(&host)).unwrap_or(3);
                 let tip = if at == 3 { tr("Links open the repository's page, not the file's.") } else { "" };
                 row(ui, 0.0, &host, None, tip, |ui| {
@@ -131,7 +139,7 @@ impl App {
             let mut add = false;
             let text = &mut self.git.page.new_server;
             let host = text.trim().to_lowercase();
-            let good = !fixed && !host.is_empty() && host.chars().all(|c| c.is_alphanumeric() || ".-_:[]".contains(c)) && !self.settings.git_servers.iter().any(|(h, _)| *h == host);
+            let good = !fixed && !host.is_empty() && host.chars().all(|c| c.is_alphanumeric() || ".-_:[]".contains(c)) && !git_sync::WELL_KNOWN.contains(&host.as_str()) && !self.settings.git_servers.iter().any(|(h, _)| *h == host);
             let example = "git.example.org";
             row(ui, 0.0, tr("Add a server"), None, &trf!("For example: {example}", example = example), |ui| {
                 add = icon_button(ui, I_ADD, tr("Add"), good).clicked();

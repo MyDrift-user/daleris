@@ -8,7 +8,7 @@ Downloads you start in Chrome, Edge, Brave, Chromium, Vivaldi or Firefox go to D
 
 On GitHub, GitLab, Forgejo and Gitea, the menu with the clone address and "Download ZIP" also has **Clone with Daleris**. One click clones the repository, and when there's a copy on this computer already it's **Open in Daleris** instead. The toolbar button and the right-click menu of a repository's page have it too, and on the page of a file or folder **Open my copy** leads to the same one here. It needs Git switched on in Daleris, in Settings > Git.
 
-github.com, gitlab.com and codeberg.org are known, and so are the servers in Settings > Git. On any other server open the toolbar button and choose **This is a Git server**. That's for servers with https, and at the top of their address: not for one at `example.org/git/`.
+github.com, gitlab.com and codeberg.org are known, and so are the servers in Settings > Git. Any other is recognised by its pages: when an address looks like a repository's, such as `git.example.org/owner/name`, the page is asked once whether it's from GitLab, Forgejo, Gitea or GitHub. That's for servers with https, and at the top of their address: not for one at `example.org/git/`.
 
 ## Installing it
 
@@ -29,11 +29,11 @@ It isn't in Firefox's store yet. Until then, download `...-browser-extension-fir
 | `downloads` | To see a download start, and to stop the browser's own once Daleris has it |
 | `nativeMessaging` | To hand it to Daleris on the same computer |
 | `cookies` | To give Daleris your sign-in for the file's address, and only for that one |
-| `http://*/*`, `https://*/*` | Browsers only give the cookies of sites an extension may see, and a download can come from any site. Pages are left alone but for two cases: those of Git servers you know, see `scripting`, and the one that's open when you open the toolbar button, which is looked at once to see whether it's from a Git server |
+| `http://*/*`, `https://*/*` | Browsers only give the cookies of sites an extension may see, and a download can come from any site. Pages are left alone but for two cases: those of Git servers, see `scripting`, and those whose address looks like a repository's or that are open when you open the toolbar button, which are looked at once to see whether they're from a Git server |
 | `webRequest` | To know which downloads came from sending a form: Daleris couldn't ask for those again. And which sites sign you in with the browser's own window or your PC's account, as only the browser can do that: their downloads stay with it. Nothing is stopped or changed, and nothing kept but the addresses of the last forms and the names of those sites, in memory |
-| `scripting` | To put **Clone with Daleris** in the menu on the pages of Git servers: github.com, gitlab.com, codeberg.org and those Daleris knows. Nothing runs on any other site |
+| `scripting` | To put **Clone with Daleris** in the menu on the pages of Git servers: github.com, gitlab.com, codeberg.org, those Daleris knows and those that were recognised. To recognise one, three marks are looked for in a page whose address looks like a repository's, and nothing is kept unless it's a Git server's. Only with Git switched on in Daleris, and not in private windows unless you open the toolbar button |
 | `contextMenus` | For **Download with Daleris** and **Clone with Daleris** in the right-click menu |
-| `storage` | For the three choices in the toolbar button, and the Git servers Daleris knows |
+| `storage` | For the three choices in the toolbar button, and the Git servers Daleris knows or that were recognised |
 
 Nothing goes to anyone but Daleris. For a download that's the address, the page it was on, the file name, cookies, the browser's name for itself and whether the window is private. For a repository it's the address, and the file's or folder's when you open that. Daleris is asked whether it has a copy when you look at a repository's page, but in a private window only once you click there or open the toolbar button.
 
