@@ -210,6 +210,12 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
+    <policy name="Fixed_GitOpenClones" class="Both" displayName="$(string.GitOpenClones)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="GitOpenClones">
+      <parentCategory ref="Fixed" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="Fixed_GitFetch" class="Both" displayName="$(string.GitFetch)" explainText="$(string.ExplainFixed)" key="Software\Policies\Daleris" valueName="GitFetch">
       <parentCategory ref="Fixed" />
       <supportedOn ref="SUPPORTED_ANY" />
@@ -1028,6 +1034,12 @@
       <elements><text id="GitProjectsFolder" valueName="GitProjectsFolder" /></elements>
     </policy>
     <policy name="Rec_GitProjectsSorted" class="Both" displayName="$(string.GitProjectsSorted)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="GitProjectsSorted">
+      <parentCategory ref="Recommended" />
+      <supportedOn ref="SUPPORTED_ANY" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="Rec_GitOpenClones" class="Both" displayName="$(string.GitOpenClones)" explainText="$(string.ExplainRecommended)" key="Software\Policies\Daleris\Recommended" valueName="GitOpenClones">
       <parentCategory ref="Recommended" />
       <supportedOn ref="SUPPORTED_ANY" />
       <enabledValue><decimal value="1" /></enabledValue>

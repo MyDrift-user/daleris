@@ -16,6 +16,7 @@ What changed for people using Daleris, compared with the version before. A relea
 - **Icons move, and show what they do**: under the pointer one gets ready, and a click lets it happen, such as the lid of the bin that opens and shuts. One that becomes another, such as play and pause, turns into it. In both looks. Settings > Appearance > Animations turns it off
 - **The browser extension is in the [Chrome Web Store](https://chromewebstore.google.com/detail/dngbiojehmgjloocdnkgkanajmhcjhgp)**, and works as soon as it's added: Settings > Downloads > Take over downloads from the browser is on unless you switch it off. Policy: BrowserDownloads
 - The browser extension recognises GitLab, Forgejo, Gitea and GitHub servers by themselves, so Clone with Daleris is there without adding them, and has its place in the newest Gitea again. What a site signs you in to with the browser's own window stays with the browser
+- A repository opens once it's cloned, wherever that was started. Settings > Git > Open after cloning turns it off. Policy: GitOpenClones
 - Settings > Git lists github.com, gitlab.com and codeberg.org, which Daleris always knew
 - The search box has fewer buttons at first: help (?) is off unless you switch it on in Settings > Search, as regular expressions are. Its highlight fits into the box
 - Hiding a button of the search box no longer switches off what it's for

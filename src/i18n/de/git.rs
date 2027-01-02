@@ -70,6 +70,8 @@ pub const T: &[(&str, &str)] = &[
     ("First branch", "Erster Branch"),
     ("What the branch of a new repository is called.", "Wie der Branch eines neuen Repositorys heisst."),
     ("Git didn't take it: {error}", "Git hat es nicht übernommen: {error}"),
+    ("Open after cloning", "Nach dem Klonen öffnen"),
+    ("A repository that was just cloned opens in a new tab.", "Ein gerade geklontes Repository öffnet sich in einem neuen Tab."),
     ("Sorted by server and owner", "Nach Server und Besitzer sortiert"),
     ("A clone goes into a folder for its server and one for its owner in there, as in github.com, owner, name. What's there already stays where it is.", "Ein Klon kommt darin in einen Ordner für seinen Server und einen für seinen Besitzer, also github.com, Besitzer, Name. Was schon da ist, bleibt, wo es ist."),
     ("Fetch by itself", "Von selbst holen (Fetch)"),
