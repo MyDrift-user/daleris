@@ -1291,8 +1291,7 @@ const PRESETS: [(&str, [&str; 4]); 24] = [
     ("theme", ["0", "0", KEEP, KEEP]),
     ("accent2", ["7", "7", KEEP, KEEP]),
     ("background", if cfg!(windows) { ["mica", "mica", "mica", "solid"] } else { ["solid"; 4] }),
-    // through all of the front sheet it would leave Daleris's buttons without an edge
-    ("explorer_mica_bar", ["1", "1", "0", KEEP]),
+    ("explorer_mica_bar", ["1", "1", "1", KEEP]),
     ("iconpack", ["system"; 4]),
     ("density", ["0", "0", "1", "1"]),
     ("title_logo", ["0", "1", "1", "1"]),

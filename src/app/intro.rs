@@ -456,7 +456,16 @@ impl App {
             words.add(egui::Label::new(egui::RichText::new(tr(text)).size(14.0 * k).color(DIM())).wrap());
             if i.step == Step::Look {
                 words.add_space(14.0 * k);
-                pick = self.intro_presets(&mut words, &i, k);
+                // its room is there whether it's shown or not, so that nothing moves
+                let more = if shell::has_mica() { 44.0 * k } else { 0.0 };
+                pick = self.intro_presets(&mut words, &i, k, more);
+                if more > 0.0 && self.settings.wants_mica() && !leaving {
+                    words.add_space(4.0 * k);
+                    if choice(&mut words, &mut self.settings.explorer_mica_bar, "explorer_mica_bar", tr("Through the tab in front too"), k) {
+                        self.apply_theme();
+                        self.save_settings();
+                    }
+                }
             } else if !leaving {
                 words.add_space(18.0 * k);
                 self.intro_setup(&mut words, i.step, k);
@@ -659,7 +668,7 @@ impl App {
 
     /// The presets one below the other, each with a small picture of its look. The app shows the one that was clicked. Gives
     /// that back, None in it for the settings as they were.
-    fn intro_presets(&mut self, ui: &mut Ui, i: &Intro, k: f32) -> Option<Option<Preset>> {
+    fn intro_presets(&mut self, ui: &mut Ui, i: &Intro, k: f32, below: f32) -> Option<Option<Preset>> {
         let mut all: Vec<(Option<Preset>, &str)> = Preset::offered().map(|(p, name, _)| (Some(p), name)).collect();
         if i.before.is_some() {
             all.insert(0, (None, tr("As it is now")));
@@ -667,7 +676,7 @@ impl App {
         let (now, accent) = (pal(), self.settings.colours().accent);
         let buttons = crate::theme::window_buttons(&self.settings.window_buttons);
         let gap = 4.0 * k;
-        let h = ((ui.available_height() + gap) / all.len() as f32 - gap).clamp(32.0 * k, 66.0 * k);
+        let h = ((ui.available_height() - below + gap) / all.len() as f32 - gap).clamp(32.0 * k, 66.0 * k);
         let pic = vec2((h - 12.0 * k) * 1.7, h - 12.0 * k);
         let mut picked = None;
         ui.spacing_mut().item_spacing.y = gap;
