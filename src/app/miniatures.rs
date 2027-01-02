@@ -431,7 +431,7 @@ pub(super) fn inside_sign(p: &egui::Painter, at: egui::Pos2, col: Color32) {
     let s = Stroke::new(1.3_f32, col);
     p.rect_stroke(Rect::from_center_size(at, vec2(11.0, 14.0)), CornerRadius::same(2), s, StrokeKind::Middle);
     // the lines are written
-    let go = live::pose(p.ctx(), "inside", false).map_or(0.0, |p| p.at);
+    let go = live::pose(p.ctx(), "inside", false).map_or(0.0, |p| p.out());
     for (y, to, less, more) in [(-3.0, 2.8, 0.8, 0.0), (0.0, 2.8, 2.4, 0.0), (3.0, 0.5, 2.0, 2.3)] {
         let to = to + if go < 0.0 { less * go } else { more * go };
         p.line_segment([at + vec2(-2.8, y), at + vec2(to, y)], Stroke::new(1.1_f32, col));
@@ -444,7 +444,7 @@ pub(super) fn subfolders_sign(p: &egui::Painter, at: egui::Pos2, col: Color32) {
     let s = Stroke::new(1.3_f32, col);
     let a = at + vec2(-6.0, -1.0);
     // the branch grows
-    let long = 4.0 + 3.0 * live::pose(p.ctx(), "subfolders", false).map_or(0.0, |p| p.at);
+    let long = 4.0 + 3.0 * live::pose(p.ctx(), "subfolders", false).map_or(0.0, |p| p.out());
     p.line_segment([a, a + vec2(0.0, 7.0)], s);
     p.line_segment([a + vec2(0.0, 7.0), a + vec2(long, 7.0)], s);
 }

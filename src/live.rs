@@ -1,5 +1,5 @@
 //! Icons that move: under the pointer one gets ready for what it does, such as the lid of the bin that opens, and a click
-//! lets it happen, after which it's as it was. One that becomes another, such as the eye that's crossed out, turns into
+//! lets it happen, after which it's as it was. None gets smaller under the pointer, which looks squashed. One that becomes another, such as the eye that's crossed out, turns into
 //! it. Their drawings say how: a number that changes is written there as `{ready|at rest|done}`.
 
 use std::cell::Cell;
@@ -44,6 +44,13 @@ pub struct Pose {
     pub at: f32,
     /// the one it was before, and how far it's this one
     pub was: Option<(&'static str, f32)>,
+}
+
+impl Pose {
+    /// The same for what only reaches out: nearly half way under the pointer, and all of it with a click.
+    pub fn out(&self) -> f32 {
+        if self.at < 0.0 { -0.45 * self.at } else { self.at }
+    }
 }
 
 #[derive(Clone, Copy)]

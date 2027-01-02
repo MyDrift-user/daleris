@@ -79,8 +79,8 @@ fn window_sign(ui: &Ui, r: Rect, sign: &TitleSign, col: Color32, k: f32) {
         TitleSign::Close => "close", // i18n-ignore: told apart by it
     };
     let pose = live::pose(ui.ctx(), name, false);
-    let (go, turned) = pose.map_or((0.0, 1.0), |p| (p.at, p.was.map_or(1.0, |w| w.1)));
-    // smaller under the pointer, and let go by a click
+    // a little larger under the pointer, and more with a click
+    let (go, turned) = pose.map_or((0.0, 1.0), |p| (p.out(), p.was.map_or(1.0, |w| w.1)));
     let less = -0.12 * side * go;
     match sign {
         TitleSign::Glyph(_) => {}
