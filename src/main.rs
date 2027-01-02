@@ -6,6 +6,7 @@ mod i18n;
 mod app;
 mod archive;
 mod bg;
+mod check;
 mod browser;
 mod dirsize;
 mod download;

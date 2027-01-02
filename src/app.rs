@@ -38,6 +38,7 @@ mod glass;
 mod phosphor_icons;
 mod integration_page;
 mod downloads_page;
+mod check_page;
 mod download_window;
 mod duplicates_page;
 mod history_page;
@@ -702,6 +703,7 @@ enum Act {
     Open(PathBuf),
     OpenWith(PathBuf),
     RunAdmin(PathBuf),
+    Sandbox(Vec<PathBuf>),
     OpenLocation(PathBuf),
     Back,
     Forward,
@@ -972,6 +974,9 @@ pub struct Settings {
     browser_downloads: bool,
     /// how they're shown, one of `policy::DOWNLOAD_WINDOWS`
     download_window: String,
+    /// Defender looks at each download before it's there. Windows only, as is the sandbox, which can have the internet
+    check_downloads: bool,
+    sandbox_network: bool,
     /// how long finished torrents are shared, one of `policy::SHARES`; how fast, in KB a second, 0 for no limit; and
     /// whether the router is asked for a port
     torrents_share: String,
@@ -1356,6 +1361,8 @@ impl Settings {
             torrents_upnp: false,
             torrents_links: false,
             download_window: policy::DOWNLOAD_WINDOWS[0].into(),
+            check_downloads: true,
+            sandbox_network: false,
             // the browsers know one Daleris, and that's the released one unless somebody says otherwise
             browser_downloads: daleris_integration::app::NIGHTLY.is_none(),
             git: true,
@@ -1769,6 +1776,8 @@ impl Settings {
             "torrents_upnp" => self.torrents_upnp = on,
             "torrents_links" => self.torrents_links = on,
             "browser_downloads" => self.browser_downloads = on,
+            "check_downloads" => self.check_downloads = on,
+            "sandbox_network" => self.sandbox_network = on,
             "download_window" => self.download_window = policy::DOWNLOAD_WINDOWS.iter().find(|s| **s == v).unwrap_or(&policy::DOWNLOAD_WINDOWS[0]).to_string(),
             "git" => self.git = on,
             "git_marks" => self.git_marks = on,
@@ -1894,6 +1903,8 @@ impl Settings {
             ("torrents_links", b(self.torrents_links)),
             ("browser_downloads", b(self.browser_downloads)),
             ("download_window", self.download_window.clone()),
+            ("check_downloads", b(self.check_downloads)),
+            ("sandbox_network", b(self.sandbox_network)),
             ("git", b(self.git)),
             ("git_marks", b(self.git_marks)),
             ("git_branch", b(self.git_branch)),
@@ -2545,6 +2556,8 @@ pub struct App {
     history: history_page::HistoryView,
     /// the browsers, whether each is here and connected, and when that was looked at
     browsers: (Vec<(&'static str, bool, bool)>, Option<Instant>),
+    /// Windows was told to switch its sandbox on
+    sandbox_asked: bool,
     downloads: downloads_page::DownloadsView,
     git: git_ui::GitView,
     duplicates: duplicates_page::DuplicatesView,
@@ -2703,7 +2716,7 @@ pub fn serve_downloads() {
         let folder = if s.downloads_folder.is_empty() { theirs.clone() } else { PathBuf::from(s.downloads_folder) };
         let share = crate::torrent::SHARES.iter().find(|w| w.1 == s.torrents_share).map_or(Default::default(), |w| w.0);
         let torrents = (!policy::current().no_torrents).then_some(crate::torrent::Set { share, up: u64::from(s.torrents_limit) * 1024, upnp: s.torrents_upnp });
-        crate::fetch::Rules { folder, by_type: s.downloads_by_type, at_once: s.downloads_at_once as usize, connections: s.downloads_connections as usize, limit: u64::from(s.downloads_limit) * 1024, torrents }
+        crate::fetch::Rules { folder, by_type: s.downloads_by_type, at_once: s.downloads_at_once as usize, connections: s.downloads_connections as usize, limit: u64::from(s.downloads_limit) * 1024, check: cfg!(windows) && s.check_downloads, torrents }
     });
 }
 
@@ -2835,6 +2848,7 @@ impl App {
             settings_page: settings_page::Page::General,
             history: Default::default(),
             browsers: Default::default(),
+            sandbox_asked: false,
             downloads: Default::default(),
             git: Default::default(),
             duplicates: Default::default(),
@@ -2930,7 +2944,7 @@ impl App {
             downloads_page::follow(app.tx.clone(), app.ctx.clone());
             app.shelf = shelf::Shelf::begin(app.shot.is_none() || test_real_settings(), app.tx.clone(), app.ctx.clone());
         }
-        // test hook: DALERIS_PAGE=general|appearance|icons|files|search|history|downloads|git|sidebar|ribbon|menu|shortcuts|explorer|about opens Settings on that page
+        // test hook: DALERIS_PAGE=general|appearance|icons|files|search|history|downloads|check|git|sidebar|ribbon|menu|shortcuts|explorer|about opens Settings on that page
         if let Ok(p) = std::env::var("DALERIS_PAGE") {
             app.settings_page = match p.as_str() {
                 "general" => settings_page::Page::General,
@@ -2938,6 +2952,7 @@ impl App {
                 "search" => settings_page::Page::Search,
                 "history" => settings_page::Page::History,
                 "downloads" => settings_page::Page::Downloads,
+                "check" => settings_page::Page::Check,
                 "git" => settings_page::Page::Git,
                 "sidebar" => settings_page::Page::Sidebar,
                 "ribbon" => settings_page::Page::Ribbon,

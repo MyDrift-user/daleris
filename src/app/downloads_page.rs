@@ -206,10 +206,15 @@ pub(super) fn detail(w: &Want, n: &Now) -> String {
             v.push(site);
             v
         }
-        State::Checking => vec![if torrent { tr("Checking what's there") } else { tr("Checking the checksum") }.to_string(), site],
+        State::Checking => vec![if torrent { tr("Checking what's there") } else if w.sum.is_empty() { tr("Checking with Microsoft Defender") } else { tr("Checking the checksum") }.to_string(), site],
         State::Sharing => vec![tr("Sharing").to_string(), fmt_size(n.size), others()],
         State::Done => {
             let mut v = vec![fmt_size(n.size.max(n.got)), site];
+            match n.checked.as_str() {
+                "ok" => v.push(tr("nothing found by Defender").into()),
+                "no" => v.push(tr("not checked by Defender").into()),
+                _ => {}
+            }
             if n.ended > 0 {
                 v.push(fmt_filetime(filetime(n.ended)));
             }

@@ -33,6 +33,8 @@
       <string id="DownloadsConnections">Connessioni per download</string>
       <string id="DownloadsLimit">Limite di velocità dei download</string>
       <string id="BrowserDownloads">Prendi i download dal browser</string>
+      <string id="CheckDownloads">Controlla i download con Microsoft Defender</string>
+      <string id="SandboxInternet">Internet nella Sandbox di Windows</string>
       <string id="DownloadWindow">Piccola finestra per i download dal browser</string>
       <string id="DownloadWindowStart">Dall'inizio</string>
       <string id="DownloadWindowEnd">Quando è finito</string>

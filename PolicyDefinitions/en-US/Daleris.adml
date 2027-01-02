@@ -33,6 +33,8 @@
       <string id="DownloadsConnections">Connections for each download</string>
       <string id="DownloadsLimit">Speed limit for downloads</string>
       <string id="BrowserDownloads">Take over downloads from the browser</string>
+      <string id="CheckDownloads">Check downloads with Microsoft Defender</string>
+      <string id="SandboxInternet">Internet in Windows Sandbox</string>
       <string id="DownloadWindow">Small window for downloads from the browser</string>
       <string id="DownloadWindowStart">From the start</string>
       <string id="DownloadWindowEnd">When it's done</string>

@@ -15,6 +15,7 @@ use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::check::Found;
 use crate::download::{is_torrent, list_dir, write, Go, Now, State, Want};
 use crate::i18n::tr;
 use crate::util::Kind;
@@ -29,6 +30,8 @@ pub struct Rules {
     pub connections: usize,
     /// bytes a second for all together, 0 for no limit
     pub limit: u64,
+    /// Defender looks at each before it gets its name
+    pub check: bool,
     /// None where torrents are switched off
     pub torrents: Option<crate::torrent::Set>,
 }
@@ -698,7 +701,7 @@ fn all_of_it(w: &Want, now: &mut Now, at: &Path, hold: &Arc<Hold>, limit: &Arc<L
         save(now, &pieces, at);
         return Err(End::Stopped);
     }
-    finish(w, now, at)
+    finish(w, now, at, rules.check)
 }
 
 /// Puts what's there safely on the disk, and only then writes down what's missing.
@@ -1160,8 +1163,12 @@ pub(crate) fn sparse(_f: &std::fs::File) {
 // ---------------------------------------------------------------- the end
 
 /// Checks it, marks where it's from, and gives it its name.
-fn finish(w: &Want, now: &mut Now, at: &Path) -> Result<(), End> {
+fn finish(w: &Want, now: &mut Now, at: &Path, check: bool) -> Result<(), End> {
     let disk = |e: std::io::Error| End::Failed(e.to_string());
+    if cfg!(windows) && !now.part.exists() && now.part.parent().is_some_and(Path::is_dir) {
+        (now.part, now.resumes, now.got) = (PathBuf::new(), false, 0);
+        return Err(End::Failed(tr("The file was taken away while it was downloaded, as antivirus programs do with one they don't trust").into()));
+    }
     let len = std::fs::OpenOptions::new().write(true).open(&now.part).and_then(|f| f.sync_all().and_then(|()| f.metadata())).map_err(disk)?.len();
     // from here on nothing is to be fetched again, also from a server that can't go on in the middle
     (now.size, now.got, now.speed, now.connections, now.resumes) = (len, len, 0, 0, true);
@@ -1177,6 +1184,21 @@ fn finish(w: &Want, now: &mut Now, at: &Path) -> Result<(), End> {
         }
     }
     mark(&now.part, w);
+    if check {
+        now.state = State::Checking;
+        let _ = write(at, &now.lines());
+        // ponytail: one that's stopped or removed meanwhile waits for the end of this
+        now.checked = match crate::check::defender(&now.part) {
+            Found::Nothing => "ok",
+            Found::Unchecked(_) => "no",
+            Found::Threat(name) => {
+                let _ = std::fs::remove_file(&now.part);
+                (now.part, now.resumes, now.got) = (PathBuf::new(), false, 0);
+                return Err(End::Failed(trf!("Microsoft Defender found {threat} in it and took it away", threat = if name.is_empty() { tr("a threat") } else { &name })));
+            }
+        }
+        .into();
+    }
     let folder = now.file.parent().map(Path::to_path_buf).unwrap_or_default();
     let name = now.file.file_name().unwrap_or_default().to_string_lossy().into_owned();
     // somebody can have put a file of that name there meanwhile
@@ -1441,7 +1463,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let hold = Arc::new(Hold::default());
         hold.keep.store(6, Relaxed);
-        let rules = Rules { folder: dir.join("to"), by_type: false, at_once: 3, connections: 6, limit: 0, torrents: Some(Default::default()) };
+        let rules = Rules { folder: dir.join("to"), by_type: false, at_once: 3, connections: 6, limit: 0, check: false, torrents: Some(Default::default()) };
         Try { at: dir.join("1.now"), want: Want { id: "1".into(), url: url.into(), ..Default::default() }, hold, limit: Default::default(), rules, dir }
     }
 

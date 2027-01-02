@@ -296,6 +296,20 @@ impl Window {
                     if small_btn(ui, I_CLOSE, tr("Close")) {
                         self.done_with(&w.id);
                     }
+                    if cfg!(windows) && matches!(s, State::Done | State::Sharing) {
+                        let can = crate::check::sandbox() == crate::check::Sandbox::Ready;
+                        let r = ui.add_enabled_ui(can, |ui| small_btn(ui, I_SHIELD, tr("Open in sandbox")));
+                        if !can {
+                            ui.interact(r.response.rect, ui.scope_id().with(("sandbox", &w.id)), Sense::hover()).on_hover_text(format!("{}\n{}", tr("Open in sandbox"), check_page::why_not()));
+                        } else if r.inner {
+                            let file = n.file.clone();
+                            bg::spawn("sandbox", move || {
+                                if let Err(e) = crate::check::open_in_sandbox(&[file], Settings::load().sandbox_network) {
+                                    log::error!("the sandbox couldn't be opened: {e}");
+                                }
+                            });
+                        }
+                    }
                 } else if matches!(s, State::Queued | State::Running) {
                     if small_btn(ui, I_PAUSE, tr("Pause")) {
                         self.want(&w.id, |w| w.go = Go::Pause);
@@ -316,7 +330,8 @@ impl Window {
         } else if over && !n.error.is_empty() && s == State::Done {
             n.error.clone()
         } else {
-            detail(w, n)
+            // when it was is no news here
+            detail(w, &Now { ended: 0, ..n.clone() })
         };
         let bad = s == State::Failed || over && !n.error.is_empty();
         ui.add(egui::Label::new(egui::RichText::new(&said).color(if bad { WARN() } else { DIM() })).truncate()).on_hover_text(&said);
