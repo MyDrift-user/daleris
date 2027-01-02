@@ -35,6 +35,31 @@ async function learnGit() {
   return { on: git.on, hosts };
 }
 
+/** Runs something in a page, null where that isn't possible. */
+const inPage = (tab, what) => chrome.scripting.executeScript({ target: { tabId: tab.id }, ...what }).then(([r]) => r?.result, () => null);
+
+/** Remembers the server of a page that looks like one of a Git server. Its kind, null if it isn't one. */
+async function recognise(tab) {
+  const kind = await inPage(tab, { func: looksLike });
+  const { host } = new URL(tab.url);
+  if (!Object.hasOwn(GIT_NO_OWNER, kind || "") || !/^[a-z\d-]+(\.[a-z\d-]+)*(:\d+)?$/.test(host)) return null;
+  const { seen } = await chrome.storage.local.get({ seen: {} });
+  delete seen[host];
+  // a hundred are plenty, and this one is among them
+  await chrome.storage.local.set({ seen: Object.fromEntries([...Object.entries(seen), [host, kind]].slice(-100)) });
+  await learnGit();
+  return kind;
+}
+
+/** Tells Daleris what was chosen for a repository. Before that also which kind of server it's on, if Daleris doesn't
+ *  know: the links to its pages depend on it. */
+async function tellGit(item, repo) {
+  const { git } = await chrome.storage.local.get({ git: { hosts: {} } });
+  const { host } = new URL(repo.url);
+  if (!Object.hasOwn(git.hosts, host)) await tell({ git: "server", url: `https://${host}/`, kind: repo.kind }).catch(() => {});
+  return tell(gitMessage(item, repo));
+}
+
 /** The entries for the right-click menu, called as their texts. One of them is seen at a time. */
 const GIT_MENU = ["gitClone", "gitOpen", "gitCopy"];
 

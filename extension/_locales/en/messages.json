@@ -40,11 +40,5 @@
   },
   "gitNotTaken": {
     "message": "Daleris didn't take it"
-  },
-  "gitServer": {
-    "message": "This is a Git server"
-  },
-  "gitServerTip": {
-    "message": "Adds it to the servers Daleris knows. Its menus with the clone address then have \"Clone with Daleris\"."
   }
 }

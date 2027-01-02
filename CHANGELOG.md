@@ -15,6 +15,8 @@ What changed for people using Daleris, compared with the version before. A relea
 - **7-Zip's entries in the right-click menu have icons** that match the rest, without doing anything. One you chose, and one the program brings, goes before them. [How to change them, or use them for other programs](https://github.com/MyDrift-user/daleris/blob/main/docs/menu-icons.md)
 - **Icons move, and show what they do**: under the pointer one gets ready, and a click lets it happen, such as the lid of the bin that opens and shuts. One that becomes another, such as play and pause, turns into it. In both looks. Settings > Appearance > Animations turns it off
 - **The browser extension is in the [Chrome Web Store](https://chromewebstore.google.com/detail/dngbiojehmgjloocdnkgkanajmhcjhgp)**, and works as soon as it's added: Settings > Downloads > Take over downloads from the browser is on unless you switch it off. Policy: BrowserDownloads
+- The browser extension recognises GitLab, Forgejo, Gitea and GitHub servers by themselves, so Clone with Daleris is there without adding them, and has its place in the newest Gitea again. What a site signs you in to with the browser's own window stays with the browser
+- Settings > Git lists github.com, gitlab.com and codeberg.org, which Daleris always knew
 - The search box has fewer buttons at first: help (?) is off unless you switch it on in Settings > Search, as regular expressions are. Its highlight fits into the box
 - Hiding a button of the search box no longer switches off what it's for
 - Policies: Look replaces ExplorerColours and ExplorerLines, and WindowBackground replaces ExplorerMica. The old names still count. WindowTransparency now needs WindowBackground at clear

@@ -153,7 +153,7 @@ function referrerFor(page, url) {
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (GIT_MENU.includes(info.menuItemId)) {
     const repo = repoOf(tab?.url, (await gitState()).hosts);
-    if (repo) await tell(gitMessage(info.menuItemId, repo)).catch(() => {});
+    if (repo) await tellGit(info.menuItemId, repo).catch(() => {});
     return;
   }
   // a picture that's also a link: the picture is what was clicked
@@ -176,6 +176,14 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 // ---------------------------------------------------------------- Git servers
 
 chrome.runtime.onStartup.addListener(learnGit);
+
+// A page whose address could be a repository's is looked at once it's there, unless its server is known. Nothing is kept
+// of those that aren't a Git server's, and nothing is looked at in a private window or without Git in Daleris.
+chrome.tabs.onUpdated.addListener(async (id, change, tab) => {
+  if (change.status !== "complete" || tab.incognito) return;
+  const { on, hosts } = await gitState();
+  if (on && maybeRepo(tab.url, hosts) && (await recognise(tab))) await inPage(tab, { files: ["git.js", "page.js"] });
+});
 
 // Each question starts Daleris, and some sites load anew for every click. Forgotten when this script ends.
 const found = new Map();
@@ -209,7 +217,7 @@ async function fromPage(message, tab) {
   }
   const item = { clone: "gitClone", open: "gitOpen" }[message.git];
   if (!item) return null;
-  const answer = await tell(gitMessage(item, repo));
+  const answer = await tellGit(item, repo);
   return { ok: answer?.ok === true };
 }
 

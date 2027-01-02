@@ -40,11 +40,5 @@
   },
   "gitNotTaken": {
     "message": "Daleris non lo accetta"
-  },
-  "gitServer": {
-    "message": "Questo è un server Git"
-  },
-  "gitServerTip": {
-    "message": "Lo aggiunge ai server che Daleris conosce. I suoi menu con l'indirizzo per clonare hanno poi \"Clona con Daleris\"."
   }
 }
