@@ -4,7 +4,7 @@ Downloads you start in Chrome, Edge, Brave, Chromium, Vivaldi or Firefox go to D
 
 - A right-click on a link, a picture, a video or a sound has **Download with Daleris**.
 - The button in the toolbar turns it off, everywhere or on one site, and sets the smallest size: anything smaller stays with the browser.
-- What a page makes by itself, what comes back from a form, and what another extension downloads always stay with the browser.
+- What a page makes by itself, what comes back from a form, what's on a site you sign in to in the browser's own window, and what another extension downloads always stay with the browser.
 
 On GitHub, GitLab, Forgejo and Gitea, the menu with the clone address and "Download ZIP" also has **Clone with Daleris**. One click clones the repository, and when there's a copy on this computer already it's **Open in Daleris** instead. The toolbar button and the right-click menu of a repository's page have it too, and on the page of a file or folder **Open my copy** leads to the same one here. It needs Git switched on in Daleris, in Settings > Git.
 
@@ -30,7 +30,7 @@ It isn't in Firefox's store yet. Until then, download `...-browser-extension-fir
 | `nativeMessaging` | To hand it to Daleris on the same computer |
 | `cookies` | To give Daleris your sign-in for the file's address, and only for that one |
 | `http://*/*`, `https://*/*` | Browsers only give the cookies of sites an extension may see, and a download can come from any site. Pages are left alone but for two cases: those of Git servers you know, see `scripting`, and the one that's open when you open the toolbar button, which is looked at once to see whether it's from a Git server |
-| `webRequest` | To know which downloads came from sending a form: Daleris couldn't ask for those again. Nothing is stopped or changed, and nothing kept but the addresses of the last forms, in memory |
+| `webRequest` | To know which downloads came from sending a form: Daleris couldn't ask for those again. And which sites sign you in with the browser's own window or your PC's account, as only the browser can do that: their downloads stay with it. Nothing is stopped or changed, and nothing kept but the addresses of the last forms and the names of those sites, in memory |
 | `scripting` | To put **Clone with Daleris** in the menu on the pages of Git servers: github.com, gitlab.com, codeberg.org and those Daleris knows. Nothing runs on any other site |
 | `contextMenus` | For **Download with Daleris** and **Clone with Daleris** in the right-click menu |
 | `storage` | For the three choices in the toolbar button, and the Git servers Daleris knows |
@@ -41,4 +41,4 @@ What to clone comes from the page's address, never from what's written in the pa
 
 ## For developers
 
-There is no build step. `extension/package.sh` makes a folder for each kind of browser in `target/extension`, to load as it is. `manifest.json` is for Chromium browsers, `manifest.firefox.json` for Firefox; `cargo test browser` checks that they agree, and that `src/browser.rs`, which answers them, knows their ids. `node extension/test.mjs` checks which addresses are taken for a repository. The `key` in the first gives the extension the same id everywhere. The Chrome Web Store gives it another. Both are in `CHROMIUM_IDS`.
+There is no build step. `extension/package.sh` makes a folder for each kind of browser in `target/extension`, to load as it is. `manifest.json` is for Chromium browsers, `manifest.firefox.json` for Firefox; `cargo test browser` checks that they agree, and that `src/browser.rs`, which answers them, knows their ids. `node extension/test.mjs` checks which addresses are taken for a repository, and which downloads stay with the browser. The `key` in the first gives the extension the same id everywhere. The Chrome Web Store gives it another. Both are in `CHROMIUM_IDS`.
