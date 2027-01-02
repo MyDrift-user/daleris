@@ -30,4 +30,32 @@ for (const none of [
 
 // a path that leads elsewhere is no file, the repository stays one
 for (const bad of ["..%2f..%2fx", "a%5cb", "a%00b", "%zz", "a//b"]) is(`https://github.com/o/r/blob/main/${bad}`, "https://github.com/o/r");
+
+// where only the browser can sign in, downloads stay with it
+const heard = {}, session = {};
+const event = (name) => ({ addListener: (f) => (heard[name] ??= []).push(f) });
+const chrome = {
+  runtime: { getURL: () => "chrome-extension://x/", onInstalled: event("installed"), onStartup: event("startup"), onMessage: event("message"), sendNativeMessage: async () => ({ ok: true, id: "1" }) },
+  webRequest: { onBeforeRequest: event("request"), onHeadersReceived: event("headers") },
+  storage: { local: { get: async (d) => d }, session: { get: async (k) => ({ [k]: session[k] }), set: async (o) => Object.assign(session, o) } },
+  downloads: { onDeterminingFilename: event("file"), cancel: async () => {}, search: async () => [], erase: async () => {} },
+  contextMenus: { onClicked: event("menu") },
+  permissions: { contains: async () => true },
+  cookies: { getAll: async () => [] },
+  tabs: { query: async () => [] },
+};
+const code = ["common.js", "git.js", "background.js"].map((f) => fs.readFileSync(new URL(f, import.meta.url), "utf8")).join("\n");
+new Function("chrome", "navigator", code)(chrome, { userAgent: "x" });
+const answered = (url, statusCode, value) => heard.headers.forEach((f) => f({ url, method: "GET", statusCode, responseHeaders: value ? [{ name: "WWW-Authenticate", value }] : [] }));
+answered("https://nas.example:5001/", 401, 'Basic realm="nas"');
+answered("https://intranet.example/", 401, "Negotiate");
+answered("https://api.example/", 401, "Bearer");
+answered("https://open.example/", 200, "Basic");
+const stays = (url) => Promise.race([
+  new Promise((stays) => heard.file[0]({ id: 1, url, filename: "a.zip", totalBytes: 9, fileSize: 9, incognito: false }, () => stays(true))),
+  new Promise((r) => setTimeout(r, 100, false)),
+]);
+for (const [url, browser] of [["https://nas.example:5001/a.zip", true], ["https://intranet.example/a.zip", true], ["https://nas.example/a.zip", false], ["https://api.example/a.zip", false], ["https://open.example/a.zip", false]]) {
+  assert.equal(await stays(url), browser, url);
+}
 console.log("ok");

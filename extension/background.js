@@ -24,6 +24,18 @@ const PAGES = { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_
 chrome.webRequest.onBeforeRequest.addListener(watch, PAGES);
 chrome.webRequest.onHeadersReceived.addListener(watch, PAGES);
 
+// ---------------------------------------------------------------- what only the browser can sign in to
+
+// Company sites and routers can ask for a name and password in a window of the browser's own, or for the account of the
+// PC. The browser gives those by itself from then on and nobody else has them, so what's there stays with it. Kept until
+// the browser closes, as it asks only once and Chromium ends this script in between.
+const loginAt = (url) => "login:" + new URL(url).host;
+const signsIn = async (url) => !!(await chrome.storage.session.get(loginAt(url)))[loginAt(url)];
+chrome.webRequest.onHeadersReceived.addListener((r) => {
+  const asks = (h) => h.name.toLowerCase() === "www-authenticate" && /^\s*(basic|digest|ntlm|negotiate)\b/i.test(h.value || "");
+  if (r.statusCode === 401 && r.responseHeaders?.some(asks)) chrome.storage.session.set({ [loginAt(r.url)]: true });
+}, { urls: PAGES.urls }, ["responseHeaders"]);
+
 // ---------------------------------------------------------------- handing over
 
 /** What Daleris needs to fetch the address as this browser would. `pages` is where it was asked for. */
@@ -70,7 +82,7 @@ const drop = (message, id) => tell({ url: message.url, private: message.private,
 async function wanted(item) {
   const url = item.finalUrl || item.url;
   const { on, smallest, leave } = await settings();
-  if (!on || !isWeb(url) || item.byExtensionId || posted.has(withoutHash(url))) return null;
+  if (!on || !isWeb(url) || item.byExtensionId || posted.has(withoutHash(url)) || (await signsIn(url))) return null;
   const size = item.totalBytes > 0 ? item.totalBytes : item.fileSize;
   if (size >= 0 && size < smallest * 1024 * 1024) return null;
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -150,7 +162,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const hidden = tab?.incognito;
   try {
     const referrer = referrerFor(info.frameUrl || info.pageUrl, url);
-    const message = await messageFor({ url, referrer, hidden, storeId: tab?.cookieStoreId, pages: [tab?.url] });
+    const message = !(await signsIn(url)) && (await messageFor({ url, referrer, hidden, storeId: tab?.cookieStoreId, pages: [tab?.url] }));
     if (message && (await offer(message))) return;
   } catch {
     // the browser does it then
