@@ -517,34 +517,36 @@ fn command_parts(ctx: &egui::Context, svg: &str, side: u32, mut before: Parts) -
     })
 }
 
-/// An icon that's a letter of a font. An arrow turns into another one and goes a little the way it shows, and the others
-/// draw in and let go.
+/// An icon that's a letter of a font. An arrow turns into another one and goes a little the way it shows, and the arms of
+/// a plus or a cross reach out. The others stay as they are: a letter made smaller or larger loses lines.
 pub fn letter(p: &egui::Painter, c: egui::Pos2, glyph: &'static str, size: f32, col: Color32) {
     use std::f32::consts::{FRAC_PI_2, PI, TAU};
-    let Some(pose) = live::pose(p.ctx(), glyph, false) else {
-        p.text(c, egui::Align2::CENTER_CENTER, ic(glyph), icon_font(size), col);
+    let pose = live::pose(p.ctx(), glyph, false);
+    if [I_ADD, I_CLOSE].contains(&glyph) {
+        let out = pose.map_or(0.0, |p| p.out());
+        let arm = size * (if glyph == I_ADD { 0.36 } else { 0.27 } + 0.07 * out);
+        let stroke = egui::Stroke::new((size * 0.095).max(1.0), col);
+        let ways = if glyph == I_ADD { [egui::vec2(arm, 0.0), egui::vec2(0.0, arm)] } else { [egui::vec2(arm, arm), egui::vec2(arm, -arm)] };
+        for w in ways {
+            p.line_segment([c - w, c + w], stroke);
+        }
         return;
-    };
+    }
     let way = |g: &str| match g {
         I_CHEV_R => Some(0.0),
         I_CHEV_D => Some(FRAC_PI_2),
         I_CHEV_U => Some(-FRAC_PI_2),
         _ => None,
     };
+    let (Some(pose), Some(to)) = (pose, way(glyph)) else {
+        p.text(c, egui::Align2::CENTER_CENTER, ic(glyph), icon_font(size), col);
+        return;
+    };
     let g = p.layout_no_wrap(ic(glyph).to_string(), icon_font(size), col);
-    let at = c - g.size() / 2.0;
-    let text = egui::epaint::TextShape::new(at, g, col);
-    if let Some(to) = way(glyph) {
-        let turned = pose.was.and_then(|(was, part)| Some(((way(was)? - to + PI).rem_euclid(TAU) - PI) * (1.0 - part))).unwrap_or(0.0);
-        let mut text = text.with_angle_and_anchor(turned, egui::Align2::CENTER_CENTER);
-        text.pos += egui::Vec2::angled(to) * pose.at * size * 0.14;
-        p.add(text);
-    } else {
-        let scale = 1.0 + 0.16 * pose.at;
-        let mut shape = egui::Shape::Text(text);
-        shape.transform(egui::emath::TSTransform::new(c.to_vec2() * (1.0 - scale), scale));
-        p.add(shape);
-    }
+    let turned = pose.was.and_then(|(was, part)| Some(((way(was)? - to + PI).rem_euclid(TAU) - PI) * (1.0 - part))).unwrap_or(0.0);
+    let mut text = egui::epaint::TextShape::new(c - g.size() / 2.0, g, col).with_angle_and_anchor(turned, egui::Align2::CENTER_CENTER);
+    text.pos += egui::Vec2::angled(to) * pose.out() * size * 0.14;
+    p.add(text);
 }
 
 /// An icon in one colour, for what isn't a command.
