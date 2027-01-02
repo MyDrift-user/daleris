@@ -38,6 +38,7 @@ mod glass;
 mod phosphor_icons;
 mod integration_page;
 mod downloads_page;
+mod download_window;
 mod duplicates_page;
 mod history_page;
 mod list;
@@ -71,6 +72,7 @@ use picker::field_dropdown;
 pub use git_sync::{add_git_server, git_for_browser};
 pub use integration_page::{handle_integration_command, set_browser_downloads, Wanted};
 pub use transfers::serve as serve_transfers;
+pub use download_window::{serve as serve_download_window, start as show_download};
 pub use picker::{end_with_parent as end_pick_with_parent, read_request as read_pick_request, Picker};
 use file_icons::{Art, IconFor};
 
@@ -968,6 +970,8 @@ pub struct Settings {
     downloads_limit: u32,
     /// the browsers' extension may hand downloads over, see `browser`
     browser_downloads: bool,
+    /// how they're shown, one of `policy::DOWNLOAD_WINDOWS`
+    download_window: String,
     /// how long finished torrents are shared, one of `policy::SHARES`; how fast, in KB a second, 0 for no limit; and
     /// whether the router is asked for a port
     torrents_share: String,
@@ -1352,6 +1356,7 @@ impl Settings {
             torrents_limit: 0,
             torrents_upnp: false,
             torrents_links: false,
+            download_window: policy::DOWNLOAD_WINDOWS[0].into(),
             // the browsers know one Daleris, and that's the released one unless somebody says otherwise
             browser_downloads: daleris_integration::app::NIGHTLY.is_none(),
             git: true,
@@ -1765,6 +1770,7 @@ impl Settings {
             "torrents_upnp" => self.torrents_upnp = on,
             "torrents_links" => self.torrents_links = on,
             "browser_downloads" => self.browser_downloads = on,
+            "download_window" => self.download_window = policy::DOWNLOAD_WINDOWS.iter().find(|s| **s == v).unwrap_or(&policy::DOWNLOAD_WINDOWS[0]).to_string(),
             "git" => self.git = on,
             "git_marks" => self.git_marks = on,
             "git_branch" => self.git_branch = on,
@@ -1888,6 +1894,7 @@ impl Settings {
             ("torrents_upnp", b(self.torrents_upnp)),
             ("torrents_links", b(self.torrents_links)),
             ("browser_downloads", b(self.browser_downloads)),
+            ("download_window", self.download_window.clone()),
             ("git", b(self.git)),
             ("git_marks", b(self.git_marks)),
             ("git_branch", b(self.git_branch)),

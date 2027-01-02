@@ -33,6 +33,10 @@
       <string id="DownloadsConnections">Verbindungen pro Download</string>
       <string id="DownloadsLimit">Geschwindigkeitslimit für Downloads</string>
       <string id="BrowserDownloads">Downloads vom Browser übernehmen</string>
+      <string id="DownloadWindow">Kleines Fenster für Downloads aus dem Browser</string>
+      <string id="DownloadWindowStart">Von Anfang an</string>
+      <string id="DownloadWindowEnd">Wenn er fertig ist</string>
+      <string id="DownloadWindowNever">Nie</string>
       <string id="TorrentsShare">Torrents nach Abschluss teilen</string>
       <string id="ShareOff">Aus</string>
       <string id="ShareRatio">Bis so viel gegeben wie genommen wurde</string>
@@ -316,6 +320,7 @@
       <presentation id="DownloadsAtOnce"><decimalTextBox refId="DownloadsAtOnce" defaultValue="3" spinStep="1">Von 1 bis 10</decimalTextBox></presentation>
       <presentation id="DownloadsConnections"><decimalTextBox refId="DownloadsConnections" defaultValue="6" spinStep="1">Von 1 bis 16</decimalTextBox></presentation>
       <presentation id="DownloadsLimit"><decimalTextBox refId="DownloadsLimit" defaultValue="0" spinStep="1024">KB pro Sekunde, 0 für keines</decimalTextBox></presentation>
+      <presentation id="DownloadWindow"><dropdownList refId="DownloadWindow" noSort="true" /></presentation>
       <presentation id="TorrentsShare"><dropdownList refId="TorrentsShare" noSort="true" /></presentation>
       <presentation id="TorrentsUploadLimit"><decimalTextBox refId="TorrentsUploadLimit" defaultValue="0" spinStep="1024">KB pro Sekunde, 0 für keines</decimalTextBox></presentation>
       <presentation id="ZoomLargeIcons"><decimalTextBox refId="ZoomLargeIcons" defaultValue="100" spinStep="10">Prozent, von 60 bis 300</decimalTextBox></presentation>

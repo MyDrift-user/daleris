@@ -69,6 +69,8 @@ VALUES
   DownloadsConnections      DWORD     1 to 16: in how many pieces at once a large file comes, 6 by default
   DownloadsLimit            DWORD     the most KB a second for all downloads together, 0 (the default) for no limit
   BrowserDownloads          DWORD     1 on (the default), 0 off: the browsers' extension may hand downloads to Daleris
+  DownloadWindow            SZ        the small window for downloads from the browser: start (the default), end (only when
+                                      one is done) or none
   TorrentsShare             SZ        how long a finished torrent is given to others: off (the default), ratio (until as much
                                       was given as taken) or always. While it's fetched it's always shared
   TorrentsUploadLimit       DWORD     the most KB a second given to others by all torrents together, 0 (the default) for no

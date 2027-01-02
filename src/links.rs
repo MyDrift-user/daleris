@@ -249,7 +249,7 @@ pub fn deliver(what: Offer) -> std::io::Result<()> {
         return Ok(());
     }
     // somebody just clicked something for it, so on Windows it comes to the front, see `ready::FRONT_ON_START`
-    crate::fetch::start_apart(&[if cfg!(windows) { "--front" } else { "--new-window" }, "--offer", &all[0].line()])?;
+    crate::fetch::start_apart(&[if cfg!(windows) { "--front" } else { "--new-window" }, "--offer", &*all[0].line()])?;
     let until = Instant::now() + Duration::from_secs(8);
     while Instant::now() < until && !a_window_is_there() {
         std::thread::sleep(Duration::from_millis(100));

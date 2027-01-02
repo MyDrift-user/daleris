@@ -643,7 +643,7 @@ fn install_pending(shared: &Mutex<Shared>) {
     if crate::policy::current().no_updates {
         return log::info!("update: updates are managed by the administrator, so nothing is installed");
     }
-    if let Err(e) = crate::fetch::start_apart(&[INSTALL_ONCE_CLOSED, &installer.to_string_lossy(), &hash]) {
+    if let Err(e) = crate::fetch::start_apart(&[INSTALL_ONCE_CLOSED, &*installer.to_string_lossy(), &*hash]) {
         log::error!("update: couldn't start what installs it: {e}");
     }
 }
@@ -1131,7 +1131,7 @@ mod tests {
     fn a_program_that_was_replaced_starts_the_new_one() {
         if let Some(dir) = std::env::var_os("DALERIS_TEST_REPLACED").map(PathBuf::from) {
             replace_file(&dir.join("daleris"), &dir.join("new")).unwrap();
-            return crate::fetch::start_apart(&[]).unwrap();
+            return crate::fetch::start_apart(&[""; 0]).unwrap();
         }
         let me = std::env::current_exe().unwrap();
         // beside it, as a second name for a file has to be on the same disk
