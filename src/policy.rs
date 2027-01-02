@@ -44,7 +44,7 @@ pub const LOOKS: &[&str] = &["explorer", "daleris"];
 pub const BACKGROUNDS: &[&str] = &["solid", "mica", "clear"];
 
 /// Registry value name, settings file key, what it holds.
-const VALUES: [(&str, &str, Kind); 126] = [
+const VALUES: [(&str, &str, Kind); 127] = [
     ("ShowHiddenItems", "hidden", Kind::Bool),
     ("HideDotfiles", "hide_dots", Kind::Bool),
     ("Look", "look", Kind::OneOf(LOOKS)), // i18n-ignore: registry value name
@@ -77,6 +77,7 @@ const VALUES: [(&str, &str, Kind); 126] = [
     ("GitColumnDate", "git_col_date", Kind::Bool),
     ("GitProjectsFolder", "git_projects", Kind::Text),
     ("GitProjectsSorted", "git_sorted", Kind::Bool),
+    ("GitOpenClones", "git_open", Kind::Bool),
     ("GitFetch", "git_fetch", Kind::Bool),
     ("GitChangesStay", "git_stay", Kind::Bool),
     ("GitServers", "git_servers", Kind::Text),

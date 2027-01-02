@@ -89,6 +89,7 @@ VALUES
                                       %USERPROFILE% and other environment variables work, and on Linux and macOS ~
   GitProjectsSorted         DWORD     1 on, 0 off (the default): a clone goes into a folder for its server and its owner in
                                       the folder for projects
+  GitOpenClones             DWORD     1 on (the default), 0 off: a repository that was just cloned opens in a new tab
   GitFetch                  DWORD     1 on, 0 off (the default): asks the server every ten minutes what's new, for the
                                       repository on screen
   GitChangesStay            DWORD     1 on, 0 off (the default): switching branches stashes what's changed on the one that's

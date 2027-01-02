@@ -52,6 +52,7 @@
       <string id="GitColumnDate">Git: column with the date of the last commit</string>
       <string id="GitProjectsFolder">Git: folder for projects</string>
       <string id="GitProjectsSorted">Git: clones sorted by server and owner</string>
+      <string id="GitOpenClones">Git: open a repository after cloning it</string>
       <string id="GitFetch">Git: fetch by itself</string>
       <string id="GitChangesStay">Git: changes stay with their branch</string>
       <string id="GitServers">Git: what runs on which server (server=github, gitlab, forgejo or other, separated by |)</string>

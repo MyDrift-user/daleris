@@ -78,8 +78,8 @@ enum Of {
 /// What to do once more after an answer.
 #[derive(Clone)]
 enum Again {
-    /// to where, and whether it's opened by itself at the end
-    Clone(Address, PathBuf, bool),
+    /// to where
+    Clone(Address, PathBuf),
     /// and whether what's changed goes into a stash for as long as it takes
     Step(PathBuf, Step, bool),
     Switch(PathBuf, To, Changes),
@@ -94,8 +94,8 @@ struct Cloning {
     name: String,
     /// the name follows the address until somebody types another
     named: bool,
-    /// it's opened by itself at the end
-    open: bool,
+    /// it came from the browser
+    offered: bool,
     /// a website asked for it, on a server nobody has met
     web: bool,
     focus: bool,
@@ -398,7 +398,7 @@ impl App {
 
     fn git_again(&mut self, a: Again) {
         match a {
-            Again::Clone(a, to, open) => self.with_git(move |app, g| app.clone_now(g, a, to, open)),
+            Again::Clone(a, to) => self.with_git(move |app, g| app.clone_now(g, a, to)),
             Again::Step(top, s, around) => self.git_step(top, s, false, around),
             Again::Switch(top, to, changes) => self.git_switch(top, to, changes),
             Again::Stash(top, what) => self.git_stash(top, what),
@@ -414,7 +414,7 @@ impl App {
                 app.ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                 Instant::now()
             });
-            app.git.sync.cloning = Some(Cloning { url: url.unwrap_or_default(), folder, name: String::new(), named: false, open: false, web: false, focus: true, clipboard, looked: None });
+            app.git.sync.cloning = Some(Cloning { url: url.unwrap_or_default(), folder, name: String::new(), named: false, offered: false, web: false, focus: true, clipboard, looked: None });
         });
     }
 
@@ -467,9 +467,9 @@ impl App {
                         if let Some(p) = there {
                             app.acts.push(app.to_folder(p));
                         } else if known && !taken {
-                            app.clone_now(program, a, to, true);
+                            app.clone_now(program, a, to);
                         } else {
-                            app.git.sync.cloning = Some(Cloning { url: a.url, folder: None, name: a.name, named: false, open: true, web: !known, focus: false, clipboard: None, looked: None });
+                            app.git.sync.cloning = Some(Cloning { url: a.url, folder: None, name: a.name, named: false, offered: true, web: !known, focus: false, clipboard: None, looked: None });
                         }
                     });
                 });
@@ -477,7 +477,7 @@ impl App {
         }
     }
 
-    fn clone_now(&mut self, program: git::Git, a: Address, to: PathBuf, open: bool) {
+    fn clone_now(&mut self, program: git::Git, a: Address, to: PathBuf) {
         let of = Of::Clone(a.key.clone());
         if self.git.sync.busy(&of) {
             return self.toast(trf!("{name} is being cloned already", name = a.name), false);
@@ -499,9 +499,9 @@ impl App {
             app.git.sync.end(id);
             match done {
                 None => app.toast(trf!("{name} is being cloned already", name = a.name), false),
-                Some(Ok(())) if open || app.settings.activity => {
+                Some(Ok(())) if app.settings.git_open || app.settings.activity => {
                     app.went(Some(id), I_BRANCH, trf!("{name} is cloned", name = name), Some(to.clone()));
-                    if open {
+                    if app.settings.git_open {
                         app.acts.push(Act::NavigateNewTab(Loc::Dir(to)));
                     }
                 }
@@ -509,7 +509,7 @@ impl App {
                     let n = app.note(trf!("{name} is cloned", name = name), "");
                     (n.open, n.until) = (Some(to), Some(Instant::now() + Duration::from_secs(20)));
                 }
-                Some(Err(why)) => app.git_stopped(trf!("{name} wasn't cloned", name = name), why, Again::Clone(a, to, open)),
+                Some(Err(why)) => app.git_stopped(trf!("{name} wasn't cloned", name = name), why, Again::Clone(a, to)),
             }
         });
     }
@@ -605,13 +605,12 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 cancel = ui.add(secondary_button(tr("Cancel"))).clicked();
                 // one that comes up by itself isn't said yes to with a key that was meant for something else
-                let enter = !c.open && enter_says_yes(ui);
+                let enter = !c.offered && enter_says_yes(ui);
                 go = ui.add_enabled(ready, primary_button(tr("Clone"), ready)).clicked() || (ready && enter);
             });
         });
         if let (true, Ok(a)) = (go, read) {
-            let open = c.open;
-            return self.with_git(move |app, program| app.clone_now(program, a, to, open));
+            return self.with_git(move |app, program| app.clone_now(program, a, to));
         }
         if cancel || modal.should_close() {
             return;

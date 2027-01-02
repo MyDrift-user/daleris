@@ -989,6 +989,8 @@ pub struct Settings {
     git_projects: String,
     /// a clone goes into a folder there for its server and its owner
     git_sorted: bool,
+    /// one that was just cloned is opened
+    git_open: bool,
     /// ask the server now and then what's new
     git_fetch: bool,
     /// leaving a branch stashes what's changed, and coming back brings it back
@@ -1362,6 +1364,7 @@ impl Settings {
             git_col_date: false,
             git_projects: String::new(),
             git_sorted: false,
+            git_open: true,
             git_fetch: false,
             git_stay: false,
             git_servers: Vec::new(),
@@ -1772,6 +1775,7 @@ impl Settings {
             "git_col_date" => self.git_col_date = on,
             "git_projects" => self.git_projects = policy::expand(v.trim()),
             "git_sorted" => self.git_sorted = on,
+            "git_open" => self.git_open = on,
             "git_fetch" => self.git_fetch = on,
             "git_stay" => self.git_stay = on,
             "git_servers" => self.git_servers = git_ui::servers(v),
@@ -1894,6 +1898,7 @@ impl Settings {
             ("git_col_date", b(self.git_col_date)),
             ("git_projects", self.git_projects.clone()),
             ("git_sorted", b(self.git_sorted)),
+            ("git_open", b(self.git_open)),
             ("git_fetch", b(self.git_fetch)),
             ("git_stay", b(self.git_stay)),
             ("git_servers", git_ui::servers_text(&self.git_servers)),

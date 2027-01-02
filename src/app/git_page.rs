@@ -85,6 +85,7 @@ impl App {
                 ch = true;
             }
             ch |= switch_row(ui, 0.0, &mut self.settings.git_sorted, "git_sorted", tr("Sorted by server and owner"), tr("A clone goes into a folder for its server and one for its owner in there, as in github.com, owner, name. What's there already stays where it is."), None);
+            ch |= switch_row(ui, 0.0, &mut self.settings.git_open, "git_open", tr("Open after cloning"), tr("A repository that was just cloned opens in a new tab."), None);
         });
         ch |= self.git_servers_card(ui);
         self.git_own_card(ui, program);
