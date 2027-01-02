@@ -20,7 +20,7 @@ What changed for people using Daleris, compared with the version before. A relea
 - The browser extension recognises GitLab, Forgejo, Gitea and GitHub servers by themselves, so Clone with Daleris is there without adding them, and has its place in the newest Gitea again. What a site signs you in to with the browser's own window stays with the browser
 - A repository opens once it's cloned, wherever that was started. Settings > Git > Open after cloning turns it off. Policy: GitOpenClones
 - Settings > Git lists github.com, gitlab.com and codeberg.org, which Daleris always knew
-- The search box has fewer buttons at first: help (?) is off unless you switch it on in Settings > Search, as regular expressions are. Its highlight fits into the box
+- The search box has fewer buttons at first: Subfolders and help (?) are off unless you switch them on in Settings > Search, as regular expressions are. Subfolders are searched all the same. Its highlight fits into the box
 - Hiding a button of the search box no longer switches off what it's for
 - Policies: Look replaces ExplorerColours and ExplorerLines, and WindowBackground replaces ExplorerMica. The old names still count. WindowTransparency now needs WindowBackground at clear
 - In Explorer's look, a button whose menu is open has the same transparency as the menu
