@@ -311,6 +311,14 @@ impl App {
     }
 }
 
+/// What `--browsers` was told, for every start from now on.
+pub fn set_browser_downloads(on: bool) {
+    let mut s = Settings::load();
+    s.browser_downloads = on;
+    let tabs = s.tabs.clone();
+    s.save(&tabs);
+}
+
 /// Windows-side command-line runs, which do their job without a window. The exit code if this was one.
 pub fn handle_integration_command() -> Option<i32> {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();

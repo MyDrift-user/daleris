@@ -32,6 +32,7 @@
       <string id="DownloadsAtOnce">Downloads at the same time</string>
       <string id="DownloadsConnections">Connections for each download</string>
       <string id="DownloadsLimit">Speed limit for downloads</string>
+      <string id="BrowserDownloads">Take over downloads from the browser</string>
       <string id="TorrentsShare">Share torrents after finishing</string>
       <string id="ShareOff">Off</string>
       <string id="ShareRatio">Until as much was given as taken</string>

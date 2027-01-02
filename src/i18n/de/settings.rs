@@ -491,6 +491,7 @@ pub const T: &[(&str, &str)] = &[
     ("Lets the extension in {browsers} hand downloads over to Daleris, with your sign-in to the site. The browser goes on itself whenever Daleris doesn't take one.", "Lässt die Erweiterung in {browsers} Downloads an Daleris übergeben, mit Ihrer Anmeldung bei der Website. Nimmt Daleris einen nicht an, lädt der Browser ihn selbst."),
     ("Take over downloads from the browser", "Downloads vom Browser übernehmen"),
     ("Extension for the browser", "Erweiterung für den Browser"),
+    ("Opens it in the Chrome Web Store, which is for Edge, Brave, Chromium and Vivaldi too.", "Öffnet sie im Chrome Web Store, der auch für Edge, Brave, Chromium und Vivaldi gilt."),
     ("Opens the page that says how to add it to your browser.", "Öffnet die Seite, auf der steht, wie sie in den Browser kommt."),
     ("Get it", "Holen"),
     ("Windows doesn't offer this here any more", "Windows bietet das hier nicht mehr an"),

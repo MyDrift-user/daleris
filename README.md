@@ -136,7 +136,7 @@ The [browser extension](extension/README.md) for Chrome, Edge, Brave, Chromium, 
 
 ![The extension's toolbar button, with its switches](assets/screenshots/browser-popup.webp)
 
-It's in every [release](../../releases), for Chromium browsers and for Firefox. It isn't in the browsers' stores yet, so for now you [add it by hand](extension/README.md#installing-it-now).
+Get it in the [Chrome Web Store](https://chromewebstore.google.com/detail/dngbiojehmgjloocdnkgkanajmhcjhgp), for Edge, Brave, Chromium and Vivaldi too. For Firefox you [add it by hand](extension/README.md#firefox) for now.
 
 ### Torrents
 

@@ -10,16 +10,17 @@ On GitHub, GitLab, Forgejo and Gitea, the menu with the clone address and "Downl
 
 github.com, gitlab.com and codeberg.org are known, and so are the servers in Settings > Git. On any other server open the toolbar button and choose **This is a Git server**. That's for servers with https, and at the top of their address: not for one at `example.org/git/`.
 
-## Installing it now
+## Installing it
 
-It isn't in the stores yet; that comes later. Until then:
+**Chrome, Edge, Brave, Chromium, Vivaldi:** add it from the [Chrome Web Store](https://chromewebstore.google.com/detail/dngbiojehmgjloocdnkgkanajmhcjhgp).
 
-1. In Daleris, switch on **Settings > Downloads > Take over downloads from the browser**, or run `daleris --browsers on`. That's for your account only, and for every browser you have by then. The switch or `daleris --browsers off` takes it back, and so does uninstalling on Windows.
-2. Download it from the [latest release](https://github.com/MyDrift-user/daleris/releases/latest): `...-browser-extension-chromium.zip` for Chrome, Edge, Brave, Chromium and Vivaldi, `...-browser-extension-firefox.zip` for Firefox.
-3. **Chrome, Edge, Brave, Chromium, Vivaldi:** open `chrome://extensions`, turn on **Developer mode**, extract the ZIP to a folder that stays, choose **Load unpacked** and pick that folder.
-   **Firefox:** open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and pick the ZIP. Firefox forgets it when it closes, as it only keeps add-ons signed by Mozilla.
+Daleris lets it in by itself once it has been started, for your account only. **Settings > Downloads > Take over downloads from the browser** or `daleris --browsers off` takes that back, and so does uninstalling on Windows. In Daleris Nightly it's off until you switch it on, as the browsers know only one Daleris.
 
 For private windows, allow the extension there in the browser's own page for it. Browsers installed as Flatpak or Snap may not be able to start Daleris, as they run closed off from other programs.
+
+### Firefox
+
+It isn't in Firefox's store yet. Until then, download `...-browser-extension-firefox.zip` from the [latest release](https://github.com/MyDrift-user/daleris/releases/latest), open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and pick the ZIP. Firefox forgets it when it closes, as it only keeps add-ons signed by Mozilla.
 
 ## What it may do, and why
 
